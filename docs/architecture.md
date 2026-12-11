@@ -1,0 +1,122 @@
+# 系统架构设计
+
+## 1. 技术栈与模块原则
+
+Go、MyGo 1.0 系列原生 UI（预发布版本风险由 M0 原型评估，锁定具体版本）、net/http、net、crypto/tls、context、database/sql + modernc.org/sqlite（建议纯 Go）、log/slog、crypto/sha256。MyGo 具体版本、最低 Go/系统版本、主线程 API 与打包能力在 M0 核实；只有原型发现关键能力无法满足时才重新评估 UI 框架。
+
+网络优化服务是共享基础能力；Release 业务与自研下载模块是使用方。路由策略不散落于 UI、API 客户端和下载器；连接优选与任务分块是不同层级。首版 internal 优先，不提前承诺公共库接口。
+
+## 2. 架构
+
+```mermaid
+flowchart TD
+    UI[MyGo 原生 UI] --> APP[应用服务]
+    CLI[CLI 诊断及测试] --> APP
+    APP --> META[Release 查询与元数据]
+    APP --> DL[自研基础下载模块]
+    APP --> DIAG[网络诊断与设置]
+    META --> NET[共享 GitHub NetworkService]
+    DL --> NET
+    DIAG --> NET
+    NET --> ROUTE[直连优先路由策略]
+    ROUTE --> IP[官方域名 IP 优选]
+    IP --> HOSTS[HelloGitHub 映射优先 / 系统 DNS 补充]
+    ROUTE --> FALL[DevSidecar 式规则回退]
+    IP --> OFF[GitHub 官方服务]
+    FALL --> THIRD[合规第三方资源服务]
+    NET --> HEALTH[地址缓存与健康记录]
+    META --> DB[SQLite]
+    HEALTH --> DB
+    DL --> DB
+    DL --> FS[本地临时文件与校验]
+```
+
+第三方通道不是独立的默认下载路径。元数据模块决定提供者顺序；路由服务只在当前提供者授权范围内应用域名策略、连接预算、来源信任及失败分类。官方 API 和官方网页请求关闭自动第三方回退；第三方元数据请求明确指定提供者。附件允许路由层按已验证服务清单回退，但已交付的响应流出现错误时，由下载模块先停止写入、确认续传条件后重新请求。
+
+## 3. 目标目录
+
+```text
+github-downloader/
+├── cmd/
+│   ├── desktop/
+│   └── cli/
+├── internal/
+│   ├── app/
+│   ├── network/
+│   │   ├── resolver/      # HelloGitHub 快照、应用内解析及候选缓存
+│   │   ├── probe/         # TCP/TLS/HTTP 诊断
+│   │   ├── transport/     # 域名安全传输及连接池
+│   │   ├── router/        # 官方优先、失败分类与回退
+│   │   └── health/        # 状态、网络环境与退避
+│   ├── source/            # 域名路径匹配、转发模板、备选服务及政策
+│   ├── github/            # Release 查询、解析、可信身份
+│   ├── asset/             # 附件匹配
+│   ├── downloader/        # 基础传输、检查点、状态及校验
+│   ├── store/             # SQLite、事务、迁移
+│   ├── config/
+│   ├── platform/
+│   └── ui/
+│       ├── theme/         # 深浅主题及设计变量
+│       ├── icons/         # 本地嵌入的 Remix 操作图标
+│       ├── components/    # 共享控件与交互
+│       ├── pages/         # 业务页面
+│       └── state/         # 展示快照与交互状态
+├── locales/               # 简体中文与英语资源
+├── resources/
+│   ├── sources.json
+│   └── icons/             # 应用打包图标
+├── tests/
+└── docs/
+```
+
+这是责任划分的目标结构，不是初始化时必须创建的目录清单。首轮只创建实际使用的包；network 的 resolver、probe、transport、router、health 可先作为同一包内的文件，出现明确复杂度或复用需求后再拆分。先通过 CLI 完成官方查询、附件下载、中断续传与校验，再验证第三方回退和完整原生 UI。
+
+## 4. 模块契约
+
+- Candidate：host、IP、family、origin、expires_at、验证状态。
+- RoutePolicy：用途、公开资源标识、提供者范围（官方 / 指定第三方 / 附件允许回退）、建立连接预算与共享截止时间。
+- Response：HTTP 响应、路由类型、来源、可信度、连接诊断。
+- ReleaseResult：发行元数据、字段来源与获取时间。
+- Resource：原始 URL、Asset ID（可未知）、预期大小、可信摘要及来源。
+- Task：资源、状态、generation、保存路径、已提交字节、错误、校验结果。
+- Checkpoint：任务代次、committed_offset、prefix_sha256、验证器、来源身份；仅代表连续前缀 [0, committed_offset)。
+
+NetworkService 与 AddressProvider 契约见 [network-optimization.md](network-optimization.md)，元数据及第三方提供者见 [source-manager.md](source-manager.md)，下载生命周期与接口见 [download-engine.md](download-engine.md)。
+
+网络层不解析 Release、不写磁盘附件；元数据层编排提供者但不直接拨号或实现独立传输；下载器不自行扫描 IP，不依赖 MyGo。应用启动时组装共享网络服务、资源解析器与存储。提供者切换和重试共享查询预算，不各自重置截止时间或重复计算重试额度。响应流所有权由调用方负责关闭；任务暂停/取消等待工作协程终止。
+
+## 5. 数据存储
+
+SQLite 使用迁移版本、foreign_keys=ON、WAL、busy_timeout、事务与受控写入。网络健康数据为可丢弃缓存，任务检查点须满足崩溃一致性。
+
+| 表 | 主要字段 |
+| --- | --- |
+| hosts_snapshot | source_url、fetched_at、last_confirmed_at、etag、last_modified、content_sha256、payload |
+| host_candidates | host、ip、family、origin、expires_at |
+| host_health | host、ip、last_success、latency、success_rate、cooldown_until |
+| metadata_cache | resource_key、provider_id、payload、etag、fetched_at、provenance |
+| tasks | id、resource_json、state、generation、temp_path、final_path、error_code、final_size、final_sha256 |
+| checkpoints | task_id（主键）、generation、committed_offset、prefix_sha256、source_id、validator |
+| settings | key、value |
+
+每个任务仅有一条当前检查点，不建立区间表、历史代次表或独立清理调度器。文件 Sync 后提交连续前缀；恢复验证前缀并截断未提交尾部，具体协议见下载模块。临时文件名含任务 ID、代次，位于最终目标文件系统。候选及健康记录属于缓存，按 TTL 清理；网络变化后清除冷却或降低历史权重，首版不持久化多套网络画像。
+
+第三方服务描述和有序能力清单放入 resources/sources.json，本地配置保存启停及简单覆盖，不再同时维护 sources/source_rules 数据表；短期服务冷却保存在内存。只有确认需要独立查询或持久化时才新增缓存表。
+
+## 6. 配置、UI 与安全边界
+
+HelloGitHub 为固定默认映射数据源，由独立 HTTPS 客户端刷新；数据仅进入应用内部解析器。首版使用经验证的内置清单和简单本地配置，支持候选与第三方服务的启停、参数覆盖及离线导入；不做通用规则编辑器或远程配置分发。远程签名包作为后续能力单独实施，核心功能无自有服务依赖。
+
+后台任务合并为不可变状态快照，每 250 ms 推送主线程；具体 MyGo 派发 API 依据锁定版本；主题、公共组件及交互遵循 [UI 设计规范](ui-design.md)，实现与验证遵循 [编码规范](coding-standards.md)。UI 展示官方路径及第三方状态，不在组件内运行网络算法。日志默认本地，脱敏令牌、Cookie、临时签名查询及非必要路径。
+
+官方、第三方客户端隔离，不共享认证头与连接池。仅访问明确支持的 HTTPS 公开资源，校验每跳重定向、DNS/IP 与证书。拒绝内网、本机及特殊地址；如未来支持用户自有局域网镜像，须独立显式授权和隔离策略。
+
+## 7. 外部资料
+
+- https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-githubs-ip-addresses
+- https://docs.github.com/en/rest/releases/releases
+- https://docs.github.com/en/rest/releases/assets
+- https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+- https://pkg.go.dev/net/http
+- https://www.rfc-editor.org/rfc/rfc9110
+- https://sqlite.org/wal.html

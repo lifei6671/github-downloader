@@ -1,0 +1,9 @@
+{
+  "name": "GitHub Downloader",
+  "slug": "github-downloader",
+  "identifier": "com.lifei6671.githubdownloader",
+  "version": "0.1.0",
+  "main": "./cmd/desktop",
+  "out": "build",
+  "license": "MIT"
+}
