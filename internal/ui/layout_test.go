@@ -30,6 +30,12 @@ func TestPageActionStaysInPlace(t *testing.T) {
 				if !ok || r.H != 36 || r.W < 100 {
 					t.Fatal(lang, width, item.page, r)
 				}
+				if item.page == pageLibrary {
+					add, found := tt.Find(v.tr(keyAddApp)())
+					if !found || add.Y != r.Y || add.H != r.H || add.X+add.W >= r.X {
+						t.Fatal(lang, width, "library actions", add, r)
+					}
+				}
 				if item.page == pageOverview {
 					anchor = r
 				} else if r != anchor {

@@ -1,0 +1,2 @@
+# gofmt emits LF even when Git checks out other files with CRLF on Windows.
+*.go text eol=lf

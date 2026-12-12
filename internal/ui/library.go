@@ -377,7 +377,11 @@ func (v *desktopShell) applicationGrid() {
 		revealAdded.Set(id)
 	})
 	v.pageHeader(pageLibrary, nil, func() {
-		ui.Button(v.tr(keyAddApp)).Style(controlStyle, hairline, s.Height(36), s.Radius(18)).OnClick(func() { adding.Set(true) })
+		v.ioAction(iconAdd, v.tr(keyAddApp), func() { adding.Set(true) }).Style(
+			controlStyle, s.Direction(s.Horizontal), s.Gap(6), s.Height(36), s.MinWidth(116), s.Radius(18), s.Shrink(0),
+			s.FontWeight(s.Medium), s.TextColor(accentText), s.Background(navSelectionColor),
+			s.Hover(s.Background(pair(hexCBDCFF, hex324678))),
+		)
 		label := func() string {
 			if v.running.Get() {
 				return v.tr(keyStopCheck)()
