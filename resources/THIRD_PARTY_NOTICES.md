@@ -5,7 +5,10 @@
 | [MyGo](https://github.com/egoist/mygo/tree/v1.0.0-beta.11) | v1.0.0-beta.11 | MIT | Native UI and packaging |
 | [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite@v1.64.0) | v1.64.0 | BSD-3-Clause | SQLite driver; transitive notices remain in the module sources |
 | [Remix Icon](https://github.com/Remix-Design/RemixIcon/tree/v4.8.0) | v4.8.0 | Apache-2.0 | Embedded navigation, status and action SVGs; full license in internal/ui/icons/LICENSE |
+| [golang.org/x/time](https://github.com/golang/time/tree/v0.16.0) | v0.16.0 | BSD-3-Clause | Shared download bandwidth limiter, resources/licenses/x-time-LICENSE |
 | [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.59.0) | v0.59.0 | BSD-3-Clause | Official Release HTML parsing; license in resources/licenses/x-net-LICENSE |
+| [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod@v0.42.0) | v0.42.0 | BSD-3-Clause | Release version comparison, resources/licenses/x-mod-LICENSE |
+| [golang.org/x/image](https://pkg.go.dev/golang.org/x/image@v0.46.0) | v0.46.0 | BSD-3-Clause | Thumbnail scaling, resources/licenses/x-image-LICENSE |
 | [Radix Colors](https://www.npmjs.com/package/@radix-ui/colors/v/3.0.0) | v3.0.0 | MIT | sRGB theme values in internal/ui/theme.go |
 
 Radix Colors copyright (c) 2021 Radix.

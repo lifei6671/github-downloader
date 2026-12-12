@@ -1,9 +1,11 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"image/png"
 	"net/http"
 	"os"
 	"testing"
@@ -17,15 +19,15 @@ import (
 type pageOnlyClient struct{ service *network.Service }
 
 func (c pageOnlyClient) Do(req *http.Request) (*http.Response, error) {
-	if req.URL.Host == "api.github.com" {
-		return nil, errors.New("test API connection failure")
+	if req.URL.Host == apiHost {
+		return nil, errors.New(testTestAPIConnectionFailure)
 	}
 	return c.service.Do(req)
 }
 
 func TestLiveOfficialPageFallback(t *testing.T) {
-	if os.Getenv("GHD_PAGE_LIVE") != "1" {
-		t.Skip("set GHD_PAGE_LIVE=1 for public official-page verification")
+	if os.Getenv(envPAGELIVE) != oneText {
+		t.Skip(msgSetGHDPAGELIVE1ForPublicOfficialPageVerification)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -33,8 +35,12 @@ func TestLiveOfficialPageFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
-	if raw := os.Getenv("GHD_LIVE_CANDIDATES"); raw != "" {
+	defer func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if raw := os.Getenv(envLIVECandidates); raw != emptyString {
 		var entries map[string][]string
 		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 			t.Fatal(err)
@@ -46,21 +52,80 @@ func TestLiveOfficialPageFallback(t *testing.T) {
 		}
 	}
 	a.GitHub.HTTP = pageOnlyClient{a.Network}
-	r, err := a.GitHub.Fetch(ctx, github.Query{Owner: "JQLANG", Repo: "JQ", Tag: "jq-1.8.2"})
+	r, err := a.GitHub.Fetch(ctx, github.Query{Owner: testJqlang2, Repo: testJQ, Tag: testJq182})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Provider != "official-web" || len(r.Assets) == 0 {
-		t.Fatalf("wrong provider: %+v", r)
+	if r.Provider != sourceOfficialWeb || len(r.Assets) == 0 {
+		t.Fatalf(msgWrongProvider, r)
 	}
 	for _, asset := range r.Assets {
-		if asset.Name == "jq-1.8.2.tar.gz" {
-			if asset.SHA256() != "71b8d6e8f5fe81f6c6d0d110e3892251f6ce76ed095abd315e26e6e1193af3af" {
-				t.Fatal("official page digest missing")
+		if asset.Name == testJq182TarGz {
+			if asset.SHA256() != fixtureLiveOfficialPageFallback {
+				t.Fatal(msgOfficialPageDigestMissing)
 			}
-			t.Logf("provider=%s tag=%s assets=%d digest=%s", r.Provider, r.Tag, len(r.Assets), asset.SHA256())
+			t.Logf(msgProviderTagAssetsDigest, r.Provider, r.Tag, len(r.Assets), asset.SHA256())
 			return
 		}
 	}
-	t.Fatal("sample asset missing")
+	t.Fatal(msgSampleAssetMissing)
+}
+
+func TestLiveLibraryMetadataAndLogo(t *testing.T) {
+	if os.Getenv(envLibraryLIVE) != oneText {
+		t.Skip(msgSetGHDLibraryLIVE1ForThePublicRepositorySample)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	a, err := app.Open(ctx, t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err = a.Hosts.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if raw := os.Getenv(envLIVECandidates); raw != emptyString {
+		var candidates map[string][]string
+		if err = json.Unmarshal([]byte(raw), &candidates); err != nil {
+			t.Fatal(err)
+		}
+		for host, ips := range candidates {
+			if err = a.Hosts.Override(ctx, host, ips); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	r, err := a.GitHub.Repository(ctx, testAgalwood, testMotrix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, err := a.GitHub.CheckLatest(ctx, testAgalwood, testMotrix)
+	if err != nil {
+		t.Error(err)
+	}
+	before := len(a.Network.Observations())
+	data, err := a.Library.Icons.Refresh(ctx, 1, r.FullName, r.DefaultBranch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := a.Network.Observations()
+	for _, obs := range after[before:] {
+		if obs.Host == apiHost {
+			t.Fatal(msgIconRequestedREST)
+		}
+	}
+	cached, err := a.Library.Icons.Refresh(ctx, 1, r.FullName, r.DefaultBranch, nil)
+	if err != nil || !bytes.Equal(data, cached) || len(a.Network.Observations()) != len(after) {
+		t.Fatal(msgCacheMiss, err)
+	}
+	t.Logf(msgRepoBranchTagThumbnailX, r.FullName, r.DefaultBranch, tag, img.Width, img.Height)
 }

@@ -14,10 +14,10 @@ import (
 )
 
 func (c *Client) fetchPage(ctx context.Context, q Query) (Release, error) {
-	base := "https://github.com/" + q.Owner + "/" + q.Repo + "/releases/"
-	endpoint := base + "latest"
-	if q.Tag != "" {
-		endpoint = base + "tag/" + url.PathEscape(q.Tag)
+	base := githubBaseURL + q.Owner + slash + q.Repo + releasesPath
+	endpoint := base + latestRef
+	if q.Tag != emptyString {
+		endpoint = base + pathTag + url.PathEscape(q.Tag)
 	}
 	doc, err := c.readHTML(ctx, endpoint)
 	if err != nil {
@@ -28,30 +28,33 @@ func (c *Client) fetchPage(ctx context.Context, q Query) (Release, error) {
 		if n.Type != html.ElementNode {
 			return
 		}
-		if n.Data == "include-fragment" && strings.Contains(attr(n, "src"), "/releases/expanded_assets/") {
-			fragment = attr(n, "src")
+		if n.Data == fragmentTag && strings.Contains(attr(n, srcAttribute), expandedAssetsPath) {
+			fragment = attr(n, srcAttribute)
 		}
-		if n.Data == "h1" && title == "" {
+		if n.Data == headingTag && title == emptyString {
 			title = strings.TrimSpace(nodeText(n))
 		}
 	})
-	if fragment == "" {
-		return Release{}, errors.New("official Release page: asset fragment not found")
+	if fragment == emptyString {
+		return Release{}, errors.New(errMsgOfficialReleasePageAssetFragmentNotFound)
 	}
 	u, err := url.Parse(fragment)
 	if err != nil {
-		return Release{}, errors.New("invalid asset fragment URL")
+		return Release{}, errors.New(errMsgInvalidAssetFragmentURL)
 	}
-	pageURL, _ := url.Parse(endpoint)
+	pageURL, err := url.Parse(endpoint)
+	if err != nil {
+		return Release{}, err
+	}
 	u = pageURL.ResolveReference(u)
-	prefix := "/releases/expanded_assets/"
+	prefix := expandedAssetsPath
 	path, sameRepo := repositoryPath(u.Path, q.Owner, q.Repo)
-	if network.ValidateURL(u) != nil || u.Host != "github.com" || u.RawQuery != "" || u.Fragment != "" || !sameRepo || !strings.HasPrefix(path, prefix) {
-		return Release{}, errors.New("unexpected asset fragment URL")
+	if network.ValidateURL(u) != nil || u.Host != githubHost || u.RawQuery != emptyString || u.Fragment != emptyString || !sameRepo || !strings.HasPrefix(path, prefix) {
+		return Release{}, errors.New(errMsgUnexpectedAssetFragmentURL)
 	}
 	tag := strings.TrimPrefix(path, prefix)
-	if tag == "" || (q.Tag != "" && tag != q.Tag) {
-		return Release{}, errors.New("Release tag does not match asset fragment")
+	if tag == emptyString || (q.Tag != emptyString && tag != q.Tag) {
+		return Release{}, errors.New(errMsgReleaseTagDoesNotMatchAssetFragment)
 	}
 	assetsDoc, err := c.readHTML(ctx, u.String())
 	if err != nil {
@@ -61,20 +64,24 @@ func (c *Client) fetchPage(ctx context.Context, q Query) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	return Release{Tag: tag, Name: title, URL: base + "tag/" + url.PathEscape(tag), Assets: assets, Provider: "official-web"}, nil
+	return Release{Tag: tag, Name: title, URL: base + pathTag + url.PathEscape(tag), Assets: assets, Provider: sourceOfficialWeb}, nil
 }
 
-func (c *Client) readHTML(ctx context.Context, endpoint string) (*html.Node, error) {
+func (c *Client) readHTML(ctx context.Context, endpoint string) (result *html.Node, returnErr error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "text/html")
+	req.Header.Set(headerAccept, htmlMediaType)
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, &metadataTransportError{err}
 	}
-	defer res.Body.Close()
+	defer func() {
+		if closeErr := res.Body.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, closeErr)
+		}
+	}()
 	if err := network.CheckStatus(res); err != nil {
 		return nil, err
 	}
@@ -83,49 +90,49 @@ func (c *Client) readHTML(ctx context.Context, endpoint string) (*html.Node, err
 		return nil, &metadataTransportError{err}
 	}
 	if len(data) > 2<<20 {
-		return nil, errors.New("Release HTML exceeds 2 MiB")
+		return nil, errors.New(errMsgReleaseHTMLExceeds2MiB)
 	}
 	doc, err := html.Parse(strings.NewReader(string(data)))
 	if err != nil {
-		return nil, fmt.Errorf("parse official Release HTML: %w", err)
+		return nil, fmt.Errorf(errMsgParseOfficialReleaseHTML, err)
 	}
 	return doc, nil
 }
 
 func pageAssets(doc *html.Node, owner, repo, tag string) ([]Asset, error) {
-	prefix := "/releases/download/" + tag + "/"
+	prefix := releaseDownloadPath + tag + slash
 	var assets []Asset
 	seen := map[string]bool{}
 	validList := false
 	var parseErr error
 	walk(doc, func(n *html.Node) {
-		if parseErr != nil || n.Type != html.ElementNode || n.Data != "a" {
+		if parseErr != nil || n.Type != html.ElementNode || n.Data != anchorTag {
 			return
 		}
-		u, err := url.Parse(attr(n, "href"))
+		u, err := url.Parse(attr(n, hrefAttribute))
 		if err != nil {
-			parseErr = errors.New("invalid asset link")
+			parseErr = errors.New(errMsgInvalidAssetLink)
 			return
 		}
 		path, sameRepo := repositoryPath(u.Path, owner, repo)
-		if sameRepo && (path == "/archive/refs/tags/"+tag+".zip" || path == "/archive/refs/tags/"+tag+".tar.gz") && (u.Host == "" || u.Host == "github.com") && u.RawQuery == "" && u.Fragment == "" {
+		if sameRepo && (path == archiveTagPath+tag+extZip || path == archiveTagPath+tag+extTarGz) && (u.Host == emptyString || u.Host == githubHost) && u.RawQuery == emptyString && u.Fragment == emptyString {
 			validList = true
 			return
 		}
-		if !strings.Contains(u.Path, "/releases/download/") {
+		if !strings.Contains(u.Path, releaseDownloadPath) {
 			return
 		}
-		if u.Host == "" {
-			u.Scheme = "https"
-			u.Host = "github.com"
+		if u.Host == emptyString {
+			u.Scheme = httpsScheme
+			u.Host = githubHost
 		}
-		if network.ValidateURL(u) != nil || u.Host != "github.com" || u.RawQuery != "" || u.Fragment != "" || !sameRepo || !strings.HasPrefix(path, prefix) {
-			parseErr = errors.New("asset link does not match Release")
+		if network.ValidateURL(u) != nil || u.Host != githubHost || u.RawQuery != emptyString || u.Fragment != emptyString || !sameRepo || !strings.HasPrefix(path, prefix) {
+			parseErr = errors.New(errMsgAssetLinkDoesNotMatchRelease)
 			return
 		}
 		name := strings.TrimPrefix(path, prefix)
-		if name == "" || strings.Contains(name, "/") {
-			parseErr = errors.New("invalid asset filename")
+		if name == emptyString || strings.Contains(name, slash) {
+			parseErr = errors.New(errMsgInvalidAssetFilename)
 			return
 		}
 		if seen[u.String()] {
@@ -135,15 +142,15 @@ func pageAssets(doc *html.Node, owner, repo, tag string) ([]Asset, error) {
 		a := Asset{Name: name, URL: u.String(), Size: -1}
 		// The official page renders the digest in this asset's list row.
 		row := n.Parent
-		for row != nil && row.Data != "li" {
+		for row != nil && row.Data != listItemTag {
 			row = row.Parent
 		}
 		if row != nil {
 			walk(row, func(d *html.Node) {
-				if d.Type == html.ElementNode && d.Data == "clipboard-copy" {
-					value := attr(d, "value")
+				if d.Type == html.ElementNode && d.Data == clipboardTag {
+					value := attr(d, valueAttribute)
 					candidate := Asset{Digest: value}
-					if candidate.SHA256() != "" {
+					if candidate.SHA256() != emptyString {
 						a.Digest = value
 					}
 				}
@@ -152,25 +159,25 @@ func pageAssets(doc *html.Node, owner, repo, tag string) ([]Asset, error) {
 		assets = append(assets, a)
 		validList = true
 		if len(assets) > 1000 {
-			parseErr = errors.New("too many Release assets")
+			parseErr = errors.New(errMsgTooManyReleaseAssets)
 		}
 	})
 	if parseErr != nil {
 		return nil, parseErr
 	}
 	if !validList {
-		return nil, errors.New("official asset fragment: unrecognized structure")
+		return nil, errors.New(errMsgOfficialAssetFragmentUnrecognizedStructure)
 	}
 	return assets, nil
 }
 
 // GitHub canonicalizes repository casing; tags and filenames remain case-sensitive.
 func repositoryPath(path, owner, repo string) (string, bool) {
-	parts := strings.SplitN(path, "/", 4)
-	if len(parts) != 4 || parts[0] != "" || !strings.EqualFold(parts[1], owner) || !strings.EqualFold(parts[2], repo) {
-		return "", false
+	parts := strings.SplitN(path, slash, 4)
+	if len(parts) != 4 || parts[0] != emptyString || !strings.EqualFold(parts[1], owner) || !strings.EqualFold(parts[2], repo) {
+		return emptyString, false
 	}
-	return "/" + parts[3], true
+	return slash + parts[3], true
 }
 
 func walk(n *html.Node, fn func(*html.Node)) {
@@ -185,14 +192,14 @@ func attr(n *html.Node, key string) string {
 			return a.Val
 		}
 	}
-	return ""
+	return emptyString
 }
 func nodeText(n *html.Node) string {
-	var out strings.Builder
+	var out []byte
 	walk(n, func(n *html.Node) {
 		if n.Type == html.TextNode {
-			out.WriteString(n.Data)
+			out = append(out, n.Data...)
 		}
 	})
-	return out.String()
+	return string(out)
 }

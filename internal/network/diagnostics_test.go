@@ -16,31 +16,45 @@ func (f diagnosticTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 
 type diagnosticBody struct {
 	io.Reader
-	closed bool
+	closed   bool
+	closeErr error
 }
 
-func (b *diagnosticBody) Close() error { b.closed = true; return nil }
+func (b *diagnosticBody) Close() error { b.closed = true; return b.closeErr }
+
+func TestDiagnosticReportsCloseFailureAlongsideStatus(t *testing.T) {
+	s := New(nil, false)
+	defer s.Close()
+	body := &diagnosticBody{Reader: strings.NewReader(emptyString), closeErr: io.ErrClosedPipe}
+	s.client.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body, Request: r}, nil
+	})
+	check := s.CheckEndpoint(context.Background(), githubHost)
+	if !body.closed || check.Status != http.StatusOK || !strings.Contains(check.Error, body.closeErr.Error()) {
+		t.Fatalf(msgLostResponseOrBodyClosed, check, body.closed)
+	}
+}
 
 func TestDiagnosticUsesOfficialRequestAndPreservesHTTPStatus(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	body := &diagnosticBody{Reader: strings.NewReader("")}
+	body := &diagnosticBody{Reader: strings.NewReader(emptyString)}
 	s.client.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
-		if r.Method != http.MethodHead || r.URL.String() != "https://release-assets.githubusercontent.com/" {
-			t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
+		if r.Method != http.MethodHead || r.URL.String() != urlReleaseAssetsGithubusercontentCom {
+			t.Fatalf(msgUnexpectedRequest, r.Method, r.URL)
 		}
 		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > 8*time.Second {
-			t.Fatal("missing endpoint budget")
+			t.Fatal(msgMissingEndpointBudget)
 		}
 		return &http.Response{StatusCode: 404, Header: make(http.Header), Body: body, Request: r}, nil
 	})
-	check := s.CheckEndpoint(context.Background(), "release-assets.githubusercontent.com")
-	if check.Error != "" || check.Status != 404 || check.At.IsZero() || !body.closed {
-		t.Fatalf("lost response or body: %+v, closed=%v", check, body.closed)
+	check := s.CheckEndpoint(context.Background(), releaseAssetsHost)
+	if check.Error != emptyString || check.Status != 404 || check.At.IsZero() || !body.closed {
+		t.Fatalf(msgLostResponseOrBodyClosed, check, body.closed)
 	}
 	items := s.Observations()
 	if len(items) != 1 || items[0].Status != 404 || items[0].At.IsZero() {
-		t.Fatalf("missing actual observation: %+v", items)
+		t.Fatalf(msgMissingActualObservation, items)
 	}
 }
 
@@ -53,13 +67,13 @@ func TestDiagnosticCancellationAndHostBoundary(t *testing.T) {
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	})
-	if result := s.CheckEndpoint(context.Background(), "example.com"); result.Error == "" || calls != 0 {
-		t.Fatal("accepted unsupported probe target")
+	if result := s.CheckEndpoint(context.Background(), testExampleCom); result.Error == emptyString || calls != 0 {
+		t.Fatal(msgAcceptedUnsupportedProbeTarget)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if result := s.CheckEndpoint(ctx, "api.github.com"); result.Error == "" {
-		t.Fatal("canceled check succeeded")
+	if result := s.CheckEndpoint(ctx, apiHost); result.Error == emptyString {
+		t.Fatal(msgCanceledCheckSucceeded)
 	}
 }
 
@@ -68,26 +82,26 @@ func TestAPIDiagnosticUsesDocumentedGET(t *testing.T) {
 	defer s.Close()
 	s.client.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
 		status := http.StatusNotFound
-		if r.Method == http.MethodGet && r.URL.Path == "/rate_limit" {
+		if r.Method == http.MethodGet && r.URL.Path == rateLimitPath {
 			status = http.StatusOK
 		}
-		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(emptyObject)), Request: r}, nil
 	})
-	if result := s.CheckEndpoint(context.Background(), "api.github.com"); result.Status != 200 || result.Error != "" {
-		t.Fatalf("API diagnostic rejected: %+v", result)
+	if result := s.CheckEndpoint(context.Background(), apiHost); result.Status != 200 || result.Error != emptyString {
+		t.Fatalf(msgAPIDiagnosticRejected, result)
 	}
 }
 
 func TestMappingSwitchChangesCandidatesWithoutRaces(t *testing.T) {
-	h := &Hosts{snapshot: HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{"github.com": {"8.8.8.8"}}}}
+	h := &Hosts{snapshot: HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{githubHost: {test8888}}}}
 	s := New(h, false)
 	defer s.Close()
-	if len(s.candidates("github.com")) != 1 {
-		t.Fatal("mapping missing")
+	if len(s.candidates(githubHost)) != 1 {
+		t.Fatal(msgMappingMissing)
 	}
 	s.SetMappingEnabled(false)
-	if s.MappingEnabled() || len(s.candidates("github.com")) != 0 {
-		t.Fatal("mapping switch did not affect routing")
+	if s.MappingEnabled() || len(s.candidates(githubHost)) != 0 {
+		t.Fatal(msgMappingSwitchDidNotAffectRouting)
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -100,7 +114,7 @@ func TestMappingSwitchChangesCandidatesWithoutRaces(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 100; i++ {
-			s.candidates("github.com")
+			s.candidates(githubHost)
 			s.MappingEnabled()
 		}
 	}()
@@ -117,21 +131,26 @@ func TestObservedResponseDurationExcludesRetryWait(t *testing.T) {
 		header := make(http.Header)
 		if calls == 1 {
 			status = 500
-			header.Set("Retry-After", "1")
+			header.Set(headerRetryAfter, oneText)
 		}
-		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(emptyString)), Request: r}, nil
 	})
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodHead, "https://github.com/", nil)
+	req, requestErr := http.NewRequestWithContext(context.Background(), http.MethodHead, githubBaseURL, nil)
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
 	res, err := s.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res.Body.Close()
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	items := s.Observations()
 	if len(items) != 2 || items[0].Status != 500 || items[1].Status != 200 {
-		t.Fatalf("missing retry observations: %+v", items)
+		t.Fatalf(msgMissingRetryObservations, items)
 	}
 	if items[1].Duration >= 500*time.Millisecond {
-		t.Fatalf("response duration includes 1s retry wait: %v", items[1].Duration)
+		t.Fatalf(msgResponseDurationIncludes1sRetryWait, items[1].Duration)
 	}
 }

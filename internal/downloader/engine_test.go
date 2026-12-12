@@ -21,7 +21,7 @@ import (
 func fixture(t *testing.T, handler http.HandlerFunc) (*Engine, *httptest.Server, string) {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "state.db"))
+	db, err := store.Open(filepath.Join(dir, databaseFilename))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,8 +30,14 @@ func fixture(t *testing.T, handler http.HandlerFunc) (*Engine, *httptest.Server,
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { e.Shutdown(); server.Close(); db.Close() })
-	return e, server, filepath.Join(dir, "asset.bin")
+	t.Cleanup(func() {
+		e.Shutdown()
+		server.Close()
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return e, server, filepath.Join(dir, testAssetBin)
 }
 
 func digest(data string) string {
@@ -39,9 +45,48 @@ func digest(data string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type failedCloseBody struct {
+	*strings.Reader
+	err error
+}
+
+func (b failedCloseBody) Close() error { return b.err }
+
+type failedCloseClient struct{ err error }
+
+func (c failedCloseClient) Do(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode:    http.StatusOK,
+		ContentLength: 4,
+		Body:          failedCloseBody{strings.NewReader(testData), c.err},
+	}, nil
+}
+
+func TestResponseCloseFailureStopsPublication(t *testing.T) {
+	e, server, path := fixture(t, nil)
+	closeErr := errors.New(testResponseCloseFailed)
+	e.http = failedCloseClient{closeErr}
+	ctx := context.Background()
+	task, err := e.Enqueue(ctx, Resource{URL: server.URL, Size: 4, SHA256: digest(testData)}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Run(ctx, task.ID, nil); !errors.Is(err, closeErr) {
+		t.Fatalf(msgExpectedResponseCloseErrorGot, err)
+	}
+	if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(msgUnexpectedPublicationAfterCloseFailure, err)
+	}
+}
+
 func TestDownloadAndNoOverwrite(t *testing.T) {
-	data := strings.Repeat("asset", 10000)
-	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) { w.Header().Set("ETag", `"v1"`); fmt.Fprint(w, data) })
+	data := strings.Repeat(testAsset, 10000)
+	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(headerETag, quotedV1)
+		if _, err := fmt.Fprint(w, data); err != nil {
+			t.Error(err)
+		}
+	})
 	task, err := e.Enqueue(context.Background(), Resource{URL: s.URL, Size: int64(len(data)), SHA256: digest(data)}, path)
 	if err != nil {
 		t.Fatal(err)
@@ -49,27 +94,32 @@ func TestDownloadAndNoOverwrite(t *testing.T) {
 	if err = e.Run(context.Background(), task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(path)
-	if string(got) != data || e.Tasks()[0].State != "Completed" {
-		t.Fatal("file or completion mismatch")
+	got, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != data || e.Tasks()[0].State != StateCompleted {
+		t.Fatal(msgFileOrCompletionMismatch)
 	}
 	if _, err = e.Enqueue(context.Background(), Resource{URL: s.URL, Size: -1}, path); err == nil {
-		t.Fatal("existing file accepted")
+		t.Fatal(msgExistingFileAccepted)
 	}
 }
 
 func TestResumeVerifiesPrefixAndTruncatesTail(t *testing.T) {
-	data := "abcdefghij"
+	data := testAbcdefghij
 	var ranged atomic.Bool
 	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Range") != "bytes=4-" || r.Header.Get("If-Range") != `"v1"` {
-			t.Errorf("bad resume headers: %v", r.Header)
+		if r.Header.Get(headerRange) != testBytes4 || r.Header.Get(headerIfRange) != quotedV1 {
+			t.Errorf(msgBadResumeHeaders, r.Header)
 		}
 		ranged.Store(true)
-		w.Header().Set("ETag", `"v1"`)
-		w.Header().Set("Content-Range", "bytes 4-9/10")
+		w.Header().Set(headerETag, quotedV1)
+		w.Header().Set(headerContentRange, testBytes4910)
 		w.WriteHeader(206)
-		fmt.Fprint(w, data[4:])
+		if _, err := fmt.Fprint(w, data[4:]); err != nil {
+			t.Error(err)
+		}
 	})
 	task, err := e.Enqueue(context.Background(), Resource{URL: s.URL, Size: 10, SHA256: digest(data)}, path)
 	if err != nil {
@@ -77,9 +127,9 @@ func TestResumeVerifiesPrefixAndTruncatesTail(t *testing.T) {
 	}
 	task.Committed = 4
 	task.PrefixSHA256 = digest(data[:4])
-	task.Validator = `"v1"`
-	task.State = "Paused"
-	if err = os.WriteFile(task.TempPath, []byte(data[:4]+"uncommitted garbage"), 0600); err != nil {
+	task.Validator = quotedV1
+	task.State = StatePaused
+	if err = os.WriteFile(task.TempPath, []byte(data[:4]+testUncommittedGarbage), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.save(context.Background(), task); err != nil {
@@ -88,31 +138,36 @@ func TestResumeVerifiesPrefixAndTruncatesTail(t *testing.T) {
 	if err = e.Run(context.Background(), task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(path)
+	got, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
 	if string(got) != data || !ranged.Load() {
-		t.Fatal("prefix/tail recovery failed")
+		t.Fatal(msgPrefixTailRecoveryFailed)
 	}
 }
 
 func TestInvalidRangeAndDigestNeverPublish(t *testing.T) {
-	for _, mode := range []string{"range", "digest"} {
+	for _, mode := range []string{testRange, testDigest} {
 		t.Run(mode, func(t *testing.T) {
 			e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-				if mode == "range" {
-					w.Header().Set("Content-Range", "bytes 1-3/4")
+				if mode == testRange {
+					w.Header().Set(headerContentRange, testBytes134)
 					w.WriteHeader(206)
 				}
-				fmt.Fprint(w, "data")
+				if _, err := fmt.Fprint(w, testData); err != nil {
+					t.Error(err)
+				}
 			})
-			task, err := e.Enqueue(context.Background(), Resource{URL: s.URL, Size: 4, SHA256: digest("else")}, path)
+			task, err := e.Enqueue(context.Background(), Resource{URL: s.URL, Size: 4, SHA256: digest(testElse)}, path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if err = e.Run(context.Background(), task.ID, nil); err == nil {
-				t.Fatal("invalid transfer succeeded")
+				t.Fatal(msgInvalidTransferSucceeded)
 			}
 			if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("invalid transfer published")
+				t.Fatal(msgInvalidTransferPublished)
 			}
 		})
 	}
@@ -121,8 +176,10 @@ func TestInvalidRangeAndDigestNeverPublish(t *testing.T) {
 func TestCancellationCommitsSafePrefixAndStops(t *testing.T) {
 	started := make(chan struct{})
 	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"v1"`)
-		fmt.Fprint(w, strings.Repeat("x", 4096))
+		w.Header().Set(headerETag, quotedV1)
+		if _, err := fmt.Fprint(w, strings.Repeat(testX, 4096)); err != nil {
+			t.Error(err)
+		}
 		w.(http.Flusher).Flush()
 		close(started)
 		<-r.Context().Done()
@@ -140,63 +197,68 @@ func TestCancellationCommitsSafePrefixAndStops(t *testing.T) {
 	select {
 	case err = <-done:
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("%v", err)
+			t.Fatalf(msgCancellationCommitsSafePrefixAndStops, err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("worker did not stop")
+		t.Fatal(msgWorkerDidNotStop)
 	}
 	current := e.Tasks()[0]
-	if current.State != "Paused" {
-		t.Fatalf("%+v", current)
+	if current.State != StatePaused {
+		t.Fatalf(msgCancellationCommitsSafePrefixAndStops2, current)
 	}
 	if current.Committed > 0 {
-		prefix, _ := os.ReadFile(current.TempPath)
+		prefix, readErr := os.ReadFile(current.TempPath)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
 		if digest(string(prefix[:current.Committed])) != current.PrefixSHA256 {
-			t.Fatal("unsafe checkpoint")
+			t.Fatal(msgUnsafeCheckpoint)
 		}
 	}
 }
 
 func TestPendingPublicationRecoversExistingFile(t *testing.T) {
-	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) { t.Fatal("recovery should not access network") })
+	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) { t.Fatal(msgRecoveryShouldNotAccessNetwork) })
 	task, err := e.Enqueue(context.Background(), Resource{URL: s.URL, Size: 4}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.State = "Finalizing"
+	task.State = StateFinalizing
 	task.Committed = 4
-	task.FinalSHA256 = digest("data")
-	os.WriteFile(path, []byte("data"), 0600)
+	task.FinalSHA256 = digest(testData)
+	if err := os.WriteFile(path, []byte(testData), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err = e.save(context.Background(), task); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.Run(context.Background(), task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if e.Tasks()[0].State != "Completed" {
+	if e.Tasks()[0].State != StateCompleted {
 		t.Fatal(e.Tasks())
 	}
 }
 
 func TestPendingPublicationRejectsChangedTemporaryFile(t *testing.T) {
-	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) { t.Error("recovery should not request network") })
+	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) { t.Error(msgRecoveryShouldNotRequestNetwork) })
 	task, err := e.Enqueue(context.Background(), Resource{URL: s.URL, Size: 4}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.State = "Finalizing"
+	task.State = StateFinalizing
 	task.Committed = 4
-	task.FinalSHA256 = digest("data")
-	if err = os.WriteFile(task.TempPath, []byte("evil"), 0600); err != nil {
+	task.FinalSHA256 = digest(testData)
+	if err = os.WriteFile(task.TempPath, []byte(testEvil), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.save(context.Background(), task); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.Run(context.Background(), task.ID, nil); err == nil {
-		t.Fatal("changed temporary file published")
+		t.Fatal(msgChangedTemporaryFilePublished)
 	}
 	if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("unexpected final file")
+		t.Fatal(msgUnexpectedFinalFile)
 	}
 }

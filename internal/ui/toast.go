@@ -1,0 +1,121 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/ui/icons"
+	"github.com/lifei6671/github-downloader/locales"
+)
+
+func (v *desktopShell) notifications() {
+	v.window = ui.Current()
+	ui.ToastViewportBase(func(box ui.Element) {
+		box.Style(s.Attach(s.AnchorBottom, s.AnchorBottom), s.Bottom(24), s.Gap(10), s.Align(s.Center))
+	}, func(t ui.ToastParts) {
+		t.Root.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(9, 10, 9, 12), s.MaxWidth(440), s.Radius(16),
+			s.Background(pair(hexFFFFFFFA, hex242B3AFC)), hairline,
+			s.Shadow(s.BoxShadow{Y: 6, Blur: 22, Spread: -4, Color: pair(hex17295336, hex00000066)}),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 140 * time.Millisecond}),
+			s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0), s.Y(4)))
+		fill, ink := navSelectionColor, accentText
+		symbol := iconInformation
+		switch t.Type {
+		case fieldError:
+			fill, ink, symbol = pair(symbolLightHex, symbolDarkHex), s.Palette.Danger, iconErrorWarning
+		case statusSuccess:
+			fill, ink, symbol = pair(hexD8F5E5, hex123C31), s.Palette.Success, iconCheckboxCircle
+		}
+		ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center), s.Background(fill)).Children(func() {
+			ui.Icon(icons.Must(symbol)).Style(s.Width(16), s.Height(16), s.TextColor(ink))
+		})
+		ui.Text(t.Title).Style(s.TextColor(s.Palette.Text), s.FontSize(14), s.FontWeight(s.Medium), s.Shrink(1), s.MinWidth(0), s.MaxLines(4)).TooltipTruncated()
+		t.CloseButton().Label(v.tr(keyDismiss)).Style(quietButtonStyle, s.Width(28), s.Height(28), s.Radius(14), s.Padding(7), s.Shrink(0)).Children(func() {
+			ui.Icon(icons.Must(iconClose)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+func (v *desktopShell) notice(key string) {
+	v.window.AddToast(ui.Toast{ID: key, Title: v.tr(key)(), Type: statusSuccess})
+}
+func (v *desktopShell) alert(text string) {
+	v.toastError(operationErrorEvent, text)
+}
+
+func (v *desktopShell) toastError(id, text string) {
+	v.window.AddToast(ui.Toast{ID: id, Title: text, Type: fieldError, Timeout: 6 * time.Second})
+}
+
+func errorText(lang string, err error, update bool) string {
+	tr := func(k string) string { return locales.T(lang, k) }
+	var status *network.StatusError
+	var transport *url.Error
+	var path *os.PathError
+	switch {
+	case errors.Is(err, network.ErrSyntheticDNS):
+		return tr(keySyntheticDns)
+	case errors.Is(err, library.ErrInvalidIcon):
+		return tr(keyIconError)
+	case errors.Is(err, network.ErrBudget):
+		return tr(keyCheckLimited)
+	case errors.Is(err, downloader.ErrDiskSpace):
+		return tr(keyNoSpace)
+	case errors.As(err, &status):
+		if status.Status == http.StatusNotFound {
+			if update {
+				return tr(keyNoPublicRelease)
+			}
+			return tr(keyResourceMissing)
+		}
+		return fmt.Sprintf(httpErrorFormat, tr(fieldError), status.Status)
+	case errors.Is(err, context.DeadlineExceeded):
+		return tr(keyTimeout)
+	case errors.As(err, &transport):
+		return tr(keyNetworkFailed)
+	case errors.As(err, &path):
+		return tr(keyFileFailed)
+	default:
+		return err.Error()
+	}
+}
+
+func checkMessage(lang string, p library.Progress) string {
+	tr := func(key string) string { return locales.T(lang, key) }
+	issue := p.Issue
+	reason := tr(issue.Reason)
+	var status *network.StatusError
+	var op *net.OpError
+	var transport *url.Error
+	switch {
+	case issue.Reason != keyRefreshFailed:
+	case issue.Cause == nil:
+		reason = tr(keyLibraryBackoff)
+	case errors.As(issue.Cause, &status):
+		reason = fmt.Sprintf(httpErrorFormat, reason, status.Status)
+	case errors.Is(issue.Cause, context.DeadlineExceeded):
+		reason = tr(keyDiagTimedOut)
+	case errors.Is(issue.Cause, network.ErrSyntheticDNS):
+		reason = errorText(lang, issue.Cause, false)
+	case errors.As(issue.Cause, &op), errors.As(issue.Cause, &transport), errors.Is(issue.Cause, io.EOF), errors.Is(issue.Cause, io.ErrUnexpectedEOF):
+		reason = tr(keyNetworkFailed)
+	default:
+		reason = tr(prefixLibraryFailed + issue.Kind)
+	}
+	msg := fmt.Sprintf(tr(keyLibraryIssue), p.Failed+p.Waiting, issue.Repo, reason)
+	if !issue.RetryAt.IsZero() && issue.Reason != keyIdentityChanged {
+		msg += fmt.Sprintf(tr(keyLibraryRetry), issue.RetryAt.Local().Format(clockSecondsLayout))
+	}
+	return msg
+}

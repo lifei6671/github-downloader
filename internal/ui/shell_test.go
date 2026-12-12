@@ -13,15 +13,151 @@ import (
 
 func shellFixture(t *testing.T) (*ui.Tester, *desktopShell) {
 	t.Helper()
+	return shellWithTheme(t, false)
+}
+
+func TestDragWindowAboveNavigation(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetTitleBar(ui.TitleBar{Height: 36, Right: 144})
+	for _, size := range []ui.Size{{Width: 820, Height: 600}, {Width: 1440, Height: 900}} {
+		tt.Resize(size.Width, size.Height)
+		tt.Frame()
+		tt.Frame()
+		drags := tt.WindowDrags()
+		for _, x := range []float32{60, size.Width / 2, size.Width - 180} {
+			tt.ClickAt(ui.Point{X: x, Y: 2})
+		}
+		if tt.WindowDrags() != drags+3 {
+			t.Fatalf(msgTopPaddingDidNotDragAt, size, tt.WindowDrags()-drags)
+		}
+		click(t, tt, v.tr(pageSettings)())
+		if tt.WindowDrags() != drags+3 || v.page.Peek() != pageSettings {
+			t.Fatal(msgNavigationCapturedByTitleBar)
+		}
+	}
+}
+
+func TestStitchNavigationAndWindowControls(t *testing.T) {
+	tt, v := shellFixture(t)
+	v.language.Set(languageEnglish)
+	tt.Resize(820, 600)
+	for _, bar := range []ui.TitleBar{{Height: 36, Right: 144}, {Height: 36, Left: 92}} {
+		tt.SetTitleBar(bar)
+		v.page.Set(pageRelease)
+		tt.Frame()
+		if tt.HasText(wantIpDatabase2) || tt.HasText(testFallback) {
+			t.Fatal(msgSettingsCategoriesEscapedTheirPage)
+		}
+		x := bar.Left
+		for _, key := range []string{pageOverview, pageRelease, pageDownloads, pageLibrary, pageDiagnostics, pageSettings} {
+			label := v.tr(key)()
+			rect, ok := tt.Find(label)
+			if !ok || rect.Y > 60 || rect.X < x || rect.X+rect.W > 820-bar.Right {
+				t.Fatalf(msgMisplacedWith, label, bar, rect)
+			}
+			click(t, tt, label)
+			if v.page.Peek() != key {
+				t.Fatal(msgNavigationFailed, key)
+			}
+			x = rect.X + rect.W
+		}
+		click(t, tt, wantIpDatabase2)
+		if v.page.Peek() != pageSettings || v.settingsTab.Peek() != pageIPs {
+			t.Fatal(msgIPTableMustBeInsideSettings)
+		}
+	}
+}
+
+func TestSettingsChoicesAndRouteSummary(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.Resize(1280, 1060)
+	click(t, tt, wantSettings)
+	click(t, tt, wantThemeDark)
+	if v.prefs.Peek().Theme != keyThemeDark {
+		t.Fatal(msgThemeWasNotSaved)
+	}
+	click(t, tt, wantLanguageName)
+	click(t, tt, wantLanguageName2)
+	if v.language.Peek() != languageEnglish || v.prefs.Peek().Language != languageEnglish {
+		t.Fatal(msgLanguageWasNotSaved)
+	}
+	click(t, tt, wantLanguageName2)
+	click(t, tt, wantLanguageName)
+	v.fallback.Set(true)
+	v.moveRoute(network.ThirdParty, 0)
+	tt.Frame()
+	click(t, tt, wantNetworkShortcut)
+	if v.settingsTab.Peek() != keyNetwork || !tt.HasText(testIPDNS) {
+		t.Fatal(msgNetworkSummaryIgnoredTheConfiguredOrder)
+	}
+	click(t, tt, wantFallbackToggle)
+	if v.fallback.Peek() || !tt.HasText(testIPDNS2) {
+		t.Fatal(msgDisabledRouteStillActive)
+	}
+	click(t, tt, wantShowSettings)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText(wantRefresh) {
+		t.Fatal(msgRefreshMissingFromAdvancedSettings)
+	}
+	click(t, tt, wantHideSettings)
+	click(t, tt, wantManageRoutes)
+	if v.settingsTab.Peek() != pageChannels {
+		t.Fatal(msgMissingChannelShortcut)
+	}
+	click(t, tt, wantAppearance)
+	click(t, tt, wantDownloadsShortcut)
+	if v.settingsTab.Peek() != keyDownloadPrefs {
+		t.Fatal(msgMissingDownloadShortcut)
+	}
+}
+func TestTaskSearchAndExpandedDetailsSurviveUpdates(t *testing.T) {
+	tt, v := shellFixture(t)
+	tasks := []downloader.Task{{ID: testA, Path: testDownloadsAppZip, State: downloader.StateDownloading}, {ID: testB, Path: testToolZip, State: downloader.StateDownloading}}
+	v.tasks.Set(tasks)
+	click(t, tt, wantDownloads)
+	click(t, tt, wantSearchTasks)
+	tt.Type(testAPP)
+	tt.Frame()
+	if tt.HasText(testToolZip) || !tt.HasText(testAppZip) {
+		t.Fatal(msgFilenameFilterFailed)
+	}
+	for _, wh := range windowSizes {
+		tt.Resize(float32(wh[0]), float32(wh[1]))
+		tt.Frame()
+		if !tt.Focused(wantSearchTasks) || tt.HasText(testToolZip) || !tt.HasText(testAppZip) {
+			t.Fatalf(msgTaskFilterOrFocusLostAt, wh)
+		}
+	}
+	click(t, tt, wantTaskDetails)
+	tt.Resize(820, 600)
+	tasks[0].Transferred = 4096
+	v.tasks.Set(tasks)
+	tt.Frame()
+	if !tt.HasText(tasks[0].Path) {
+		t.Fatal(msgProgressUpdateCollapsedTaskDetails)
+	}
+	click(t, tt, wantNewDownload)
+	if v.page.Peek() != pageRelease {
+		t.Fatal(msgNewDownloadDidNotOpenQuery)
+	}
+}
+
+func shellWithTheme(t *testing.T, night bool) (*ui.Tester, *desktopShell) {
+	t.Helper()
 	var v *desktopShell
 	tt := ui.NewTester(func() {
 		light, dark := themes()
-		ui.Current().SetThemes(light, dark)
+		if night {
+			ui.Current().SetTheme(dark)
+		} else {
+			ui.Current().SetTheme(light)
+		}
 		v = &desktopShell{
-			language: ui.NewSignal("zh-Hans"), page: ui.NewSignal(pageRelease), input: ui.NewSignal("jqlang/jq"),
-			status: ui.NewSignal("ready"), detail: ui.NewSignal(""), busy: ui.NewSignal(false),
+			language: ui.NewSignal(languageChinese), page: ui.NewSignal(pageRelease), input: ui.NewSignal(testJqlangJq),
+			status: ui.NewSignal(keyReady), busy: ui.NewSignal(false),
 			release: ui.NewSignalFunc(github.Release{}, nil), tasks: ui.NewSignalFunc([]downloader.Task{}, nil),
-			light: light, dark: dark, query: func() {}, refresh: func() {}, download: func(downloader.Resource, string) {},
+			light: light, dark: dark, query: func() {}, requery: func() {}, refresh: func(func(string)) {}, download: func(downloader.Resource, string) {},
 			resume: func(string) {}, pause: func(string) {}, cancel: func(string) {},
 		}
 		v.clock = ui.NewSignal(time.Now())
@@ -34,7 +170,7 @@ func shellFixture(t *testing.T) (*ui.Tester, *desktopShell) {
 		v.setFallback = func(bool) {}
 		v.openPolicy = func(string) {}
 		v.relays = ui.NewSignalFunc([]network.RelayStatus{}, nil)
-		v.probing = ui.NewSignal("")
+		v.probing = ui.NewSignal(emptyString)
 		v.probeRelay = func(string) {}
 		v.check = func(string) {}
 		v.setMapping = func(bool) {}
@@ -55,43 +191,43 @@ func click(t *testing.T, tt *ui.Tester, label string) {
 func TestNavigationKeepsInputAndFiltersLiveTasks(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.tasks.Set([]downloader.Task{
-		{ID: "a", State: "Downloading", Path: "active.zip", Resource: downloader.Resource{Size: 100}},
-		{ID: "b", State: "Failed", Path: "failed.zip"},
-		{ID: "c", State: "Completed", Path: "complete.zip"},
-		{ID: "d", State: "Paused", Path: "paused.zip"},
+		{ID: testA, State: downloader.StateDownloading, Path: testActiveZip, Resource: downloader.Resource{Size: 100}},
+		{ID: testB, State: downloader.StateFailed, Path: testFailedZip},
+		{ID: testC, State: downloader.StateCompleted, Path: testCompleteZip},
+		{ID: testD, State: downloader.StatePaused, Path: testPausedZip},
 	})
 	tt.Frame()
-	click(t, tt, "下载任务")
-	if !tt.HasText("active.zip") || !tt.HasText("paused.zip") || !tt.HasText("complete.zip") {
-		t.Fatal("all downloads omitted a task")
+	click(t, tt, wantDownloads)
+	if !tt.HasText(testActiveZip) || !tt.HasText(testPausedZip) || !tt.HasText(testCompleteZip) {
+		t.Fatal(msgAllDownloadsOmittedATask)
 	}
-	click(t, tt, "进行中")
-	if !tt.HasText("active.zip") || tt.HasText("failed.zip") || tt.HasText("paused.zip") {
-		t.Fatal("active filter did not isolate running work")
+	click(t, tt, wantActive)
+	if !tt.HasText(testActiveZip) || tt.HasText(testFailedZip) || tt.HasText(testPausedZip) {
+		t.Fatal(msgActiveFilterDidNotIsolateRunningWork)
 	}
-	click(t, tt, "已完成")
-	if !tt.HasText("complete.zip") || tt.HasText("active.zip") {
-		t.Fatal("completed page inherited active filter")
+	click(t, tt, wantCompleted)
+	if !tt.HasText(testCompleteZip) || tt.HasText(testActiveZip) {
+		t.Fatal(msgCompletedPageInheritedActiveFilter)
 	}
-	click(t, tt, "应用设置")
-	if tt.HasText("complete.zip") {
-		t.Fatal("hidden task page remained exposed")
+	click(t, tt, wantSettings)
+	if tt.HasText(testCompleteZip) {
+		t.Fatal(msgHiddenTaskPageRemainedExposed)
 	}
-	click(t, tt, "Release")
-	if v.input.Peek() != "jqlang/jq" {
-		t.Fatal("navigation lost query input")
+	click(t, tt, wantIpApi)
+	if v.input.Peek() != testJqlangJq {
+		t.Fatal(msgNavigationLostQueryInput)
 	}
-	click(t, tt, "展开或折叠侧栏")
-	click(t, tt, "下载任务")
-	click(t, tt, "进行中")
-	if !tt.HasText("active.zip") || tt.HasText("failed.zip") {
-		t.Fatal("sidebar collapse reset the task filter")
-	}
-	click(t, tt, "失败")
-	v.tasks.Set([]downloader.Task{{ID: "b", State: "Completed", Path: "failed.zip"}})
+	tt.Resize(820, 600)
 	tt.Frame()
-	if tt.HasText("failed.zip") {
-		t.Fatal("task completion did not update filtered list")
+	click(t, tt, wantDownloads)
+	if !tt.HasText(testCompleteZip) || tt.HasText(testActiveZip) {
+		t.Fatal(msgWindowResizeResetTheTaskFilter)
+	}
+	click(t, tt, wantFailed)
+	v.tasks.Set([]downloader.Task{{ID: testB, State: downloader.StateCompleted, Path: testFailedZip}})
+	tt.Frame()
+	if tt.HasText(testFailedZip) {
+		t.Fatal(msgTaskCompletionDidNotUpdateFilteredList)
 	}
 }
 
@@ -99,95 +235,167 @@ func TestReleaseActionsAndNavigationPreserveScroll(t *testing.T) {
 	tt, v := shellFixture(t)
 	assets := make([]github.Asset, 40)
 	for i := range assets {
-		assets[i] = github.Asset{ID: int64(i + 1), Name: fmt.Sprintf("asset-%02d.zip", i), URL: fmt.Sprintf("https://github.com/o/r/releases/download/v1/asset-%02d.zip", i), Size: 1234}
+		assets[i] = github.Asset{ID: int64(i + 1), Name: fmt.Sprintf(testAssetZip, i), URL: fmt.Sprintf(urlGithubComORReleasesDownloadV1AssetZip, i), Size: 1234}
 	}
-	v.release.Set(github.Release{Tag: "v1", Assets: assets})
+	v.release.Set(github.Release{Tag: testV1, Assets: assets})
 	var got downloader.Resource
 	var name string
 	v.download = func(r downloader.Resource, n string) { got = r; name = n }
 	tt.Frame()
 	// Scope by the file row's first download button, not by screen coordinates.
-	click(t, tt, "下载")
+	click(t, tt, wantDownload)
 	if got.AssetID != 1 || got.URL != assets[0].URL || name != assets[0].Name {
-		t.Fatalf("wrong download resource: %+v %q", got, name)
+		t.Fatalf(msgWrongDownloadResource, got, name)
 	}
-	r, _ := tt.Find("asset-00.zip")
+	r, _ := tt.Find(testAsset00Zip)
 	tt.Scroll(ui.Point{X: r.X + 10, Y: r.Y + 10}, 0, 400)
 	tt.Frame()
-	before, ok := tt.Find("asset-10.zip")
+	before, ok := tt.Find(testAsset10Zip)
 	if !ok {
-		t.Fatal("missing scrolled asset")
+		t.Fatal(msgMissingScrolledAsset)
 	}
-	click(t, tt, "应用设置")
-	click(t, tt, "Release")
-	after, ok := tt.Find("asset-10.zip")
+	for _, wh := range windowSizes {
+		tt.Resize(float32(wh[0]), float32(wh[1]))
+		tt.Frame()
+	}
+	tt.Resize(1180, 840)
+	tt.Frame()
+	click(t, tt, wantSettings)
+	click(t, tt, wantIpApi)
+	after, ok := tt.Find(testAsset10Zip)
 	if !ok || before.Y != after.Y {
-		t.Fatalf("navigation reset Release scroll position: %v -> %v", before, after)
+		t.Fatalf(msgNavigationResetReleaseScrollPosition, before, after)
 	}
 }
 
 func TestWebAssetsWithUnknownIDsStaySeparate(t *testing.T) {
 	tt, v := shellFixture(t)
-	v.release.Set(github.Release{Tag: "v1", Provider: "official-web", Assets: []github.Asset{
-		{Name: "a.zip", URL: "https://github.com/a/b/releases/download/v1/a.zip", Size: -1, Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		{Name: "b.zip", URL: "https://github.com/a/b/releases/download/v1/b.zip", Size: -1},
+	v.release.Set(github.Release{Tag: testV1, Provider: sourceOfficialWeb, Assets: []github.Asset{
+		{Name: testAZip, URL: urlGithubComABReleasesDownloadV1AZip, Size: -1, Digest: fixtureWebAssetsWithUnknownIDsStaySeparate},
+		{Name: testBZip, URL: urlGithubComABReleasesDownloadV1BZip, Size: -1},
 	}})
 	var source string
 	v.download = func(r downloader.Resource, _ string) { source = r.DigestSource }
 	tt.Frame()
-	if !tt.HasText("a.zip") || !tt.HasText("b.zip") || !tt.HasText("官方网页") {
-		t.Fatal("web assets with zero IDs collided")
+	if !tt.HasText(testAZip) || !tt.HasText(testBZip) || !tt.HasText(wantOfficialWeb) {
+		t.Fatal(msgWebAssetsWithZeroIDsCollided)
 	}
-	click(t, tt, "下载")
-	if source != "official-web" {
-		t.Fatal("official digest provenance lost")
+	click(t, tt, wantDownload)
+	if source != sourceOfficialWeb {
+		t.Fatal(msgOfficialDigestProvenanceLost)
 	}
 }
 
-func TestDownloadTabCountsUpdateAndShareHeader(t *testing.T) {
+func TestDownloadTabCountsUpdateBelowSummary(t *testing.T) {
 	tt, v := shellFixture(t)
-	states := []string{"Downloading", "Queued", "Verifying", "Failed", "Failed", "Completed", "Paused"}
+	states := []string{downloader.StateDownloading, downloader.StateQueued, downloader.StateVerifying, downloader.StateFailed, downloader.StateFailed, downloader.StateCompleted, downloader.StatePaused}
 	tasks := make([]downloader.Task, len(states))
 	for i, state := range states {
-		tasks[i] = downloader.Task{ID: fmt.Sprint(i), Path: fmt.Sprintf("asset-%d.zip", i), State: state}
+		tasks[i] = downloader.Task{ID: fmt.Sprint(i), Path: fmt.Sprintf(testAssetZip2, i), State: state}
 	}
 	v.tasks.Set(tasks)
-	click(t, tt, "下载任务")
-	for _, count := range []string{"7", "3", "2", "1"} {
+	click(t, tt, wantDownloads)
+	for _, count := range []string{test72, test2, oneText} {
 		if !tt.HasText(count) {
-			t.Fatal("missing live count", count)
+			t.Fatal(msgMissingLiveCount, count)
 		}
 	}
-	title, ok := tt.Find("下载")
-	if !ok {
-		t.Fatal("missing compact download title")
+	title, ok := tt.Find(wantTaskSummary)
+	tab, shown := tt.Find(wantAll)
+	if !ok || !shown || tab.Y <= title.Y+title.H {
+		t.Fatal(msgFiltersMustFollowTheSummary, title, tab)
 	}
-	tab, ok := tt.Find("全部")
-	if !ok || tab.X < title.X+title.W || tab.Y > title.Y+title.H || title.Y > tab.Y+tab.H || (tab.Y+tab.H/2-title.Y-title.H/2) > 2 || (title.Y+title.H/2-tab.Y-tab.H/2) > 2 {
-		t.Fatal("tabs do not share title row", title, tab)
+	click(t, tt, wantWaiting)
+	if !tt.HasText(testAsset1Zip) || !tt.HasText(testAsset6Zip) || tt.HasText(testAsset0Zip) {
+		t.Fatal(msgWaitingFilter)
 	}
-	click(t, tt, "进行中")
-	tasks[0].State = "Completed"
-	tasks[1].State = "Completed"
-	tasks[2].State = "Failed"
+	click(t, tt, wantActive)
+	tasks[0].State = downloader.StateCompleted
+	tasks[1].State = downloader.StateCompleted
+	tasks[2].State = downloader.StateFailed
 	v.tasks.Set(tasks)
 	tt.Frame()
-	if !tt.HasText("0") || !tt.HasText("7") {
-		t.Fatal("task update did not refresh counts")
+	if !tt.HasText(zeroText) || !tt.HasText(test72) {
+		t.Fatal(msgTaskUpdateDidNotRefreshCounts)
 	}
 	// Header controls remain separate in English at the smallest supported size.
 	tt.Resize(820, 600)
-	v.language.Set("en")
+	v.language.Set(languageEnglish)
 	tt.Frame()
-	tt.Drag(ui.Point{X: 208, Y: 250}, ui.Point{X: 280, Y: 250})
 	v.checking.Set(true)
 	tt.Frame()
-	first, _ := tt.Find("All")
+	first, _ := tt.Find(wantAll2)
 	tt.Scroll(ui.Point{X: first.X + 5, Y: first.Y + 15}, 500, 0)
 	tt.Frame()
-	last, ok := tt.Find("Completed")
-	refresh, refreshOK := tt.Find("Refresh")
-	if !ok || !refreshOK || last.X+last.W > refresh.X || refresh.X+refresh.W > 820 {
-		t.Fatal("header overlaps at minimum size", last, refresh)
+	last, ok := tt.Find(downloader.StateCompleted)
+	search, searchOK := tt.Find(wantSearchTasks2)
+	if !ok || !searchOK || last.X+last.W > search.X || search.X+search.W > 820 {
+		t.Fatal(msgHeaderOverlapsAtMinimumSize, last, search)
 	}
+}
+
+func TestTaskFiltersRetargetWhileCountsChange(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.Resize(820, 600)
+	v.page.Set(pageDownloads)
+	tasks := []downloader.Task{{ID: testA, Path: testActiveZip, State: downloader.StateDownloading, Resource: downloader.Resource{Size: 100}, Transferred: 68},
+		{ID: testB, Path: testUnknownZip, State: downloader.StateDownloading, Resource: downloader.Resource{Size: -1}},
+		{ID: testC, Path: testPausedZip, State: downloader.StatePaused, Resource: downloader.Resource{Size: 100}, Committed: 43}}
+	v.tasks.Set(tasks)
+	tt.Frame()
+	click(t, tt, wantActive)
+	tt.Advance(45 * time.Millisecond)
+	if !tt.HasText(test68) || tt.HasText(test0) {
+		t.Fatal(msgIncorrectTransferPercentage)
+	}
+	click(t, tt, wantWaiting)
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf(testItem, i)
+		tasks = append(tasks, downloader.Task{ID: id, Path: id, State: downloader.StateQueued})
+	}
+	v.tasks.Set(tasks)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText(test43) || !tt.HasText(test11) || tt.HasText(testActiveZip) {
+		t.Fatal(msgCountUpdateChangedSelectedFilter)
+	}
+	click(t, tt, wantAll)
+	if !tt.HasText(testActiveZip) {
+		t.Fatal(msgCouldNotLeaveUpdatedFilter)
+	}
+}
+
+func TestTaskListNewestFirstAcrossStates(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.Resize(1280, 900)
+	now := time.Now()
+	tasks := []downloader.Task{
+		{ID: testA, Path: testOldZip, CreatedAt: now.Add(-time.Hour), State: downloader.StateDownloading},
+		{ID: testZ, Path: testNewZip, CreatedAt: now, State: downloader.StateCompleted},
+		{ID: testB, Path: testMiddleZip, CreatedAt: now.Add(-time.Minute), State: downloader.StatePaused},
+	}
+	v.tasks.Set(tasks)
+	click(t, tt, wantDownloads)
+	check := func(names ...string) {
+		t.Helper()
+		var y float32
+		for _, name := range names {
+			rect, ok := tt.Find(name)
+			if !ok || rect.Y <= y {
+				t.Fatalf(msgExpectedNewestFirstGotAtAfter, names, name, rect, y)
+			}
+			y = rect.Y
+		}
+	}
+	check(testNewZip, testMiddleZip, testOldZip)
+	tasks[2].State = downloader.StateDownloading
+	v.tasks.Set(tasks)
+	tt.Frame()
+	check(testNewZip, testMiddleZip, testOldZip)
+	click(t, tt, wantActive)
+	check(testMiddleZip, testOldZip)
+	click(t, tt, wantSearchTasks)
+	tt.Type(extZip)
+	tt.Frame()
+	check(testMiddleZip, testOldZip)
 }

@@ -1,0 +1,90 @@
+package ui
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// Layout uses logical dimensions. MyGo has already accounted for display scale.
+type pageLayout struct {
+	width, height          float32 // inside the page margins, including the page heading
+	margin, top, bottom    float32
+	sidebar, settingsWidth float32
+}
+
+const settingsGap = 18
+
+func titleExtent(window ui.Size, system float32) float32 {
+	return max(system, 60+min(float32(18), max(float32(0), (window.Height-800)*.18)))
+}
+
+func layoutFor(window ui.Size, titleHeight float32) pageLayout {
+	l := pageLayout{margin: 24, top: 8, bottom: 20, sidebar: 232}
+	switch {
+	case window.Width < 1080:
+		l.margin, l.top, l.bottom = 16, 4, 14
+	case window.Width >= 1440:
+		l.margin, l.bottom = 32, 24
+	}
+	l.width = max(0, window.Width-2*l.margin)
+	l.height = max(0, window.Height-titleExtent(window, titleHeight)-l.top-l.bottom)
+	if l.width < 1000 {
+		l.sidebar = 208
+	}
+	l.settingsWidth = max(0, l.width-l.sidebar-settingsGap)
+	return l
+}
+
+// Reserve space for the card outlines inside each scrolling section.
+func (l pageLayout) stackOverview() bool { return l.width-4 < 960 }
+
+func (l pageLayout) summaryHeight() float32 {
+	return min(190, max(170, l.height*.19))
+}
+
+// Change tracks in place so focused controls and scroll views stay mounted.
+func pairedColumns(two bool) s.Attr {
+	if two {
+		return s.Columns(s.Repeat(2, s.Fr(1)))
+	}
+	return s.Columns(s.Tracks(s.Fr(1)))
+}
+
+// Extend the scroll viewport through the right page margin. Content keeps
+// the original insets, including the inset inside a card or a virtual grid.
+func (v *desktopShell) scrollArea(settings bool) s.Attr {
+	return s.Of(pageFill, s.Dynamic(func() s.Attr {
+		l := v.layout.Get()
+		width := l.width
+		if settings {
+			width = l.settingsWidth
+		}
+		gutter := l.margin - 2
+		return s.Of(s.Width(width+gutter), s.Padding(0, gutter, 0, 0))
+	}))
+}
+
+// Use the same reading area for release notes and application history.
+// Override the native dialog width cap and let short documents size to content.
+func readingWidth(size ui.Size) float32 {
+	return min(size.Width-48, max(680, size.Width*.74))
+}
+
+func (v *desktopShell) readingDialog(motion s.Attr) s.Attr {
+	return s.Of(motion, hairline, s.Background(s.Palette.Surface), s.Padding(20), s.Gap(12), s.Radius(20),
+		s.Dynamic(func() s.Attr {
+			size := v.viewport.Get()
+			width := readingWidth(size)
+			return s.Of(s.Width(width), s.MaxWidth(width), s.MaxHeight(readingHeight(size)))
+		}))
+}
+
+func readingHeight(size ui.Size) float32 {
+	return min(size.Height-72, max(490, size.Height*.8))
+}
+
+func (v *desktopShell) readingBody(chrome float32) s.Attr {
+	return s.Of(s.Width(s.Fill), s.MinHeight(80), s.Padding(0, 12, 0, 0), s.Dynamic(func() s.Attr {
+		return s.MaxHeight(readingHeight(v.viewport.Get()) - chrome)
+	}))
+}

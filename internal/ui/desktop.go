@@ -3,17 +3,19 @@ package ui
 
 import (
 	"context"
-	"path/filepath"
+	"errors"
+	"net/url"
+	"path"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
-	"github.com/lifei6671/github-downloader/locales"
 )
 
 // Run owns the window and waits for background workers before returning.
@@ -22,36 +24,74 @@ func Run(a *app.App) error {
 	defer cancel()
 	var workers sync.WaitGroup
 	var win *mygo.Window
+	controls := &windowControls{}
+	mygo.Updater.SetHTTPClient(a.UpdateClient())
+	defer mygo.Updater.SetHTTPClient(nil)
+	mygo.App.SetLanguages(languageChinese, languageEnglish)
+	// A second launch can arrive before the first frame is ready to focus.
+	ready, showOnReady := false, false
+	mygo.App.OnSecondInstance(func([]string, string) {
+		if !ready {
+			showOnReady = true
+			return
+		}
+		controls.show()
+	})
+	a.RecordEvent(keyStartup, nil)
+	initialChecks, loadErr := a.LastChecks(ctx)
+	if loadErr != nil {
+		a.RecordEvent(eventLoadDiagnostics, loadErr)
+	}
 	mygo.App.WhenReady(func() {
-		win = mygo.NewWindow(mygo.WindowOptions{Title: locales.T("zh-Hans", "title"), Width: 1180, Height: 840, MinWidth: 820, MinHeight: 600, TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 36, Content: ui.View(func() { view(ctx, a, &win, &workers) })})
+		p := a.Preferences()
+		mygo.App.SetLocale(p.Language)
+		// The tray belongs to the app, independently of how the window closes.
+		if traySupported {
+			if err := controls.ensureTray(); err != nil {
+				a.RecordEvent(eventTraySetup, err)
+			}
+		}
+		controls.applyTrayPreferences(p)
+		opts := mainWindowOptions(p.Language, mygo.App.WasOpenedAtLogin(), controls.canHideToTray())
+		opts.Content = ui.View(func() { view(ctx, a, &win, &workers, controls, initialChecks) })
+		win = mygo.NewWindow(opts)
+		controls.bind(win, a.Downloads.HasWork)
+		win.OnReadyToShow(func() {
+			ready = true
+			if showOnReady {
+				controls.show()
+			}
+		})
 		win.OnClosed(cancel)
 	})
 	err := mygo.App.Run()
 	cancel()
 	workers.Wait()
+	a.RecordEvent(eventShutdown, err)
 	return err
 }
 
-func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.WaitGroup) {
+func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.WaitGroup, controls *windowControls, initialChecks []network.Check) {
 	c := ui.Current()
 	light, dark := themes()
 	c.SetThemes(light, dark)
-	language := ui.NewSignal("zh-Hans")
-	input := ui.NewSignal("")
+	prefs := ui.NewSignal(a.Preferences())
+	language := ui.NewSignal(prefs.Peek().Language)
+	input := ui.NewSignal(emptyString)
 	busy := ui.NewSignal(false)
-	status := ui.NewSignal("ready")
-	detail := ui.NewSignal("")
+	status := ui.NewSignal(keyReady)
+	var v desktopShell
 	release := ui.NewSignalFunc(github.Release{}, nil)
 	tasks := ui.NewSignalFunc(a.Downloads.Tasks(), nil)
 	page := ui.NewSignal(pageOverview)
 	hosts := ui.NewSignalFunc(a.Hosts.Snapshot(), nil)
-	observations := ui.NewSignalFunc(a.Network.Observations(), nil)
-	checks := ui.NewSignalFunc([]network.Check{}, nil)
+	observations := ui.NewSignalFunc(a.Network.LatencyObservations(), nil)
+	checks := ui.NewSignalFunc(initialChecks, nil)
 	checking := ui.NewSignal(false)
 	mapping := ui.NewSignal(a.Network.MappingEnabled())
 	fallback := ui.NewSignal(a.Network.FallbackEnabled())
 	relays := ui.NewSignalFunc(a.Network.RelayStatuses(), nil)
-	probing := ui.NewSignal("")
+	probing := ui.NewSignal(emptyString)
 	clock := ui.NewSignal(time.Now())
 	post := func(fn func()) {
 		c.Post(func() {
@@ -65,21 +105,44 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	background(func() {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
-		var last, lastClock time.Time
+		seconds := time.NewTicker(time.Second)
+		defer seconds.Stop()
+		var last, lastNetwork time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case tick := <-ticker.C:
-				if tick.Sub(lastClock) >= time.Second {
-					lastClock = tick
-					items := a.Network.RelayStatuses()
-					post(func() { clock.Set(tick); relays.Set(items) })
+			case tick := <-seconds.C:
+				post(func() {
+					if len(v.rates) > 0 {
+						v.refreshTasks(true)
+					}
+					clock.Set(tick)
+				})
+				if tick.Sub(lastNetwork) >= 4*time.Second {
+					lastNetwork = tick
+					if err := a.Network.CheckLocalNetwork(ctx); err != nil {
+						a.RecordEvent(eventNetworkChange, err)
+					}
 				}
+				picks := a.Network.LocalChoices()
+				items := a.Network.RelayStatuses()
+				snapshot := a.Hosts.Snapshot()
+				post(func() {
+					if len(picks) > 0 || len(v.localIPs.Peek()) > 0 {
+						v.applyLocalChoices(picks)
+					}
+					relays.Set(items)
+					if !hosts.Peek().ConfirmedAt.Equal(snapshot.ConfirmedAt) {
+						hosts.Set(snapshot)
+					}
+				})
+			case <-ticker.C:
 				items := a.Network.Observations()
 				if len(items) > 0 && !items[len(items)-1].At.Equal(last) {
 					last = items[len(items)-1].At
-					post(func() { observations.Set(items) })
+					samples := a.Network.LatencyObservations()
+					post(func() { observations.Set(samples) })
 				}
 			}
 		}
@@ -87,148 +150,109 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	report := func(err error) {
 		post(func() {
 			if err != nil {
-				status.Set("error")
-				detail.Set(err.Error())
-			} else {
-				status.Set("ready")
-				detail.Set("")
+				v.alert(errorText(language.Get(), err, false))
 			}
-			tasks.Set(a.Downloads.Tasks())
+			v.refreshTasks(false)
 			hosts.Set(a.Hosts.Snapshot())
 		})
 	}
 	startTask := func(id string) {
-		background(func() {
-			report(a.Downloads.Run(ctx, id, func(t downloader.Task) {
-				post(func() {
-					current := a.Downloads.Tasks()
-					for i := range current {
-						if current[i].ID == t.ID {
-							current[i] = t
-						}
-					}
-					tasks.Set(current)
-				})
-			}))
+		run := a.Downloads.PrepareQueued(ctx, id, func(downloader.Task) { post(func() { v.refreshTasks(false) }) })
+		v.work(func() {
+			err := run()
+			a.RecordEvent(keyDownload, err)
+			if errors.Is(err, context.Canceled) {
+				err = nil
+			}
+			if err == nil {
+				err = a.FinishDownload(ctx, id)
+			}
+			report(err)
 		})
 	}
 	download := func(resource downloader.Resource, name string) {
-		lang := language.Peek()
-		background(func() {
-			path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: *win, Title: locales.T(lang, "save"), DefaultPath: filepath.Base(name)})
+		v.work(func() {
+			dir, err := downloadDirectory(a.Preferences().Directory)
 			if err != nil {
 				report(err)
 				return
 			}
-			if path == "" {
-				return
-			}
-			task, err := a.Downloads.Enqueue(ctx, resource, path)
+			task, err := a.Downloads.EnqueueIn(ctx, resource, dir, name)
 			if err != nil {
 				report(err)
 				return
 			}
-			post(func() { tasks.Set(a.Downloads.Tasks()); page.Set(pageDownloads) })
-			startTask(task.ID)
+			post(func() { v.refreshTasks(false); page.Set(pageDownloads); startTask(task.ID) })
 		})
 	}
-	query := func() {
+	query := func(force bool) {
 		if busy.Peek() {
 			return
 		}
 		text := input.Peek()
 		busy.Set(true)
-		status.Set("working")
-		detail.Set("")
-		background(func() {
+		status.Set(keyWorking)
+
+		v.work(func() {
 			q, err := github.Parse(text)
 			if err != nil {
 				post(func() { busy.Set(false) })
 				report(err)
 				return
 			}
-			if time.Since(a.Hosts.Snapshot().ConfirmedAt) > 30*time.Minute {
-				if err := a.Hosts.Refresh(ctx); err != nil {
-					post(func() { detail.Set(err.Error()) })
-				}
+			if a.MappingDue() {
+				a.Wake()
 			}
-			if q.AssetURL != "" {
+			if q.AssetURL != emptyString {
 				post(func() {
 					busy.Set(false)
-					status.Set("ready")
-					download(downloader.Resource{URL: q.AssetURL, Size: -1}, "download")
+					status.Set(keyReady)
+					assetURL, err := url.Parse(q.AssetURL)
+					if err != nil {
+						report(err)
+						return
+					}
+					download(downloader.Resource{URL: q.AssetURL, Size: -1}, path.Base(assetURL.Path))
 				})
 				return
 			}
-			r, err := a.GitHub.Fetch(ctx, q)
+			r, err := a.Query(ctx, q, force)
+			a.RecordEvent(eventReleaseQuery, err)
 			if err != nil {
 				post(func() { busy.Set(false) })
 				report(err)
 				return
 			}
-			post(func() { release.Set(r); busy.Set(false); status.Set("ready"); hosts.Set(a.Hosts.Snapshot()) })
+			post(func() { release.Set(r); busy.Set(false); status.Set(keyReady); hosts.Set(a.Hosts.Snapshot()) })
 		})
 	}
-	refresh := func() {
+	refresh := func(done func(string)) {
 		if busy.Peek() {
 			return
 		}
 		busy.Set(true)
-		status.Set("refreshing")
-		detail.Set("")
-		background(func() {
+		status.Set(keyRefreshing)
+
+		v.work(func() {
 			err := a.Hosts.Refresh(ctx)
+			a.RecordEvent(eventRefreshMapping, err)
 			post(func() { busy.Set(false) })
 			report(err)
 			if err == nil {
-				post(func() { status.Set("mapping_ok") })
+				post(func() { done(keyMappingOk) })
 			}
 		})
 	}
-	check := func(host string) {
-		if checking.Peek() {
-			return
-		}
-		checking.Set(true)
-		targets := network.DiagnosticHosts()
-		if host != "" {
-			targets = []string{host}
-		} else {
-			checks.Set(nil)
-		}
-		background(func() {
-			defer post(func() { checking.Set(false) })
-			for _, host := range targets {
-				if ctx.Err() != nil {
-					return
-				}
-				result := a.Network.CheckEndpoint(ctx, host)
-				post(func() {
-					items := append([]network.Check(nil), checks.Peek()...)
-					found := false
-					for i := range items {
-						if items[i].Host == result.Host {
-							items[i] = result
-							found = true
-						}
-					}
-					if !found {
-						items = append(items, result)
-					}
-					checks.Set(items)
-				})
-			}
-		})
-	}
-	v := desktopShell{
-		language: language, page: page, input: input, busy: busy, status: status, detail: detail,
+	v = desktopShell{controls: controls, app: a, ctx: ctx, win: win, post: post, background: background, report: report, prefs: prefs,
+		language: language, page: page, input: input, busy: busy, status: status,
 		release: release, tasks: tasks, light: light, dark: dark,
-		query: query, download: download, refresh: refresh, resume: startTask,
-		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, check: check,
-		setMapping: func(enabled bool) { a.Network.SetMappingEnabled(enabled); checks.Set(nil) },
-		fallback:   fallback, setFallback: func(enabled bool) {
+		query: func() { query(false) }, requery: func() { query(true) }, download: download, refresh: refresh, resume: startTask,
+		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, check: v.runChecks,
+
+		fallback: fallback, setFallback: func(enabled bool) {
+			status.Set(keySaving)
 			busy.Set(true)
-			background(func() {
+			v.work(func() {
 				err := a.SetFallback(ctx, enabled)
 				post(func() {
 					busy.Set(false)
@@ -239,18 +263,28 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				report(err)
 			})
 		},
-		openPolicy: func(url string) { background(func() { report(mygo.Shell.OpenExternal(url)) }) },
+		openPolicy: func(url string) { v.work(func() { report(mygo.Shell.OpenExternal(url)) }) },
 		relays:     relays, probing: probing, probeRelay: func(id string) {
 			probing.Set(id)
-			background(func() {
+			v.work(func() {
 				err := a.Network.ProbeRelay(ctx, id)
 				items := a.Network.RelayStatuses()
-				post(func() { relays.Set(items); probing.Set("") })
+				post(func() { relays.Set(items); probing.Set(emptyString) })
 				report(err)
 			})
 		},
-		pause:  func(id string) { background(func() { report(a.Downloads.Stop(id)) }) },
-		cancel: func(id string) { background(func() { report(a.Downloads.Cancel(ctx, id)) }) },
+		pause:  func(id string) { v.work(func() { report(a.Downloads.Stop(id)) }) },
+		cancel: func(id string) { v.work(func() { report(a.Downloads.Cancel(ctx, id)) }) },
 	}
+	v.setMapping = func(enabled bool) { p := prefs.Peek(); p.Mapping = enabled; v.savePreferences(p) }
 	v.render()
+	if traySupported {
+		v.window.After(trayPollInterval, v.pollTray)
+	}
+	v.startSoftwareUpdates()
+	for _, task := range a.Downloads.StartupTasks() {
+		startTask(task.ID)
+	}
+	background(func() { a.RunMaintenance(ctx, report) })
+	background(v.observeLibrary)
 }

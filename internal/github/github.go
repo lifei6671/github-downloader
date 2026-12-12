@@ -3,15 +3,17 @@ package github
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lifei6671/github-downloader/internal/network"
@@ -23,55 +25,56 @@ type HTTPDoer interface {
 }
 
 type Query struct {
-	Owner    string
-	Repo     string
-	Tag      string
-	AssetURL string
+	Owner       string
+	Repo        string
+	Tag         string
+	AssetURL    string
+	cachePrefix string
 }
 
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var namePattern = regexp.MustCompile(patternVarNamePattern)
 
 // Parse accepts owner/repo, repository pages, release tags and opaque asset URLs.
 func Parse(input string) (Query, error) {
 	input = strings.TrimSpace(input)
 	var u *url.URL
-	if strings.Contains(input, "://") {
+	if strings.Contains(input, schemeSeparator) {
 		var err error
 		u, err = url.Parse(input)
 		if err != nil {
-			return Query{}, errors.New("invalid GitHub URL")
+			return Query{}, errors.New(errMsgInvalidGitHubURL)
 		}
-		if u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return Query{}, errors.New("expected a public github.com HTTPS link")
+		if u.Scheme != httpsScheme || u.Host != githubHost || u.User != nil || u.RawQuery != emptyString || u.Fragment != emptyString {
+			return Query{}, errors.New(errMsgExpectedAPublicGithubComHttpsLink)
 		}
-		input = strings.Trim(u.Path, "/")
+		input = strings.Trim(u.Path, slash)
 	}
-	parts := strings.Split(input, "/")
+	parts := strings.Split(input, slash)
 	if len(parts) < 2 || !namePattern.MatchString(parts[0]) || !namePattern.MatchString(parts[1]) {
-		return Query{}, errors.New("expected owner/repo or a GitHub Release link")
+		return Query{}, errors.New(errMsgExpectedOwnerRepoOrAGitHubReleaseLink)
 	}
-	q := Query{Owner: parts[0], Repo: strings.TrimSuffix(parts[1], ".git")}
-	if q.Repo == "" || q.Repo == "." || q.Repo == ".." {
-		return Query{}, errors.New("invalid repository")
+	q := Query{Owner: parts[0], Repo: strings.TrimSuffix(parts[1], extGit)}
+	if !validRepo(q.Owner, q.Repo) {
+		return Query{}, errors.New(errMsgInvalidRepository)
 	}
 	if len(parts) == 2 {
 		return q, nil
 	}
-	if parts[2] != "releases" {
-		return Query{}, errors.New("unsupported repository path")
+	if parts[2] != releasesSegment {
+		return Query{}, errors.New(errMsgUnsupportedRepositoryPath)
 	}
-	if len(parts) == 3 || (len(parts) == 4 && parts[3] == "latest") {
+	if len(parts) == 3 || (len(parts) == 4 && parts[3] == latestRef) {
 		return q, nil
 	}
-	if len(parts) >= 5 && parts[3] == "tag" {
-		q.Tag = strings.Join(parts[4:], "/")
+	if len(parts) >= 5 && parts[3] == tagSegment {
+		q.Tag = strings.Join(parts[4:], slash)
 		return q, nil
 	}
-	if len(parts) >= 6 && parts[3] == "download" && u != nil {
+	if len(parts) >= 6 && parts[3] == downloadSegment && u != nil {
 		q.AssetURL = u.String()
 		return q, nil
 	}
-	return Query{}, errors.New("unsupported Release link")
+	return Query{}, errors.New(errMsgUnsupportedReleaseLink)
 }
 
 type Asset struct {
@@ -84,17 +87,24 @@ type Asset struct {
 }
 
 func (a Asset) SHA256() string {
-	value := strings.TrimPrefix(a.Digest, "sha256:")
-	if !strings.HasPrefix(a.Digest, "sha256:") || len(value) != 64 {
-		return ""
+	value := strings.TrimPrefix(a.Digest, sha256Prefix)
+	if !strings.HasPrefix(a.Digest, sha256Prefix) || len(value) != 64 {
+		return emptyString
 	}
 	if _, err := hex.DecodeString(value); err != nil {
-		return ""
+		return emptyString
 	}
 	return strings.ToLower(value)
 }
 
 type Release struct {
+	ID           int64     `json:"id"`
+	Owner        string    `json:"owner,omitempty"`
+	Repo         string    `json:"repo,omitempty"`
+	PublishedAt  time.Time `json:"published_at"`
+	Body         string    `json:"body,omitempty"`
+	Prerelease   bool      `json:"prerelease"`
+	Draft        bool      `json:"draft"`
 	Tag          string    `json:"tag_name"`
 	Name         string    `json:"name"`
 	Assets       []Asset   `json:"assets"`
@@ -110,10 +120,15 @@ type Client struct {
 	HTTP    HTTPDoer
 	Store   *store.Store
 	timeout time.Duration
+	mu      sync.Mutex
+	pending map[string]*releaseCall
 }
 
 // Fetch tries official API, official HTML, then a source-labelled local cache.
 func (c *Client) Fetch(ctx context.Context, q Query) (Release, error) {
+	if !validRepo(q.Owner, q.Repo) {
+		return Release{}, errors.New(errMsgInvalidRepository)
+	}
 	callerCtx := ctx
 	budget := c.timeout
 	if budget == 0 {
@@ -121,112 +136,165 @@ func (c *Client) Fetch(ctx context.Context, q Query) (Release, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	endpoint := apiEndpoint(q)
-	key := "release/" + endpoint
-	apiCtx, stopAPI := context.WithTimeout(ctx, 8*time.Second)
-	release, err := c.fetchAPI(apiCtx, endpoint)
-	stopAPI()
+	var err error
+	q.cachePrefix, err = c.releasePrefix(ctx, q.Owner, q.Repo)
 	if err != nil {
-		var transport *metadataTransportError
-		var status *network.StatusError
-		allowed := errors.As(err, &transport) || (errors.As(err, &status) && status.Retryable())
-		if !allowed || callerCtx.Err() != nil {
-			return Release{}, err
-		}
-		if ctx.Err() == nil {
-			release, err = c.fetchPage(ctx, q)
-		}
-		if err != nil {
-			return c.cached(callerCtx, key, err)
-		}
+		return Release{}, err
+	}
+	apiCtx, stopAPI := context.WithTimeout(ctx, releaseTimeout)
+	release, err := c.requestRelease(apiCtx, q)
+	// A shared background call can be refused locally before sending.
+	// Re-enter once under the foreground budget, within the original deadline.
+	if errors.Is(err, network.ErrBackgroundBudget) && apiCtx.Err() == nil {
+		release, err = c.requestRelease(apiCtx, q)
+	}
+	stopAPI()
+	if err == nil {
+		return release, nil
+	}
+	if errors.Is(err, network.ErrBudget) {
+		return c.cached(callerCtx, q, err)
+	}
+	var transport *metadataTransportError
+	var status *network.StatusError
+	allowed := errors.As(err, &transport) || (errors.As(err, &status) && status.Retryable())
+	if !allowed || callerCtx.Err() != nil {
+		return Release{}, err
+	}
+	if ctx.Err() == nil {
+		release, err = c.fetchPage(ctx, q)
+	}
+	if err != nil {
+		return c.cached(callerCtx, q, err)
 	}
 	release.FetchedAt = time.Now()
+	release.Owner, release.Repo = q.Owner, q.Repo
 	if c.Store != nil {
-		if release.Provider == "official-web" {
-			key += "/web"
-		}
-		if err := c.Store.Put(callerCtx, key, release); err != nil {
+		if err := c.Store.Put(callerCtx, releaseKey(q)+webCacheSuffix, release); err != nil {
 			return Release{}, err
 		}
 	}
 	return release, nil
 }
 
-func apiEndpoint(q Query) string {
-	path := "latest"
-	if q.Tag != "" {
-		path = "tags/" + url.PathEscape(q.Tag)
+// Resolve once per operation so a request started before a repository change
+// can neither join a new owner's request nor write into its cache.
+func (c *Client) releasePrefix(ctx context.Context, owner, repo string) (string, error) {
+	if c.Store == nil {
+		return emptyString, nil
 	}
-	return "https://api.github.com/repos/" + url.PathEscape(q.Owner) + "/" + url.PathEscape(q.Repo) + "/releases/" + path
+	id, err := c.Store.ReleaseCacheID(ctx, owner+slash+repo)
+	if err != nil || id == 0 {
+		return emptyString, err
+	}
+	return repositoryCachePrefix + strconv.FormatInt(id, 10) + slash, nil
+}
+
+func releaseKey(q Query) string {
+	q.Owner, q.Repo = strings.ToLower(q.Owner), strings.ToLower(q.Repo)
+	return q.cachePrefix + releaseCachePrefix + apiEndpoint(q)
+}
+
+// A cache read failure must not block a fresh request or expose the cache key.
+func (c *Client) loadCache(ctx context.Context, key string, dst any) bool {
+	err := c.Store.Get(ctx, key, dst)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, context.Canceled) {
+		slog.Warn(textReleaseCacheReadFailed, fieldErrorType, fmt.Sprintf(typeFormat, err))
+	}
+	return err == nil
+}
+
+func (c *Client) readRelease(ctx context.Context, q Query, suffix string) (Release, bool) {
+	var r Release
+	if c.Store == nil {
+		return r, false
+	}
+	key := releaseKey(q) + suffix
+	if !c.loadCache(ctx, key, &r) {
+		r = Release{}
+		legacy := q.cachePrefix + releaseCachePrefix + apiEndpoint(q) + suffix
+		if legacy == key || !c.loadCache(ctx, legacy, &r) {
+			return Release{}, false
+		}
+	}
+	if (r.Owner != emptyString && !strings.EqualFold(r.Owner, q.Owner)) || (r.Repo != emptyString && !strings.EqualFold(r.Repo, q.Repo)) {
+		return Release{}, false
+	}
+	if validateReleaseContent(&r, q, suffix == webCacheSuffix) != nil {
+		return Release{}, false
+	}
+	r.Owner, r.Repo = q.Owner, q.Repo
+	r.Cached = false
+	return r, true
+}
+
+func apiEndpoint(q Query) string {
+	path := latestRef
+	if q.Tag != emptyString {
+		path = pathTags + url.PathEscape(q.Tag)
+	}
+	return repositoryAPIBase + url.PathEscape(q.Owner) + slash + url.PathEscape(q.Repo) + releasesPath + path
 }
 
 type metadataTransportError struct{ error }
 
 func (e *metadataTransportError) Unwrap() error { return e.error }
 
-func (c *Client) fetchAPI(ctx context.Context, endpoint string) (Release, error) {
+func apiRequest(ctx context.Context, endpoint string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(headerAccept, githubMediaType)
+	req.Header.Set(headerXGitHubApiVersion, githubAPIVersion)
+	return req, nil
+}
+
+func (c *Client) fetchAPI(ctx context.Context, q Query) (result Release, returnErr error) {
+	endpoint := apiEndpoint(q)
+	req, err := apiRequest(ctx, endpoint)
 	if err != nil {
 		return Release{}, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
-	var previous Release
-	if c.Store != nil && c.Store.Get(ctx, "release/"+endpoint, &previous) == nil {
-		if previous.ETag != "" {
-			req.Header.Set("If-None-Match", previous.ETag)
-		}
-		if previous.LastModified != "" {
-			req.Header.Set("If-Modified-Since", previous.LastModified)
-		}
+	previous, ok := c.readRelease(ctx, q, emptyString)
+	// Pre-library snapshots omitted the release ID, notes and publication date.
+	// A 304 cannot restore those fields, even when the old ETag is still valid.
+	conditional := ok && previous.ID > 0 && previous.Provider == sourceOfficialAPI &&
+		(previous.ETag != emptyString || previous.LastModified != emptyString)
+	if conditional {
+		setValidators(req, previous.ETag, previous.LastModified)
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		return Release{}, &metadataTransportError{err}
 	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotModified && previous.Tag != "" {
-		previous.Cached = false
-		previous.Provider = "official-api"
+	defer func() {
+		if closeErr := res.Body.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, closeErr)
+		}
+	}()
+	if res.StatusCode == http.StatusNotModified && conditional {
 		return previous, nil
 	}
-	if err := network.CheckStatus(res); err != nil {
+	var release Release
+	if err := decodeAPI(res, &release); err != nil {
 		return Release{}, err
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
-	if err != nil {
-		return Release{}, &metadataTransportError{err}
+	if err := validateRelease(&release, q); err != nil {
+		return Release{}, err
 	}
-	if len(data) > 2<<20 {
-		return Release{}, errors.New("Release response exceeds 2 MiB")
-	}
-	var release Release
-	if err := json.Unmarshal(data, &release); err != nil {
-		return Release{}, fmt.Errorf("decode Release: %w", err)
-	}
-	if release.Tag == "" || len(release.Assets) > 1000 {
-		return Release{}, errors.New("invalid Release response")
-	}
-	for _, a := range release.Assets {
-		u, err := url.Parse(a.URL)
-		if err != nil || network.ValidateURL(u) != nil || u.Hostname() != "github.com" || a.Size < 0 {
-			return Release{}, errors.New("invalid asset metadata")
-		}
-	}
-	release.Provider = "official-api"
-	release.ETag = res.Header.Get("ETag")
-	release.LastModified = res.Header.Get("Last-Modified")
+	release.ETag = res.Header.Get(headerETag)
+	release.LastModified = res.Header.Get(headerLastModified)
 	return release, nil
 }
 
-func (c *Client) cached(ctx context.Context, key string, cause error) (Release, error) {
+func (c *Client) cached(ctx context.Context, q Query, cause error) (Release, error) {
 	var status *network.StatusError
-	if ctx.Err() == nil && c.Store != nil && (!errors.As(cause, &status) || status.Retryable()) {
+	if ctx.Err() == nil && c.Store != nil && (errors.Is(cause, network.ErrBudget) || !errors.As(cause, &status) || status.Retryable()) {
 		var newest Release
 		found := false
-		for _, candidateKey := range []string{key, key + "/web"} {
-			var cached Release
-			if err := c.Store.Get(ctx, candidateKey, &cached); err == nil && (!found || cached.FetchedAt.After(newest.FetchedAt)) {
+		for _, suffix := range []string{emptyString, webCacheSuffix} {
+			if cached, ok := c.readRelease(ctx, q, suffix); ok && (!found || cached.FetchedAt.After(newest.FetchedAt)) {
 				newest = cached
 				found = true
 			}

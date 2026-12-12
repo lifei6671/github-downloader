@@ -1,0 +1,138 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
+)
+
+type Preferences struct {
+	Theme, Language, Directory string
+	Mapping, CloseToTray       bool
+	UseAliDoH                  bool
+	RefreshMinutes, MaxActive  int
+	MaxBytesPerSecond          int64
+	Library                    library.Schedule
+	Relays                     [4]network.RelayChoice
+	AssetOrder                 network.AssetOrder
+}
+
+func Defaults() Preferences {
+	return Preferences{Theme: themeSystem, Language: languageChinese, Mapping: true, RefreshMinutes: 30, MaxActive: 3, Library: library.Schedule{Auto: true, CheckHours: 12, MetadataDays: 7}, Relays: network.DefaultRelays(), AssetOrder: network.DefaultAssetOrder()}
+}
+func (p Preferences) valid() bool {
+	if !p.AssetOrder.Valid() {
+		return false
+	}
+	remaining := map[string]bool{}
+	for _, src := range network.RelaySources() {
+		remaining[src.ID] = true
+	}
+	for _, v := range p.Relays {
+		if !remaining[v.ID] {
+			return false
+		}
+		delete(remaining, v.ID)
+	}
+	return slices.Contains([]string{themeSystem, themeLight, themeDark}, p.Theme) && (p.Language == languageChinese || p.Language == languageEnglish) && (p.Directory == emptyString || filepath.IsAbs(p.Directory)) && slices.Contains([]int{0, 30, 60, 360}, p.RefreshMinutes) && slices.Contains([]int{0, 2, 3}, p.MaxActive) && (p.MaxBytesPerSecond == 0 || p.MaxBytesPerSecond >= 1024) && slices.Contains([]int{6, 12, 24}, p.Library.CheckHours) && slices.Contains([]int{3, 7, 14}, p.Library.MetadataDays)
+}
+
+type preferences struct {
+	mu       sync.RWMutex
+	value    Preferences
+	baseline bool
+}
+
+func (a *App) Preferences() Preferences {
+	a.prefs.mu.RLock()
+	defer a.prefs.mu.RUnlock()
+	return a.prefs.value
+}
+func (a *App) load(ctx context.Context) error {
+	p := Defaults()
+	if err := a.Store.Get(ctx, preferencesKey, &p); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if !p.valid() {
+		return errors.New(errMsgInvalidSavedPreferences)
+	}
+	a.apply(p)
+	return nil
+}
+func (a *App) Save(ctx context.Context, p Preferences) error {
+	if !p.valid() {
+		return errors.New(errMsgInvalidPreferences)
+	}
+	a.prefs.mu.Lock()
+	defer a.prefs.mu.Unlock()
+	if err := a.Store.Put(ctx, preferencesKey, p); err != nil {
+		return err
+	}
+	a.apply(p)
+	return nil
+}
+func (a *App) apply(p Preferences) {
+	old := a.prefs.value
+	if a.Network.MappingEnabled() != (p.Mapping && !a.prefs.baseline) {
+		a.Network.SetMappingEnabled(p.Mapping && !a.prefs.baseline)
+	}
+	a.Network.SetRelayChoices(p.Relays)
+	if !a.prefs.baseline {
+		a.Network.SetAssetOrder(p.AssetOrder)
+	}
+	a.Downloads.SetBytesPerSecond(p.MaxBytesPerSecond)
+	a.Downloads.SetMaxActive(p.MaxActive)
+	if old.Library.Auto && !p.Library.Auto {
+		a.Library.Interrupt()
+	}
+	a.prefs.value = p
+}
+
+func (a *App) MappingDue() bool {
+	p := a.Preferences()
+	return p.Mapping && !a.prefs.baseline && p.RefreshMinutes > 0 && time.Since(a.Hosts.Snapshot().ConfirmedAt) > time.Duration(p.RefreshMinutes)*time.Minute
+}
+
+// RunMaintenance is scoped to the desktop lifetime. Manual actions use their
+// own contexts. A stalled repository must not delay the next mapping update.
+func (a *App) RunMaintenance(ctx context.Context, report func(error)) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	var retry time.Time
+	for {
+		if a.MappingDue() && time.Now().After(retry) {
+			if err := a.Hosts.Refresh(ctx); err != nil {
+				retry = time.Now().Add(5 * time.Minute)
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		wg.Go(func() {
+			if err := a.Library.Check(ctx, a.Preferences().Library, false, 0, nil); err != nil && !errors.Is(err, context.Canceled) {
+				report(err)
+			}
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-a.wake:
+		}
+	}
+}
+func (a *App) Wake() {
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
+}

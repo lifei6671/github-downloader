@@ -4,14 +4,14 @@ import "testing"
 
 func TestCatalogsHaveMatchingKeys(t *testing.T) {
 	for language, messages := range catalogs {
-		for key := range catalogs["en"] {
-			if messages[key] == "" {
-				t.Errorf("%s missing %s", language, key)
+		for key := range catalogs[languageEnglish] {
+			if messages[key] == emptyString {
+				t.Errorf(msgMissing, language, key)
 			}
 		}
 		for key := range messages {
-			if catalogs["en"][key] == "" {
-				t.Errorf("extra key %s/%s", language, key)
+			if catalogs[languageEnglish][key] == emptyString {
+				t.Errorf(msgExtraKey, language, key)
 			}
 		}
 	}

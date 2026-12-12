@@ -23,18 +23,18 @@ func relayFixture(t *testing.T, officialStatus int, officialErr error) (*Service
 		if officialErr != nil {
 			return nil, officialErr
 		}
-		return &http.Response{StatusCode: officialStatus, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("official")), Request: req}, nil
+		return &http.Response{StatusCode: officialStatus, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(sourceOfficial)), Request: req}, nil
 	})
 	calls := new(int)
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		*calls++
-		if req.URL.String() != "https://"+RelayHost+"/"+assetTestURL {
-			t.Errorf("encoded resource changed: %s", req.URL)
+		if req.URL.String() != httpsPrefix+RelayHost+slash+assetTestURL {
+			t.Errorf(msgEncodedResourceChanged, req.URL)
 		}
-		if req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" || req.Header.Get("X-Test") != "" {
-			t.Error("private headers crossed to relay")
+		if req.Header.Get(headerAuthorization) != emptyString || req.Header.Get(headerCookie) != emptyString || req.Header.Get(testXTest) != emptyString {
+			t.Error(msgPrivateHeadersCrossedToRelay)
 		}
-		return &http.Response{StatusCode: 206, Header: http.Header{"Content-Type": {"application/octet-stream"}, "Content-Range": {"bytes 3-5/6"}}, Body: io.NopCloser(strings.NewReader("lay")), Request: req}, nil
+		return &http.Response{StatusCode: 206, Header: http.Header{headerContentType: {testApplicationOctetStream}, headerContentRange: {testBytes356}}, Body: io.NopCloser(strings.NewReader(testLay)), Request: req}, nil
 	})
 	return s, calls
 }
@@ -43,104 +43,127 @@ func TestRelayUsesOnlyEligibleFailureAndExplicitConsent(t *testing.T) {
 	for _, status := range []int{200, 401, 403, 404, 429} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			s, calls := relayFixture(t, status, nil)
-			req, _ := http.NewRequest(http.MethodGet, assetTestURL, nil)
+			req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
+			if requestErr != nil {
+				t.Fatal(requestErr)
+			}
 			res, source, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA})
 			if err != nil {
 				t.Fatal(err)
 			}
-			res.Body.Close()
-			if source != "official" || *calls != 0 {
-				t.Fatal("healthy or access-controlled official request used relay")
+			if err := res.Body.Close(); err != nil {
+				t.Error(err)
+			}
+			if source != sourceOfficial || *calls != 0 {
+				t.Fatal(msgHealthyOrAccessControlledOfficialRequestUsedRelay)
 			}
 		})
 	}
-	for _, mode := range []string{"disabled", "digest-missing", "authorization", "cookie", "cancel"} {
+	for _, mode := range []string{testDisabled, testDigestMissing, testAuthorization, testCookie, testCancel} {
 		t.Run(mode, func(t *testing.T) {
-			s, calls := relayFixture(t, 0, errors.New("offline"))
-			req, _ := http.NewRequest(http.MethodGet, assetTestURL, nil)
+			s, calls := relayFixture(t, 0, errors.New(testOffline))
+			req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
+			if requestErr != nil {
+				t.Fatal(requestErr)
+			}
 			digest := testSHA
 			switch mode {
-			case "disabled":
+			case testDisabled:
 				s.SetFallbackEnabled(false)
-			case "digest-missing":
-				digest = ""
-			case "authorization":
-				req.Header.Set("Authorization", "secret")
-			case "cookie":
-				req.Header.Set("Cookie", "private")
-			case "cancel":
+			case testDigestMissing:
+				digest = emptyString
+			case testAuthorization:
+				req.Header.Set(headerAuthorization, testSecret)
+			case testCookie:
+				req.Header.Set(headerCookie, testPrivate)
+			case testCancel:
 				ctx, cancel := context.WithCancel(req.Context())
 				cancel()
 				req = req.WithContext(ctx)
 			}
 			_, _, err := s.DoAsset(req, AssetPolicy{SHA256: digest})
 			if err == nil || *calls != 0 {
-				t.Fatal("unapproved fallback started")
+				t.Fatal(msgUnapprovedFallbackStarted)
 			}
 		})
 	}
 }
 
 func TestRelayRangeProvenanceAndBodyRelease(t *testing.T) {
-	s, calls := relayFixture(t, 0, errors.New("offline"))
-	req, _ := http.NewRequest(http.MethodGet, assetTestURL, nil)
-	req.Header.Set("Range", "bytes=3-")
-	req.Header.Set("If-Range", `"v1"`)
-	req.Header.Set("X-Test", "private")
+	s, calls := relayFixture(t, 0, errors.New(testOffline))
+	req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
+	req.Header.Set(headerRange, testBytes3)
+	req.Header.Set(headerIfRange, quotedV1)
+	req.Header.Set(testXTest, testPrivate)
 	res, source, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if source != RelayID || *calls != 1 || res.Request.Header.Get("Range") != "bytes=3-" || res.Request.Header.Get("If-Range") != `"v1"` {
-		t.Fatal("Range or source lost")
+	if source != RelayID || *calls != 1 || res.Request.Header.Get(headerRange) != testBytes3 || res.Request.Header.Get(headerIfRange) != quotedV1 {
+		t.Fatal(msgRangeOrSourceLost)
 	}
 	if len(s.relays[RelayID].slot) != 1 {
-		t.Fatal("service slot released before stream close")
+		t.Fatal(msgServiceSlotReleasedBeforeStreamClose)
 	}
-	res.Body.Close()
-	res.Body.Close()
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if len(s.relays[RelayID].slot) != 0 {
-		t.Fatal("service slot leaked")
+		t.Fatal(msgServiceSlotLeaked)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, _, err = s.DoAsset(req.WithContext(ctx), AssetPolicy{SHA256: testSHA})
 	if err == nil {
-		t.Fatal("canceled request succeeded")
+		t.Fatal(msgCanceledRequestSucceeded)
 	}
 }
 
 func TestRelayDoesNotGuessIntegrityFromMIMEAndRespectsCooldown(t *testing.T) {
-	s, _ := relayFixture(t, 0, errors.New("offline"))
-	req, _ := http.NewRequest(http.MethodGet, assetTestURL, nil)
+	s, _ := relayFixture(t, 0, errors.New(testOffline))
+	req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
 	s.relayClient.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<html>error</html>")), Request: r}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{headerContentType: {htmlMediaType}}, Body: io.NopCloser(strings.NewReader(fixtureRelayDoesNotGuessIntegrityFromMIMEAndRespectsCooldown)), Request: r}, nil
 	})
 	htmlRes, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA})
 	if err != nil {
-		t.Fatal("MIME rejected a potentially valid HTML asset")
+		t.Fatal(msgMIMERejectedAPotentiallyValidHTMLAsset)
 	}
-	htmlRes.Body.Close()
+	if err := htmlRes.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if len(s.relays[RelayID].slot) != 0 {
-		t.Fatal("HTML stream slot leaked")
+		t.Fatal(msgHTMLStreamSlotLeaked)
 	}
 	s.relayClient.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"120"}, "Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("limited")), Request: r}, nil
+		return &http.Response{StatusCode: 429, Header: http.Header{headerRetryAfter: {test120}, headerContentType: {htmlMediaType}}, Body: io.NopCloser(strings.NewReader(testLimited)), Request: r}, nil
 	})
 	if _, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA}); err == nil {
-		t.Fatal("all limited services succeeded")
+		t.Fatal(msgAllLimitedServicesSucceeded)
 	}
-	if time.Until(s.relays[RelayID].cooling) < time.Minute || time.Until(s.relays["ghproxy-net"].cooling) < time.Minute {
-		t.Fatal("Retry-After not honored by service group")
+	if time.Until(s.relays[RelayID].cooling) < time.Minute || time.Until(s.relays[relayGhproxyNet].cooling) < time.Minute {
+		t.Fatal(msgRetryAfterNotHonoredByServiceGroup)
 	}
 	if _, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA}); err == nil || len(s.relays[RelayID].slot) != 0 {
-		t.Fatal("cooling service retried")
+		t.Fatal(msgCoolingServiceRetried)
 	}
 
-	for _, raw := range []string{"https://" + RelayHost + "/https://api.github.com/repos/a/b", "https://" + RelayHost + "/https://github.com/a/b/releases/download/v1/a?token=x", "https://evil.test/https://github.com/a/b/releases/download/v1/a"} {
-		u, _ := url.Parse(raw)
+	for _, raw := range []string{httpsPrefix + RelayHost + testHttpsApiGithubComReposAB, httpsPrefix + RelayHost + testHttpsGithubComABReleasesDownloadV1ATokenX, fixtureRelayDoesNotGuessIntegrityFromMIMEAndRespectsCooldown2} {
+		u, parseErr := url.Parse(raw)
+		if parseErr != nil {
+			t.Fatal(parseErr)
+		}
 		if validateRelayURL(u) == nil {
-			t.Errorf("accepted %s", raw)
+			t.Errorf(msgAccepted, raw)
 		}
 	}
 }
@@ -150,16 +173,52 @@ func TestObservedBodyFailureCanContinueAtRelay(t *testing.T) {
 	officialCalls := 0
 	s.client.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		officialCalls++
-		return nil, errors.New("should not restart known failed stream")
+		return nil, errors.New(testShouldNotRestartKnownFailedStream)
 	})
-	req, _ := http.NewRequest(http.MethodGet, assetTestURL, nil)
-	req.Header.Set("Range", "bytes=3-")
+	req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
+	req.Header.Set(headerRange, testBytes3)
 	res, source, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA, AfterBodyFailure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res.Body.Close()
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if officialCalls != 0 || *calls != 1 || source != RelayID {
-		t.Fatal("observed stream failure did not continue at relay")
+		t.Fatal(msgObservedStreamFailureDidNotContinueAtRelay)
+	}
+}
+
+func TestUserRelayOrderAndDisable(t *testing.T) {
+	s, _ := relayFixture(t, 0, errors.New(testOffline))
+	choices := DefaultRelays()
+	choices[0], choices[3] = choices[3], choices[0]
+	s.relayPreferred = RelayID
+	s.SetRelayChoices(choices)
+	var hosts []string
+	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+		hosts = append(hosts, req.URL.Host)
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(testBody)), Request: req}, nil
+	})
+	req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
+	res, source, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA})
+	if err != nil || source != choices[0].ID || len(hosts) != 1 {
+		t.Fatal(source, err, hosts)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
+	}
+	for i := range choices {
+		choices[i].Enabled = false
+	}
+	s.SetRelayChoices(choices)
+	if _, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA}); err == nil || len(hosts) != 1 {
+		t.Fatal(msgDisabledSourceUsed, hosts)
 	}
 }

@@ -1,0 +1,352 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/locales"
+)
+
+// The overview metric always sits on a dark gradient, including in light mode.
+type latencyPalette struct {
+	unknown, fast, moderate, slow, failed s.Color
+}
+
+var (
+	latencyInk      = latencyPalette{s.Palette.TextMuted, s.Palette.Success, accentText, pair(hexB84B00, hexFFAC73), s.Palette.Danger}
+	latencyFill     = latencyPalette{insetColor, pair(hexD8F5E5, hex123C31), navSelectionColor, pair(hexFFEAD8, hex492B1D), pair(hexFFDAD6, hex651A18)}
+	nightLatencyInk = latencyPalette{white, s.Hex(hex8CEAC0), s.Hex(hex94CAFF), s.Hex(hexFFAE76), s.Hex(hexFFAAA4)}
+)
+
+const (
+	greenLimit = 250 * time.Millisecond
+	blueLimit  = 400 * time.Millisecond
+)
+
+func (p latencyPalette) color(d time.Duration, failed bool) s.Color {
+	switch {
+	case failed:
+		return p.failed
+	case d <= 0:
+		return p.unknown
+	case d <= greenLimit:
+		return p.fast
+	case d <= blueLimit:
+		return p.moderate
+	default:
+		return p.slow
+	}
+}
+
+func checkColor(c network.Check) s.Color {
+	return latencyInk.color(c.Duration, c.Error != emptyString || c.Status != 0 && !passed(c))
+}
+
+func phase(t time.Duration) string {
+	if t <= 0 {
+		return emDash
+	}
+	return fmt.Sprintf(preciseMillisecondFormat, float64(t)/float64(time.Millisecond))
+}
+func checkDetails(lang string, c network.Check) string {
+	result := fmt.Sprintf(formatCheckDetails, orDash(c.IP), orDash(c.Route), c.TLSVersion, c.Issuer, phase(c.DNS), phase(c.TCP), phase(c.TLS), phase(c.TTFB))
+	if c.Reused {
+		result += lineBreak + locales.T(lang, keyReused)
+	}
+	if b := c.Baseline; b != nil {
+		if b.SyntheticDNS {
+			result += fakeIPDetailLine
+		}
+		result += lineBreak + locales.T(lang, keySystemBase) + tripleSpace + checkLabel(lang, *b) + tripleSpace + phase(b.Duration)
+	}
+	return result
+}
+
+func withCheck(items []network.Check, result network.Check) []network.Check {
+	next := slices.Clone(items)
+	for i := range next {
+		if next[i].Host == result.Host {
+			next[i] = result
+			return next
+		}
+	}
+	return append(next, result)
+}
+
+func (v *desktopShell) runChecks(host string) {
+	if v.checking.Peek() || v.clearingChecks {
+		return
+	}
+	ctx, stop := context.WithCancel(v.ctx)
+	v.stopCheck = stop
+	v.checkTarget.Set(host)
+	v.checking.Set(true)
+	targets := diagnosticTargets()
+	items := v.checks.Peek()
+	if host != emptyString {
+		targets = []string{host}
+	} else {
+		items = nil
+		v.checks.Set(nil)
+	}
+	v.work(func() {
+		defer v.post(func() {
+			if ctx.Err() == nil {
+				v.checking.Set(false)
+				v.checkTarget.Set(emptyString)
+				v.stopCheck = nil
+			}
+			stop()
+		})
+		for i, target := range targets {
+			if ctx.Err() != nil {
+				return
+			}
+			result := v.app.Network.CompareEndpoint(ctx, target)
+			if ctx.Err() != nil {
+				return
+			}
+			next := withCheck(items, result)
+			items = next
+			// Show progress, but never replace a complete report with a partial run.
+			if i == len(targets)-1 {
+				if err := v.app.SaveChecks(ctx, next); err != nil && ctx.Err() == nil {
+					v.report(err)
+				}
+			}
+			v.post(func() {
+				if ctx.Err() == nil {
+					v.checks.Set(next)
+				}
+			})
+		}
+	})
+}
+
+func (v *desktopShell) clearChecks(done func(string)) {
+	if v.clearingChecks {
+		return
+	}
+	if v.stopCheck != nil {
+		v.checking.Set(false)
+		v.stopCheck()
+		v.stopCheck = nil
+		v.checkTarget.Set(emptyString)
+	}
+	finish := func() {
+		v.checks.Set(nil)
+		if done != nil {
+			done(keyCleared)
+		}
+	}
+	if v.app == nil {
+		finish()
+		return
+	}
+	if done == nil {
+		v.checks.Set(nil)
+	}
+	v.clearingChecks = true
+	v.work(func() {
+		// Shutdown waits for this local write, even if the window closes first.
+		err := v.app.SaveChecks(context.WithoutCancel(v.ctx), nil)
+		v.post(func() {
+			v.clearingChecks = false
+			if err != nil {
+				v.report(err)
+				return
+			}
+			finish()
+		})
+	})
+}
+
+func (v *desktopShell) diagnosticTools() {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Shrink(0),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 100 * time.Millisecond}),
+		s.Enter(s.Opacity(0), s.X(5)), s.Exit(s.Opacity(0), s.X(5))).Children(func() {
+		v.feedbackButton(v.tr(keyClearResults), v.clearChecks).Style(controlStyle, s.FontSize(12), s.Padding(0, 10), s.Height(28)).Disabled(v.checking)
+		v.feedbackButton(v.tr(keyCopyReport), func(done func(string)) {
+			var out []byte
+			lang := v.language.Peek()
+			for _, c := range v.checks.Peek() {
+				out = fmt.Appendf(out, formatDiagnosticTools, c.Host, date(c.At), checkLabel(lang, c), phase(c.Duration), checkDetails(lang, c))
+				if c.SyntheticDNS {
+					out = fmt.Appendln(out, textTUNFakeIP)
+				}
+			}
+			v.window.WriteClipboard(string(out))
+			done(keyCopied)
+		}).Style(controlStyle, s.TextColor(accentText), s.FontSize(12), s.Padding(0, 10), s.Height(28)).Disabled(func() bool { return len(v.checks.Get()) == 0 })
+	})
+}
+func (v *desktopShell) candidateInput(host string, value *ui.Signal[string]) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.TextInput(value).Placeholder(v.tr(keyPublicIp)).Label(host).Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(14))
+		v.ioButton(v.tr(keyUseIpHour), func() {
+			v.setCandidate(host, strings.TrimSpace(value.Peek()), false, func() { value.Set(emptyString) })
+		}).Style(primaryStyle, s.FontSize(12)).Disabled(func() bool {
+			return v.busy.Get() || v.saving.Get() || v.selecting.Get() || !v.mapping.Get() || strings.TrimSpace(value.Get()) == emptyString
+		})
+	})
+}
+func (v *desktopShell) setCandidate(host, ip string, clear bool, done func()) {
+	v.status.Set(keySaving)
+	v.busy.Set(true)
+	v.work(func() {
+		var err error
+		if clear {
+			err = v.app.Hosts.ClearOverride(v.ctx, host)
+		} else {
+			err = v.app.Hosts.Override(v.ctx, host, []string{ip})
+		}
+		if err == nil {
+			v.app.Network.RefreshRoutes()
+		}
+		choices := v.preferredHosts()
+		v.post(func() {
+			v.preferred.Set(choices)
+			v.busy.Set(false)
+			if err == nil {
+				v.clearChecks(nil)
+				if done != nil {
+					done()
+				}
+			}
+			if err == network.ErrInvalidIP {
+				v.alert(v.tr(keyInvalidIp)())
+				return
+			}
+			v.report(err)
+		})
+	})
+}
+
+type manualIP struct {
+	ip    string
+	until time.Time
+}
+
+func (v *desktopShell) preferredHosts() map[string]manualIP {
+	out := map[string]manualIP{}
+	for _, host := range network.CandidateHosts() {
+		if ip, until := v.app.Hosts.PreferredUntil(host); ip != emptyString {
+			out[host] = manualIP{ip, until}
+		}
+	}
+	return out
+}
+
+func (v *desktopShell) checkRelaysButton() {
+	v.ioButton(v.tr(keyCheckRelays), func() {
+		choices := v.prefs.Peek().Relays
+		v.probing.Set(choices[0].ID)
+		v.work(func() {
+			for _, choice := range choices {
+				if v.ctx.Err() != nil {
+					break
+				}
+				v.post(func() { v.probing.Set(choice.ID) })
+				// Individual failures are displayed per endpoint.
+				if err := v.app.Network.ProbeRelay(v.ctx, choice.ID); err != nil {
+					v.app.RecordEvent(eventProbeRelay, err)
+				}
+			}
+			items := v.app.Network.RelayStatuses()
+			v.post(func() { v.relays.Set(items); v.probing.Set(emptyString) })
+		})
+	}).Style(v.pageActionStyle()).Disabled(func() bool { return v.probing.Get() != emptyString })
+}
+func (v *desktopShell) relayList() {
+	wide := func() bool { return v.layout.Get().settingsWidth >= 840 }
+	columns := s.Columns(s.Tracks(s.Fixed(94), s.Fr(3), s.Fr(2), s.Fixed(68), s.Fixed(164)))
+	ui.Column().Style(panelStyle, s.Padding(4, 8)).Children(func() {
+		ui.Show(wide, func() {
+			ui.Box().Style(s.Width(s.Fill), columns, s.Gap(10), s.Padding(12, 10)).Children(func() {
+				for _, key := range []string{keyRelayPriority, keyRelayName, keyResult, keyRelayEnabled, keyActions} {
+					ui.Text(v.tr(key)).Style(captionStyle)
+				}
+			})
+			divider()
+		})
+		type row struct {
+			network.RelayChoice
+			Pos int
+		}
+		list := ui.Column().Style(s.Width(s.Fill))
+		d := v.orderDrag(true, len(v.prefs.Peek().Relays), 0, func(from, to int) {
+			p := v.prefs.Peek()
+			moveItem(p.Relays[:], from, to)
+			v.savePreferences(p)
+		})
+		d.bind(list)
+		list.Children(func() {
+			ui.For(func() []row {
+				list := []row{}
+				for i, c := range v.prefs.Get().Relays {
+					list = append(list, row{c, i})
+				}
+				return list
+			}, func(r row) row { return r }, func(r row) {
+				var source network.RelaySource
+				for _, candidate := range network.RelaySources() {
+					if candidate.ID == r.ID {
+						source = candidate
+					}
+				}
+				ui.Box().Style(s.Width(s.Fill), d.style(r.Pos), s.Gap(10), s.Align(s.Center), s.Padding(10), s.BorderWidth(float32(.5), 0, 0, 0), s.BorderColor(separatorColor), s.Dynamic(func() s.Attr {
+					if wide() {
+						return s.Of(columns, s.Height(62))
+					}
+					return s.Of(s.Height(98), s.Columns(s.Tracks(s.Fixed(150), s.Fr(1), s.Fixed(48))))
+				})).Children(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						d.grip(r.Pos, func() string { return source.Name })
+						ui.Text(func() string { return fmt.Sprint(d.position(r.Pos) + 1) }).Style(captionStyle, s.Width(18))
+					})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+						ui.Text(source.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true)).TooltipTruncated()
+						ui.Text(source.Host).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true)).Tooltip(source.Host)
+					})
+					result := ui.NewMemo(func() relayPresentation { return v.relayResult(r.ID) })
+					ui.Row().Style(s.Align(s.Center), s.MinWidth(0), s.Dynamic(func() s.Attr {
+						if !wide() {
+							return s.Of(s.ColumnStart(1), s.RowStart(2))
+						}
+						return s.Of()
+					})).Children(func() {
+						ui.Text(func() string { return result.Get().text }).Style(s.Dynamic(func() s.Attr { r := result.Get(); return badgeStyle(r.ink, r.fill) }), s.Shrink(1), s.MinWidth(0)).Tooltip(func() string {
+							r := result.Get()
+							if r.hint != emptyString {
+								return r.text + lineBreak + r.hint
+							}
+							return r.text
+						})
+					})
+					on := ui.NewSignal(r.Enabled)
+					ui.Switch(on, emptyString).Label(source.Name).Disabled(v.saving).OnChange(func() {
+						p := v.prefs.Peek()
+						p.Relays[r.Pos].Enabled = on.Peek()
+						on.Set(r.Enabled)
+						v.savePreferences(p)
+					})
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Dynamic(func() s.Attr {
+						if !wide() {
+							return s.Of(s.ColumnStart(2), s.ColumnSpan(2), s.RowStart(2), s.Justify(s.End))
+						}
+						return s.Of()
+					})).Children(func() {
+						v.ioButton(v.tr(keyCheck), func() { v.probeRelay(r.ID) }).Label(func() string { return v.tr(keyCheck)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Height(30), s.Padding(0, 6), s.FontSize(13), s.TextColor(accentText)).Disabled(func() bool { return v.probing.Get() != emptyString })
+						v.ioButton(v.tr(keyServicePolicy), func() { v.openPolicy(source.PolicyURL) }).Label(func() string { return v.tr(keyServicePolicy)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Height(30), s.Padding(0, 6), s.FontSize(13), s.TextColor(accentText))
+					})
+				})
+			})
+		})
+	})
+}

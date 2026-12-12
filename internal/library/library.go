@@ -1,0 +1,389 @@
+// Package library builds cards for added repositories and published downloads. Only the
+// desktop starts refresh jobs. The CLI can reconcile history entirely offline.
+package library
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/store"
+	"golang.org/x/mod/semver"
+)
+
+type Client interface {
+	RepositoryIfChanged(context.Context, string, string, github.Repository) (github.Repository, error)
+	CheckLatest(context.Context, string, string) (string, error)
+	Latest(context.Context, string, string) (github.Release, error)
+	CachedLatest(context.Context, string, string) (github.Release, bool)
+}
+
+type Library struct {
+	db      *store.Store
+	client  Client
+	Icons   *Icons
+	Changed chan struct{}
+	// Run one refresh at a time. Manual work can interrupt the background pass.
+	mu       sync.Mutex
+	gate     sync.Mutex
+	stopAuto context.CancelFunc
+	manual   bool
+}
+
+func New(db *store.Store, client Client, icons *Icons) *Library {
+	return &Library{db: db, client: client, Icons: icons, Changed: make(chan struct{}, 1)}
+}
+
+func (l *Library) Notify() {
+	select {
+	case l.Changed <- struct{}{}:
+	default:
+	}
+}
+
+var errDownloadRepositoryMismatch = errors.New(errMsgReleaseRepositoryMismatch)
+
+// Record accepts only a completed task snapshot, never a progress callback.
+// An asset URL is sufficient to recover owner/repo, but not an ambiguous tag.
+func (l *Library) Record(ctx context.Context, t downloader.Task) error {
+	if t.State != downloader.StateCompleted {
+		return nil
+	}
+	r := t.Resource
+	q, err := github.Parse(r.URL)
+	if err != nil || q.AssetURL == emptyString {
+		// Only generated archives have an unambiguous tag in their URL.
+		u, err := url.Parse(r.URL)
+		if err != nil {
+			return nil
+		}
+		repo, tag, _ := network.SourceArchive(u)
+		if repo == emptyString || r.Tag != emptyString && tag != r.Tag {
+			return nil
+		}
+		q, err = github.Parse(repo)
+		if err != nil || q.Owner+slash+q.Repo != repo {
+			return nil
+		}
+		r.Tag = tag
+	}
+	repo := q.Owner + slash + q.Repo
+	if r.Owner != emptyString && !strings.EqualFold(r.Owner+slash+r.Repo, repo) {
+		return fmt.Errorf(taskErrorFormat, errDownloadRepositoryMismatch, t.ID)
+	}
+	h := store.History{
+		TaskID: t.ID, Path: t.Path, Tag: r.Tag, Source: t.Source, ReleaseID: r.ReleaseID,
+		Prerelease: r.Prerelease, AssetID: r.AssetID, UpdatedAt: r.UpdatedAt, Size: r.Size,
+		CompletedAt: t.CompletedAt, SHA256: r.SHA256, FinalSHA256: t.FinalSHA256, DigestSource: r.DigestSource,
+	}
+	h.Verified = t.Verified()
+	return l.db.RecordDownload(ctx, repo, r.RepositoryID, h)
+}
+
+func (l *Library) Reconcile(ctx context.Context, tasks []downloader.Task) error {
+	for _, t := range tasks {
+		// Legacy releases can name the old owner after a repository transfer.
+		// Leave ambiguous downloads intact without indexing them under either name.
+		if err := l.Record(ctx, t); err != nil && !errors.Is(err, errDownloadRepositoryMismatch) {
+			return err
+		}
+	}
+	l.Notify()
+	return nil
+}
+
+type Card struct {
+	store.Entry
+	Metadata                  github.Repository
+	Latest                    github.Release
+	State, Problem, Candidate string
+	Checked                   time.Time
+}
+
+func (c Card) Name() string { _, name, _ := strings.Cut(c.Repo, slash); return name }
+func (c Card) Last() store.History {
+	if len(c.History) > 0 {
+		return c.History[0]
+	}
+	return store.History{}
+}
+
+func Version(latest github.Release, history []store.History) string {
+	if latest.Tag == emptyString || latest.Draft || latest.Prerelease || len(history) == 0 {
+		return keyUnknownVersion
+	}
+	// History is newest first. Re-downloading one asset supersedes only
+	// its own earlier snapshots, not other assets of the same release.
+	downloaded := false
+	seen := make(map[int64]bool)
+	for _, h := range history {
+		if h.ReleaseID > 0 && latest.ID > 0 && h.ReleaseID != latest.ID {
+			continue
+		}
+		if h.Tag != latest.Tag {
+			continue
+		}
+		// A preview can be promoted in place, but its tag alone does not
+		// establish that the user downloaded the stable release.
+		if h.Prerelease && (latest.ID == 0 || h.ReleaseID != latest.ID) {
+			continue
+		}
+		downloaded = true
+		if h.AssetID > 0 && !seen[h.AssetID] {
+			seen[h.AssetID] = true
+			found := false
+			for _, a := range latest.Assets {
+				if a.ID != h.AssetID {
+					continue
+				}
+				found = true
+				if h.UpdatedAt != emptyString && a.UpdatedAt != emptyString && h.UpdatedAt != a.UpdatedAt || h.SHA256 != emptyString && a.SHA256() != emptyString && !strings.EqualFold(h.SHA256, a.SHA256()) {
+					return keyAssetChanged
+				}
+				break
+			}
+			if !found && latest.ID > 0 && latest.Assets != nil {
+				return keyAssetChanged
+			}
+		}
+	}
+	if downloaded {
+		return keyDownloadedLatest
+	}
+	last := slices.IndexFunc(history, func(h store.History) bool { return !h.Prerelease })
+	if last < 0 || history[last].Tag == emptyString {
+		return keyUnknownVersion
+	}
+	normalize := func(v string) string { return versionPrefix + strings.TrimPrefix(v, versionPrefix) }
+	current := normalize(latest.Tag)
+	if !semver.IsValid(current) || semver.Prerelease(current) != emptyString || !semver.IsValid(normalize(history[last].Tag)) {
+		return keyDifferentVersion
+	}
+	// The most recent download may be a downgrade or a preview build.
+	var highest string
+	for _, h := range history {
+		if h.Prerelease {
+			continue
+		}
+		if latest.ID > 0 && latest.ID == h.ReleaseID {
+			return keyDifferentVersion
+		}
+		v := normalize(h.Tag)
+		if semver.IsValid(v) && semver.Prerelease(v) == emptyString && (highest == emptyString || semver.Compare(v, highest) > 0) {
+			highest = v
+		}
+	}
+	if highest != emptyString && semver.Compare(current, highest) > 0 {
+		return keyUpdateAvailable
+	}
+	return keyDifferentVersion
+}
+
+type Filter struct {
+	Search, Order   string
+	Updates, Pinned bool
+}
+
+func (f Filter) Apply(cards []Card) []Card {
+	needle := strings.ToLower(strings.TrimSpace(f.Search))
+	out := make([]Card, 0, len(cards))
+	for _, c := range cards {
+		if f.Updates && c.State != keyUpdateAvailable || f.Pinned && !c.Pinned || !strings.Contains(strings.ToLower(c.Repo), needle) {
+			continue
+		}
+		out = append(out, c)
+	}
+	slices.SortStableFunc(out, func(a, b Card) int {
+		if a.Pinned != b.Pinned {
+			if a.Pinned {
+				return -1
+			}
+			return 1
+		}
+		var d int
+		switch f.Order {
+		case keyByName:
+		case keyByStars:
+			stars := func(c Card) int64 {
+				if c.Metadata.Stars == nil {
+					return -1
+				}
+				return *c.Metadata.Stars
+			}
+			if stars(a) > stars(b) {
+				return -1
+			}
+			if stars(b) > stars(a) {
+				return 1
+			}
+		case keyByRelease:
+			d = b.Latest.PublishedAt.Compare(a.Latest.PublishedAt)
+		default:
+			d = b.AddedAt.Compare(a.AddedAt)
+			if d == 0 {
+				d = cmp.Compare(b.ID, a.ID)
+			}
+		}
+		if d != 0 {
+			return d
+		}
+		return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
+	})
+	return out
+}
+
+func key(kind string, id int64) string { return fmt.Sprintf(idPathFormat, kind, id) }
+func (l *Library) Cards(ctx context.Context) ([]Card, error) {
+	entries, err := l.db.Library(ctx)
+	if err != nil {
+		return nil, err
+	}
+	states, err := l.db.RefreshStates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A path may have been re-used. Only the most recently confirmed
+	// identity may consume path-keyed results when entries disagree.
+	confirmed := map[string]store.Entry{}
+	duplicate := map[string]bool{}
+	for _, e := range entries {
+		p := strings.ToLower(e.Repo)
+		other, ok := confirmed[p]
+		if ok {
+			duplicate[p] = true
+		}
+		if !ok || states[e.ID][repositoryKind].LastSuccessAt.After(states[other.ID][repositoryKind].LastSuccessAt) {
+			confirmed[p] = e
+		}
+	}
+	cards := make([]Card, 0, len(entries))
+	for _, e := range entries {
+		c := Card{Entry: e}
+		if err := l.db.Get(ctx, store.RepositoryMetadataKey(e.ID), &c.Metadata); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		owner, name, _ := strings.Cut(e.Repo, slash)
+		c.Latest, _ = l.client.CachedLatest(ctx, owner, name)
+		status := states[e.ID]
+		// Repository confirmation alone does not establish ownership of a
+		// path-keyed release. Wait for a fresh foreground or scheduled fetch.
+		if e.SharedPath && (status[repositoryKind].LastSuccessAt.IsZero() ||
+			status[releaseKind].LastSuccessAt.IsZero() && c.Latest.FetchedAt.Before(status[repositoryKind].LastSuccessAt)) {
+			c.Latest = github.Release{}
+		}
+		var candidate string
+		if err := l.db.Get(ctx, key(candidateTagKey, e.ID), &candidate); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if candidate != c.Latest.Tag && status[tagKind].LastSuccessAt.After(c.Latest.FetchedAt) {
+			c.Candidate = candidate
+		}
+		c.Checked = c.Latest.FetchedAt
+		if at := status[tagKind].LastSuccessAt; at.After(c.Checked) {
+			c.Checked = at
+		}
+		for _, k := range []string{repositoryKind, tagKind, releaseKind} {
+			state := status[k]
+			if k != repositoryKind && !state.LastAttemptAt.After(c.Latest.FetchedAt) {
+				continue
+			}
+			if state.LastError != emptyString {
+				c.Problem = state.LastError
+			}
+		}
+		if current := confirmed[strings.ToLower(e.Repo)]; status[repositoryKind].LastError == keyIdentityChanged || duplicate[strings.ToLower(e.Repo)] && (current.ID != e.ID || status[repositoryKind].LastSuccessAt.IsZero()) {
+			c.Latest = github.Release{}
+			c.Problem = keyIdentityChanged
+			c.Candidate = emptyString
+			c.Checked = time.Time{}
+		} else if !e.Tracking {
+			c.Problem = keyTrackingPaused
+		}
+		c.State = Version(c.Latest, e.History)
+		if len(e.History) == 0 {
+			c.State = keyNotDownloaded
+		}
+		cards = append(cards, c)
+	}
+	return cards, nil
+}
+
+var ErrAlreadyAdded = errors.New("repository already in library")
+
+// Add requires a confirmed public GitHub identity, even for a repository
+// without a stable release. A later download attaches to that same entry.
+func (l *Library) Add(ctx context.Context, q github.Query) (int64, error) {
+	entries, err := l.db.Library(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Repo, q.Owner+slash+q.Repo) && !e.SharedPath {
+			state, err := l.db.Refresh(ctx, e.ID, repositoryKind)
+			if err != nil {
+				return 0, err
+			}
+			if state.LastError != keyIdentityChanged {
+				return 0, ErrAlreadyAdded
+			}
+		}
+	}
+	r, err := l.client.RepositoryIfChanged(ctx, q.Owner, q.Repo, github.Repository{})
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range entries {
+		if e.RepositoryID == r.ID && strings.EqualFold(e.Repo, r.FullName) {
+			return 0, ErrAlreadyAdded
+		}
+	}
+	id, err := l.db.AddRepository(ctx, r.FullName, r.ID, r)
+	if err != nil {
+		return 0, err
+	}
+	l.Notify()
+	return id, nil
+}
+
+func (l *Library) Change(ctx context.Context, id int64, action string) error {
+	if action == keyStopTracking || action == keyRemoveApp {
+		l.Interrupt()
+	}
+	var err error
+	switch action {
+	case keyRemoveApp:
+		err = l.db.RemoveEntry(ctx, id)
+	case keyPinApp, keyUnpinApp:
+		err = l.db.SetPinned(ctx, id, action == keyPinApp)
+	case keyStopTracking, keyResumeTracking:
+		err = l.db.SetTracking(ctx, id, action == keyResumeTracking)
+	default:
+		return errors.New(errMsgUnknownLibraryAction)
+	}
+	if err == nil {
+		l.Notify()
+	}
+	return err
+}
+
+var errIdentity = errors.New(errMsgRepositoryIdentityChanged)
+
+func problem(err error) string {
+	if errors.Is(err, errIdentity) {
+		return keyIdentityChanged
+	}
+	if errors.Is(err, network.ErrBudget) {
+		return keyCheckLimited
+	}
+	return keyRefreshFailed
+}

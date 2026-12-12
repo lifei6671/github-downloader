@@ -16,8 +16,8 @@ import (
 
 // TestOfficialDownloadResume is opt-in; normal tests and CI never require the Internet.
 func TestOfficialDownloadResume(t *testing.T) {
-	if os.Getenv("GHD_LIVE_TEST") != "1" {
-		t.Skip("set GHD_LIVE_TEST=1 for the authorized public-network acceptance test")
+	if os.Getenv(envLIVETEST) != oneText {
+		t.Skip(msgSetGHDLIVETEST1ForTheAuthorizedPublicNetworkAccep)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -26,11 +26,15 @@ func TestOfficialDownloadResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err = a.Hosts.Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if raw := os.Getenv("GHD_LIVE_CANDIDATES"); raw != "" {
+	if raw := os.Getenv(envLIVECandidates); raw != emptyString {
 		var candidates map[string][]string
 		if err := json.Unmarshal([]byte(raw), &candidates); err != nil {
 			t.Fatal(err)
@@ -41,20 +45,20 @@ func TestOfficialDownloadResume(t *testing.T) {
 			}
 		}
 	}
-	r, err := a.GitHub.Fetch(ctx, github.Query{Owner: "jqlang", Repo: "jq", Tag: "jq-1.8.2"})
+	r, err := a.GitHub.Fetch(ctx, github.Query{Owner: testJqlang, Repo: testJq, Tag: testJq182})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var asset github.Asset
 	for _, candidate := range r.Assets {
-		if candidate.Name == "jq-1.8.2.tar.gz" {
+		if candidate.Name == testJq182TarGz {
 			asset = candidate
 		}
 	}
-	if asset.SHA256() == "" {
-		t.Fatal("official digest is required for this acceptance sample")
+	if asset.SHA256() == emptyString {
+		t.Fatal(msgOfficialDigestIsRequiredForThisAcceptanceSample)
 	}
-	task, err := a.Downloads.Enqueue(ctx, downloader.Resource{URL: asset.URL, Size: asset.Size, SHA256: asset.SHA256(), AssetID: asset.ID, UpdatedAt: asset.UpdatedAt}, filepath.Join(dir, asset.Name))
+	task, err := a.Downloads.Enqueue(ctx, downloader.Resource{URL: asset.URL, Size: asset.Size, SHA256: asset.SHA256(), AssetID: asset.ID, UpdatedAt: asset.UpdatedAt, DigestSource: r.Provider, Owner: r.Owner, Repo: r.Repo, ReleaseID: r.ID, Tag: r.Tag}, filepath.Join(dir, asset.Name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,21 +70,28 @@ func TestOfficialDownloadResume(t *testing.T) {
 	})
 	stop()
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected interrupted transfer, got %v", err)
+		t.Fatalf(msgExpectedInterruptedTransferGot, err)
 	}
 	paused := a.Downloads.Tasks()[0]
-	if paused.State != "Paused" || paused.Committed <= 0 {
-		t.Fatalf("no durable prefix: %+v", paused)
+	if paused.State != downloader.StatePaused || paused.Committed <= 0 {
+		t.Fatalf(msgNoDurablePrefix, paused)
 	}
 	if err = a.Downloads.Run(ctx, task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	completed := a.Downloads.Tasks()[0]
-	if completed.State != "Completed" || completed.FinalSHA256 != asset.SHA256() {
-		t.Fatalf("incorrect completion: %+v", completed)
+	if completed.State != downloader.StateCompleted || completed.FinalSHA256 != asset.SHA256() {
+		t.Fatalf(msgIncorrectCompletion, completed)
 	}
-	t.Logf("sample=%s asset_id=%d size=%d interrupted_at=%d sha256=%s", asset.Name, asset.ID, asset.Size, paused.Committed, completed.FinalSHA256)
+	if err = a.FinishDownload(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := a.Library.Cards(ctx)
+	if err != nil || len(cards) != 1 || !cards[0].Last().Verified || cards[0].Last().Tag != r.Tag {
+		t.Fatalf(msgHistoryAfterResume, cards, err)
+	}
+	t.Logf(msgSampleAssetIdSizeInterruptedAtSha256, asset.Name, asset.ID, asset.Size, paused.Committed, completed.FinalSHA256)
 	for _, o := range a.Network.Observations() {
-		t.Logf("host=%s ip=%s route=%s status=%d elapsed=%s", o.Host, o.IP, o.Route, o.Status, o.Duration)
+		t.Logf(msgHostIpRouteStatusElapsed, o.Host, o.IP, o.Route, o.Status, o.Duration)
 	}
 }

@@ -1,0 +1,545 @@
+<!DOCTYPE html><html lang="zh-CN" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>网络诊断 (深色主题) — GitHub Downloader</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#0F7B4D',
+        'on-success': '#FFFFFF',
+        'success-container': '#D8F5E5',
+        'on-success-container': '#074F30',
+        'warning': '#A15C07',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FDECC8',
+        'on-warning-container': '#693B02',
+        'verify': '#7C3AED',
+        'verify-text': '#6D28D9',
+        'verify-container': '#EDE9FE',
+        'on-verify-container': '#5B21B6',
+        'verify-dark': '#A78BFA',
+        'verify-dark-text': '#C4B5FD',
+        'verify-dark-container': '#3B2F5E',
+        'on-verify-dark-container': '#DDD6FE',
+        'light-primary': '#004BC3',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1D63ED',
+        'light-on-primary-container': '#EEEFFF',
+        'light-secondary': '#485C96',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#A8BCFD',
+        'light-on-secondary-container': '#364A83',
+        'light-tertiary': '#973500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BF4500',
+        'light-on-tertiary-container': '#FFEDE7',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8FF',
+        'light-on-background': '#191B23',
+        'light-surface': '#FAF8FF',
+        'light-surface-dim': '#D9D9E5',
+        'light-surface-bright': '#FAF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F2F3FF',
+        'light-surface-container': '#EDEDF9',
+        'light-surface-container-high': '#E7E7F3',
+        'light-surface-container-highest': '#E1E2ED',
+        'light-on-surface': '#191B23',
+        'light-surface-variant': '#DFE2F4',
+        'light-on-surface-variant': '#424655',
+        'light-outline': '#737686',
+        'light-outline-variant': '#C3C6D7',
+        'light-inverse-surface': '#2E3039',
+        'light-inverse-on-surface': '#EFF0FC',
+        'light-inverse-primary': '#B3C5FF',
+        'dark-primary': '#B3C5FF',
+        'dark-on-primary': '#002A76',
+        'dark-primary-container': '#1D63ED',
+        'dark-on-primary-container': '#EEEFFF',
+        'dark-secondary': '#B3C5FF',
+        'dark-on-secondary': '#162D65',
+        'dark-secondary-container': '#2F447D',
+        'dark-on-secondary-container': '#9FB3F3',
+        'dark-tertiary': '#FFB599',
+        'dark-on-tertiary': '#5A1C00',
+        'dark-tertiary-container': '#BF4500',
+        'dark-on-tertiary-container': '#FFEDE7',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#11131B',
+        'dark-on-background': '#E1E2ED',
+        'dark-surface': '#11131B',
+        'dark-surface-dim': '#11131B',
+        'dark-surface-bright': '#373942',
+        'dark-surface-container-lowest': '#0C0E16',
+        'dark-surface-container-low': '#191B23',
+        'dark-surface-container': '#1D1F28',
+        'dark-surface-container-high': '#272A32',
+        'dark-surface-container-highest': '#32343D',
+        'dark-on-surface': '#E1E2ED',
+        'dark-surface-variant': '#424655',
+        'dark-on-surface-variant': '#C3C6D7',
+        'dark-outline': '#8D90A1',
+        'dark-outline-variant': '#424655',
+        'dark-inverse-surface': '#E1E2ED',
+        'dark-inverse-on-surface': '#2E3039',
+        'dark-inverse-primary': '#0054D8',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '28px',
+      },
+      fontFamily: {
+        'display': ['"Alata"', 'sans-serif'],
+        'headline': ['"Alata"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.4, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Alata&amp;family=Instrument+Sans:wght@400;500;600;700&amp;family=Red+Hat+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <style>
+    .lagom-dark-atmosphere {
+      background-color: #131722;
+      background-image:
+        radial-gradient(at 10% 10%, rgba(56, 86, 150, 0.14) 0px, transparent 48%),
+        radial-gradient(at 88% 14%, rgba(35, 65, 92, 0.12) 0px, transparent 45%),
+        radial-gradient(at 80% 88%, rgba(42, 54, 82, 0.16) 0px, transparent 50%);
+    }
+    .lagom-dark-surface {
+      background-color: rgba(26, 31, 44, 0.92);
+      box-shadow:
+        0 12px 32px -12px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+    }
+    .lagom-dark-focus {
+      background: linear-gradient(145deg, #162023 0%, #10251F 55%, #0B201A 100%);
+      box-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.5);
+    }
+  </style>
+</head>
+<body class="lagom-dark-atmosphere text-dark-on-surface font-body antialiased selection:bg-dark-primary-container selection:text-dark-on-primary-container">
+
+  <div class="min-h-[1024px] p-gutter-md lg:p-gutter-lg max-w-7xl mx-auto flex flex-col gap-gutter-md" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Floating Pill Navigation Bar (Dark Mode) -->
+    <header class="flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm shrink-0">
+        <div class="flex items-center justify-center w-9 h-9 rounded-full bg-dark-primary-container text-dark-on-primary-container shadow-sm">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="5" r="2.2"></circle>
+            <circle cx="5.5" cy="17.5" r="2.2"></circle>
+            <circle cx="18.5" cy="17.5" r="2.2"></circle>
+            <path d="M10.8 7l-4.1 8.5"></path>
+            <path d="M13.2 7l4.1 8.5"></path>
+            <path d="M7.7 17.5h8.6"></path>
+          </svg>
+        </div>
+        <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">GitHub Downloader</span>
+      </div>
+
+      <nav aria-label="主导航" class="relative flex items-center gap-gutter-xs p-1 rounded-full bg-dark-surface-container/90 backdrop-blur-xl border border-dark-outline-variant/60 shadow-sm">
+        <a href="#overview" class="px-gutter-md py-1.5 rounded-full text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">连接概览</span>
+        </a>
+        <a href="#release-query" class="px-gutter-md py-1.5 rounded-full text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">版本查询</span>
+        </a>
+        <a href="#downloads" class="px-gutter-md py-1.5 rounded-full text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">下载任务</span>
+        </a>
+        <a href="#my-apps" class="px-gutter-md py-1.5 rounded-full text-dark-on-surface-variant hover:text-dark-on-surface transition-colors whitespace-nowrap">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">我的应用</span>
+        </a>
+        <a href="#diagnostics" aria-current="page" class="px-gutter-md py-1.5 rounded-full bg-dark-inverse-surface text-dark-inverse-on-surface shadow-sm transition-colors duration-state-change ease-state-change">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">网络诊断</span>
+        </a>
+        <a href="#settings" class="px-gutter-md py-1.5 rounded-full text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">应用设置</span>
+        </a>
+      </nav>
+
+    </header>
+
+    <!-- Page Title & Single Primary Action -->
+    <section class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs">
+      <div class="flex flex-col gap-0.5">
+        <h1 data-design-text-token="display-lg-mobile" class="font-headline text-display-lg-mobile text-dark-on-surface">网络诊断</h1>
+        <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">
+          一键检测 GitHub 连接状态，查看网络优化是否生效。
+        </p>
+      </div>
+
+      <button id="dark-diag-start-btn" type="button" data-running="false" class="inline-flex items-center gap-gutter-xs rounded-full bg-dark-inverse-surface text-dark-inverse-on-surface px-gutter-lg py-gutter-sm shadow-sm hover:bg-dark-primary hover:text-dark-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary transition-colors duration-state-change ease-state-change cursor-pointer">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="5 3 19 12 5 21 5 3"></polygon>
+        </svg>
+        <span id="dark-diag-start-label" data-design-text-token="label-lg" class="font-label text-label-lg">开始检测</span>
+      </button>
+    </section>
+
+    <!-- Core Diagnostic Conclusion Hero Card -->
+    <section class="lagom-dark-focus text-dark-on-surface rounded-xl p-gutter-lg border border-dark-outline-variant/60 flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-lg">
+      <div class="flex items-start gap-gutter-md">
+        <div class="flex items-center justify-center w-14 h-14 rounded-2xl bg-success-container text-on-success-container shrink-0 shadow-sm mt-0.5">
+          <svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <polyline points="9 12 11 14 15 10"></polyline>
+          </svg>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <div class="flex flex-wrap items-center gap-gutter-xs">
+            <h2 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface">网络优化生效</h2>
+            <span class="inline-flex items-center gap-1 rounded-full bg-success-container px-2.5 py-0.5 text-on-success-container">
+              <span class="w-1.5 h-1.5 rounded-full bg-success"></span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">官方连接稳定</span>
+            </span>
+          </div>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+            2 个原本连接失败的服务已恢复可达，当前可正常查询版本与下载附件。
+          </p>
+          <div class="flex flex-wrap items-center gap-gutter-xs pt-0.5">
+            <a href="#release-query" class="inline-flex items-center gap-1 rounded-full bg-success-container text-on-success-container px-gutter-md py-1 hover:opacity-90 transition-opacity">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">开始查询版本</span>
+            </a>
+            <a href="#ip-library" class="inline-flex items-center gap-1 rounded-full bg-dark-surface-container-high text-dark-on-surface px-gutter-sm py-1 hover:bg-dark-surface-container-highest transition-colors">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">更新 IP 数据</span>
+            </a>
+            <button type="button" id="dark-diag-hero-recheck" class="inline-flex items-center gap-1 rounded-full bg-dark-surface-container-high text-dark-on-surface px-gutter-sm py-1 hover:bg-dark-surface-container-highest transition-colors cursor-pointer">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">重新检测</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3 Clear Summary Numbers -->
+      <div class="grid grid-cols-3 gap-gutter-md lg:gap-gutter-lg pt-gutter-sm lg:pt-0 border-t lg:border-t-0 lg:border-l border-dark-outline-variant/50 lg:pl-gutter-lg shrink-0 tabular-nums">
+        <div class="flex flex-col gap-0.5">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">优化前通过</span>
+          <span data-design-text-token="headline-lg" class="font-mono text-headline-lg text-dark-on-surface">2 / 4</span>
+        </div>
+        <div class="flex flex-col gap-0.5">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">优化后通过</span>
+          <span data-design-text-token="headline-lg" class="font-mono text-headline-lg text-success-container">4 / 4</span>
+        </div>
+        <div class="flex flex-col gap-0.5">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant">平均延迟降低</span>
+          <span data-design-text-token="headline-lg" class="font-mono text-headline-lg text-success-container">69%</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Simplified 4-Column Connection Check List -->
+    <section class="lagom-dark-surface border border-dark-outline-variant/60 rounded-xl p-gutter-md flex flex-col gap-gutter-sm">
+      <div class="flex flex-wrap items-center justify-between gap-gutter-sm pb-gutter-xs border-b border-dark-outline-variant/50">
+        <div class="flex items-center gap-gutter-sm">
+          <h2 data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">服务连接状态</h2>
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-dark-on-surface-variant">点击任意服务可展开对应高级详情</span>
+        </div>
+        <span data-design-text-token="label-sm" class="font-mono text-label-sm text-dark-on-surface-variant tabular-nums">最近检测：13:42</span>
+      </div>
+
+      <div class="w-full overflow-x-auto">
+        <table class="w-full min-w-[600px] text-left border-collapse">
+          <thead>
+            <tr class="border-b border-dark-outline-variant/50 text-dark-on-surface-variant">
+              <th class="py-2 pr-4 font-label text-label-sm">服务名称</th>
+              <th class="py-2 px-4 font-label text-label-sm">优化前</th>
+              <th class="py-2 px-4 font-label text-label-sm">优化后</th>
+              <th class="py-2 pl-4 font-label text-label-sm text-right">检测结果</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-dark-outline-variant/40 tabular-nums">
+            <tr data-service-domain="github.com" class="dark-diag-service-row hover:bg-dark-surface-container-high/50 transition-colors cursor-pointer">
+              <td class="py-3 pr-4">
+                <span title="github.com" class="font-body text-body-md text-dark-on-surface">GitHub 网站</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-dark-on-surface-variant">112 ms</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-success-container">34 ms</span>
+              </td>
+              <td class="py-3 pl-4 text-right">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-success-container px-2.5 py-0.5 text-on-success-container">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">连接正常</span>
+                </span>
+              </td>
+            </tr>
+
+            <tr data-service-domain="api.github.com" class="dark-diag-service-row hover:bg-dark-surface-container-high/50 transition-colors cursor-pointer">
+              <td class="py-3 pr-4">
+                <span title="api.github.com" class="font-body text-body-md text-dark-on-surface">版本查询接口</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-dark-on-surface-variant">124 ms</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-success-container">38 ms</span>
+              </td>
+              <td class="py-3 pl-4 text-right">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-success-container px-2.5 py-0.5 text-on-success-container">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">连接正常</span>
+                </span>
+              </td>
+            </tr>
+
+            <tr data-service-domain="release-assets.githubusercontent.com" class="dark-diag-service-row hover:bg-dark-surface-container-high/50 transition-colors cursor-pointer">
+              <td class="py-3 pr-4">
+                <span title="release-assets.githubusercontent.com" class="font-body text-body-md text-dark-on-surface">附件下载服务</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="label-sm" class="font-body text-label-sm text-dark-error">连接超时</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-success-container">41 ms</span>
+              </td>
+              <td class="py-3 pl-4 text-right">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-dark-secondary-container px-2.5 py-0.5 text-dark-on-secondary-container">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                  </svg>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">已恢复可达</span>
+                </span>
+              </td>
+            </tr>
+
+            <tr data-service-domain="objects.githubusercontent.com" class="dark-diag-service-row hover:bg-dark-surface-container-high/50 transition-colors cursor-pointer">
+              <td class="py-3 pr-4">
+                <span title="objects.githubusercontent.com" class="font-body text-body-md text-dark-on-surface">大文件存储节点</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="label-sm" class="font-body text-label-sm text-dark-error">握手超时</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-success-container">31 ms</span>
+              </td>
+              <td class="py-3 pl-4 text-right">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-dark-secondary-container px-2.5 py-0.5 text-dark-on-secondary-container">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                  </svg>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">已恢复可达</span>
+                </span>
+              </td>
+            </tr>
+
+            <tr data-service-domain="codeload.github.com" class="dark-diag-service-row hover:bg-dark-surface-container-high/50 transition-colors cursor-pointer">
+              <td class="py-3 pr-4">
+                <span title="codeload.github.com" class="font-body text-body-md text-dark-on-surface">源码归档下载</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-dark-on-surface-variant">—</span>
+              </td>
+              <td class="py-3 px-4">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-dark-on-surface-variant">—</span>
+              </td>
+              <td class="py-3 pl-4 text-right">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-dark-surface-container-high px-2.5 py-0.5 text-dark-on-surface-variant">
+                  <span class="w-1.5 h-1.5 rounded-full bg-dark-outline"></span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">未检测</span>
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Compact Third-Party Fallback Channel Strip -->
+    <section class="lagom-dark-surface border border-dark-outline-variant/60 rounded-xl px-gutter-md py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-sm">
+      <div class="flex flex-wrap items-center gap-gutter-sm">
+        <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">第三方备用通道</span>
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-success-container px-2.5 py-0.5 text-on-success-container">
+          <span class="w-1.5 h-1.5 rounded-full bg-success"></span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">已启用 · 当前待命</span>
+        </span>
+        <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">
+          当前官方连接稳定，无需切换；若后续出现连接异常，将自动启用备用通道保障下载。
+        </span>
+      </div>
+
+      <a href="#proxy-channels" class="inline-flex items-center gap-1 rounded-full bg-dark-surface-container-high border border-dark-outline-variant/60 text-dark-primary px-gutter-md py-1.5 hover:bg-dark-surface-container-highest transition-colors">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">管理备用通道</span>
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+      </a>
+    </section>
+
+    <!-- Collapsible Advanced Diagnostics Section (Collapsed by Default) -->
+    <section id="dark-diag-adv-section" class="lagom-dark-surface border border-dark-outline-variant/60 rounded-xl p-gutter-md flex flex-col gap-gutter-md">
+      <button id="dark-diag-adv-toggle" type="button" aria-expanded="false" class="w-full flex items-center justify-between gap-gutter-sm text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary rounded-lg">
+        <div class="flex flex-col gap-0.5">
+          <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">高级诊断详情</span>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">
+            查看原始域名、实际连接 IP、统一比例阶段耗时图与完整诊断报告
+          </span>
+        </div>
+
+        <span class="inline-flex items-center gap-1 rounded-full bg-dark-surface-container-high border border-dark-outline-variant/60 px-gutter-md py-1.5 text-dark-on-surface-variant shrink-0">
+          <span id="dark-diag-adv-label" data-design-text-token="label-sm" class="font-label text-label-sm">展开详情</span>
+          <svg id="dark-diag-adv-icon" class="w-4 h-4 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </span>
+      </button>
+
+      <div id="dark-diag-adv-panel" class="hidden flex flex-col gap-gutter-md pt-gutter-sm border-t border-dark-outline-variant/50">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span data-adv-domain="release-assets.githubusercontent.com" class="px-2.5 py-1 rounded-full bg-dark-primary-container text-dark-on-primary-container font-mono text-label-sm">release-assets.githubusercontent.com</span>
+            <span data-adv-domain="github.com" class="px-2.5 py-1 rounded-full bg-dark-surface-container-high text-dark-on-surface-variant font-mono text-label-sm">github.com</span>
+            <span data-adv-domain="api.github.com" class="px-2.5 py-1 rounded-full bg-dark-surface-container-high text-dark-on-surface-variant font-mono text-label-sm">api.github.com</span>
+            <span data-adv-domain="objects.githubusercontent.com" class="px-2.5 py-1 rounded-full bg-dark-surface-container-high text-dark-on-surface-variant font-mono text-label-sm">objects.githubusercontent.com</span>
+          </div>
+          <div class="flex items-center gap-gutter-xs">
+            <button type="button" class="px-gutter-sm py-1 rounded-full bg-dark-surface-container-high text-dark-on-surface-variant font-label text-label-sm cursor-pointer">清空结果</button>
+            <button type="button" class="px-gutter-sm py-1 rounded-full bg-dark-surface-container-high text-dark-primary font-label text-label-sm cursor-pointer">复制诊断报告</button>
+          </div>
+        </div>
+
+        <!-- Unified Proportional Segmented Timeline Bar (41 ms = 100%) -->
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center justify-between text-dark-on-surface-variant tabular-nums">
+            <span class="font-label text-label-sm">全链路耗时比例（总计 41 ms）</span>
+            <span class="font-mono text-label-sm">DNS 5% · TCP 34% · TLS 39% · HTTP 22%</span>
+          </div>
+          <div class="flex h-2.5 w-full rounded-full bg-dark-surface-container-highest overflow-hidden gap-0.5">
+            <div class="h-full w-[5%] bg-dark-outline" title="地址解析 2 ms (5%)"></div>
+            <div class="h-full w-[34%] bg-dark-primary-container" title="TCP 连接 14 ms (34%)"></div>
+            <div class="h-full w-[39%] bg-verify-dark" title="TLS 握手 16 ms (39%)"></div>
+            <div class="h-full w-[22%] bg-success-container" title="HTTP 首字节 9 ms (22%)"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    (function () {
+      const moreBtn = document.getElementById('dark-diag-more-btn');
+      const moreMenu = document.getElementById('dark-diag-more-menu');
+      if (moreBtn && moreMenu) {
+        moreBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const isHidden = moreMenu.classList.contains('hidden');
+          moreMenu.classList.toggle('hidden', !isHidden);
+          moreBtn.setAttribute('aria-expanded', String(isHidden));
+        });
+        document.addEventListener('click', function () {
+          moreMenu.classList.add('hidden');
+          moreBtn.setAttribute('aria-expanded', 'false');
+        });
+      }
+
+      const startBtn = document.getElementById('dark-diag-start-btn');
+      const startLabel = document.getElementById('dark-diag-start-label');
+      if (startBtn && startLabel) {
+        startBtn.addEventListener('click', function () {
+          const running = startBtn.getAttribute('data-running') === 'true';
+          startBtn.setAttribute('data-running', String(!running));
+          startLabel.textContent = !running ? '取消检测' : '开始检测';
+        });
+      }
+
+      const advToggle = document.getElementById('dark-diag-adv-toggle');
+      const advPanel = document.getElementById('dark-diag-adv-panel');
+      const advLabel = document.getElementById('dark-diag-adv-label');
+      const advIcon = document.getElementById('dark-diag-adv-icon');
+      if (advToggle && advPanel && advLabel && advIcon) {
+        advToggle.addEventListener('click', function () {
+          const isHidden = advPanel.classList.contains('hidden');
+          advPanel.classList.toggle('hidden', !isHidden);
+          advToggle.setAttribute('aria-expanded', String(isHidden));
+          advLabel.textContent = isHidden ? '收起详情' : '展开详情';
+          advIcon.style.transform = isHidden ? 'rotate(180deg)' : 'rotate(0deg)';
+        });
+
+        document.querySelectorAll('.dark-diag-service-row').forEach(function (row) {
+          row.addEventListener('click', function () {
+            const domain = row.getAttribute('data-service-domain');
+            advPanel.classList.remove('hidden');
+            advToggle.setAttribute('aria-expanded', 'true');
+            advLabel.textContent = '收起详情';
+            advIcon.style.transform = 'rotate(180deg)';
+            document.querySelectorAll('#dark-diag-adv-panel [data-adv-domain]').forEach(function (pill) {
+              const active = pill.getAttribute('data-adv-domain') === domain;
+              pill.classList.toggle('bg-dark-primary-container', active);
+              pill.classList.toggle('text-dark-on-primary-container', active);
+              pill.classList.toggle('bg-dark-surface-container-high', !active);
+              pill.classList.toggle('text-dark-on-surface-variant', !active);
+            });
+            advPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

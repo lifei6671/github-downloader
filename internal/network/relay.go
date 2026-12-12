@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,10 +30,10 @@ type RelaySource struct {
 
 func RelaySources() []RelaySource {
 	return []RelaySource{
-		{RelayID, "GH-Proxy", RelayHost, "gh-proxy", RelayPolicyURL},
-		{"gh-proxy-cdn", "GH-Proxy CDN", "cdn.gh-proxy.org", "gh-proxy", RelayPolicyURL},
-		{"gh-proxy-edgeone", "GH-Proxy EdgeOne", "edgeone.gh-proxy.org", "gh-proxy", RelayPolicyURL},
-		{"ghproxy-net", "GHProxy.net", "ghproxy.net", "ghproxy-net", "https://ghproxy.net/"},
+		{RelayID, textGHProxy, RelayHost, RelayID, RelayPolicyURL},
+		{relayGhProxyCdn, textGHProxyCDN, hostCdnGhProxyOrg, RelayID, RelayPolicyURL},
+		{relayGhProxyEdgeone, textGHProxyEdgeOne, hostEdgeoneGhProxyOrg, RelayID, RelayPolicyURL},
+		{relayGhproxyNet, pathGHProxyNet, pathGhproxyNet, relayGhproxyNet, urlGhproxyNet},
 	}
 }
 
@@ -42,7 +43,7 @@ func RelayName(id string) string {
 			return source.Name
 		}
 	}
-	return ""
+	return emptyString
 }
 func relayHost(host string) bool {
 	for _, source := range RelaySources() {
@@ -63,9 +64,35 @@ type RelayStatus struct {
 }
 
 type relayState struct {
-	status  RelayStatus
-	slot    chan struct{}
-	cooling time.Time
+	priority int
+	disabled bool
+	status   RelayStatus
+	slot     chan struct{}
+	cooling  time.Time
+}
+
+type RelayChoice struct {
+	ID      string
+	Enabled bool
+}
+
+func DefaultRelays() [4]RelayChoice {
+	var result [4]RelayChoice
+	for i, src := range RelaySources() {
+		result[i] = RelayChoice{src.ID, true}
+	}
+	return result
+}
+
+func (s *Service) SetRelayChoices(choices [4]RelayChoice) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for rank, choice := range choices {
+		state := s.relays[choice.ID]
+		state.priority = rank
+		state.disabled = !choice.Enabled
+	}
+	s.wakeRelaysLocked()
 }
 
 func (s *Service) RelayStatuses() []RelayStatus {
@@ -107,29 +134,29 @@ func (s *Service) initRelay() {
 	s.relayTransport = t
 	s.relayClient = &http.Client{Transport: t, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 || validateRelayURL(req.URL) != nil || req.URL.Host != via[0].URL.Host || req.URL.EscapedPath() != via[0].URL.EscapedPath() {
-			return errors.New("relay redirect refused")
+			return errors.New(errMsgRelayRedirectRefused)
 		}
 		return nil
 	}}
 }
 
 func validateRelayURL(u *url.URL) error {
-	if u == nil || u.Scheme != "https" || !relayHost(u.Host) || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("unsupported relay endpoint")
+	if u == nil || u.Scheme != httpsScheme || !relayHost(u.Host) || u.User != nil || u.RawQuery != emptyString || u.Fragment != emptyString {
+		return errors.New(errMsgUnsupportedRelayEndpoint)
 	}
-	inner, err := url.Parse(strings.TrimPrefix(u.EscapedPath(), "/"))
-	if err != nil || inner.Host != "github.com" {
-		return errors.New("invalid relay asset path")
+	inner, err := url.Parse(strings.TrimPrefix(u.EscapedPath(), slash))
+	if err != nil || inner.Host != githubHost {
+		return errors.New(errMsgInvalidRelayAssetPath)
 	}
 	return validateOriginalAsset(inner)
 }
 func validateOriginalAsset(u *url.URL) error {
-	if ValidateURL(u) != nil || u.Host != "github.com" || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("expected original public asset URL")
+	if ValidateURL(u) != nil || u.Host != githubHost || u.RawQuery != emptyString || u.Fragment != emptyString {
+		return errors.New(errMsgExpectedOriginalPublicAssetURL)
 	}
-	p := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(p) < 6 || p[0] == "" || p[1] == "" || p[2] != "releases" || p[3] != "download" || p[len(p)-1] == "" {
-		return errors.New("not a Release asset path")
+	p := strings.Split(strings.Trim(u.Path, slash), slash)
+	if len(p) < 6 || p[0] == emptyString || p[1] == emptyString || p[2] != releasesSegment || p[3] != downloadSegment || p[len(p)-1] == emptyString {
+		return errors.New(errMsgNotAReleaseAssetPath)
 	}
 	return nil
 }
@@ -145,41 +172,24 @@ func (s *Service) SetFallbackEnabled(enabled bool) {
 }
 
 type AssetPolicy struct {
+	Order            AssetOrder
+	OfficialOnly     bool
+	FailedRoute      AssetRoute
 	SHA256           string
 	AfterBodyFailure bool
 	FailedSource     string
 }
 
-// DoAsset keeps official priority and only crosses sources for trusted full digests.
-func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (res *http.Response, sourceID string, err error) {
-	eligible := s.FallbackEnabled() && (req.Method == http.MethodGet || req.Method == http.MethodHead) && policy.SHA256 != "" && validateOriginalAsset(req.URL) == nil && req.Header.Get("Authorization") == "" && req.Header.Get("Cookie") == "" && req.Context().Err() == nil
-	allowed := policy.AfterBodyFailure
-	if !eligible || !policy.AfterBodyFailure {
-		res, err = s.Do(req)
-		allowed = err != nil
-		if res != nil {
-			allowed = (&StatusError{Status: res.StatusCode}).Retryable()
-		}
-	}
-	if !allowed || !eligible || req.Context().Err() != nil {
-		return res, "official", err
-	}
-	if res != nil {
-		res.Body.Close()
-	}
-	if policy.AfterBodyFailure && RelayName(policy.FailedSource) != "" {
-		s.mu.Lock()
-		state := s.relays[policy.FailedSource]
-		state.status.Error = "body_failed"
-		state.status.RangeReadable = false
-		state.status.CoolingUntil = time.Now().Add(time.Minute)
-		s.mu.Unlock()
-	}
+func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID string, err error) {
 	// Each compiled endpoint is attempted at most once, under the caller context.
 	// Try idle operators first; queue only if every eligible operator is busy.
 	sources := RelaySources()
 	s.mu.Lock()
+	slices.SortStableFunc(sources, func(a, b RelaySource) int { return s.relays[a.ID].priority - s.relays[b.ID].priority })
 	preferred := s.relayPreferred
+	if !slices.Equal(sources, RelaySources()) {
+		preferred = emptyString
+	}
 	s.mu.Unlock()
 	for i, source := range sources {
 		if source.ID == preferred {
@@ -187,7 +197,7 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (res *http.Resp
 			break
 		}
 	}
-	lastSource := "official"
+	lastSource := sourceOfficial
 	for len(sources) > 0 {
 		s.mu.Lock()
 		wake := s.relayWake
@@ -200,11 +210,11 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (res *http.Resp
 			s.mu.Lock()
 			state := s.relays[source.ID]
 			group := s.relays[source.Group]
-			skip := time.Now().Before(state.status.CoolingUntil) || time.Now().Before(group.cooling)
+			skip := state.disabled || time.Now().Before(state.status.CoolingUntil) || time.Now().Before(group.cooling)
 			enabled := s.relayEnabled
 			s.mu.Unlock()
 			if !enabled {
-				return nil, lastSource, errors.New("attachment fallback disabled")
+				return nil, lastSource, errors.New(errMsgAttachmentFallbackDisabled)
 			}
 			if skip {
 				continue
@@ -224,8 +234,7 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (res *http.Resp
 			// A missing resource only rejects this endpoint. Limits and access denials
 			// stop all aliases of that operator, while independent operators remain usable.
 			if res.StatusCode == 404 || res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 429 || (&StatusError{Status: res.StatusCode}).Retryable() {
-				err = &StatusError{Status: res.StatusCode}
-				res.Body.Close()
+				err = errors.Join(&StatusError{Status: res.StatusCode}, res.Body.Close())
 				continue
 			}
 			return res, source.ID, nil
@@ -233,22 +242,24 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (res *http.Resp
 		if len(pending) == 0 {
 			break
 		}
+		resume := pauseAssetSetup(req.Context())
 		select {
 		case <-wake:
+			resume()
 		case <-req.Context().Done():
 			return nil, lastSource, req.Context().Err()
 		}
 		sources = pending
 	}
 	if err == nil || errors.Is(err, errRelayBusy) {
-		err = errors.New("no available attachment fallback")
+		err = errors.New(errMsgNoAvailableAttachmentFallback)
 	}
 	return nil, lastSource, err
 }
 
 func (s *Service) wakeRelaysLocked() { close(s.relayWake); s.relayWake = make(chan struct{}) }
 
-var errRelayBusy = errors.New("attachment fallback busy")
+var errRelayBusy = errors.New(errMsgAttachmentFallbackBusy)
 
 func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wait bool) (*http.Response, error) {
 	state := s.relays[source.ID]
@@ -269,41 +280,50 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	release := func() { once.Do(func() { <-state.slot; s.mu.Lock(); s.wakeRelaysLocked(); s.mu.Unlock() }) }
 	s.mu.Lock()
 	group := s.relays[source.Group]
-	blocked := (!probe && !s.relayEnabled) || time.Now().Before(group.cooling) || (!probe && time.Now().Before(state.status.CoolingUntil))
+	blocked := (!probe && (!s.relayEnabled || state.disabled)) || time.Now().Before(group.cooling) || (!probe && time.Now().Before(state.status.CoolingUntil))
 	s.mu.Unlock()
 	if blocked {
 		release()
-		return nil, errors.New("attachment fallback disabled or cooling down")
+		return nil, errors.New(errMsgAttachmentFallbackDisabledOrCoolingDown)
 	}
-	u, err := url.Parse("https://" + source.Host + "/" + req.URL.String())
+	u, err := url.Parse(httpsPrefix + source.Host + slash + req.URL.String())
 	if err != nil || validateRelayURL(u) != nil {
 		release()
-		return nil, errors.New("invalid attachment relay URL")
+		return nil, errors.New(errMsgInvalidAttachmentRelayURL)
 	}
 	ctx, cancel := context.WithCancel(req.Context())
-	timer := time.AfterFunc(12*time.Second, cancel)
-	proxyReq, _ := http.NewRequestWithContext(ctx, req.Method, u.String(), nil)
-	for _, name := range []string{"Range", "If-Range"} {
-		if value := req.Header.Get(name); value != "" {
+	if probe {
+		timer := time.AfterFunc(12*time.Second, cancel)
+		defer timer.Stop()
+	}
+	proxyReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), nil)
+	if err != nil {
+		cancel()
+		release()
+		return nil, err
+	}
+	for _, name := range []string{headerRange, headerIfRange} {
+		if value := req.Header.Get(name); value != emptyString {
 			proxyReq.Header.Set(name, value)
 		}
 	}
-	proxyReq.Header.Set("Accept-Encoding", "identity")
-	proxyReq.Header.Set("User-Agent", "GitHub-Downloader")
+	proxyReq.Header.Set(headerAcceptEncoding, identityEncoding)
+	proxyReq.Header.Set(headerUserAgent, userAgent)
 	start := time.Now()
-	res, err := s.relayClient.Do(proxyReq)
-	timer.Stop()
+	client := *s.relayClient
+	client.Transport = budgetTransport{&s.budget, client.Transport}
+	res, err := client.Do(proxyReq)
 	if err != nil && req.Context().Err() == nil && ctx.Err() != nil {
 		err = context.DeadlineExceeded
 	}
-	o := Observation{Host: source.Host, Route: "third-party", Duration: time.Since(start)}
+	o := Observation{Host: source.Host, Route: sourceThirdParty, Duration: time.Since(start)}
 	s.mu.Lock()
 	state.status.CheckedAt = time.Now()
 	state.status.RangeReadable = false
-	state.status.Error = ""
+	state.status.Error = emptyString
 	state.status.Status = 0
 	if err != nil {
-		state.status.Error = "request_failed"
+		state.status.Error = codeRequestFailed
 		if req.Context().Err() == nil {
 			state.status.CoolingUntil = time.Now().Add(time.Minute)
 		}
@@ -311,7 +331,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 		state.status.Status = res.StatusCode
 		o.Status = res.StatusCode
 		if res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 429 || res.StatusCode == 503 {
-			group.cooling = retryAfter(res.Header.Get("Retry-After"))
+			group.cooling = retryAfter(res.Header.Get(headerRetryAfter))
 		} else if (&StatusError{Status: res.StatusCode}).Retryable() {
 			state.status.CoolingUntil = time.Now().Add(time.Minute)
 		}
@@ -320,9 +340,9 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	if err != nil {
 		cancel()
 		release()
-		o.Error = "request_failed"
+		o.Error = codeRequestFailed
 		s.record(o)
-		return nil, fmt.Errorf("attachment fallback %s failed: %w", source.ID, safeError(err))
+		return nil, fmt.Errorf(errMsgAttachmentFallbackFailed, source.ID, safeError(err))
 	}
 	s.record(o)
 	res.Body = &relayBody{ReadCloser: res.Body, done: func() { cancel(); release() }, complete: func() {
@@ -341,7 +361,7 @@ func retryAfter(value string) time.Time {
 	if date, err := http.ParseTime(value); err == nil && date.After(until) {
 		return date
 	}
-	if duration, err := time.ParseDuration(value + "s"); err == nil && time.Now().Add(duration).After(until) {
+	if duration, err := time.ParseDuration(value + secondsSuffix); err == nil && time.Now().Add(duration).After(until) {
 		return time.Now().Add(duration)
 	}
 	return until
@@ -354,33 +374,36 @@ func (s *Service) ProbeRelay(ctx context.Context, id string) error {
 		if source.ID == id {
 			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-1.8.2.tar.gz", nil)
-			req.Header.Set("Range", "bytes=0-16383")
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
+			if err != nil {
+				return err
+			}
+			req.Header.Set(headerRange, probeRange)
 			res, err := s.requestRelay(req, source, true, true)
 			if err == nil {
-				defer res.Body.Close()
-				if res.StatusCode != 206 || res.Header.Get("Content-Range") != "bytes 0-16383/1959950" {
-					err = errors.New("relay Range check failed")
+				if res.StatusCode != 206 || res.Header.Get(headerContentRange) != probeContentRange {
+					err = errors.New(errMsgRelayRangeCheckFailed)
 				} else {
 					var data []byte
 					data, err = io.ReadAll(io.LimitReader(res.Body, 16385))
 					sum := sha256.Sum256(data)
-					if err == nil && (len(data) != 16384 || hex.EncodeToString(sum[:]) != "3097ab4cfd37421e22c5607a0bbe81f7049de512b26fa1c1bb35377596742400") {
-						err = errors.New("relay Range content mismatch")
+					if err == nil && (len(data) != 16384 || hex.EncodeToString(sum[:]) != probeSHA256) {
+						err = errors.New(errMsgRelayRangeContentMismatch)
 					}
 				}
+				err = errors.Join(err, res.Body.Close())
 			}
 			s.mu.Lock()
 			state := s.relays[id]
 			state.status.RangeReadable = err == nil
 			if err != nil {
-				state.status.Error = "probe_failed"
+				state.status.Error = codeProbeFailed
 			}
 			s.mu.Unlock()
 			return err
 		}
 	}
-	return errors.New("unknown attachment fallback")
+	return errors.New(errMsgUnknownAttachmentFallback)
 }
 
 type relayBody struct {

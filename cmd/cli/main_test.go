@@ -10,18 +10,18 @@ import (
 func TestLocalCommandsAndCandidateValidation(t *testing.T) {
 	var out, diagnostics bytes.Buffer
 	dir := t.TempDir()
-	if err := run([]string{"--data-dir", dir, "tasks"}, &out, &diagnostics); err != nil {
+	if err := run([]string{testDataDir, dir, commandTasks}, &out, &diagnostics); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := run([]string{"--data-dir", dir, "candidate", "github.com", "8.8.8.8"}, &out, &diagnostics); err != nil || !strings.Contains(out.String(), "1h") {
-		t.Fatalf("candidate: %s %v", out.String(), err)
+	if err := run([]string{testDataDir, dir, commandCandidate, githubHost, test8888}, &out, &diagnostics); err != nil || !strings.Contains(out.String(), candidateLifetime) {
+		t.Fatalf(msgCandidate, out.String(), err)
 	}
-	if err := run([]string{"--data-dir", dir, "candidate", "github.com", "198.18.0.1"}, &out, &diagnostics); err == nil {
-		t.Fatal("fake IP accepted")
+	if err := run([]string{testDataDir, dir, commandCandidate, githubHost, test1981801}, &out, &diagnostics); err == nil {
+		t.Fatal(msgFakeIPAccepted)
 	}
 	if err := run(nil, &out, &diagnostics); err == nil {
-		t.Fatal("missing command accepted")
+		t.Fatal(msgMissingCommandAccepted)
 	}
 }
 
@@ -32,34 +32,34 @@ func TestFallbackOptInPersistsAndInvalidChoiceIsRejected(t *testing.T) {
 		args    []string
 		enabled string
 	}{
-		{[]string{"fallback"}, `"enabled": false`},
-		{[]string{"fallback", "on"}, `"enabled": true`},
-		{[]string{"fallback"}, `"enabled": true`},
-		{[]string{"fallback", "off"}, `"enabled": false`},
+		{[]string{commandFallback}, testEnabledFalse},
+		{[]string{commandFallback, optionOn}, testEnabledTrue},
+		{[]string{commandFallback}, testEnabledTrue},
+		{[]string{commandFallback, optionOff}, testEnabledFalse},
 	} {
 		out.Reset()
-		args := append([]string{"--data-dir", dir}, step.args...)
+		args := append([]string{testDataDir, dir}, step.args...)
 		if err := run(args, &out, &diagnostics); err != nil || !strings.Contains(out.String(), step.enabled) {
-			t.Fatalf("%v: %s %v", step.args, out.String(), err)
+			t.Fatalf(msgFallbackOptInPersistsAndInvalidChoiceIsRejected, step.args, out.String(), err)
 		}
 	}
 	out.Reset()
-	if err := run([]string{"--data-dir", dir, "fallback", "on"}, &out, &diagnostics); err != nil {
+	if err := run([]string{testDataDir, dir, commandFallback, optionOn}, &out, &diagnostics); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := run([]string{"--data-dir", dir, "--system-dns", "fallback"}, &out, &diagnostics); err != nil || !strings.Contains(out.String(), `"enabled": false`) {
-		t.Fatalf("baseline inherited relay opt-in: %s %v", out.String(), err)
+	if err := run([]string{testDataDir, dir, testSystemDns, commandFallback}, &out, &diagnostics); err != nil || !strings.Contains(out.String(), testEnabledFalse) {
+		t.Fatalf(msgBaselineInheritedRelayOptIn, out.String(), err)
 	}
-	if err := run([]string{"--data-dir", dir, "fallback", "anything"}, &out, &diagnostics); err == nil {
-		t.Fatal("unknown setting accepted")
+	if err := run([]string{testDataDir, dir, commandFallback, testAnything}, &out, &diagnostics); err == nil {
+		t.Fatal(msgUnknownSettingAccepted)
 	}
 }
 
 func TestRelayInventoryAndExplicitCheckArguments(t *testing.T) {
 	dir := t.TempDir()
 	var out, diagnostics bytes.Buffer
-	if err := run([]string{"--data-dir", dir, "fallback"}, &out, &diagnostics); err != nil {
+	if err := run([]string{testDataDir, dir, commandFallback}, &out, &diagnostics); err != nil {
 		t.Fatal(err)
 	}
 	var data struct {
@@ -72,13 +72,13 @@ func TestRelayInventoryAndExplicitCheckArguments(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &data); err != nil {
 		t.Fatal(err)
 	}
-	if data.Enabled || len(data.Sources) != 4 || data.Sources[3].ID != "ghproxy-net" {
+	if data.Enabled || len(data.Sources) != 4 || data.Sources[3].ID != testGhproxyNet {
 		t.Fatal(data)
 	}
-	for _, args := range [][]string{{"relay-test"}, {"relay-test", "unknown"}, {"relay-test", "ghproxy-net", "extra"}} {
+	for _, args := range [][]string{{commandRelayTest}, {commandRelayTest, testUnknown}, {commandRelayTest, testGhproxyNet, testExtra}} {
 		out.Reset()
-		if err := run(append([]string{"--data-dir", dir}, args...), &out, &diagnostics); err == nil {
-			t.Fatal("invalid check accepted", args)
+		if err := run(append([]string{testDataDir, dir}, args...), &out, &diagnostics); err == nil {
+			t.Fatal(msgInvalidCheckAccepted, args)
 		}
 	}
 }

@@ -4,6 +4,8 @@
 
 ## 核心决策
 
+- [桌面软件更新](software-updates.md)使用 GitHub Releases 平台清单、项目密钥验签和 MyGo 回滚机制。
+
 - Go 实现网络优化、应用服务和自研下载模块，MyGo 1.0 系列原生 UI（锁定 M0 验证通过的具体版本）。
 - 官方直连优先：以 https://raw.hellogithub.com/hosts.json（HelloGitHub / GitHub520）作为应用内域名映射首选数据源，系统 DNS 为补充；按域名验证 IP，保留原始 HTTPS 域名及证书校验，不改变系统 DNS 或 Hosts。
 - 官方网络路径无法满足请求时，参考 https://github.com/docmirror/dev-sidecar 的规则式请求转发、备选站点及故障切换设计，在 Go 应用内使用经审查的第三方公开资源通道；元数据及附件分别声明支持能力。
@@ -31,13 +33,18 @@
 | [产品需求与范围](product-requirements.md) | 交付范围、用户体验、优先级 |
 | [系统架构](architecture.md) | 模块边界、依赖、数据与接口 |
 | [官方连接优化](network-optimization.md) | 域名 IP 候选、探测、直连优先、故障转移 |
+| [本机 DNS 与 IP 优选](local-dns-selection.md) | 手动启动、可选阿里 DoH、多来源候选、本机验证、过期与退出机制 |
 | [第三方通道与元数据](source-manager.md) | 公共资源通道、元数据降级、来源信任 |
 | [下载模块](download-engine.md) | HTTP 传输、续传、状态、校验 |
+| [我的应用](application-library.md) | 下载历史聚合、版本跟踪、缓存、刷新预算及卡片交互 |
 | [研发与测试计划](development-plan.md) | 原型顺序、网络实测、发布门禁 |
-| [UI 设计规范](ui-design.md) | 原生界面、主题变量、图标、组件、交互与视觉验收 |
+| [桌面设计基准](../DESIGN.md) | UI 开发入口，确定视觉来源和导航结构 |
+| [Stitch 界面索引](design/README.md) | 27 组视觉基准，按页面、主题、状态和平台选择 PNG 与对应 HTML |
+| [UI 设计规范](ui-design.md) | 将 Stitch 稿转换为 MyGo 原生布局、主题、交互和验收要求 |
+| [UI 数据表、设置与外部接口盘点](ui-data-inventory.md) | 页面依赖、SQLite 现状、配置字典、接口及待补能力 |
 | [Go 编码与工程规范](coding-standards.md) | 模块边界、并发、错误处理、测试、版本与交付 |
 | [DevSidecar 通道融合](devsidecar-proxies.md) | 四个内置附件入口、失败切换、限流、检测与真实样本 |
-| [首轮实施记录](implementation-status.md) | M0/M1 实际实现、运行方式、验收证据及阶段边界 |
+| [实施与验收记录](implementation-status.md) | 各阶段的实际实现、运行方式和验收证据，历史界面不作为设计依据 |
 
 ## 设计状态
 

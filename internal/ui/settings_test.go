@@ -1,0 +1,298 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/app"
+	"github.com/lifei6671/github-downloader/internal/network"
+)
+
+func TestDownloadPreferences(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	tt.Resize(1180, 900)
+	v.openSettings(keyDownloadPrefs)
+	path, err := downloadDirectory(emptyString)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.volume.Set(diskSnapshot{path: path})
+	tt.Frame()
+	if !tt.HasText(path) {
+		t.Fatal(msgResolvedPathMissing, tt.Texts())
+	}
+	if tt.HasText(wantSpeedUnit) || tt.HasText(wantSpeedApply) {
+		t.Fatal(msgEditorOpenBeforeChoosingCustomLimit)
+	}
+	click(t, tt, wantUnlimited)
+	click(t, tt, wantSpeedCustom)
+	tt.Type(test12)
+	v.openSettings(keyData)
+	tt.Frame()
+	v.openSettings(keyDownloadPrefs)
+	tt.Frame()
+	if tt.HasText(wantSpeedApply) || v.prefs.Peek().MaxBytesPerSecond != 0 {
+		t.Fatal(msgUnsavedSpeedSurvivedLeavingSettings, tt.Texts())
+	}
+	click(t, tt, wantUnlimited)
+	click(t, tt, test5MiBS)
+	if v.prefs.Peek().MaxBytesPerSecond != 5<<20 || !tt.HasText(test5MiBS) {
+		t.Fatal(msgPresetNotApplied, tt.Texts())
+	}
+	edit := func(active string) {
+		t.Helper()
+		click(t, tt, active)
+		click(t, tt, wantSpeedCustom)
+		tt.Frame()
+		if !tt.HasText(wantSpeedUnit) || !tt.HasText(wantCancel) {
+			t.Fatal(tt.Texts())
+		}
+	}
+	edit(test5MiBS)
+	tt.Type(zeroText)
+	tt.Frame()
+	tt.KeyPress(0, ui.KeyEnter)
+	tt.Frame()
+	if !tt.HasText(v.tr(keySpeedInvalid)()) || v.prefs.Peek().MaxBytesPerSecond != 5<<20 {
+		t.Fatal(msgInvalidValueChangedLimit, tt.Texts())
+	}
+	click(t, tt, wantCancel)
+	edit(test5MiBS)
+	tt.Type(test15)
+	tt.Frame()
+	click(t, tt, wantSpeedApply)
+	if v.prefs.Peek().MaxBytesPerSecond != 1536<<10 || !tt.HasText(test15MiBS) || tt.HasText(wantSpeedApply) {
+		t.Fatal(msgSpeedLimitNotApplied, tt.Texts())
+	}
+	edit(test15MiBS)
+	tt.Type(test4)
+	tt.KeyPress(0, ui.KeyEscape)
+	tt.Frame()
+	if !tt.HasText(test15MiBS) || tt.HasText(wantCancel) {
+		t.Fatal(msgEscapeDidNotDiscardEdit, tt.Texts())
+	}
+	edit(test15MiBS)
+	tt.Type(test325)
+	tt.KeyPress(0, ui.KeyEnter)
+	tt.Frame()
+	if v.prefs.Peek().MaxBytesPerSecond != 13<<18 {
+		t.Fatal(msgEnterDidNotSave, tt.Texts())
+	}
+	click(t, tt, test325MiBS)
+	click(t, tt, wantUnlimited)
+	if v.prefs.Peek().MaxBytesPerSecond != 0 {
+		t.Fatal(msgLimitNotRemoved)
+	}
+	click(t, tt, test3)
+	click(t, tt, wantUnlimited)
+	if v.prefs.Peek().MaxActive != 0 {
+		t.Fatal(msgTaskCapNotRemoved, tt.Texts())
+	}
+	v.page.Set(pageDownloads)
+	tt.Frame()
+	if !tt.HasText(test00KiBS0) {
+		t.Fatal(tt.Texts())
+	}
+}
+
+func TestParseSpeed(t *testing.T) {
+	for _, invalid := range []string{emptyString, zeroText, test10001, test00001, test1ParseSpeed, testNaN, testInf, test1e8, test151, test999999999999999999999} {
+		if _, ok := parseSpeed(invalid); ok {
+			t.Error(msgInvalidValueAccepted, invalid)
+		}
+	}
+	for _, input := range []string{test0001, test0125, test15, test20} {
+		n, ok := parseSpeed(input)
+		if !ok || speedValue(n) != input {
+			t.Error(input, n, ok)
+		}
+	}
+}
+
+func TestDataSettingsConfirmation(t *testing.T) {
+	tt, v := shellFixture(t)
+	v.openSettings(keyData)
+	p := app.Defaults()
+	p.MaxActive = 2
+	v.prefs.Set(p)
+	advance := func() {
+		tt.Frame()
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+	}
+	advance()
+	for _, key := range []string{keyClearMapping, keyClearCompleted, keyRestoreDefaults} {
+		trigger := v.tr(key + suffixAction)()
+		confirm := v.tr(key + suffixConfirm)()
+		click(t, tt, trigger)
+		advance()
+		if !tt.HasText(confirm) || !tt.HasText(v.tr(key+suffixHint)()) || !tt.Focused(wantCancel) || v.prefs.Peek() != p {
+			t.Fatal(key, tt.Focused(wantCancel), tt.Texts())
+		}
+		switch key {
+		case keyClearMapping:
+			click(t, tt, v.tr(keyClearCompletedAction)())
+			advance()
+			if tt.HasText(confirm) || !tt.HasText(v.tr(keyClearCompletedConfirm)()) {
+				t.Fatal(msgCannotSwitchConfirmationRows, tt.Texts())
+			}
+			click(t, tt, wantCancel)
+		case keyClearCompleted:
+			tt.KeyPress(0, ui.KeyEscape)
+		case keyRestoreDefaults:
+			click(t, tt, wantCancel)
+		}
+		advance()
+		if tt.HasText(confirm) || v.prefs.Peek() != p {
+			t.Fatal(msgCancelDidNotDismiss, key)
+		}
+	}
+	click(t, tt, wantRestoreDefaultsAction)
+	advance()
+	v.openSettings(keyDownloadPrefs)
+	advance()
+	v.openSettings(keyData)
+	advance()
+	if tt.HasText(wantRestoreDefaultsConfirm) {
+		t.Fatal(msgStalePendingConfirmation)
+	}
+	click(t, tt, wantRestoreDefaultsAction)
+	advance()
+	click(t, tt, wantRestoreDefaultsConfirm)
+	advance()
+	if v.prefs.Peek() != app.Defaults() || !tt.HasText(wantDefaultsRestored) {
+		t.Fatal(v.prefs.Peek(), tt.Texts())
+	}
+	tt.Advance(resultDuration)
+	advance()
+	if tt.HasText(wantDefaultsRestored) || !tt.HasText(wantRestoreDefaultsAction) {
+		t.Fatal(msgResetFeedbackDidNotClear)
+	}
+}
+
+func TestRelaySaveFailureKeepsEffectiveSwitch(t *testing.T) {
+	a, err := app.Open(t.Context(), t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	tt, v := shellFixture(t)
+	tt.Resize(1280, 900)
+	v.openSettings(pageChannels)
+	tt.Frame()
+	tt.Advance(time.Second)
+	v.app = a
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	v.ctx = ctx
+	v.background = func(f func()) { f() }
+	v.post = func(f func()) { f() }
+	var reported error
+	v.report = func(err error) { reported = err }
+	label := network.RelaySources()[0].Name
+	click(t, tt, label)
+	if !errors.Is(reported, context.Canceled) || !v.prefs.Peek().Relays[0].Enabled || !a.Preferences().Relays[0].Enabled {
+		t.Fatalf(msgFailedSaveChangedRelaySettings, reported)
+	}
+	// A single retry must still disable the service, not turn it back on.
+	v.ctx = t.Context()
+	click(t, tt, label)
+	if a.Preferences().Relays[0].Enabled || v.prefs.Peek().Relays[0].Enabled {
+		t.Fatal(msgSwitchKeptTheFailedEdit)
+	}
+}
+
+func TestAutoCheckSaveFailureKeepsEffectiveSettings(t *testing.T) {
+	a, err := app.Open(t.Context(), t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.openSettings(keyDownloadPrefs)
+	tt.Frame()
+	v.app = a
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	v.ctx = ctx
+	v.background = func(f func()) { f() }
+	v.post = func(f func()) { f() }
+	var reported error
+	v.report = func(err error) { reported = err }
+	click(t, tt, wantAutoCheck)
+	if !errors.Is(reported, context.Canceled) || !v.prefs.Peek().Library.Auto || !tt.HasText(test12LibraryPreferences) {
+		t.Fatalf(msgFailedSaveChangedAutoCheckSettings, reported, tt.Texts())
+	}
+	v.ctx = t.Context()
+	click(t, tt, wantAutoCheck)
+	if a.Preferences().Library.Auto || v.prefs.Peek().Library.Auto || tt.HasText(test12LibraryPreferences) {
+		t.Fatal(msgSwitchDidNotRecoverAfterRetry)
+	}
+}
+
+func TestCleanupFeedbackAfterConfirmation(t *testing.T) {
+	a, err := app.Open(t.Context(), t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	tt, v := shellFixture(t)
+	v.app = a
+	v.ctx = t.Context()
+	v.background = func(f func()) { f() }
+	v.post = func(f func()) { f() }
+	var reported error
+	v.report = func(err error) {
+		if err != nil {
+			reported = err
+		}
+	}
+	v.openSettings(keyData)
+	advance := func(d time.Duration) { tt.Frame(); tt.Advance(d); tt.Frame() }
+	advance(time.Second)
+	for _, key := range []string{keyClearMapping, keyClearCompleted} {
+		click(t, tt, v.tr(key+suffixAction)())
+		advance(250 * time.Millisecond)
+		var work func()
+		v.background = func(f func()) { work = f }
+		click(t, tt, v.tr(key+suffixConfirm)())
+		advance(250 * time.Millisecond)
+		if _, waiting := tt.Find(v.tr(keyWaitingIo)()); work == nil || !waiting || tt.HasText(wantCleared) {
+			t.Fatal(msgMissingPendingState, key, tt.Texts())
+		}
+		v.background = func(f func()) { f() }
+		work()
+		advance(250 * time.Millisecond)
+		if reported != nil || !tt.HasText(wantCleared) {
+			t.Fatal(key, reported, tt.Texts())
+		}
+		advance(resultDuration)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	v.ctx = ctx
+	click(t, tt, wantClearMappingAction)
+	advance(250 * time.Millisecond)
+	click(t, tt, wantClearMappingConfirm)
+	advance(250 * time.Millisecond)
+	if reported == nil || tt.HasText(wantCleared) {
+		t.Fatal(msgFailedCleanupMustNotReportSuccess, reported)
+	}
+}

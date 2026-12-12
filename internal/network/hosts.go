@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,18 +19,22 @@ import (
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
+var ErrInvalidIP = errors.New(errMsgCandidateMustBeAPublicIP)
+
 const HostsURL = "https://raw.hellogithub.com/hosts.json"
 
 var officialHosts = map[string]bool{
-	"github.com": true, "api.github.com": true,
-	"release-assets.githubusercontent.com": true, "objects.githubusercontent.com": true,
+	githubHost: true, apiHost: true,
+	releaseAssetsHost: true, objectsHost: true,
 }
 
+var benchmarkRange = netip.MustParsePrefix(benchmarkNetwork)
+
 var specialRanges = []netip.Prefix{
-	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix(sharedAddressSpace), netip.MustParsePrefix(protocolAssignments),
+	netip.MustParsePrefix(documentationNet1), benchmarkRange,
+	netip.MustParsePrefix(documentationNet2), netip.MustParsePrefix(documentationNet3),
+	netip.MustParsePrefix(reservedIPv4), netip.MustParsePrefix(documentationIPv6),
 }
 
 func publicIP(ip netip.Addr) bool {
@@ -57,6 +62,7 @@ type HostsSnapshot struct {
 
 // Hosts loads the last valid mapping and replaces it only after validation.
 type Hosts struct {
+	refreshMu sync.Mutex
 	mu        sync.RWMutex
 	snapshot  HostsSnapshot
 	store     *store.Store
@@ -72,15 +78,15 @@ type CandidateOverride struct {
 
 func NewHosts(ctx context.Context, db *store.Store) (*Hosts, error) {
 	h := &Hosts{store: db, client: &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: 3 * time.Second}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 3 || req.URL.Scheme != "https" || req.URL.Host != "raw.hellogithub.com" {
-			return errors.New("mapping redirect refused")
+		if len(via) >= 3 || req.URL.Scheme != httpsScheme || req.URL.Host != mappingHost {
+			return errors.New(errMsgMappingRedirectRefused)
 		}
 		return nil
 	}}}
-	if err := db.Get(ctx, "hosts", &h.snapshot); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := db.Get(ctx, hostsKey, &h.snapshot); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if err := db.Get(ctx, "candidate_overrides", &h.overrides); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := db.Get(ctx, candidateOverridesKey, &h.overrides); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if h.overrides == nil {
@@ -89,15 +95,19 @@ func NewHosts(ctx context.Context, db *store.Store) (*Hosts, error) {
 	return h, nil
 }
 
+// CandidateHosts includes Raw for artwork only. ValidateURL still disallows
+// Raw for ordinary requests, attachment redirects and metadata.
+func CandidateHosts() []string { return append(DiagnosticHosts(), iconHost) }
+
 // Override explicitly installs public candidates for one hour; TLS still verifies the host.
 func (h *Hosts) Override(ctx context.Context, host string, ips []string) error {
-	if (!officialHosts[host] && !relayHost(host)) || len(ips) == 0 || len(ips) > 8 {
-		return errors.New("invalid candidate host or count")
+	if (!officialHosts[host] && host != iconHost && !relayHost(host)) || len(ips) == 0 || len(ips) > 8 {
+		return errors.New(errMsgInvalidCandidateHostOrCount)
 	}
 	for _, value := range ips {
 		ip, err := netip.ParseAddr(value)
 		if err != nil || !publicIP(ip) {
-			return errors.New("candidate must be a public IP")
+			return ErrInvalidIP
 		}
 	}
 	h.mu.Lock()
@@ -107,22 +117,29 @@ func (h *Hosts) Override(ctx context.Context, host string, ips []string) error {
 		next[key] = value
 	}
 	next[host] = CandidateOverride{IPs: append([]string(nil), ips...), ExpiresAt: time.Now().Add(time.Hour)}
-	if err := h.store.Put(ctx, "candidate_overrides", next); err != nil {
+	if err := h.store.Put(ctx, candidateOverridesKey, next); err != nil {
 		return err
 	}
 	h.overrides = next
 	return nil
 }
 
-func (h *Hosts) candidates(host string) []string {
+func (h *Hosts) candidates(host, local string) []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	var result []string
 	if entry := h.overrides[host]; time.Now().Before(entry.ExpiresAt) {
 		result = append(result, entry.IPs...)
 	}
+	if local != emptyString && !slices.Contains(result, local) {
+		result = append(result, local)
+	}
 	if !h.snapshot.ConfirmedAt.IsZero() && time.Since(h.snapshot.ConfirmedAt) <= 2*time.Hour {
-		result = append(result, h.snapshot.Entries[host]...)
+		for _, ip := range h.snapshot.Entries[host] {
+			if !slices.Contains(result, ip) {
+				result = append(result, ip)
+			}
+		}
 	}
 	return result
 }
@@ -130,22 +147,22 @@ func (h *Hosts) candidates(host string) []string {
 // ParseHosts validates the upstream array and keeps only supported business hosts.
 func ParseHosts(data []byte) (map[string][]string, error) {
 	if len(data) > 256<<10 {
-		return nil, errors.New("mapping response exceeds 256 KiB")
+		return nil, errors.New(errMsgMappingResponseExceeds256KiB)
 	}
 	var rows [][]string
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return nil, fmt.Errorf("mapping JSON: %w", err)
+		return nil, fmt.Errorf(errMsgMappingJSON, err)
 	}
 	if len(rows) > 2048 {
-		return nil, errors.New("too many mapping records")
+		return nil, errors.New(errMsgTooManyMappingRecords)
 	}
 	result := map[string][]string{}
 	for _, row := range rows {
 		if len(row) != 2 {
-			return nil, errors.New("mapping record must contain IP and host")
+			return nil, errors.New(errMsgMappingRecordMustContainIPAndHost)
 		}
-		host := strings.ToLower(strings.TrimSuffix(row[1], "."))
-		if !officialHosts[host] {
+		host := strings.ToLower(strings.TrimSuffix(row[1], dot))
+		if !officialHosts[host] && host != iconHost {
 			continue
 		}
 		ip, err := netip.ParseAddr(row[0])
@@ -164,7 +181,7 @@ func ParseHosts(data []byte) (map[string][]string, error) {
 		}
 	}
 	if len(result) == 0 {
-		return nil, errors.New("mapping contains no valid business hosts")
+		return nil, errors.New(errMsgMappingContainsNoValidBusinessHosts)
 	}
 	return result, nil
 }
@@ -180,27 +197,33 @@ func (h *Hosts) Snapshot() HostsSnapshot {
 	return s
 }
 
-func (h *Hosts) Refresh(ctx context.Context) error {
+func (h *Hosts) Refresh(ctx context.Context) (returnErr error) {
+	h.refreshMu.Lock()
+	defer h.refreshMu.Unlock()
 	previous := h.Snapshot()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, HostsURL, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("If-None-Match", previous.ETag)
-	req.Header.Set("If-Modified-Since", previous.LastModified)
+	req.Header.Set(headerIfNoneMatch, previous.ETag)
+	req.Header.Set(headerIfModifiedSince, previous.LastModified)
 	res, err := h.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("refresh mapping: %w", err)
+		return fmt.Errorf(errMsgRefreshMapping, err)
 	}
-	defer res.Body.Close()
+	defer func() {
+		if closeErr := res.Body.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, closeErr)
+		}
+	}()
 	next := previous
 	if res.StatusCode == http.StatusNotModified {
 		if len(previous.Entries) == 0 {
-			return errors.New("mapping returned 304 without a cached snapshot")
+			return errors.New(errMsgMappingReturned304WithoutACachedSnapshot)
 		}
 	} else {
 		if res.StatusCode != http.StatusOK {
-			return fmt.Errorf("mapping HTTP %d", res.StatusCode)
+			return fmt.Errorf(errMsgMappingHTTP, res.StatusCode)
 		}
 		data, err := io.ReadAll(io.LimitReader(res.Body, (256<<10)+1))
 		if err != nil {
@@ -211,14 +234,58 @@ func (h *Hosts) Refresh(ctx context.Context) error {
 			return err
 		}
 		sum := sha256.Sum256(data)
-		next = HostsSnapshot{Entries: entries, ETag: res.Header.Get("ETag"), LastModified: res.Header.Get("Last-Modified"), FetchedAt: time.Now(), SHA256: hex.EncodeToString(sum[:])}
+		next = HostsSnapshot{Entries: entries, ETag: res.Header.Get(headerETag), LastModified: res.Header.Get(headerLastModified), FetchedAt: time.Now(), SHA256: hex.EncodeToString(sum[:])}
 	}
 	next.ConfirmedAt = time.Now()
-	if err := h.store.Put(ctx, "hosts", next); err != nil {
+	if err := h.store.Put(ctx, hostsKey, next); err != nil {
 		return err
 	}
 	h.mu.Lock()
 	h.snapshot = next
 	h.mu.Unlock()
 	return nil
+}
+
+func (h *Hosts) ClearCache(ctx context.Context) error {
+	h.refreshMu.Lock()
+	defer h.refreshMu.Unlock()
+	if err := h.store.Put(ctx, hostsKey, HostsSnapshot{}); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.snapshot = HostsSnapshot{}
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *Hosts) ClearOverride(ctx context.Context, host string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	next := make(map[string]CandidateOverride)
+	for k, v := range h.overrides {
+		if k != host {
+			next[k] = v
+		}
+	}
+	if err := h.store.Put(ctx, candidateOverridesKey, next); err != nil {
+		return err
+	}
+	h.overrides = next
+	return nil
+}
+
+func (h *Hosts) Preferred(host string) string {
+	ip, _ := h.PreferredUntil(host)
+	return ip
+}
+
+// PreferredUntil reads the manual address and its expiry under the same lock.
+func (h *Hosts) PreferredUntil(host string) (string, time.Time) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	entry := h.overrides[host]
+	if time.Now().Before(entry.ExpiresAt) && len(entry.IPs) > 0 {
+		return entry.IPs[0], entry.ExpiresAt
+	}
+	return emptyString, time.Time{}
 }

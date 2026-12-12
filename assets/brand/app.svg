@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>GitHub Downloader</title>
+  <defs>
+    <linearGradient id="blue" x1="0.16" y1="0" x2="0.82" y2="1">
+      <stop stop-color="#009aff"/>
+      <stop offset=".38" stop-color="#0052f5"/>
+      <stop offset=".75" stop-color="#0032d1"/>
+      <stop offset="1" stop-color="#00149e"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".09" cy=".02" r=".62">
+      <stop stop-color="#00eaff" stop-opacity=".94"/>
+      <stop offset=".53" stop-color="#00b8ff" stop-opacity=".33"/>
+      <stop offset="1" stop-color="#008aff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2=".14" y2="1">
+      <stop stop-color="#fff" stop-opacity=".43"/>
+      <stop offset=".23" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".74" stop-color="#00104d" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000d57" stop-opacity=".33"/>
+    </linearGradient>
+    <linearGradient id="mint" gradientUnits="userSpaceOnUse" x1="651" y1="195" x2="492" y2="596">
+      <stop stop-color="#6affda"/>
+      <stop offset=".55" stop-color="#28f3ca"/>
+      <stop offset=".73" stop-color="#42f7d5"/>
+      <stop offset=".96" stop-color="#edfffd"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="436" y1="493" x2="498" y2="547">
+      <stop stop-color="#fff"/>
+      <stop offset=".92" stop-color="#dce9ff"/>
+      <stop offset="1" stop-color="#b3cff8"/>
+    </linearGradient>
+    <filter id="lift" x="-.25" y="-.25" width="1.5" height="1.5" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="15"/>
+      <feOffset dy="18" result="offset"/>
+      <feFlood flood-color="#000960" flood-opacity=".52"/>
+      <feComposite in2="SourceAlpha" operator="out" result="ink"/>
+      <feComposite in="ink" in2="offset" operator="in"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <path id="tile" d="M512 40 H648 C757 40 821 44 877 86 C902 105 919 122 938 147 C980 203 984 267 984 376 V648 C984 757 980 821 938 877 C919 902 902 919 877 938 C821 980 757 984 648 984 H376 C267 984 203 980 147 938 C122 919 105 902 86 877 C44 821 40 757 40 648 V376 C40 267 44 203 86 147 C105 122 122 105 147 86 C203 44 267 40 376 40 Z"/>
+  </defs>
+  <use href="#tile" fill="url(#blue)"/>
+  <use href="#tile" fill="url(#light)" stroke="url(#rim)" stroke-width="5"/>
+  <g transform="translate(0 -9)" filter="url(#lift)" fill-rule="evenodd">
+    <path fill="url(#fold)" d="M260 397.445 C279 543 457 508 458 615 L566 615 C566 451 360 488 357 373.573 A114 114 0 1 0 260 397.445 Z M284 233 A53 53 0 1 0 284 339 A53 53 0 1 0 284 233 Z"/>
+    <path fill="url(#mint)" d="M667 373.573 C664 488 458 451 458 615 V679 H376 C345 679 332 713 353 735 L488 870 Q512 894 536 870 L671 735 C692 713 679 679 648 679 H566 V615 C567 508 745 543 764 397.445 A114 114 0 1 0 667 373.573 Z M740 233 A53 53 0 1 0 740 339 A53 53 0 1 0 740 233 Z"/>
+  </g>
+</svg>

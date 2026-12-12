@@ -7,42 +7,69 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func pair(light, dark string) s.Color { return s.LightDark(s.Hex(light), s.Hex(dark)) }
+
 var (
-	canvasColor        = s.LightDark(s.Hex("#f2eff3"), s.Hex("#1a191b")) // mauve3 / mauve2
-	shellColor         = s.LightDark(s.Hex("#f2eff3"), s.Hex("#1a191b"))
-	panelColor         = s.LightDark(s.Hex("#fdfcfd"), s.Hex("#232225")) // mauve1 / mauve3
-	navSelectionColor  = s.LightDark(s.Hex("#e6f4fe"), s.Hex("#0d2847")) // blue3
-	accentText         = s.LightDark(s.Hex("#0d74ce"), s.Hex("#70b8ff")) // blue11
-	accentFill         = s.LightDark(s.Hex("#0d74ce"), s.Hex("#0090ff"))
-	accentForeground   = s.LightDark(s.Hex("#fcfcfd"), s.Hex("#1c2024"))
-	separatorColor     = s.LightDark(s.Hex("#d9d9e0"), s.Hex("#363a3f")) // slate6
-	selectedColor      = s.LightDark(s.Hex("#e0e1e6"), s.Hex("#2e3135")) // slate5
-	sidebarHoverColor  = s.LightDark(s.Hex("#e3dfe6"), s.Hex("#2b292d")) // mauve5 / mauve4
-	sidebarChosenColor = s.LightDark(s.Hex("#dbd8e0"), s.Hex("#323035")) // mauve6 / mauve5
-	sidebarPressColor  = s.LightDark(s.Hex("#d0cdd7"), s.Hex("#3c393f")) // mauve7 / mauve6
-	sidebarItemStyle   = s.Of(s.Width(s.Fill), s.Height(32), s.Padding(0, 8), s.Radius(6), s.BorderWidth(float32(0)), s.Cursor(s.CursorDefault), s.TextColor(s.Palette.Text), s.Pressed(s.Background(sidebarPressColor)))
-	captionStyle       = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	quietButtonStyle   = s.Of(s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Radius(12), s.Cursor(s.CursorDefault), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
-	controlStyle       = s.Of(s.FontSize(14), s.Height(32), s.Padding(0, 14), s.Radius(16), s.BorderWidth(float32(0)), s.Background(s.Palette.SurfaceHover), s.Cursor(s.CursorDefault))
-	downloadTabsStyle  = s.Of(s.Height(36), s.Padding(3), s.Gap(2), s.Radius(8), s.Background(s.Palette.SurfaceHover), s.Shrink(1), s.MinWidth(0), s.Overflow(s.ScrollX))
-	downloadTabStyle   = s.Of(s.FontSize(14), s.Height(30), s.Shrink(0), s.Padding(0, 10), s.Radius(5), s.BorderWidth(float32(.5)), s.BorderColor(s.Transparent), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorDefault), s.Hover(s.Background(s.Palette.SurfacePressed)), s.Pressed(s.Background(selectedColor)))
-	downloadBadgeStyle = s.Of(s.MinWidth(18), s.Height(20), s.Padding(0, 4), s.Radius(8), s.Background(selectedColor), s.Align(s.Center), s.Justify(s.Center), s.TextColor(s.Palette.TextMuted))
-	downloadTabChosen  = s.LightDark(s.Hex("#fcfcfd"), s.Hex("#3c393f")) // slate1 / mauve6
-	panelStyle         = s.Of(s.Width(s.Fill), s.Background(panelColor), s.Radius(20), s.BorderWidth(float32(0)), s.Shadow(s.BoxShadow{Y: 3, Blur: 14, Spread: -3, Color: s.Hex("#0000000d")}))
-	listRowStyle       = s.Of(s.Width(s.Fill), s.Padding(14, 0), s.BorderWidth(float32(0), 0, .5, 0), s.BorderColor(separatorColor))
-	settingsGroupStyle = panelStyle
+	canvasColor       = pair(canvasColorLightHex, canvasColorDarkHex)
+	panelColor        = pair(panelColorLightHex, panelColorDarkHex)
+	insetColor        = pair(insetColorLightHex, hex191B23)
+	navSelectionColor = pair(navSelectionColorLightHex, navSelectionDarkHex)
+	accentText        = pair(accentBlueHex, accentTextDarkHex)
+	accentFill        = s.Hex(accentBlueHex)
+	white             = s.Hex(whiteHex)
+	inverse           = pair(inverseLightHex, inverseDarkHex)
+	onInverse         = pair(onInverseLightHex, inverseLightHex)
+	separatorColor    = pair(separatorColorLightHex, separatorColorDarkHex)
+	captionStyle      = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	headingStyle      = s.Of(s.FontSize(15), s.FontWeight(s.Bold), s.SingleLine(true))
+	metricStyle       = s.Of(s.FontSize(36), s.FontWeight(s.Bold), s.TextColor(white), s.SingleLine(true))
+	hairline          = s.Of(s.BorderWidth(float32(.5)), s.BorderColor(separatorColor))
+	// MyGo interpolates an unset foreground through transparent on hover
+	// exit and deselection. Use the theme's explicit text color as the starting point.
+	quietButtonStyle  = s.Of(buttonMotion, s.TextColor(s.Palette.Text), s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Radius(16), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	titleButtonStyle  = s.Of(quietButtonStyle, s.Hover(s.Background(s.Transparent), s.TextColor(accentText)), s.Pressed(s.Background(s.Transparent), s.TextColor(accentText)))
+	controlStyle      = s.Of(quietButtonStyle, s.FontSize(14), s.Height(32), s.Padding(0, 14), s.Background(insetColor))
+	primaryStyle      = s.Of(controlStyle, s.Background(accentFill), s.TextColor(white), s.Hover(s.Background(s.Hex(hex1D63ED))), s.Pressed(s.Background(s.Hex(hex003794))))
+	inverseStyle      = s.Of(controlStyle, s.Height(36), s.Radius(18), s.Padding(0, 18), s.Background(inverse), s.TextColor(onInverse), s.Hover(s.Background(pair(hex424655, hexC3C6D7))), s.Pressed(s.Background(inverse)))
+	whiteButton       = s.Of(controlStyle, s.Background(white), s.TextColor(accentFill), s.Hover(s.Background(s.Hex(navSelectionColorLightHex))), s.Pressed(s.Background(s.Hex(hexCBDCFF))))
+	searchStyle       = s.Of(hairline, s.Background(insetColor), s.Height(32), s.MinWidth(0), s.FontSize(14), s.Radius(16), s.Padding(0, 14))
+	downloadTabsStyle = s.Of(s.Height(38), s.Padding(3), s.Gap(2), s.Radius(19), s.Background(insetColor), s.Shrink(1), s.MinWidth(0), s.Overflow(s.ScrollX))
+	downloadTabStyle  = s.Of(quietButtonStyle, s.FontSize(13), s.Height(32), s.Shrink(0), s.Padding(0, 10), s.TextColor(s.Palette.TextMuted))
+	surfaceStyle      = s.Of(hairline, s.Background(panelColor), s.Radius(20), s.Shadow(s.BoxShadow{Y: 10, Blur: 32, Spread: -12, Color: pair(hex004BC315, hex00000040)}))
+	panelStyle        = s.Of(s.Width(s.Fill), surfaceStyle)
+	blueFill          = ui.GradientFill(ui.LinearGradient{From: s.Hex(hex1D63ED), To: pair(hex1552D1, hex144EC4), Angle: 155})
+	nightFill         = ui.GradientFill(ui.LinearGradient{From: pair(hex1E242B, hex162023), To: pair(hex0E231D, hex0B201A), Angle: 145})
+	listRowStyle      = s.Of(s.Width(s.Fill), s.Padding(14, 0), s.BorderWidth(float32(0), 0, .5, 0), s.BorderColor(separatorColor))
+	rowStyle          = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))
+	pageFill          = s.Of(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0))
+	flexible          = s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0))
 )
 
-// Primary button pairs meet 4.5:1 for the 14 DIP label in both appearances.
-var primaryStyle = s.Of(
-	s.Radius(16),
-	s.Background(s.LightDark(s.Hex("#0d74ce"), s.Hex("#0090ff"))),
-	s.TextColor(s.LightDark(s.Hex("#fcfcfd"), s.Hex("#1c2024"))),
-	s.Hover(s.Background(s.LightDark(s.Hex("#113264"), s.Hex("#3b9eff")))),
-	s.Pressed(s.Background(s.LightDark(s.Hex("#113264"), s.Hex("#3b9eff")))),
-)
+func badgeStyle(ink, fill s.Color) s.Attr {
+	return s.Of(s.FontSize(12), s.SingleLine(true), s.Shrink(0), s.Padding(2, 8), s.Radius(10), s.TextColor(ink), s.Background(fill))
+}
 
-// Radix Colors 3.0.0 sRGB scales, https://github.com/radix-ui/colors (MIT).
+func selectedPill(active func() bool) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		if active() {
+			return s.Of(s.Background(inverse), s.TextColor(onInverse), s.Hover(s.Background(inverse)), s.Pressed(s.Background(inverse)))
+		}
+		return s.Of()
+	})
+}
+
+func drawCanvas(p *ui.Painter, r ui.Rect) {
+	centers := []ui.Point{{X: .08, Y: .1}, {X: .92, Y: .12}, {X: .82, Y: .88}}
+	colors := []string{hexDCE4FFDE, hexE0F7EEA8, hexE8E6FFBC}
+	if p.Theme().Dark {
+		centers = []ui.Point{{X: .1, Y: .1}, {X: .88, Y: .14}, {X: .8, Y: .88}}
+		colors = []string{hex22366287, hex16382F55, hex26275A55}
+	}
+	for i, pt := range centers {
+		p.FillRadialGradient(r, ui.RadialGradient{Center: pt, Radius: 560, Stops: []ui.GradientStop{{Color: s.Hex(colors[i])}, {Color: s.Transparent, At: 1}}}, 0)
+	}
+}
+
 func themes() (*ui.Theme, *ui.Theme) {
 	l, d := ui.LightTheme(), ui.DarkTheme()
 	apply := func(t *ui.Theme, colors []string) {
@@ -57,10 +84,11 @@ func themes() (*ui.Theme, *ui.Theme) {
 		t.Accent = s.Hex(colors[7])
 		t.AccentHover = s.Hex(colors[8])
 		t.AccentPressed = t.AccentHover
-		t.AccentText = s.Hex("#fffffff2")
+		t.AccentText = s.Hex(hexFFFFFFF2)
 		t.Focus = s.Hex(colors[9])
 		t.Selection = s.Hex(colors[10])
-		t.Scrollbar = t.TextMuted
+		t.Scrollbar = s.Hex(colors[6] + twoDigitSample)
+		t.ScrollbarStyle = ui.ScrollbarStyle{TrackWidth: 12, ThumbWidth: 5, MinLength: 30, Hover: t.TextMuted, Active: t.Accent}
 		t.InactiveAccent = t.Accent
 		t.Inverse = t.Text
 		t.InverseText = t.Background
@@ -68,12 +96,12 @@ func themes() (*ui.Theme, *ui.Theme) {
 		t.Warning = s.Hex(colors[12])
 		t.Success = s.Hex(colors[13])
 		t.FontSize = 14
-		if runtime.GOOS == "windows" {
-			t.Font = "Microsoft YaHei UI"
+		if runtime.GOOS == systemWindows {
+			t.Font = windowsUIFont
 		}
-		t.Radius = 6
+		t.Radius = 12
 	}
-	apply(l, []string{"#f9f9fb", "#fcfcfd", "#e8e8ec", "#e0e1e6", "#cdced6", "#1c2024", "#60646c", "#0090ff", "#0588f0", "#5eb1ef", "#c2e5ff", "#ce2c31", "#ab6400", "#218358"})
-	apply(d, []string{"#111113", "#212225", "#272a2d", "#2e3135", "#43484e", "#edeef0", "#b0b4ba", "#0090ff", "#3b9eff", "#2870bd", "#004074", "#ff9592", "#ffca16", "#3dd68c"})
+	apply(l, []string{canvasColorLightHex, whiteHex, hexEDEDF9, hexDCE4FF, hexC3C6D7, hex191B23, hex424655, accentBlueHex, hex1D63ED, hex1D63ED, hexCEE0FF, hexBA1A1A, hex885509, hex087249})
+	apply(d, []string{canvasColorDarkHex, hex1A1F2C, hex292E40, hex363D54, hex424655, inverseDarkHex, hexC3C6D7, hex1D63ED, hex1552D1, accentTextDarkHex, hex324678, hexFFB4AB, hexFFCF84, hex84DAAF})
 	return l, d
 }

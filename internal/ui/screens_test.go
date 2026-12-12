@@ -1,0 +1,271 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/network"
+)
+
+func TestTrayScreens(t *testing.T) {
+	dir := os.Getenv(testStitchPreview)
+	if dir == emptyString {
+		t.Skip(msgOptionalNativeScreenshots)
+	}
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		_, v := shellWithTheme(t, lang == languageEnglish)
+		v.language.Set(lang)
+		populateSamples(v)
+		tasks := append([]downloader.Task(nil), v.tasks.Peek()...)
+		tasks[0].Path = "GitHub-Downloader-windows-amd64-setup.exe"
+		tasks[1].Path = "Filee-2.6.0.zip"
+		v.tasks.Set(append(tasks, downloader.Task{ID: "extra", Path: "PulseSetup.exe", State: downloader.StateDownloading, Resource: downloader.Resource{Size: -1}}))
+		panel := ui.NewTester(v.trayPanel, trayPreviewWidth, 300)
+		panel.SetScale(1.5)
+		panel.SetReduceMotion(true)
+		for _, key := range []string{keyActive, keyTaskIdle} {
+			if key == keyTaskIdle {
+				v.tasks.Set(nil)
+			}
+			panel.Frame()
+			panel.Frame()
+			footer, ok := panel.Find(v.tr(keyTrayMenu)())
+			if !ok {
+				t.Fatal(panel.Texts())
+			}
+			panel.Resize(trayPreviewWidth, footer.Y+footer.H+13)
+			panel.Frame()
+			savePreview(t, filepath.Join(dir, "tray-"+key+hyphen+lang+extPng), panel.Image())
+		}
+		for _, ms := range []int{300, 480} {
+			v.observations.Set([]network.Observation{{
+				At: v.clock.Peek(), Route: sourceSystemDNS, Status: 200,
+				Duration: time.Duration(ms) * time.Millisecond,
+			}})
+			panel.Frame()
+			savePreview(t, filepath.Join(dir, fmt.Sprintf("tray-%d-%s.png", ms, lang)), panel.Image())
+		}
+		panel.Close()
+	}
+}
+
+// Set STITCH_PREVIEW to an output directory to compare native renders with docs/design.
+// Fixture data stays in tests and never enters the application store.
+func TestStitchScreens(t *testing.T) {
+	dir := os.Getenv(testStitchPreview)
+	if dir == emptyString {
+		t.Skip(msgOptionalNativeScreenshots)
+	}
+	for _, spec := range []struct {
+		name, lang  string
+		w, h, scale float32
+		dark        bool
+	}{
+		{testLight, languageChinese, 1180, 840, 1, false}, {testDarkStitchScreens, languageChinese, 1280, 800, 1, true}, {testCompact, languageEnglish, 820, 600, 1, false},
+		{testMedium, languageEnglish, 1100, 760, 1.25, true}, {testLarge, languageChinese, 1440, 900, 1.5, false}, {testRetina, languageEnglish, 820, 600, 2, true},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			tt, v := shellWithTheme(t, spec.dark)
+			tt.SetReduceMotion(true)
+			tt.Resize(spec.w, spec.h)
+			tt.SetScale(spec.scale)
+			v.language.Set(spec.lang)
+			capture := func(name string) {
+				tt.Frame()
+				tt.Frame()
+				savePreview(t, filepath.Join(dir, name+hyphen+spec.name+extPng), tt.Image())
+			}
+			v.page.Set(pageOverview)
+			capture(testStart)
+			populateSamples(v)
+			for _, key := range []string{pageOverview, pageRelease, pageDownloads, pageLibrary, pageDiagnostics, pageSettings} {
+				v.page.Set(key)
+				if key == pageDiagnostics {
+					v.checks.Set(withCheck(v.checks.Peek(), sampleArchiveCheck(v.clock.Peek())))
+				}
+				if key == pageSettings {
+					for _, tab := range []string{keyAppearance, keyNetwork, pageIPs, pageChannels, keyDownloadPrefs, keyData, keyAbout} {
+						v.settingsTab.Set(tab)
+						capture(tab)
+						if tab == keyAbout {
+							v.alert(errorText(spec.lang, &network.StatusError{Status: 404}, true))
+							capture(testToast)
+						}
+					}
+				} else {
+					capture(key)
+				}
+				if key == pageLibrary {
+					v.ctx = t.Context()
+					click(t, tt, v.tr(keyAddApp)())
+					tt.Advance(time.Second)
+					capture(keyAddApp)
+					click(t, tt, v.tr(keyCancel)())
+					v.inspecting.Set(appInspection{id: 1})
+					capture(testDetails)
+					click(t, tt, v.tr(keyRemoveApp)())
+					capture(keyConfirmRemove)
+					click(t, tt, v.tr(keyCancel)())
+					click(t, tt, v.tr(keyManageIcon)())
+					tt.Advance(time.Second)
+					capture(keyManageIcon)
+					tt.KeyPress(0, ui.KeyEscape)
+					v.inspecting.Set(appInspection{})
+					tt.Frame()
+					click(t, tt, v.tr(keySeeVersions)())
+					capture(keySeeVersions)
+					click(t, tt, v.tr(keyReleaseAssets)())
+					capture(keyReleaseAssets)
+					v.inspecting.Set(appInspection{})
+				}
+				if key == pageDiagnostics {
+					if b, ok := tt.Find(v.tr(keyExpand)()); !ok || b.Y+b.H > spec.h-16 {
+						tt.Scroll(ui.Point{X: spec.w / 2, Y: spec.h / 2}, 0, 420)
+						tt.Frame()
+					}
+					click(t, tt, v.tr(keyExpand)())
+					tt.Scroll(ui.Point{X: spec.w / 2, Y: spec.h / 2}, 0, 450)
+					capture(testExpanded)
+				}
+			}
+		})
+	}
+}
+
+func sampleArchiveCheck(at time.Time) network.Check {
+	return network.Check{Host: network.ArchiveHost, Route: sourceSystemDNS, Status: 302, Duration: 85 * time.Millisecond, At: at}
+}
+
+func populateSamples(v *desktopShell) {
+	now := time.Date(2026, 12, 12, 17, 40, 0, 0, time.Local)
+	v.clock.Set(now)
+	var checks []network.Check
+	var obs []network.Observation
+	entries := map[string][]string{}
+	for i, h := range network.DiagnosticHosts() {
+		ip := fmt.Sprintf(test19202, i+1)
+		entries[h] = []string{ip}
+		c := network.Check{At: now, DNS: 2 * time.Millisecond, TCP: time.Duration(9+i*3) * time.Millisecond, TLS: 14 * time.Millisecond, TTFB: 7 * time.Millisecond, TLSVersion: testTLS13, Issuer: testExampleCA, Host: h, IP: ip, Route: sourceOfficialMapping, Status: 200, Duration: time.Duration(32+i*3) * time.Millisecond}
+		if i != 1 {
+			c.Baseline = &network.Check{Host: h, IP: ip, Status: 200, Duration: 132 * time.Millisecond}
+		}
+		checks = append(checks, c)
+	}
+	for i, ms := range []int{28, 36, 37, 36, 34, 37, 42, 43, 42, 37, 34, 31, 36, 37, 41, 43} {
+		obs = append(obs, network.Observation{At: now.Add(time.Duration(i-15) * 2 * time.Minute), Route: sourceOfficialMapping, Status: 200, Duration: time.Duration(ms) * time.Millisecond})
+	}
+	v.hosts.Set(network.HostsSnapshot{ConfirmedAt: now.Add(-time.Minute), Entries: entries})
+	v.observations.Set(obs)
+	v.checks.Set(checks)
+	cards := sampleCards(6)
+	cards[1].Latest.Owner, cards[1].Latest.Repo = "owner1", testLocalSend
+	cards[1].Checked = now
+	cards[1].Latest.Assets = []github.Asset{
+		{ID: 1, Name: testWinX64Zip, Size: 18200000}, {ID: 2, Name: testLinuxX64Zip, Size: 17000000},
+	}
+	v.cards.Set(cards)
+	v.recent.Set([]string{testJqlangJq, testCliCli, testNeovimNeovim})
+	r := github.Release{Owner: testJqlang, Repo: testJq, Tag: testV181, PublishedAt: now, Provider: sourceOfficialAPI, Body: wantReleaseNotesPopulateSamples}
+	var tasks []downloader.Task
+	for i, state := range []string{downloader.StateDownloading, downloader.StateVerifying, downloader.StatePaused, downloader.StateFailed, downloader.StateCompleted, downloader.StateQueued} {
+		name := testJq2 + []string{testWindowsX64Exe, testDarwinArm64Zip, testLinuxAmd64, testWinArm64Exe, testChecksumsTxt, testLinuxArm64}[i]
+		r.Assets = append(r.Assets, github.Asset{Name: name, Size: 18200000, ID: int64(i + 1)})
+		tasks = append(tasks, downloader.Task{ID: fmt.Sprint(i), Path: name, Resource: downloader.Resource{Size: 18200000}, State: state, Transferred: 12345000, VerifiedBytes: 6800000, BytesPerSecond: 8350000})
+	}
+	v.volume.Set(diskSnapshot{path: testCDownloads, Volume: downloader.Volume{Available: 123 << 30, Total: 512 << 30}})
+	v.tasks.Set(tasks)
+	for i := 59; i >= 0; i-- {
+		tasks = append([]downloader.Task(nil), tasks...)
+		tasks[0].BytesPerSecond = 6200000 + int64(60-i)*36000
+		v.tasks.Set(tasks)
+		v.clock.Set(now.Add(-time.Second * time.Duration(i)))
+	}
+	v.release.Set(r)
+}
+
+func savePreview(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(f, img)
+	if closeErr := f.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+var windowSizes = [][2]int{{820, 600}, {1000, 680}, {1280, 800}, {1440, 900}, {1920, 1080}, {2560, 1440}}
+
+// Use long lists so that the bottom of the viewport is actually exercised.
+func populateLayout(v *desktopShell) {
+	populateSamples(v)
+	v.cards.Set(sampleCards(40))
+	tasks, release := v.tasks.Peek(), v.release.Peek()
+	for i := len(tasks); i < 36; i++ {
+		// Extra rows must not multiply the speed already sampled for the graph.
+		task := tasks[i%6]
+		if task.State == downloader.StateDownloading {
+			task.State, task.BytesPerSecond, task.Transferred = downloader.StateQueued, 0, 0
+		}
+		task.ID = fmt.Sprint(i)
+		task.Path = fmt.Sprintf(testArchiveZip, i)
+		tasks = append(tasks, task)
+		asset := release.Assets[i%6]
+		asset.ID, asset.Name = int64(i+1), task.Path
+		release.Assets = append(release.Assets, asset)
+	}
+	v.tasks.Set(tasks)
+	v.release.Set(release)
+}
+
+// STITCH_MATRIX enables full size renders. Scale changes the native device
+// pixel ratio, independently of the logical client area.
+func TestResponsiveScreens(t *testing.T) {
+	dir := os.Getenv(testStitchMatrix)
+	if dir == emptyString {
+		t.Skip(msgOptionalDPIMatrix)
+	}
+	for _, theme := range []string{testLight, testDarkStitchScreens} {
+		t.Run(theme, func(t *testing.T) {
+			tt, v := shellWithTheme(t, theme == testDarkStitchScreens)
+			tt.SetReduceMotion(true)
+			tt.SetTitleBar(ui.TitleBar{Height: 36, Right: 144})
+			populateLayout(v)
+			for _, dpi := range []int{100, 125, 150} {
+				tt.SetScale(float32(dpi) / 100)
+				for _, size := range windowSizes {
+					w, h := size[0], size[1]
+					tt.Resize(float32(w), float32(h))
+					for _, key := range []string{pageOverview, pageRelease, pageDownloads, pageLibrary, pageDiagnostics, keyAppearance, pageIPs, pageChannels} {
+						switch key {
+						case keyAppearance, pageIPs, pageChannels:
+							v.openSettings(key)
+						default:
+							v.page.Set(key)
+						}
+						tt.Frame()
+						tt.Frame()
+						img := tt.Image()
+						name := fmt.Sprintf(testXPng, w, h, dpi, theme, key)
+						if img.Bounds().Dx() != w*dpi/100 || img.Bounds().Dy() != h*dpi/100 {
+							t.Fatalf(msgResponsiveScreens, name, img.Bounds())
+						}
+						savePreview(t, filepath.Join(dir, name), img)
+					}
+				}
+			}
+		})
+	}
+}

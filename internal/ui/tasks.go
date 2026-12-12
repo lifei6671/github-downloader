@@ -1,0 +1,589 @@
+package ui
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/ui/icons"
+	"github.com/lifei6671/github-downloader/locales"
+)
+
+func canPause(t downloader.Task) bool {
+	return t.State == downloader.StateDownloading || t.State == downloader.StateQueued || t.State == downloader.StateResolving
+}
+
+// Share the same status colors between the queue and the overview.
+func taskAppearance(state string) (string, s.Color, s.Color) {
+	switch state {
+	case downloader.StateFailed:
+		return iconErrorWarning, s.Palette.Danger, pair(hexFFDAD6, hex651A18)
+	case downloader.StateCompleted:
+		return iconCheckboxCircle, s.Palette.Success, pair(hexD8F5E5, hex123C31)
+	case downloader.StateVerifying, downloader.StateFinalizing:
+		return iconShieldCheck, pair(hex6D28D9, hexC4B5FD), pair(hexEDE9FE, hex3B2F5E)
+	case downloader.StateCanceled:
+		return iconClose, s.Palette.TextMuted, insetColor
+	case downloader.StateQueued:
+		return iconTime, s.Palette.TextMuted, insetColor
+	case downloader.StatePaused:
+		return keyPause, s.Palette.TextMuted, insetColor
+	}
+	return keyDownload, accentText, navSelectionColor
+}
+
+func (v *desktopShell) taskActions(filtered func() []downloader.Task) {
+	actions := []struct {
+		label, icon string
+		enabled     func(downloader.Task) bool
+		run         func(string)
+	}{
+		{keyPauseAll, keyPause, canPause, func(id string) { v.pause(id) }},
+		{keyResumeAll, iconPlay, func(t downloader.Task) bool { return t.State == downloader.StatePaused }, func(id string) { v.resume(id) }},
+		{keyRetryAll, iconRestart, func(t downloader.Task) bool { return t.State == downloader.StateFailed }, func(id string) { v.resume(id) }},
+	}
+	ui.Row().Style(s.Align(s.Center), s.Shrink(0)).Children(func() {
+		for _, action := range actions {
+			iconControl(v.tr(action.label), func() {
+				for _, task := range filtered() {
+					if action.enabled(task) {
+						action.run(task.ID)
+					}
+				}
+			}).Disabled(func() bool { return !slices.ContainsFunc(filtered(), action.enabled) }).Children(func() {
+				icon := ui.Icon(icons.Must(action.icon)).Style(s.Width(16), s.Height(16))
+				if action.label == keyRetryAll {
+					icon.Style(s.TextColor(accentText))
+				}
+			})
+		}
+		ui.Box().Style(s.Width(float32(.5)), s.Height(16), s.Background(separatorColor), s.Margin(0, 4))
+		iconButton(keyRefresh, v.tr(keyRefreshPage), func() {
+			if v.app != nil {
+				v.refreshTasks(false)
+			}
+		})
+	})
+}
+
+func transferSize(t downloader.Task) string {
+	n := max(t.Committed, t.Transferred)
+	if t.State == downloader.StateVerifying {
+		n = t.VerifiedBytes
+	}
+	return size(n) + spacedSlash + size(t.Resource.Size)
+}
+
+func rateText(lang string, t downloader.Task) string {
+	n := max(t.Committed, t.Transferred)
+	text := emptyString
+	if t.State == downloader.StateDownloading && t.BytesPerSecond > 0 {
+		text = size(t.BytesPerSecond) + perSecondSuffix
+		if left := t.Resource.Size - n; left > 0 {
+			eta := time.Duration(1+(left-1)/t.BytesPerSecond) * time.Second
+			if eta > 0 {
+				text += tripleSpace + fmt.Sprintf(locales.T(lang, keyRemainingTime), eta)
+			}
+		}
+	}
+	return text
+}
+
+func transferText(lang string, t downloader.Task) string {
+	text := transferSize(t)
+	if rate := rateText(lang, t); rate != emptyString {
+		text += tripleSpace + rate
+	}
+	return text
+}
+
+// Keep progress live but sample rates only on the dashboard's one-second tick.
+// The engine owns its snapshots. These rates apply only to the UI's copy.
+type transferRate struct {
+	generation  int
+	at          time.Time
+	offset, bps int64
+	idle        bool
+}
+
+func (r *transferRate) update(t downloader.Task, now time.Time, tick bool) int64 {
+	offset := max(t.Committed, t.Transferred)
+	if r.at.IsZero() || r.generation != t.Generation || offset < r.offset {
+		*r = transferRate{generation: t.Generation, at: now, offset: offset}
+	} else if tick && now.After(r.at) {
+		rate := int64(float64(offset-r.offset) / now.Sub(r.at).Seconds())
+		// Dampen one uneven sample, but never leave a stalled transfer
+		// displaying a nonzero speed indefinitely.
+		idle := rate == 0
+		if r.bps > 0 && !(idle && r.idle) {
+			rate = r.bps + (rate-r.bps)/2
+		}
+		r.at, r.offset, r.bps, r.idle = now, offset, rate, idle
+	}
+	return r.bps
+}
+
+func (v *desktopShell) refreshTasks(tick bool) {
+	tasks := v.app.Downloads.Tasks()
+	now := time.Now()
+	if v.rates == nil {
+		v.rates = make(map[string]transferRate)
+	}
+	for i, t := range tasks {
+		if t.State != downloader.StateDownloading {
+			delete(v.rates, t.ID)
+			continue
+		}
+		r := v.rates[t.ID]
+		tasks[i].BytesPerSecond = r.update(t, now, tick)
+		v.rates[t.ID] = r
+	}
+	v.tasks.Set(tasks)
+}
+
+func speed(tasks []downloader.Task) int64 {
+	var bps int64
+	for _, t := range tasks {
+		if t.State == downloader.StateDownloading {
+			bps += t.BytesPerSecond
+		}
+	}
+	return bps
+}
+
+func (v *desktopShell) taskDashboard() {
+	history := ui.NewSignalFunc([]sample{}, nil)
+	ui.Watch(v.clock.Get, func(now, _ time.Time) {
+		xs := history.Peek()
+		for len(xs) > 0 && now.Sub(xs[0].at) > time.Minute {
+			xs = xs[1:]
+		}
+		if len(xs) > 0 && !now.After(xs[len(xs)-1].at) {
+			xs = nil
+		}
+		history.Set(append(slices.Clone(xs), sample{now, float64(speed(v.tasks.Peek()))}))
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Shrink(0)).Children(func() {
+		dashboard(func() float32 { return v.layout.Get().summaryHeight() }, nil, func() {
+			line(func() {
+				ui.Text(v.tr(keyTaskStatus)).Style(headingStyle, s.TextColor(white))
+				space()
+				taskChip(func() string {
+					n := taskCount(v.tasks.Get(), keyActive)
+					if n == 0 {
+						return v.tr(keyTaskIdle)()
+					}
+					return fmt.Sprintf(v.tr(keyTaskRunning)(), n)
+				})
+			})
+			line(func() {
+				ui.Text(func() string { return size(speed(v.tasks.Get())) + perSecondSuffix }).Style(metricStyle, s.Font(monospaceFont), s.FontSize(24), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+				ui.Show(func() bool { return v.layout.Get().width >= 1090 }, func() {
+					ui.Text(v.tr(keyTaskRate)).Style(captionStyle, s.TextColor(s.Hex(hexC3C6D7)))
+				})
+				space()
+				ui.Text(v.tr(keyTaskPeriod)).Style(captionStyle, s.SingleLine(true), s.TextColor(s.Hex(hexC3C6D7)))
+			})
+			v.trend(v.clock, time.Minute, history.Get)
+		}, v.taskSummary, v.storageCard)
+	})
+}
+
+func taskChip(label func() string) ui.Element {
+	return ui.Row().Style(badgeStyle(s.Hex(hex075438), s.Hex(hexD8F5E5)), s.Align(s.Center), s.Gap(5)).Children(func() {
+		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Hex(hex087249)))
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true))
+	})
+}
+
+func (v *desktopShell) taskSummary() {
+	line(func() {
+		ui.Text(v.tr(keyTaskSummary)).Style(headingStyle)
+		space()
+		ui.Text(func() string { return fmt.Sprintf(v.tr(keyTotalTasks)(), len(v.tasks.Get())) }).Style(captionStyle)
+	})
+	space()
+	ui.Box().Style(s.Width(s.Fill), pairedColumns(true), s.Gap(8)).Children(func() {
+		for i, item := range []struct{ state, filter, label string }{
+			{downloader.StateDownloading, statusTransferring, keyTaskTransfers},
+			{downloader.StateQueued, keyWaiting, keyTaskPending},
+			{downloader.StateVerifying, keyChecking, downloader.StateVerifying},
+			{downloader.StateCompleted, keyCompleted, keyTaskFinished},
+			{downloader.StateFailed, keyFailed, keyTaskFailed},
+			{downloader.StateCanceled, codeCanceled, downloader.StateCanceled},
+		} {
+			cell := func() {
+				_, ink, _ := taskAppearance(item.state)
+				ui.Row().Style(rowStyle, s.Height(27), s.MinWidth(0), s.Gap(5)).Children(func() {
+					statusDot(ink)
+					ui.Text(v.tr(item.label)).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
+					ui.Text(func() string {
+						return fmt.Sprint(taskCount(v.tasks.Get(), item.filter))
+					}).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(ink))
+				})
+				if i < 4 {
+					divider()
+				}
+			}
+			inset := s.Dynamic(func() s.Attr {
+				if v.layout.Get().width < 960 {
+					return s.Padding(0)
+				}
+				if i%2 == 1 {
+					return s.Padding(0, 0, 0, 5)
+				}
+				return s.Padding(0, 5, 0, 0)
+			})
+			ui.Column().Style(s.MinWidth(0), inset).Children(func() {
+				if item.state == downloader.StateCanceled {
+					ui.Show(func() bool {
+						return taskCount(v.tasks.Get(), item.filter) > 0
+					}, cell)
+				} else {
+					cell()
+				}
+			})
+		}
+	})
+}
+
+func (v *desktopShell) taskFooter() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 22, 0), s.BorderWidth(float32(.5), 0, 0, 0), s.BorderColor(separatorColor), s.Shrink(0)).Children(func() {
+		line(func() {
+			ui.Text(func() string {
+				tasks := v.tasks.Get()
+				active := taskCount(tasks, keyActive)
+				checks := taskCount(tasks, keyChecking)
+				return fmt.Sprintf(v.tr(keyTaskFooter)(), len(tasks), active, active-checks, checks)
+			}).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
+			ui.Text(func() string {
+				tasks := v.tasks.Get()
+				if v.prefs.Get().MaxActive == 0 {
+					return fmt.Sprintf(v.tr(keyTaskSlotsUnlimited)(), size(speed(tasks)), taskCount(tasks, keyActive))
+				}
+				return fmt.Sprintf(v.tr(keyTaskSlots)(), size(speed(tasks)), taskCount(tasks, keyActive), v.prefs.Get().MaxActive)
+			}).Style(captionStyle, s.SingleLine(true))
+		})
+	})
+}
+
+func (v *desktopShell) taskContent(filter *ui.Signal[string]) {
+	search := ui.NewSignal(emptyString)
+	expanded := ui.NewSignal(emptyString)
+	filtered := ui.NewMemoFunc(func() []downloader.Task {
+		items := selectTasks(v.tasks.Get(), filter.Get())
+		q := strings.ToLower(strings.TrimSpace(search.Get()))
+		if q != emptyString {
+			items = slices.DeleteFunc(items, func(t downloader.Task) bool { return !strings.Contains(strings.ToLower(filepath.Base(t.Path)), q) })
+		}
+		slices.SortStableFunc(items, func(a, b downloader.Task) int { return b.CreatedAt.Compare(a.CreatedAt) })
+		return items
+	}, nil).Get
+	v.pageHeader(pageDownloads, v.tr(keyTaskSubtitle), func() {
+		v.ioAction(iconAdd, v.tr(keyNewDownload), func() { v.page.Set(pageRelease) }).Style(v.pageActionStyle())
+	})
+	v.taskDashboard()
+	ui.Column().Style(panelStyle, pageFill, s.Padding(20, 0, 16)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 22, 10), s.Shrink(0)).Children(func() {
+			line(func() {
+				v.downloadTabs(filter)
+				space()
+				v.taskActions(filtered)
+				ui.Row().Style(searchStyle, s.Height(28), s.Padding(0, 10), s.Gap(4), s.Align(s.Center), s.Dynamic(func() s.Attr {
+					return s.Width(min(198, max(134, v.layout.Get().width*.16)))
+				})).Children(func() {
+					ui.Icon(icons.Must(iconSearch)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+					ui.TextInput(search).Placeholder(v.tr(keySearchTasks)).Label(v.tr(keySearchTasks)).Style(flexible, s.Height(26), s.FontSize(12), s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Padding(0))
+				})
+			})
+		})
+		ui.Show(func() bool { return len(filtered()) == 0 }, func() {
+			emptyState(iconSearch, func() string {
+				if search.Get() != emptyString {
+					return v.tr(keyNoTasksFound)()
+				}
+				if filter.Get() == keyCompleted {
+					return v.tr(keyEmptyCompleted)()
+				}
+				return v.tr(keyEmpty)()
+			})
+		})
+		ui.ScrollView().Hidden(func() bool { return len(filtered()) == 0 }).Style(pageFill).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 22)).Children(func() {
+				ui.ForStore(filtered, func(t downloader.Task) string { return t.ID }, func(task *ui.Store[downloader.Task]) {
+					v.taskRow(task, expanded)
+				})
+			})
+		})
+		v.taskFooter()
+	})
+}
+
+func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Signal[string]) {
+	id := item.Peek().ID
+	state := item.Select(func(t *downloader.Task) string { return t.State })
+	path := item.Select(func(t *downloader.Task) string { return t.Path })
+	open := func() bool { return expanded.Get() == id }
+	toggle := func() {
+		if expanded.Peek() == id {
+			expanded.Set(emptyString)
+		} else {
+			expanded.Set(id)
+		}
+	}
+	ui.Column().Style(listRowStyle, s.Padding(0), s.Shrink(0)).Children(func() {
+		ui.Row().Style(rowStyle, s.Padding(10, 4), s.Cursor(s.CursorPointer)).OnClick(toggle).Children(func() {
+			ui.DynamicOn(state.Get, func(status string) {
+				icon, ink, fill := taskAppearance(status)
+				ui.Box().Style(s.Width(32), s.Height(32), s.Background(fill), s.Radius(16), s.Padding(7), s.Shrink(0)).Children(func() { ui.Icon(icons.Must(icon)).Style(s.Width(18), s.Height(18), s.TextColor(ink)) })
+			})
+			ui.Column().Style(flexible, s.Gap(5)).Children(func() {
+				line(func() {
+					ui.Text(func() string { return filepath.Base(path.Get()) }).Style(s.Font(monospaceFont), s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).Tooltip(path.Get)
+					ui.Show(func() bool {
+						status := state.Get()
+						return status == downloader.StateResolving || status == downloader.StateVerifying || status == downloader.StateFinalizing
+					}, func() {
+						ui.Spinner().Label(v.tr(keyWaitingIo)).Style(s.Width(15), s.Height(15))
+					})
+					ui.Text(func() string {
+						task := item.Get()
+						if task.Verified() {
+							return v.tr(keyVerified)()
+						}
+						label := v.tr(task.State)()
+						if percent, ok := taskProgress(task); ok {
+							label += fmt.Sprintf(paddedPercentFormat, int(percent))
+						}
+						return label
+					}).Style(s.Dynamic(func() s.Attr {
+						_, ink, fill := taskAppearance(state.Get())
+						return badgeStyle(ink, fill)
+					}))
+					v.taskSourceBadge(item, false)
+				})
+				ui.DynamicOn(state.Get, func(string) { v.taskMetadata(item) })
+				taskBar(item.Get)
+			})
+			ui.Row().Style(s.Width(108), s.Gap(6), s.Justify(s.End), s.Shrink(0)).Children(func() {
+				ui.DynamicOn(state.Get, func(status string) {
+					if status == downloader.StateCompleted {
+						iconButton(iconFolder, v.tr(keyShowFile), func() { v.showFile(item.Peek().Path) })
+					}
+					if canPause(item.Peek()) {
+						iconButton(keyPause, v.tr(keyPause), func() { v.pause(id) })
+					}
+					if status == downloader.StatePaused || status == downloader.StateFailed || status == downloader.StateFinalizing {
+						icon := keyRefresh
+						if status == downloader.StatePaused {
+							icon = iconPlay
+						}
+						iconButton(icon, v.tr(keyResume), func() { v.resume(id) })
+					}
+					if status != downloader.StateCompleted && status != downloader.StateCanceled {
+						iconButton(iconClose, v.tr(keyCancel), func() { v.cancel(id) })
+					}
+				})
+				disclosureButton(v.tr(keyTaskDetails), open, toggle)
+			})
+		})
+		disclosure(open, s.Padding(0, 4, 12, 44), func() { v.taskDetails(item) })
+	})
+}
+
+func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
+	t := item.Peek()
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(7), s.Radius(14), s.Background(insetColor)).Children(func() {
+		field := func(key string, body func()) {
+			ui.Row().Style(rowStyle, s.Gap(10)).Children(func() {
+				ui.Text(v.tr(key)).Style(captionStyle, s.Width(90), s.Shrink(0), s.FontWeight(s.Medium))
+				body()
+			})
+		}
+		copyValue := func(key string, value func() string) {
+			v.feedbackButton(v.tr(key), func(done func(string)) {
+				v.window.WriteClipboard(value())
+				done(keyCopied)
+			}).Style(quietButtonStyle, s.Height(26), s.Padding(0, 10), s.FontSize(12), s.TextColor(accentText), s.Background(s.Palette.Surface), s.Shrink(0))
+		}
+		field(keyTaskPath, func() {
+			v.ioAction(iconFolder, func() string { return item.Get().Path }, func() {
+				t := item.Peek()
+				path := t.Path
+				if t.State != downloader.StateCompleted && t.TempPath != emptyString {
+					path = t.TempPath
+				}
+				v.showFile(path)
+			}).Style(quietButtonStyle, s.Direction(s.Horizontal), s.Justify(s.Start), s.Align(s.Center), s.Gap(6), s.Padding(0), s.Height(26), s.Font(monospaceFont), s.FontSize(13), s.TextColor(accentText), s.MinWidth(0), s.Shrink(1)).Tooltip(func() string { return v.tr(keyTaskLocate)() + lineBreak + item.Get().Path })
+			space()
+			copyValue(keyTaskCopyPath, func() string { return item.Peek().Path })
+		})
+		if t.Resource.Tag != emptyString || t.Resource.Repo != emptyString {
+			field(keyTaskVersion, func() {
+				if t.Resource.Tag != emptyString {
+					ui.Text(t.Resource.Tag).Style(badgeStyle(accentText, navSelectionColor), s.MaxWidth(205), s.Shrink(1), s.MinWidth(0), s.FontWeight(s.Medium)).TooltipTruncated()
+				}
+				if t.Resource.Repo != emptyString {
+					ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(s.Font(monospaceFont), s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+				}
+			})
+		}
+		field(keyTaskOrigin, func() {
+			v.taskSourceBadge(item, true)
+		})
+		ui.Show(func() bool { return item.Get().FinalSHA256 != emptyString }, func() {
+			field(keyTaskSha, func() {
+				ui.Text(func() string { return item.Get().FinalSHA256 }).Style(flexible, s.Font(monospaceFont), s.FontSize(12), s.SingleLine(true)).Selectable().TooltipTruncated()
+				copyValue(keyTaskCopyHash, func() string { return item.Peek().FinalSHA256 })
+			})
+		})
+		ui.Show(func() bool { return item.Get().Error != emptyString }, func() {
+			reason := func() string { return v.taskError(item.Get().Error) }
+			ui.Text(reason).Style(captionStyle, s.TextColor(s.Palette.Danger), s.MaxLines(2)).Tooltip(reason)
+		})
+	})
+}
+
+func (v *desktopShell) taskError(reason string) string {
+	if reason == downloader.ErrDiskSpace.Error() {
+		return v.tr(keyNoSpace)()
+	}
+	return reason
+}
+
+func (v *desktopShell) taskSourceBadge(item *ui.Store[downloader.Task], showUnknown bool) {
+	ui.DynamicOn(func() string { return item.Get().Source }, func(source string) {
+		if source != sourceOfficial && network.RelayName(source) == emptyString {
+			if showUnknown {
+				ui.Text(v.tr(keyTaskUnknownSource)).Style(captionStyle)
+			}
+			return
+		}
+		ink, fill := accentText, navSelectionColor
+		if source != sourceOfficial {
+			ink, fill = pair(hex6D28D9, hexC4B5FD), pair(hexEDE9FE, hex3B2F5E)
+		}
+		ui.Text(func() string { return v.taskSource(source) }).Style(badgeStyle(ink, fill), s.FontWeight(s.Medium))
+	})
+}
+
+func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
+	t := item.Peek()
+	ui.Row().Style(rowStyle).Children(func() {
+		if t.Resource.Repo != emptyString {
+			ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true), s.MaxWidth(190), s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
+		}
+		if t.State == downloader.StateCompleted {
+			ui.Text(size(t.Committed)).Style(captionStyle)
+			if !t.CompletedAt.IsZero() {
+				ui.Text(func() string { return fmt.Sprintf(v.tr(keyTaskDoneTime)(), t.CompletedAt.Local().Format(clockLayout)) }).Style(captionStyle)
+			}
+		} else if t.State != downloader.StateFailed {
+			ui.Text(func() string { return transferSize(item.Get()) }).Style(captionStyle, s.SingleLine(true))
+		}
+		if t.State == downloader.StateDownloading {
+			ui.Text(func() string { return rateText(v.language.Get(), item.Get()) }).Hidden(func() bool { return item.Get().BytesPerSecond <= 0 }).Style(captionStyle, s.TextColor(accentText), s.SingleLine(true))
+		}
+		if t.State == downloader.StateFailed {
+			ui.Text(func() string { return v.taskError(item.Get().Error) }).Style(captionStyle, s.TextColor(s.Palette.Danger), s.Shrink(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+		}
+		ui.Text(func() string {
+			switch t.State {
+			case downloader.StateQueued:
+				return v.tr(keyTaskQueued)()
+			case downloader.StatePaused:
+				if item.Get().Committed > 0 {
+					return v.tr(keyTaskPaused)()
+				}
+			case downloader.StateVerifying:
+				return v.tr(keyTaskHashing)()
+			case downloader.StateCompleted:
+				if !t.Verified() {
+					return v.tr(keyUnverified)()
+				}
+			}
+			return emptyString
+		}).Style(captionStyle, s.MinWidth(0), s.Shrink(1), s.SingleLine(true)).TooltipTruncated()
+	})
+}
+
+func (v *desktopShell) taskSource(source string) string {
+	if source == sourceOfficial {
+		return v.tr(sourceOfficial)()
+	}
+	if name := network.RelayName(source); name != emptyString {
+		return fmt.Sprintf(v.tr(keyTaskRelay)(), name)
+	}
+	return emptyString
+}
+
+func (v *desktopShell) taskLabel(t downloader.Task) string {
+	text := transferText(v.language.Get(), t)
+	if name := v.taskSource(t.Source); name != emptyString {
+		text += tripleSpace + name
+	}
+	if t.State == downloader.StateCompleted {
+		key := keyUnverified
+		if t.Verified() {
+			key = keyVerified
+		}
+		text += tripleSpace + v.tr(key)()
+	}
+	return text
+}
+
+func taskProgress(t downloader.Task) (float64, bool) {
+	if t.Resource.Size <= 0 || t.State != downloader.StateDownloading && t.State != downloader.StatePaused && t.State != downloader.StateVerifying {
+		return 0, false
+	}
+	n := max(t.Committed, t.Transferred)
+	if t.State == downloader.StateVerifying {
+		n = t.VerifiedBytes
+	}
+	return min(100, max(0, float64(n)*100/float64(t.Resource.Size))), true
+}
+
+// Only interpolate between observed values within one phase. A pause,
+// restart, rollback or switch to verification must be accurate immediately.
+func displayedProgress(current func() downloader.Task) *ui.Animated {
+	type sample struct {
+		generation int
+		state      string
+		percent    float32
+	}
+	progress := ui.NewAnimated(0, ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut})
+	ui.Watch(func() sample {
+		t := current()
+		p, _ := taskProgress(t)
+		return sample{t.Generation, t.State, float32(p)}
+	}, func(next, prev sample) {
+		if next.generation != prev.generation || next.state != prev.state || next.state == downloader.StatePaused || next.percent < prev.percent {
+			progress.Jump(next.percent)
+		} else {
+			progress.Set(next.percent)
+		}
+	})
+	return progress
+}
+
+func taskBar(current func() downloader.Task) {
+	ui.Show(func() bool { _, ok := taskProgress(current()); return ok }, func() {
+		progress := displayedProgress(current)
+		bar := ui.Box().Style(s.Width(s.Fill), s.Height(4), s.Shrink(0), s.Radius(2), s.Background(separatorColor))
+		bar.Draw(func(p *ui.Painter, r ui.Rect) {
+			_, ink, _ := taskAppearance(current().State)
+			r.W *= progress.Peek() / 100
+			if r.W > 0 {
+				p.Fill(r, p.Theme().Resolve(ink), min(2, r.W/2))
+			}
+		})
+		ui.Watch(progress.Get, func(_, _ float32) { bar.Repaint() })
+		ui.Watch(func() string { return current().State }, func(_, _ string) { bar.Repaint() })
+	})
+}

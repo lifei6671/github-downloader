@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"time"
 
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
@@ -21,23 +20,25 @@ import (
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
 
 func run(args []string, out, diagnostics io.Writer) (result error) {
-	tr := func(key string) string { return locales.T("zh-Hans", key) }
-	flags := flag.NewFlagSet("github-downloader", flag.ContinueOnError)
+	tr := func(key string) string { return locales.T(languageChinese, key) }
+	flags := flag.NewFlagSet(applicationID, flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
-	data := flags.String("data-dir", "", tr("cli_data_dir"))
-	system := flags.Bool("system-dns", false, tr("cli_system_dns"))
+	data := flags.String(flagDataDir, emptyString, tr(keyCliDataDir))
+	system := flags.Bool(flagSystemDNS, false, tr(keyCliSystemDns))
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return errors.New(tr("cli_usage"))
+		return errors.New(tr(keyCliUsage))
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -47,54 +48,56 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 	}
 	defer func() { result = errors.Join(result, a.Close()) }()
 	jsonOut := json.NewEncoder(out)
-	jsonOut.SetIndent("", "  ")
-	if args[0] == "hosts" {
+	jsonOut.SetIndent(emptyString, doubleSpace)
+	if args[0] == commandHosts {
 		if err := a.Hosts.Refresh(ctx); err != nil {
 			return err
 		}
 		return jsonOut.Encode(a.Hosts.Snapshot())
 	}
-	if args[0] == "tasks" {
+	if args[0] == commandTasks {
 		return jsonOut.Encode(a.Downloads.Tasks())
 	}
-	if args[0] == "fallback" {
-		if len(args) == 2 && (args[1] == "on" || args[1] == "off") {
-			if err := a.SetFallback(ctx, args[1] == "on"); err != nil {
+	if args[0] == commandFallback {
+		if len(args) == 2 && (args[1] == optionOn || args[1] == optionOff) {
+			if err := a.SetFallback(ctx, args[1] == optionOn); err != nil {
 				return err
 			}
 		} else if len(args) != 1 {
-			return errors.New(tr("cli_fallback_args"))
+			return errors.New(tr(keyCliFallbackArgs))
 		}
-		return jsonOut.Encode(map[string]any{"id": network.RelayID, "enabled": a.Network.FallbackEnabled(), "capability": "release_asset", "requires_sha256": true, "policy_url": network.RelayPolicyURL, "sources": a.Network.RelayStatuses()})
+		return jsonOut.Encode(map[string]any{fieldID: network.RelayID, fieldEnabled: a.Network.FallbackEnabled(), fieldCapability: capabilityReleaseAsset, fieldRequiresSHA256: true, fieldPolicyURL: network.RelayPolicyURL, fieldSources: a.Network.RelayStatuses()})
 	}
-	if args[0] == "relay-test" {
+	if args[0] == commandRelayTest {
 		if len(args) != 2 {
-			return errors.New(tr("cli_relay_test_args"))
+			return errors.New(tr(keyCliRelayTestArgs))
 		}
 		err := a.Network.ProbeRelay(ctx, args[1])
 		if outputErr := jsonOut.Encode(a.Network.RelayStatuses()); outputErr != nil {
-			return outputErr
+			return errors.Join(err, outputErr)
 		}
 		return err
 	}
-	if args[0] == "candidate" {
+	if args[0] == commandCandidate {
 		if len(args) < 3 {
-			return errors.New(tr("cli_candidate_args"))
+			return errors.New(tr(keyCliCandidateArgs))
 		}
 		if err := a.Hosts.Override(ctx, args[1], args[2:]); err != nil {
 			return err
 		}
-		return jsonOut.Encode(map[string]any{"host": args[1], "ips": args[2:], "expires_in": "1h"})
+		return jsonOut.Encode(map[string]any{fieldHost: args[1], fieldIPs: args[2:], fieldExpiresIn: candidateLifetime})
 	}
-	if !*system && time.Since(a.Hosts.Snapshot().ConfirmedAt) > 30*time.Minute {
+	if a.MappingDue() {
 		if err := a.Hosts.Refresh(ctx); err != nil {
-			fmt.Fprintln(diagnostics, tr("cli_mapping_failed"), err)
+			if _, writeErr := fmt.Fprintln(diagnostics, tr(keyCliMappingFailed), err); writeErr != nil {
+				return errors.Join(err, writeErr)
+			}
 		}
 	}
 	switch args[0] {
-	case "release":
+	case commandRelease:
 		if len(args) != 2 {
-			return errors.New(tr("cli_release_args"))
+			return errors.New(tr(keyCliReleaseArgs))
 		}
 		q, err := github.Parse(args[1])
 		if err != nil {
@@ -105,35 +108,43 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 			return err
 		}
 		return jsonOut.Encode(release)
-	case "download":
+	case commandDownload:
 		if len(args) < 3 || len(args) > 4 {
-			return errors.New(tr("cli_download_args"))
+			return errors.New(tr(keyCliDownloadArgs))
 		}
 		q, err := github.Parse(args[1])
-		if err != nil || q.AssetURL == "" {
-			return errors.New(tr("cli_asset_url"))
+		if err != nil || q.AssetURL == emptyString {
+			return errors.New(tr(keyCliAssetUrl))
 		}
 		r := downloader.Resource{URL: q.AssetURL, Size: -1}
 		if len(args) == 4 {
-			r.SHA256 = strings.TrimPrefix(args[3], "sha256:")
+			r.SHA256 = strings.TrimPrefix(args[3], sha256Prefix)
 		}
 		task, err := a.Downloads.Enqueue(ctx, r, args[2])
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(diagnostics, tr("cli_task"), task.ID)
+		if _, err := fmt.Fprintln(diagnostics, tr(keyCliTask), task.ID); err != nil {
+			return err
+		}
 		if err := a.Downloads.Run(ctx, task.ID, nil); err != nil {
 			return err
 		}
-	case "resume":
+		if err := a.FinishDownload(ctx, task.ID); err != nil {
+			return err
+		}
+	case commandResume:
 		if len(args) != 2 {
-			return errors.New(tr("cli_resume_args"))
+			return errors.New(tr(keyCliResumeArgs))
 		}
 		if err := a.Downloads.Run(ctx, args[1], nil); err != nil {
 			return err
 		}
+		if err := a.FinishDownload(ctx, args[1]); err != nil {
+			return err
+		}
 	default:
-		return errors.New(tr("cli_unknown") + " " + args[0])
+		return errors.New(tr(keyCliUnknown) + space + args[0])
 	}
 	return jsonOut.Encode(struct {
 		Tasks       []downloader.Task `json:"tasks"`

@@ -11,9 +11,13 @@ import (
 )
 
 func main() {
-	a, err := app.Open(context.Background(), "", false)
+	// Hand off a second launch before opening the shared download database.
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	a, err := app.Open(context.Background(), emptyString, false)
 	if err != nil {
-		mygo.App.WhenReady(func() { mygo.Dialog.Error(locales.T("zh-Hans", "error"), err.Error()); mygo.App.Quit() })
+		mygo.App.WhenReady(func() { mygo.Dialog.Error(locales.T(languageChinese, fieldError), err.Error()); mygo.App.Quit() })
 		if runErr := mygo.App.Run(); runErr != nil {
 			log.Print(runErr)
 		}

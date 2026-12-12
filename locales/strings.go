@@ -12,8 +12,8 @@ var catalogs = load()
 
 func load() map[string]map[string]string {
 	result := map[string]map[string]string{}
-	for _, language := range []string{"zh-Hans", "en"} {
-		data, err := files.ReadFile(language + ".json")
+	for _, language := range []string{languageChinese, languageEnglish} {
+		data, err := files.ReadFile(language + extJson)
 		if err != nil {
 			panic(err)
 		}
@@ -26,10 +26,10 @@ func load() map[string]map[string]string {
 	return result
 }
 func T(language, key string) string {
-	if message := catalogs[language][key]; message != "" {
+	if message := catalogs[language][key]; message != emptyString {
 		return message
 	}
-	if message := catalogs["en"][key]; message != "" {
+	if message := catalogs[languageEnglish][key]; message != emptyString {
 		return message
 	}
 	return key

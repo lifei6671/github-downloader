@@ -2,290 +2,560 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
 	"github.com/lifei6671/github-downloader/locales"
 )
 
-func (v *desktopShell) overview() {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 16), s.Gap(20)).Children(func() {
-		ui.Column().Style(panelStyle, s.Padding(22, 24), s.Gap(20)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Center)).Children(func() {
-				ui.Box().Style(s.Width(48), s.Height(48), s.Radius(16), s.Background(navSelectionColor), s.Padding(12), s.Shrink(0)).Children(func() {
-					ui.Icon(icons.Must("shield-check")).Style(s.Width(24), s.Height(24), s.TextColor(accentText))
-				})
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
-					ui.Text(func() string {
-						key := "connection_unchecked"
-						if v.checking.Get() {
-							key = "checking"
-						} else if len(v.checks.Get()) > 0 {
-							key = "connection_checked"
-							for _, c := range v.checks.Get() {
-								if c.Error != "" || c.Status >= 400 {
-									key = "connection_attention"
-									break
-								}
-							}
-						}
-						return locales.T(v.language.Get(), key)
-					}).Style(s.FontSize(20), s.FontWeight(s.Medium))
-					ui.Text(func() string {
-						key := "mapping_enabled"
-						if !v.mapping.Get() {
-							key = "mapping_disabled"
-						}
-						return locales.T(v.language.Get(), key)
-					}).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-				})
-				ui.Switch(v.mapping, "").Label(v.tr("mapping_toggle")).Disabled(v.checking).OnChange(func() { v.setMapping(v.mapping.Peek()) }).Tooltip(v.tr("mapping_toggle"))
-			})
-			divider()
-			ui.Row().Style(s.Width(s.Fill), s.Gap(24)).Children(func() {
-				v.metric("average_response", func() string {
-					stats := requestStats(v.observations.Get())
-					if stats.responded == 0 {
-						return "—"
-					}
-					return fmt.Sprintf("%d ms", stats.average.Milliseconds())
-				}, false)
-				v.metric("official_success", func() string {
-					stats := requestStats(v.observations.Get())
-					if stats.total == 0 {
-						return "—"
-					}
-					return fmt.Sprintf("%.1f%%", 100*float64(stats.success)/float64(stats.total))
-				}, true)
-			})
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text(v.tr("domain_connections")).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Grow(1))
-			ui.Button(v.tr("check_all")).Style(quietButtonStyle, s.TextColor(accentText), s.FontSize(14), s.Padding(4, 0)).Disabled(v.checking).OnClick(func() { v.check("") })
-		})
-		ui.Column().Style(panelStyle, s.Padding(0, 18)).Children(func() {
-			for i, host := range network.DiagnosticHosts() {
-				if i > 0 {
-					divider()
-				}
-				v.domainRow(host)
-			}
-			divider()
-			ui.Button("").Label(v.tr("channels")).Style(quietButtonStyle, s.Width(s.Fill), s.Padding(16, 0)).OnClick(func() { v.page.Set(pageChannels) }).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
-					statusDot(s.Palette.TextMuted)
-					ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-						ui.Text(v.tr("third_party")).Style(s.FontSize(14))
-						ui.Text(v.tr("relay_order")).Style(captionStyle)
-					})
-					ui.Text(func() string {
-						key := "fallback_disabled"
-						if v.fallback.Get() {
-							key = "fallback_enabled"
-						}
-						return locales.T(v.language.Get(), key)
-					}).Style(captionStyle)
-					ui.Icon(icons.Must("arrow-right-s")).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
-				})
-			})
-		})
-		v.sourcePanel()
-	})
-}
-
-func (v *desktopShell) metric(key string, value func() string, success bool) {
-	ui.Column().Style(s.Grow(1), s.Gap(12)).Children(func() {
-		ui.Text(v.tr(key)).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-		style := s.Of(s.FontSize(20), s.FontWeight(s.Bold))
-		if success {
-			style = s.Of(style, s.Dynamic(func() s.Attr {
-				stats := requestStats(v.observations.Get())
-				if stats.total == 0 {
-					return s.TextColor(s.Palette.TextMuted)
-				}
-				if stats.success == 0 {
-					return s.TextColor(s.Palette.Danger)
-				}
-				if stats.success < stats.total {
-					return s.TextColor(s.Palette.Warning)
-				}
-				return s.TextColor(s.Palette.Success)
-			}))
+func (v *desktopShell) conclusion() string {
+	key := keyConnectionUnchecked
+	if v.checking.Get() {
+		key = keyChecking
+	} else if items := v.checks.Get(); len(items) > 0 {
+		key = keyConnectionChecked
+		if countPassed(items, false) < len(items) {
+			key = keyConnectionAttention
 		}
-		ui.Text(value).Style(style)
+	}
+	return v.tr(key)()
+}
+
+func (v *desktopShell) checkHeader(key string) {
+	v.pageHeader(key, func() string {
+		if key == pageDiagnostics {
+			return v.tr(keyHttpsCheckNote)()
+		}
+		path := keyMappingEnabled
+		if !v.mapping.Get() {
+			path = keyMappingDisabled
+		}
+		return v.conclusion() + fourSpaces + v.tr(path)()
+	}, func() {
+		if key == pageDiagnostics {
+			v.ioAction(iconPlay, v.tr(keyDiagStart), func() { v.check(emptyString) }).Style(v.pageActionStyle()).Disabled(v.checking)
+			return
+		}
+		v.ioAction(iconFocus3, v.tr(keyCheckAll), func() { v.check(emptyString) }).Style(v.pageActionStyle()).Disabled(v.checking)
 	})
 }
 
-func (v *desktopShell) domainRow(host string) {
-	ui.Button("").Label(func() string { return host + " " + locales.T(v.language.Get(), "diagnostics") }).Style(quietButtonStyle, s.Width(s.Fill), s.Padding(16, 0)).OnClick(func() { v.page.Set(pageDiagnostics) }).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Dynamic(func() s.Attr {
+// Only the overview wraps. The download summary stays in one row so the
+// task list remains usable at the minimum window height.
+func dashboard(height func() float32, stack func() bool, graph, summary, source func()) {
+	wrapped := func() bool { return stack != nil && stack() }
+	ui.Box().Style(s.Width(s.Fill), s.Gap(16), s.Shrink(0), s.Dynamic(func() s.Attr {
+		if wrapped() {
+			return s.Columns(s.Repeat(2, s.Fr(1)))
+		}
+		return s.Columns(s.Tracks(s.Fr(5), s.Fr(4), s.Fr(3)))
+	})).Children(func() {
+		card := func(chart bool, fill s.Attr, body func()) {
+			padding := s.Padding(18)
+			if stack == nil {
+				padding = s.Of(s.Padding(14, 14), s.Gap(6))
+			}
+			ui.Column().Style(panelStyle, s.MinWidth(0), s.Gap(8), padding, fill, s.Dynamic(func() s.Attr {
+				if chart && wrapped() {
+					return s.Of(s.ColumnSpan(2), s.Height(height()-96))
+				}
+				return s.Height(height())
+			})).Children(body)
+		}
+		card(true, nightFill, graph)
+		card(false, s.Of(), summary)
+		sourceFill := blueFill
+		if stack != nil {
+			sourceFill = s.Of(blueFill, s.Gap(11))
+		}
+		card(false, sourceFill, source)
+	})
+}
+
+func (v *desktopShell) overview() {
+	scroll := ui.ScrollView().Style(v.scrollArea(false))
+	area := scroll.Size()
+	stack := func() bool { return v.layout.Get().stackOverview() }
+	// Exclude the heading using the actual scroll viewport. The cards
+	// themselves never decide the size of this viewport.
+	available := func() float32 { return max(0, area.Get().Height-18-16) }
+	height := func() float32 { return min(360, max(286, available()*.46)) }
+	lower := func() float32 {
+		if stack() {
+			return 0
+		}
+		return max(0, available()-height())
+	}
+	// Budget the heading and insets once, then whole task rows including gaps.
+	const recentHeader, recentRow = 68, 72
+	recentLimit := ui.NewMemo(func() int { return min(10, max(3, int((lower()-recentHeader)/recentRow))) })
+	// Four aligned endpoint rows stay together even on tall windows.
+	const routeHeight = 432
+	lowerHeight := ui.NewMemo(func() float32 {
+		rows := min(len(v.tasks.Get()), recentLimit.Get())
+		return min(lower(), max(routeHeight, recentHeader+recentRow*float32(rows)))
+	})
+	lowerMin := s.Dynamic(func() s.Attr { return s.MinHeight(lowerHeight.Get()) })
+	scroll.Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 16), s.Gap(16)).Children(func() {
+			dashboard(height, stack, v.latencyPanel, v.checkPanel, v.sourcePanel)
+			ui.Box().Style(s.Width(s.Fill), s.Gap(16), s.Dynamic(func() s.Attr {
+				if stack() {
+					return s.Columns(s.Tracks(s.Fr(1)))
+				}
+				return s.Columns(s.Tracks(s.Fr(2), s.Fr(1)))
+			})).Children(func() {
+				ui.Column().Style(panelStyle, s.Padding(18), s.Gap(14), lowerMin).Children(v.routeGroups)
+				ui.Column().Style(panelStyle, s.Padding(18), s.Gap(8), lowerMin).Children(func() { v.recentDownloads(recentLimit.Get) })
+			})
+		})
+	})
+}
+
+func (v *desktopShell) latencyPanel() {
+	type measurements struct {
+		points []sample
+		stats  requestSummary
+	}
+	readings := ui.NewMemoFunc(func() measurements {
+		pts, stats := latencySeries(v.clock.Get(), v.observations.Get())
+		return measurements{pts, stats}
+	}, nil)
+	line(func() {
+		ui.Text(v.tr(keyAverageResponse)).Style(headingStyle, s.TextColor(white), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+		space()
+		ui.Text(func() string {
+			now := v.clock.Get().Local()
+			return v.tr(keyLastHalfHour)() + doubleSpace + now.Add(-30*time.Minute).Format(clockLayout) + enDash + now.Format(clockLayout)
+		}).Style(s.FontSize(12), s.TextColor(s.Hex(hexD5E2DF)), s.SingleLine(true))
+	})
+	line(func() {
+		ui.Text(func() string {
+			st := readings.Get().stats
+			if st.responded == 0 {
+				return emDash
+			}
+			return fmt.Sprintf(millisecondFormat, float64(st.average)/float64(time.Millisecond))
+		}).Style(metricStyle, s.Font(monospaceFont), s.FontSize(34), s.MinWidth(0), s.Shrink(1), s.Dynamic(func() s.Attr {
+			st := readings.Get().stats
+			return s.TextColor(nightLatencyInk.color(st.average, st.total > 0 && st.responded == 0))
+		})).TooltipTruncated()
+		ui.Show(func() bool { return readings.Get().stats.responded > 0 }, func() {
+			ui.Text(func() string {
+				st := readings.Get().stats
+				if st.preferred == 0 {
+					return v.tr(keyRouteDns)()
+				}
+				if st.preferred == st.responded {
+					return v.tr(keyShortMapping)()
+				}
+				return v.tr(keyRouteMixed)()
+			}).Style(badgeStyle(s.Hex(hex074F30), s.Hex(hexD8F5E5)))
+		})
+		space()
+		ui.Text(func() string {
+			st := readings.Get().stats
+			if st.total == 0 {
+				return v.tr(keyNoSamples)()
+			}
+			if st.total > st.responded {
+				return fmt.Sprintf(v.tr(keyRouteUnanswered)(), st.total-st.responded)
+			}
+			return v.tr(keyRouteAvg)()
+		}).Style(s.FontSize(12), s.TextColor(white), s.SingleLine(true), s.Dynamic(func() s.Attr {
+			if st := readings.Get().stats; st.total > st.responded {
+				return s.TextColor(nightLatencyInk.failed)
+			}
+			return s.Of()
+		})).Tooltip(func() string {
+			st := readings.Get().stats
+			if st.total == 0 {
+				return v.tr(keyNoSamples)()
+			}
+			return fmt.Sprintf(shareCountFormat, v.tr(keyOfficialSuccess)(), 100*float64(st.success)/float64(st.total), st.total)
+		})
+	})
+	v.trend(v.clock, time.Minute*30, func() []sample { return readings.Get().points })
+}
+
+func shortHost(host string) string { return strings.TrimSuffix(host, githubContentSuffix) }
+func (v *desktopShell) latestCheckTime() string {
+	var last time.Time
+	for _, c := range v.checks.Get() {
+		if c.At.After(last) {
+			last = c.At
+		}
+	}
+	if last.IsZero() {
+		return emptyString
+	}
+	if last.Local().Format(time.DateOnly) != v.clock.Get().Local().Format(time.DateOnly) {
+		return date(last)
+	}
+	return last.Local().Format(clockLayout)
+}
+
+func (v *desktopShell) checkPanel() {
+	line(func() {
+		ui.Text(v.tr(keyHttpsChecks)).Style(headingStyle)
+		space()
+		ui.Text(v.latestCheckTime).Style(captionStyle)
+	})
+	v.checkRing()
+	divider()
+	for _, host := range network.DiagnosticHosts() {
+		line(func() {
+			color := func() s.Color {
+				c, _ := latestCheck(v.checks.Get(), host)
+				return checkColor(c)
+			}
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Dynamic(func() s.Attr { return s.Background(color()) }))
+			ui.Text(shortHost(host)).Style(s.Font(monospaceFont), s.FontSize(13), flexible, s.SingleLine(true)).Tooltip(host)
+			ui.Text(func() string {
 				c, ok := latestCheck(v.checks.Get(), host)
 				if !ok {
-					return s.Background(s.Palette.TextMuted)
+					return emDash
 				}
-				if c.Error != "" {
-					return s.Background(s.Palette.Danger)
+				if !passed(c) {
+					return checkLabel(v.language.Get(), c)
 				}
-				if c.Status >= 400 {
-					return s.Background(s.Palette.Warning)
-				}
-				return s.Background(s.Palette.Success)
-			})).Style(s.Shrink(0))
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-				ui.Text(host).Style(s.FontSize(14), s.SingleLine(true)).Tooltip(host)
-				ui.Text(func() string {
-					if c, ok := latestCheck(v.checks.Get(), host); ok {
-						return checkLabel(v.language.Get(), c)
-					}
-					return locales.T(v.language.Get(), "not_checked")
-				}).Style(captionStyle)
-			})
-			ui.Text(func() string {
-				if c, ok := latestCheck(v.checks.Get(), host); ok && c.Error == "" {
-					return fmt.Sprintf("%d ms", c.Duration.Milliseconds())
-				}
-				return "—"
-			}).Style(captionStyle, s.Shrink(0))
-			ui.Icon(icons.Must("arrow-right-s")).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
+				return phase(c.Duration)
+			}).Style(captionStyle, s.Dynamic(func() s.Attr { return s.TextColor(color()) }))
 		})
+	}
+}
+
+func (v *desktopShell) sourceState() string {
+	at := v.hosts.Get().ConfirmedAt
+	if at.IsZero() {
+		return keySourceMissing
+	}
+	if v.clock.Get().Sub(at) > 2*time.Hour {
+		return keySourceStale
+	}
+	return keySourceValid
+}
+
+func (v *desktopShell) mappingCount() int {
+	if v.sourceState() != keySourceValid {
+		return 0
+	}
+	n := 0
+	for _, ips := range v.hosts.Get().Entries {
+		n += len(ips)
+	}
+	return n
+}
+func (v *desktopShell) sourceSummary(showSwitch bool) {
+	label := s.Of(s.TextColor(white), s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true))
+	line(func() {
+		ui.Text(v.tr(keyHostsSource)).Style(headingStyle, s.TextColor(white), flexible).TooltipTruncated()
+		ui.Show(func() bool { return v.sourceState() == keySourceValid }, func() {
+			ui.Row().Style(s.Align(s.Center), s.Background(s.Hex(hexD8F5E5)), s.Radius(10), s.Gap(5), s.Padding(3, 8)).Children(func() {
+				statusDot(s.Hex(hex08784E))
+				ui.Text(v.tr(keySourceValid)).Style(s.TextColor(s.Hex(hex074F30)), s.FontSize(12), s.SingleLine(true))
+			})
+		})
+	})
+	ui.Row().Style(rowStyle, s.Grow(1), s.Gap(6)).Children(func() {
+		ui.Text(func() string {
+			if v.sourceState() != keySourceValid {
+				return emDash
+			}
+			return fmt.Sprint(v.mappingCount())
+		}).Style(metricStyle, s.FontSize(38))
+		ui.Text(func() string {
+			if v.sourceState() == keySourceValid {
+				return v.tr(keyMappingCount)()
+			}
+			return v.tr(v.sourceState())()
+		}).Style(label, s.FontWeight(s.Medium), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+	})
+	ui.Box().Style(s.Width(s.Fill), s.Height(float32(.5)), s.Shrink(0), s.Background(s.Hex(hexFFFFFF66)))
+	info := func(key string, value func() string) {
+		line(func() {
+			ui.Text(v.tr(key)).Style(label, flexible).TooltipTruncated()
+			ui.Text(value).Style(label, s.FontWeight(s.Medium))
+		})
+	}
+	info(keyLastRefresh, func() string {
+		at := v.hosts.Get().ConfirmedAt
+		if at.IsZero() {
+			return emDash
+		}
+		if at.Local().Format(dateLayout) == v.clock.Get().Local().Format(dateLayout) {
+			return at.Local().Format(clockLayout)
+		}
+		return at.Local().Format(monthTimeLayout)
+	})
+	info(keySourceAuto, func() string { return v.periodText(v.prefs.Get().RefreshMinutes) })
+	if !showSwitch {
+		return
+	}
+	line(func() {
+		ui.Text(func() string {
+			if v.mapping.Get() {
+				return v.tr(keySourceOn)()
+			}
+			return v.tr(keySourceOff)()
+		}).Style(label, flexible).TooltipTruncated()
+		pillSwitch(v.mapping, white, s.Hex(hexFFFFFF66), accentFill).Label(v.tr(keyMappingToggle)).Disabled(func() bool { return v.checking.Get() || v.saving.Get() }).OnChange(func() { v.setMapping(v.mapping.Peek()) }).Tooltip(v.tr(keyMappingToggle))
 	})
 }
 
 func (v *desktopShell) sourcePanel() {
-	ui.Column().Style(panelStyle, s.Padding(20, 24), s.Gap(12)).Children(func() {
-		ui.Text(v.tr("hosts_source")).Style(s.FontSize(14), s.FontWeight(s.Medium))
-		ui.Text(func() string {
-			at := v.hosts.Get().ConfirmedAt
-			if at.IsZero() {
-				return "hosts.json"
+	v.sourceSummary(true)
+	ui.Box().Style(s.Height(3))
+	v.feedbackButton(v.tr(keyUpdateNow), v.refresh).Style(whiteButton, s.Width(s.Fill), s.FontWeight(s.Medium), s.Height(34), s.Radius(17)).Disabled(v.busy)
+}
+
+// Keep candidate addresses separate from measured route results.
+type routeRow struct {
+	host, value, origin, status string
+	color                       s.Color
+}
+
+func (row *routeRow) measured(lang string, c network.Check) {
+	row.color = checkColor(c)
+	if c.SyntheticDNS {
+		row.value = textTUNFakeIP
+	}
+	if passed(c) {
+		row.status = phase(c.Duration)
+	} else {
+		row.status = checkLabel(lang, c)
+	}
+}
+
+func (v *desktopShell) domainRows(dns bool) []routeRow {
+	var rows []routeRow
+	for _, host := range network.DiagnosticHosts() {
+		c, checked := latestCheck(v.checks.Get(), host)
+		row := routeRow{host: host, value: emDash, status: emDash, color: s.Palette.TextMuted}
+		if dns {
+			row.origin = v.tr(keyRouteDns)()
+			if checked && c.Route == sourceSystemDNS {
+				row.value = orDash(c.IP)
+				row.measured(v.language.Get(), c)
+			} else if b := c.Baseline; b != nil {
+				row.origin = v.tr(keyRouteBaseline)()
+				row.value = orDash(b.IP)
+				row.measured(v.language.Get(), *b)
 			}
-			return "hosts.json / " + at.Local().Format("01-02 15:04")
-		}).Style(captionStyle)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(16)).Children(func() {
-			ui.Text(func() string {
-				key := "source_missing"
-				at := v.hosts.Get().ConfirmedAt
-				if !at.IsZero() {
-					key = "source_valid"
-					if v.clock.Get().Sub(at) > 2*time.Hour {
-						key = "source_stale"
-					}
+		} else {
+			row.origin = textHelloGitHub
+			manual := v.preferred.Get()[host].ip
+			if checked && (c.Route == sourceOfficialMapping || c.Route == sourceLocalPreference) {
+				row.value = orDash(c.IP)
+				if c.Route == sourceLocalPreference {
+					row.origin = v.tr(keyLocalLive)()
+				} else if manual != emptyString && manual == c.IP {
+					row.origin = v.tr(keyIpManual)()
 				}
-				return locales.T(v.language.Get(), key)
-			}).Style(s.FontSize(12), s.Grow(1), s.TextColor(s.Palette.TextMuted))
-			ui.Button(v.tr("update_now")).Style(controlStyle, s.Background(navSelectionColor), s.TextColor(accentText)).Disabled(v.busy).OnClick(v.refresh)
+				row.measured(v.language.Get(), c)
+			} else if v.mapping.Get() {
+				if manual != emptyString {
+					row.value, row.origin = manual, v.tr(keyIpManual)()
+				} else if local := v.localIPs.Get()[host].IP; local != emptyString {
+					row.value, row.origin = local, v.tr(keyLocalLive)()
+				} else if entries := v.hosts.Get().Entries[host]; v.sourceState() == keySourceValid && len(entries) > 0 {
+					row.value = entries[0]
+				}
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (v *desktopShell) relayRows() []routeRow {
+	var rows []routeRow
+	for _, choice := range v.prefs.Get().Relays {
+		for _, src := range network.RelaySources() {
+			if src.ID != choice.ID {
+				continue
+			}
+			result := v.relayResult(src.ID)
+			if !v.fallback.Get() || !choice.Enabled {
+				result.text, result.ink = v.tr(keyFallbackDisabled)(), s.Palette.TextMuted
+			}
+			rows = append(rows, routeRow{host: src.Host, value: src.Name, origin: v.tr(keyRouteSha)(), status: result.text, color: result.ink})
+		}
+	}
+	return rows
+}
+
+func (v *desktopShell) routeGroups() {
+	inks := []s.Color{s.Palette.Success, accentText, s.Palette.TextMuted}
+	open := func() { v.openSettings(pageChannels) }
+	heading := func(preview func() network.AssetOrder) {
+		line(func() {
+			ui.Text(v.tr(keyDomainConnections)).Style(headingStyle)
+			space()
+			ui.Button(emptyString).Label(v.tr(keyRouteOrder)).Tooltip(v.tr(keyRouteOrder)).Style(controlStyle, hairline, s.Height(28), s.Radius(14), s.Padding(0, 10), s.Gap(5)).OnClick(open).Children(func() {
+				routeSteps(preview, func(step routeStep) {
+					i := step.index()
+					if step.pos > 0 {
+						ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+					}
+					ui.Text(v.tr(routeKey(step.route))).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(inks[i]), s.SingleLine(true))
+				})
+			})
+		})
+	}
+	primary := ui.NewMemoFunc(func() []routeRow { return v.domainRows(false) }, slices.Equal[[]routeRow])
+	dns := ui.NewMemoFunc(func() []routeRow { return v.domainRows(true) }, slices.Equal[[]routeRow])
+	relays := ui.NewMemoFunc(v.relayRows, slices.Equal[[]routeRow])
+	v.routeGrid(14, heading, func(step routeStep, role func() string, grip func()) {
+		i := step.index()
+		key := []string{keyRoutePreferred, keyRouteDirect, keyDiagRelays}[i]
+		rows := []func() []routeRow{primary.Get, dns.Get, relays.Get}[i]
+		card := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6), s.Grow(1))
+		card.Children(func() {
+			ui.Row().Style(rowStyle, s.Gap(1)).Children(func() {
+				ui.Button(emptyString).Label(v.tr(key)).OnClick(open).Style(titleButtonStyle, flexible, s.Padding(0, 1, 0, 5), s.Height(26), s.Gap(6)).Children(func() {
+					statusDot(inks[i])
+					ui.Text(v.tr(key)).Style(s.FontSize(12), s.FontWeight(s.Medium), flexible, s.SingleLine(true)).TooltipTruncated()
+					v.routeBadge(role)
+				})
+				grip()
+			})
+			ui.Column().Style(s.Width(s.Fill), s.Radius(16), s.Background(insetColor), hairline, s.Grow(1), s.Padding(2)).Children(func() {
+				ui.For(rows, func(row routeRow) routeRow { return row }, func(row routeRow) {
+					ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+						ui.Show(func() bool { list := rows(); return len(list) > 0 && list[0].host != row.host }, divider)
+						routeButton(row, open)
+					})
+				})
+			})
 		})
 	})
 }
 
-func (v *desktopShell) diagnostics() {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 16), s.Gap(20)).Children(func() {
-		ui.Row().Style(panelStyle, s.Padding(20, 24), s.Align(s.Center), s.Gap(16)).Children(func() {
-			ui.Text(v.tr("https_checks")).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Grow(1))
-			ui.Button(v.tr("check_all")).Style(controlStyle).Disabled(v.checking).OnClick(func() { v.check("") })
+func routeButton(row routeRow, open func()) {
+	ui.Button(emptyString).Label(row.host).Style(quietButtonStyle, s.Hover(s.Background(navSelectionColor)), s.Radius(13), s.Width(s.Fill), s.MinHeight(56), s.Grow(1), s.Justify(s.Center), s.Padding(7, 8), s.Direction(s.Vertical), s.Gap(4)).OnClick(open).Children(func() {
+		ui.Row().Style(rowStyle, s.Gap(4)).Children(func() {
+			ui.Text(shortHost(row.host)).Style(flexible, s.Font(monospaceFont), s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true)).Tooltip(row.host)
+			ui.Text(row.status).Style(captionStyle, s.TextColor(row.color), s.MaxWidth(88), s.SingleLine(true)).TooltipTruncated()
 		})
-		for _, host := range network.DiagnosticHosts() {
-			ui.Column().Style(panelStyle, s.Padding(20, 24), s.Gap(12)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
-					ui.Text(host).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-					ui.Button(v.tr("check")).Label(func() string { return locales.T(v.language.Get(), "check") + " " + host }).Style(controlStyle).Disabled(v.checking).OnClick(func() { v.check(host) })
-				})
-				ui.Text(func() string {
-					if c, ok := latestCheck(v.checks.Get(), host); ok {
-						return checkLabel(v.language.Get(), c) + " / " + fmt.Sprint(c.Duration.Milliseconds()) + " ms / " + c.At.Local().Format("15:04:05")
-					}
-					return locales.T(v.language.Get(), "not_checked")
-				}).Style(captionStyle)
-				ui.Text(func() string {
-					if c, ok := latestCheck(v.checks.Get(), host); ok {
-						return c.Error
-					}
-					return ""
-				}).Style(captionStyle, s.MaxLines(3)).TooltipTruncated()
-			})
+		ui.Row().Style(rowStyle, s.Gap(4)).Children(func() {
+			ui.Text(row.value).Style(flexible, captionStyle, s.Font(monospaceFont), s.SingleLine(true)).TooltipTruncated()
+			ui.Text(row.origin).Style(captionStyle, s.SingleLine(true))
+		})
+	})
+}
+
+func (v *desktopShell) recentDownloads(limit func() int) {
+	line(func() {
+		ui.Text(v.tr(keyDownloads)).Style(headingStyle)
+		space()
+		ui.Button(v.tr(keyViewAll)).Style(controlStyle, s.FontSize(12), s.TextColor(accentText)).OnClick(func() { v.page.Set(pageDownloads) })
+	})
+	ui.Show(func() bool { return len(v.tasks.Get()) == 0 }, func() { emptyState(keyDownload, v.tr(keyEmpty)) })
+	ui.ForStore(func() []downloader.Task {
+		// Live progress changes should not sort or copy the whole history.
+		n := limit()
+		recent := make([]downloader.Task, 0, n+1)
+		for _, task := range v.tasks.Get() {
+			at := 0
+			for at < len(recent) && !task.CreatedAt.After(recent[at].CreatedAt) {
+				at++
+			}
+			if at < n {
+				recent = slices.Insert(recent, at, task)
+				recent = recent[:min(len(recent), n)]
+			}
 		}
-		ui.Text(v.tr("https_check_note")).Style(captionStyle)
+		return recent
+	}, func(t downloader.Task) string { return t.ID }, func(item *ui.Store[downloader.Task]) {
+		state := item.Select(func(t *downloader.Task) string { return t.State })
+		path := item.Select(func(t *downloader.Task) string { return t.Path })
+		ui.Column().Style(s.Width(s.Fill), s.Background(insetColor), s.Padding(8, 10), s.Radius(12), s.Gap(4)).Children(func() {
+			line(func() {
+				ui.Text(func() string { return filepath.Base(path.Get()) }).Style(s.FontSize(13), flexible, s.SingleLine(true)).Tooltip(path.Get)
+				ui.DynamicOn(state.Get, func(status string) {
+					_, ink, fill := taskAppearance(status)
+					ui.Text(v.tr(status)).Style(badgeStyle(ink, fill))
+				})
+			})
+			ui.Text(func() string { return v.taskLabel(item.Get()) }).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+			taskBar(item.Get)
+		})
 	})
 }
 
 func (v *desktopShell) ipDatabase() {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 16), s.Gap(20)).Children(func() {
-		v.sourcePanel()
-		for _, host := range network.DiagnosticHosts() {
-			ui.Column().Style(panelStyle, s.Padding(20, 24), s.Gap(12)).Children(func() {
-				ui.Text(host).Style(s.FontSize(14), s.FontWeight(s.Medium))
-				ui.Text(func() string {
-					ips := v.hosts.Get().Entries[host]
-					if len(ips) == 0 {
-						return locales.T(v.language.Get(), "no_mapping")
-					}
-					return strings.Join(ips, "\n")
-				}).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-			})
-		}
+	ui.Box().Style(s.Width(s.Fill), s.Gap(14), s.Dynamic(func() s.Attr {
+		return pairedColumns(v.layout.Get().settingsWidth >= 660)
+	})).Children(func() {
+		ui.Column().Style(panelStyle, s.MinHeight(198), blueFill, s.Padding(16), s.Gap(6)).Children(func() { v.sourceSummary(false) })
+		v.localSelectionCard()
 	})
+	v.addressTable()
 }
 
 func (v *desktopShell) channels() {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 16), s.Gap(20)).Children(func() {
-		ui.Column().Style(panelStyle, s.Padding(24), s.Gap(16)).Children(func() {
-			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
-				ui.Icon(icons.Must("server")).Style(s.Width(24), s.Height(24), s.TextColor(s.Palette.TextMuted))
-				ui.Text(v.tr("relay_title")).Style(s.FontSize(20), s.FontWeight(s.Medium), s.Grow(1))
-				ui.Switch(v.fallback, "").Label(v.tr("fallback_toggle")).Disabled(v.busy).OnChange(func() { v.setFallback(v.fallback.Peek()) }).Tooltip(v.tr("fallback_toggle"))
-			})
-			ui.Text(v.tr("channels_note")).Style(captionStyle)
+	ui.Column().Style(panelStyle, blueFill, s.Padding(20), s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Icon(icons.Must(iconServer)).Style(s.Width(24), s.Height(24), s.TextColor(white))
+			ui.Text(v.tr(keyRelayTitle)).Style(s.TextColor(white), s.FontSize(18), s.FontWeight(s.Medium), s.Grow(1))
+			ui.Switch(v.fallback, emptyString).Label(v.tr(keyFallbackToggle)).Disabled(v.busy).OnChange(func() { v.setFallback(v.fallback.Peek()) }).Tooltip(v.tr(keyFallbackToggle))
 		})
-		ui.Column().Style(panelStyle, s.Padding(0, 24)).Children(func() {
-			for i, source := range network.RelaySources() {
-				if i > 0 {
-					divider()
-				}
-				ui.Row().Style(s.Width(s.Fill), s.Padding(16, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
-						ui.Text(source.Name).Style(s.FontSize(14), s.FontWeight(s.Medium))
-						ui.Text(source.Host).Style(captionStyle, s.SingleLine(true)).Tooltip(source.Host)
-					})
-					ui.Text(func() string { return v.relayStatusText(source.ID) }).Style(captionStyle, s.SingleLine(true))
-					ui.Button(v.tr("check")).Label(func() string { return locales.T(v.language.Get(), "check") + " " + source.Name }).Style(quietButtonStyle, s.FontSize(12), s.TextColor(accentText)).Disabled(func() bool { return v.probing.Get() != "" }).OnClick(func() { v.probeRelay(source.ID) })
-					ui.Button(v.tr("service_policy")).Label(func() string { return locales.T(v.language.Get(), "service_policy") + " " + source.Name }).Style(quietButtonStyle, s.FontSize(12), s.TextColor(accentText)).OnClick(func() { v.openPolicy(source.PolicyURL) })
-				})
-			}
-		})
+		ui.Text(v.tr(keyChannelsNote)).Style(captionStyle, s.TextColor(white))
 	})
+	v.relayList()
 }
 
-func (v *desktopShell) relayStatusText(id string) string {
+type relayPresentation struct {
+	text, hint string
+	ink, fill  s.Color
+}
+
+func (v *desktopShell) relayStatusText(id string) string { return v.relayResult(id).text }
+
+func (v *desktopShell) relayResult(id string) relayPresentation {
 	if v.probing.Get() == id {
-		return locales.T(v.language.Get(), "checking")
+		return relayPresentation{text: v.tr(keyChecking)(), ink: latencyInk.moderate, fill: latencyFill.moderate}
 	}
 	for _, item := range v.relays.Get() {
-		if item.ID == id {
-			if item.CoolingUntil.After(v.clock.Get()) {
-				return locales.T(v.language.Get(), "relay_cooling") + " / " + item.CoolingUntil.Local().Format("15:04:05")
+		if item.ID != id {
+			continue
+		}
+		status := fmt.Sprintf(httpStatusFormat, item.Status)
+		if item.CoolingUntil.After(v.clock.Get()) {
+			hint := v.tr(keyRelayPauseHint)()
+			if item.Status >= 400 {
+				hint = status + lineBreak + hint
 			}
-			if item.Error != "" {
-				return locales.T(v.language.Get(), "check_failed")
+			return relayPresentation{fmt.Sprintf(v.tr(keyRelayCooling)(), item.CoolingUntil.Local().Format(clockSecondsLayout)), hint, latencyInk.slow, latencyFill.slow}
+		}
+		if item.Error != emptyString || item.Status >= 400 {
+			if item.Status < 400 {
+				status = v.tr(keyCheckFailed)()
 			}
-			if item.RangeReadable {
-				return locales.T(v.language.Get(), "relay_range_readable")
-			}
-			if item.Status > 0 {
-				return fmt.Sprintf("HTTP %d", item.Status)
-			}
+			return relayPresentation{text: status, ink: latencyInk.failed, fill: latencyFill.failed}
+		}
+		if item.RangeReadable {
+			return relayPresentation{text: v.tr(keyRelayRangeReadable)(), ink: latencyInk.fast, fill: latencyFill.fast}
+		}
+		if item.Status > 0 {
+			return relayPresentation{text: status, ink: latencyInk.moderate, fill: latencyFill.moderate}
 		}
 	}
-	return locales.T(v.language.Get(), "not_checked")
+	return relayPresentation{text: v.tr(keyNotChecked)(), ink: latencyInk.unknown, fill: latencyFill.unknown}
 }
 
 func divider() {
 	ui.Box().Style(s.Width(s.Fill), s.Height(float32(.5)), s.Background(separatorColor), s.Shrink(0))
 }
+
 func statusDot[C s.ColorValue](color C) {
 	ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(color), s.Shrink(0))
 }
@@ -298,30 +568,34 @@ func latestCheck(items []network.Check, host string) (network.Check, bool) {
 	}
 	return network.Check{}, false
 }
+
 func checkLabel(lang string, c network.Check) string {
-	if c.Error != "" {
-		return locales.T(lang, "check_failed")
+	if c.Error != emptyString {
+		return locales.T(lang, keyCheckFailed)
 	}
-	return fmt.Sprintf("HTTPS / HTTP %d", c.Status)
+	return fmt.Sprintf(httpsStatusFormat, c.Status)
 }
 
 type requestSummary struct {
-	total, success, responded int
-	average                   time.Duration
+	total, success, responded, preferred int
+	average                              time.Duration
 }
 
 func requestStats(items []network.Observation) requestSummary {
 	var out requestSummary
 	for _, o := range items {
-		if o.Route != "official-mapping" && o.Route != "system-dns" {
+		if !o.IsOfficialRequest() {
 			continue
 		}
 		out.total++
 		if o.Status > 0 {
 			out.responded++
+			if o.Route != sourceSystemDNS {
+				out.preferred++
+			}
 			out.average += o.Duration
 		}
-		if o.Error == "" && o.Status >= 200 && o.Status < 400 {
+		if o.Error == emptyString && o.Status >= 200 && o.Status < 400 {
 			out.success++
 		}
 	}

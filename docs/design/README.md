@@ -1,0 +1,74 @@
+# Stitch 界面索引
+
+**这里的 PNG 是桌面端视觉验收基准。** 按[设计基准](../../DESIGN.md)选择对应稿件，先看 PNG，再查同名 HTML。截图与 HTML 有出入时以 PNG 的可见结果为准。Windows 和 macOS 的标题栏分别看下方平台稿，主导航统一为顶部六项胶囊。
+
+共 27 组。每组 HTML 和 PNG 在同一目录下，只有扩展名不同。点击截图查看原图，点击 HTML 查看对应源码。表中「—」表示本次未提供该主题。
+
+浏览器预览可能依赖 Tailwind CDN 与 Google Fonts。MyGo 不加载这些在线资源。原生适配按 [UI 设计规范](../ui-design.md) 执行，[Stitch 设计说明](github_accelerator_glassmorphism_design_system.md)用于查阅视觉变量。功能范围和实际取数见[产品需求](../product-requirements.md)和[数据盘点](../ui-data-inventory.md)。
+
+## 主界面
+
+| 页面与状态 | 浅色 | 深色 |
+| --- | --- | --- |
+| 连接概览 | [![连接概览，浅色](overview/light.png)](overview/light.png)<br>[HTML](overview/light.html)　[原图](overview/light.png) | [![连接概览，深色](overview/dark.png)](overview/dark.png)<br>[HTML](overview/dark.html)　[原图](overview/dark.png) |
+| 版本查询 | [![版本查询，浅色](release-query/light.png)](release-query/light.png)<br>[HTML](release-query/light.html)　[原图](release-query/light.png) | [![版本查询，深色](release-query/dark.png)](release-query/dark.png)<br>[HTML](release-query/dark.html)　[原图](release-query/dark.png) |
+| 下载任务 | [![下载任务，浅色](downloads/light.png)](downloads/light.png)<br>[HTML](downloads/light.html)　[原图](downloads/light.png) | [![下载任务，深色](downloads/dark.png)](downloads/dark.png)<br>[HTML](downloads/dark.html)　[原图](downloads/dark.png) |
+| 我的应用 / 卡片网格 | [![我的应用 / 卡片网格，浅色](my-apps/grid-light.png)](my-apps/grid-light.png)<br>[HTML](my-apps/grid-light.html)　[原图](my-apps/grid-light.png) | [![我的应用 / 卡片网格，深色](my-apps/grid-dark.png)](my-apps/grid-dark.png)<br>[HTML](my-apps/grid-dark.html)　[原图](my-apps/grid-dark.png) |
+| 我的应用 / Clash Verge Rev 详情 | [![我的应用 / Clash Verge Rev 详情，浅色](my-apps/detail-light.png)](my-apps/detail-light.png)<br>[HTML](my-apps/detail-light.html)　[原图](my-apps/detail-light.png) | [![我的应用 / Clash Verge Rev 详情，深色](my-apps/detail-dark.png)](my-apps/detail-dark.png)<br>[HTML](my-apps/detail-dark.html)　[原图](my-apps/detail-dark.png) |
+| 网络诊断 / 高级详情收起 | [![网络诊断 / 高级详情收起，浅色](diagnostics/collapsed-light.png)](diagnostics/collapsed-light.png)<br>[HTML](diagnostics/collapsed-light.html)　[原图](diagnostics/collapsed-light.png) | [![网络诊断 / 高级详情收起，深色](diagnostics/collapsed-dark.png)](diagnostics/collapsed-dark.png)<br>[HTML](diagnostics/collapsed-dark.html)　[原图](diagnostics/collapsed-dark.png) |
+| 网络诊断 / 高级详情展开 | [![网络诊断 / 高级详情展开，浅色](diagnostics/expanded-light.png)](diagnostics/expanded-light.png)<br>[HTML](diagnostics/expanded-light.html)　[原图](diagnostics/expanded-light.png) | [![网络诊断 / 高级详情展开，深色](diagnostics/expanded-dark.png)](diagnostics/expanded-dark.png)<br>[HTML](diagnostics/expanded-dark.html)　[原图](diagnostics/expanded-dark.png) |
+
+## 应用设置
+
+| 页面与状态 | 浅色 | 深色 |
+| --- | --- | --- |
+| 常规设置 | [![常规设置，浅色](settings/general-light.png)](settings/general-light.png)<br>[HTML](settings/general-light.html)　[原图](settings/general-light.png) | [![常规设置，深色](settings/general-dark.png)](settings/general-dark.png)<br>[HTML](settings/general-dark.html)　[原图](settings/general-dark.png) |
+| 网络优化 | [![网络优化，浅色](settings/network-light.png)](settings/network-light.png)<br>[HTML](settings/network-light.html)　[原图](settings/network-light.png) | [![网络优化，深色](settings/network-dark.png)](settings/network-dark.png)<br>[HTML](settings/network-dark.html)　[原图](settings/network-dark.png) |
+| IP 地址库 | [![IP 地址库，浅色](settings/ip-library-light.png)](settings/ip-library-light.png)<br>[HTML](settings/ip-library-light.html)　[原图](settings/ip-library-light.png) | [![IP 地址库，深色](settings/ip-library-dark.png)](settings/ip-library-dark.png)<br>[HTML](settings/ip-library-dark.html)　[原图](settings/ip-library-dark.png) |
+| 备用通道 | [![备用通道，浅色](settings/channels-light.png)](settings/channels-light.png)<br>[HTML](settings/channels-light.html)　[原图](settings/channels-light.png) | [![备用通道，深色](settings/channels-dark.png)](settings/channels-dark.png)<br>[HTML](settings/channels-dark.html)　[原图](settings/channels-dark.png) |
+| 下载与应用 | [![下载与应用，浅色](settings/downloads-light.png)](settings/downloads-light.png)<br>[HTML](settings/downloads-light.html)　[原图](settings/downloads-light.png) | — |
+| 数据与日志 | [![数据与日志，浅色](settings/data-light.png)](settings/data-light.png)<br>[HTML](settings/data-light.html)　[原图](settings/data-light.png) | — |
+| 关于软件 | [![关于软件，浅色](settings/about-light.png)](settings/about-light.png)<br>[HTML](settings/about-light.html)　[原图](settings/about-light.png) | — |
+
+## 连接概览的平台标题栏
+
+| macOS 浅色 / 左上角窗口按钮 | Windows 浅色 / 右上角窗口按钮 |
+| --- | --- |
+| [![macOS 标题栏](overview/macos-light.png)](overview/macos-light.png)<br>[HTML](overview/macos-light.html)　[原图](overview/macos-light.png) | [![Windows 标题栏](overview/windows-light.png)](overview/windows-light.png)<br>[HTML](overview/windows-light.html)　[原图](overview/windows-light.png) |
+
+<details>
+<summary>原始文件对照表</summary>
+
+下表记录整理前相对于 `docs/design/` 的路径。原始 HTML 均名为 `code.html`，截图按实际页面、主题、展开状态和窗口按钮归类。
+
+| 现文件名（不含扩展名） | 原 HTML 目录 | 原截图路径 |
+| --- | --- | --- |
+| `overview/light` | `lagom_1` | `lagom_1/WinShun_20261212_104047.png` |
+| `overview/dark` | `lagom_6` | `lagom_2/WinShun_20261212_104120.png` |
+| `overview/macos-light` | `macos` | `macos/WinShun_20261212_104612.png` |
+| `overview/windows-light` | `windows` | `windows/WinShun_20261212_104622.png` |
+| `release-query/light` | `lagom_2` | `lagom_3/WinShun_20261212_104143.png` |
+| `release-query/dark` | `lagom_7` | `lagom_4/WinShun_20261212_104211.png` |
+| `downloads/light` | `lagom_3` | `lagom_5/WinShun_20261212_104231.png` |
+| `downloads/dark` | `lagom_8` | `lagom_6/WinShun_20261212_104242.png` |
+| `my-apps/grid-light` | `myappslagom.html` | `lagom_7/WinShun_20261212_104251.png` |
+| `my-apps/grid-dark` | `myappslagomdark.html` | `lagom_8/WinShun_20261212_104259.png` |
+| `my-apps/detail-light` | `myappsdetaillagom.html` | `lagom_9/WinShun_20261212_104308.png` |
+| `my-apps/detail-dark` | `myappsdetaillagomdark.html` | `lagom_10/WinShun_20261212_104320.png` |
+| `diagnostics/collapsed-light` | `lagom_4` | `lagom_11/WinShun_20261212_104328.png` |
+| `diagnostics/collapsed-dark` | `lagom_9` | `lagom_12/WinShun_20261212_104336.png` |
+| `diagnostics/expanded-light` | `lagom_10` | `lagom_12/WinShun_20261212_104358.png` |
+| `diagnostics/expanded-dark` | `lagom_11` | `lagom_12/WinShun_20261212_104411.png` |
+| `settings/general-light` | `lagom_5` | `myappsdetaillagom.html/WinShun_20261212_104424.png` |
+| `settings/general-dark` | `lagom_12` | `myappsdetaillagom.html/WinShun_20261212_104431.png` |
+| `settings/network-light` | `settingsnetworklagom.html` | `myappslagom.html/WinShun_20261212_104439.png` |
+| `settings/network-dark` | `settingsnetworklagomdark.html` | `myappslagomdark.html/WinShun_20261212_104448.png` |
+| `settings/ip-library-light` | `settingsiplibrarylagom.html` | `settingsaboutlagom.html/WinShun_20261212_104456.png` |
+| `settings/ip-library-dark` | `settingsiplibrarylagomdark.html` | `settingschannelslagomdark.html/WinShun_20261212_104503.png` |
+| `settings/channels-light` | `settingschannelslagom.html` | `settingsdatalagom.html/WinShun_20261212_104515.png` |
+| `settings/channels-dark` | `settingschannelslagomdark.html` | `settingsiplibrarylagomdark.html/WinShun_20261212_104524.png` |
+| `settings/downloads-light` | `settingsdownloadslagom.html` | `settingsiplibrarylagom.html/WinShun_20261212_104533.png` |
+| `settings/data-light` | `settingsdatalagom.html` | `settingsnetworklagom.html/WinShun_20261212_104547.png` |
+| `settings/about-light` | `settingsaboutlagom.html` | `settingsnetworklagom.html/WinShun_20261212_104556.png` |
+
+</details>

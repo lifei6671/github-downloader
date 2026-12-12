@@ -14,40 +14,40 @@ import (
 )
 
 func TestOfficialPageFallbackUsesRealDelayedAssets(t *testing.T) {
-	main, err := os.ReadFile("testdata/jq-main.html")
+	main, err := os.ReadFile(testTestdataJqMainHtml)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fragment, err := os.ReadFile("testdata/jq-assets.html")
+	fragment, err := os.ReadFile(testTestdataJqAssetsHtml)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var calls []string
 	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
 		calls = append(calls, req.URL.Host+req.URL.EscapedPath())
-		if req.URL.Host == "api.github.com" {
-			return nil, errors.New("API unavailable")
+		if req.URL.Host == apiHost {
+			return nil, errors.New(testAPIUnavailable)
 		}
 		body := main
-		if strings.Contains(req.URL.Path, "expanded_assets") {
+		if strings.Contains(req.URL.Path, testExpandedAssets) {
 			body = fragment
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 	})}
-	r, err := c.Fetch(context.Background(), Query{Owner: "jqlang", Repo: "jq", Tag: "jq-1.8.2"})
-	if err != nil || r.Provider != "official-web" || r.Tag != "jq-1.8.2" || len(r.Assets) != 1 {
-		t.Fatalf("page fallback: %+v %v", r, err)
+	r, err := c.Fetch(context.Background(), Query{Owner: testJqlang, Repo: testJq, Tag: testJq182})
+	if err != nil || r.Provider != sourceOfficialWeb || r.Tag != testJq182 || len(r.Assets) != 1 {
+		t.Fatalf(msgPageFallback, r, err)
 	}
 	asset := r.Assets[0]
-	if asset.ID != 0 || asset.Size != -1 || asset.Name != "jq-1.8.2.tar.gz" || asset.SHA256() != "71b8d6e8f5fe81f6c6d0d110e3892251f6ce76ed095abd315e26e6e1193af3af" {
-		t.Fatalf("invented or lost metadata: %+v", asset)
+	if asset.ID != 0 || asset.Size != -1 || asset.Name != testJq182TarGz || asset.SHA256() != fixtureOfficialPageFallbackUsesRealDelayedAssets {
+		t.Fatalf(msgInventedOrLostMetadata, asset)
 	}
-	if len(calls) != 3 || !strings.Contains(calls[2], "expanded_assets") {
-		t.Fatalf("wrong provider order: %v", calls)
+	if len(calls) != 3 || !strings.Contains(calls[2], testExpandedAssets) {
+		t.Fatalf(msgWrongProviderOrder, calls)
 	}
-	upper, err := c.Fetch(context.Background(), Query{Owner: "JQLANG", Repo: "JQ", Tag: "jq-1.8.2"})
+	upper, err := c.Fetch(context.Background(), Query{Owner: testJqlang2, Repo: testJQ, Tag: testJq182})
 	if err != nil || len(upper.Assets) != 1 || upper.Assets[0].URL != asset.URL {
-		t.Fatalf("canonical repository casing rejected: %+v %v", upper, err)
+		t.Fatalf(msgCanonicalRepositoryCasingRejected, upper, err)
 	}
 }
 
@@ -57,35 +57,35 @@ func TestAccessAndMalformedAPIDoNotStartPageFallback(t *testing.T) {
 			calls := 0
 			c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
-				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"bad":"schema"}`))}, nil
+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fixtureAccessAndMalformedAPIDoNotStartPageFallback))}, nil
 			})}
-			if _, err := c.Fetch(context.Background(), Query{Owner: "a", Repo: "b"}); err == nil || calls != 1 {
-				t.Fatalf("API error bypassed: %d calls", calls)
+			if _, err := c.Fetch(context.Background(), Query{Owner: anchorTag, Repo: testB}); err == nil || calls != 1 {
+				t.Fatalf(msgAPIErrorBypassedCalls, calls)
 			}
 		})
 	}
 }
 
 func TestPageBudgetCancellationAndUnexpectedFragment(t *testing.T) {
-	for _, fragment := range []string{"https://evil.test/a/b/releases/expanded_assets/v1", "https://github.com/x/b/releases/expanded_assets/v1", "https://github.com/a/b/releases/expanded_assets/v2"} {
+	for _, fragment := range []string{urlEvilTestABReleasesExpandedAssetsV1, urlGithubComXBReleasesExpandedAssetsV1, urlGithubComABReleasesExpandedAssetsV2} {
 		calls := 0
 		c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
 			calls++
 			if calls == 1 {
-				return nil, errors.New("offline")
+				return nil, errors.New(testOffline)
 			}
-			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`<include-fragment src="` + fragment + `"></include-fragment>`))}, nil
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fixturePageBudgetCancellationAndUnexpectedFragment + fragment + testIncludeFragment))}, nil
 		})}
-		if _, err := c.Fetch(context.Background(), Query{Owner: "a", Repo: "b", Tag: "v1"}); err == nil || calls != 2 {
-			t.Fatal("unexpected fragment fetched")
+		if _, err := c.Fetch(context.Background(), Query{Owner: anchorTag, Repo: testB, Tag: testV1}); err == nil || calls != 2 {
+			t.Fatal(msgUnexpectedFragmentFetched)
 		}
 	}
 	c := Client{timeout: 20 * time.Millisecond, HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
 		<-req.Context().Done()
 		return nil, req.Context().Err()
 	})}
-	if _, err := c.Fetch(context.Background(), Query{Owner: "a", Repo: "b"}); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("budget error lost: %v", err)
+	if _, err := c.Fetch(context.Background(), Query{Owner: anchorTag, Repo: testB}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf(msgBudgetErrorLost, err)
 	}
 }
 
@@ -94,15 +94,18 @@ func TestEmptyReleaseAndChangedStructureAreDistinct(t *testing.T) {
 		body  string
 		valid bool
 	}{
-		{`<ul><li><a href="/a/b/archive/refs/tags/v1.zip">Source code</a></li></ul>`, true},
-		{`<div>Sorry, failed to load</div>`, false},
-		{`<a href="/a/b/archive/refs/tags/v2.zip">wrong Release</a>`, false},
-		{`<ul><li><a href="https://evil.test/a/b/releases/download/v1/a.zip">a.zip</a></li></ul>`, false},
+		{fixtureEmptyReleaseAndChangedStructureAreDistinct, true},
+		{fixtureEmptyReleaseAndChangedStructureAreDistinct2, false},
+		{fixtureEmptyReleaseAndChangedStructureAreDistinct3, false},
+		{fixtureEmptyReleaseAndChangedStructureAreDistinct4, false},
 	} {
-		doc, _ := html.Parse(strings.NewReader(tc.body))
-		assets, err := pageAssets(doc, "a", "b", "v1")
+		doc, parseErr := html.Parse(strings.NewReader(tc.body))
+		if parseErr != nil {
+			t.Fatal(parseErr)
+		}
+		assets, err := pageAssets(doc, anchorTag, testB, testV1)
 		if (err == nil) != tc.valid || len(assets) != 0 {
-			t.Fatalf("%q: %+v %v", tc.body, assets, err)
+			t.Fatalf(msgEmptyReleaseAndChangedStructureAreDistinct, tc.body, assets, err)
 		}
 	}
 }
