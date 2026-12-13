@@ -1,0 +1,83 @@
+name: Package and draft release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Build preview without signing or publishing
+        if: github.event_name == 'workflow_dispatch'
+        run: go run ./scripts/release
+      - name: Build signed release assets
+        if: github.event_name == 'push'
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ((Get-Content -Raw mygo.json | ConvertFrom-Json).updates.github -ne $env:GITHUB_REPOSITORY) {
+            throw "Update repository does not match this repository"
+          }
+          go run ./scripts/release -tag "$env:GITHUB_REF_NAME"
+      - name: Compare a silent NSIS installation with the desktop ZIP
+        shell: pwsh
+        run: |
+          $config = Get-Content -Raw mygo.json | ConvertFrom-Json
+          $dir = Join-Path $env:RUNNER_TEMP 'installed'
+          $zip = Join-Path $env:RUNNER_TEMP 'unpacked'
+          $setup = Get-Item "build/release/$($config.slug)-setup-$($config.version)-amd64.exe"
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$dir" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS failed with $($process.ExitCode)" }
+          Expand-Archive -LiteralPath "build/release/$($config.slug)-$($config.version)-windows-amd64.zip" -DestinationPath $zip
+          $desktop = Join-Path $zip $config.slug
+          foreach ($name in @("$($config.name).exe", '.mygo-files', 'THIRD_PARTY_NOTICES.md', 'licenses/mygo-LICENSE')) {
+            if ((Get-FileHash -LiteralPath (Join-Path $dir $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $desktop $name)).Hash) {
+              throw "Installer/ZIP mismatch for $name"
+            }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-amd64
+          path: build/release/
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-amd64
+          path: assets
+      - name: Verify artifacts and create an unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd assets && sha256sum --strict --check SHA256SUMS)
+          jq -er '.notes' assets/update-windows-amd64.json > notes.md
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --title "GitHub Downloader $GITHUB_REF_NAME" --notes-file notes.md

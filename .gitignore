@@ -38,3 +38,4 @@ go.work.sum
 # Local build output
 build/
 .mygo/
+mygo-update*.key

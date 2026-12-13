@@ -20,11 +20,17 @@ go build -o build/github-downloader-cli.exe ./cmd/cli
 
 原生程序输出为 `build/windows-amd64/GitHub Downloader.exe`。状态默认保存在系统用户配置目录下的 `GitHubDownloader/state.db`；Windows 对应 `%APPDATA%/GitHubDownloader/state.db`。CLI 可通过 `--data-dir` 使用独立状态目录。
 
+## Windows x64 打包
+
+在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.12/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
+
+推荐使用安装器按当前用户安装。免安装版需将整个目录解压到可写位置，保留 `.mygo-files` 及资源文件。两个版本共用用户配置和下载记录。
+
 ## 软件更新
 
 桌面程序每 24 小时检查一次自身更新，也可以在「应用设置 → 关于软件」手动检查。检查和下载直接使用 GitHub Releases 发行附件，不消耗 GitHub REST API 配额。看到「新」徽章时，点击关于页的「有新版本」查看更新日志。选择「下载更新」即可原地更新程序，下载任务完成或暂停后再重启。应用库与仓库查询仍采用各自的版本检查策略。
 
-构建带签名的更新包及发布前验证见[桌面更新说明](docs/software-updates.md)。
+更新优先下载与当前版本匹配的签名补丁，无法应用时自动改用完整更新包。下次启动使用新版，无需重新运行安装器。签名构建、GitHub Actions 草稿流程与验收见[桌面更新说明](docs/software-updates.md)。
 
 ## CLI
 

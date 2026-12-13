@@ -134,11 +134,14 @@ func (v *desktopShell) installSoftware() {
 		ctx, cancel := context.WithTimeout(v.ctx, 30*time.Minute)
 		defer cancel()
 		var last time.Time
+		var lastTotal int64
 		err := u.install(offer, ctx, func(n, total int64) {
-			if total <= 0 || time.Since(last) < 250*time.Millisecond {
+			// MyGo starts a new download if a delta cannot be applied. Don't
+			// leave the completed patch's percentage on the full archive.
+			if total <= 0 || total == lastTotal && n != total && time.Since(last) < 250*time.Millisecond {
 				return
 			}
-			last = time.Now()
+			last, lastTotal = time.Now(), total
 			percent := min(100, int(float64(n)/float64(total)*100))
 			v.post(func() { u.percent.Set(percent) })
 		})

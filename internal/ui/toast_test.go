@@ -94,6 +94,12 @@ func TestSoftwareUpdateRequiresExplicitInstall(t *testing.T) {
 		if installs == 1 {
 			return errors.New("invalid signature")
 		}
+		// A failed patch falls back to an archive within the same install.
+		progress(4, 4)
+		progress(1, 100)
+		if got := v.updates.percent.Peek(); got != 1 || v.updates.ready.Peek() {
+			t.Fatal("stale delta progress", got)
+		}
 		return nil
 	}
 	v.startSoftwareUpdates()

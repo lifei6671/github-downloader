@@ -6,7 +6,7 @@
   "updates": {
     "github": "lifei6671/github-downloader",
     "publicKey": "teLK+iFqUWU/0XoCN6mmsuFY7p9/zRreBdbIkknbALg=",
-    "deltas": 0
+    "deltas": 3
   },
   "main": "./cmd/desktop",
   "icon": "resources/icon.png",

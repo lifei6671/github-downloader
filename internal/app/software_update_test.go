@@ -17,6 +17,7 @@ const testFeed = "https://github.com" + updateRoot + "latest/download/update-win
 func TestUpdateOnlyFollowsProjectAssets(t *testing.T) {
 	const api = "https://api.github.com/repos/lifei6671/github-downloader/releases/latest"
 	const asset = "https://github.com" + updateRoot + "download/v1.0.0/github-downloader-1.0.0-windows-amd64.tar.gz"
+	const delta = "https://github.com" + updateRoot + "download/v1.0.0/github-downloader-0.9.0-to-1.0.0-windows-amd64.delta"
 	const cdn = "https://release-assets.githubusercontent.com/file"
 	for _, tc := range []struct {
 		start, target string
@@ -24,6 +25,7 @@ func TestUpdateOnlyFollowsProjectAssets(t *testing.T) {
 		success       bool
 	}{
 		{testFeed, cdn, 2, true}, {asset, cdn, 2, true}, {testFeed, api, 1, false}, {asset, api, 1, false}, {api, "", 0, false},
+		{delta, cdn, 2, true}, {delta, "https://example.org/patch.delta", 1, false},
 		{"https://github.com/another/project/releases/download/v1/other.tar.gz", "", 0, false},
 		{testFeed, "https://example.org/fallback", 1, false}, {cdn, "", 0, false},
 	} {

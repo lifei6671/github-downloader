@@ -3,17 +3,31 @@
 ## 客户端行为
 
 - 仅桌面程序检查自身更新。启动 8 秒后检查，SQLite 的 `desktop_update_feed` 保存上次检查时间和最近一次成功读取的平台清单。24 小时内再次启动时在本地重新比较版本。手动检查跳过缓存，仍遵守服务端冷却。检查失败保留上一次可用清单。
-- 由 [MyGo v1.0.0-beta.12](https://github.com/egoist/mygo/tree/v1.0.0-beta.12) 根据构建目标选择清单。例如 Windows x64 读取 `https://github.com/lifei6671/github-downloader/releases/latest/download/update-windows-amd64.json`。归档使用同一仓库下 `releases/download/vX.Y.Z/` 的版本固定地址。此流程不调用仓库元数据查询，不启用预发布、标签前缀筛选和增量包。
+- 由 [MyGo v1.0.0-beta.12](https://github.com/egoist/mygo/tree/v1.0.0-beta.12) 根据构建目标选择清单。Windows x64 读取 `https://github.com/lifei6671/github-downloader/releases/latest/download/update-windows-amd64.json`。归档与补丁使用同一仓库下 `releases/download/vX.Y.Z/` 的版本固定地址。客户端不调用仓库元数据查询，不启用预发布或标签前缀筛选。
 - [更新客户端](../internal/app/software_update.go)经共享 NetworkService 发送每一跳，只允许本项目发行附件和重定向后的官方附件域名。拒绝 API、第三方地址及其他仓库，失败不会切换到 API。短期重定向地址不持久化。
-- [关于软件](../internal/ui/software_update.go)的「有新版本」按钮打开弹窗，用户可查看目标版本及更新日志。点击「下载更新」后，MyGo 用内置的 Ed25519 公钥验签，签名覆盖归档 SHA-256、应用标识、平台、版本与文件类型。验证通过后原地替换应用文件，无需运行安装器。关闭弹窗不取消下载，用户可稍后重启，正在进行的任务不会被自动中断。
+- 点击[关于软件](../internal/ui/software_update.go)中的「有新版本」查看更新日志，点击「下载更新」后开始后台安装。MyGo 优先下载从当前版本直接升级到目标版本的 `.delta`，用内置的 Ed25519 公钥验证文件摘要、应用标识、平台、文件类型、目标和起始版本。在旁边的临时目录还原新版本并校验文件。缺少补丁、补丁损坏或本地基线不符时，改用同样需要验签的全量包，进度随之重置。取消操作不会触发全量回退。
+- Windows 在程序运行时将旧文件改名并放入新版文件，保留回滚副本。关闭更新弹窗不取消下载，安装后当前进程继续运行，下次启动生效，无需弹出安装向导。有运行或排队任务时「重启使用新版」会提示先完成或暂停任务。应用目录及其父目录须可写。
 - 更新后的程序首次成功显示窗口或正常退出时，MyGo 确认新版本。若首次启动在确认前异常结束，下一次启动时尝试恢复旧版并跳过失败版本。该机制只覆盖程序文件，不撤销数据库迁移，也无法处理操作系统在进程启动前就阻止执行的情况。
 
-## 生成发行附件
+## Windows x64 本地打包
 
-1. 以 [mygo.json](../mygo.json) 为版本来源。发布正式版使用 `vX.Y.Z` 标签，在根目录 `CHANGELOG.md` 中用 `## X.Y.Z` 编写对应更新日志，MyGo 会写入平台清单。没有该文件时不生成日志正文。
-2. 私钥只保存在仓库外，管理员需安全备份。发布构建时，给构建进程设置 `MYGO_UPDATER_PRIVATE_KEY`，内容为与配置中公钥配对的 MyGo 私钥。普通开发构建和 PR 测试无需私钥。不要重新生成密钥覆盖已有密钥，旧客户端不会信任替换后的密钥。
-3. 在目标系统运行 `go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build`。先核对各平台的版本与签名清单，再将 `update-<平台>-<架构>.json`、对应的 `.tar.gz`、安装程序与汇总后的 `SHA256SUMS` 一并附到同一正式 Release，保留原文件名并标为 Latest。缺少清单时客户端会提示无法找到更新，不会误报已是最新版。
-4. 在隔离安装目录验证旧版升级、损坏包拒绝、启动与回滚。首次引入新更新机制需要手动安装带公钥的客户端。应用安装位置须可写。
+[打包命令](../scripts/release/main.go) 从 `go.mod` 读取 MyGo 版本，从 [mygo.json](../mygo.json) 读取应用版本。请在仓库根目录运行，选择一个新输出目录。两种构建均不上传文件。
+
+| 命令 | 产物 |
+| --- | --- |
+| `go run ./scripts/release -out build/preview` | 当前用户 NSIS 安装器、桌面 ZIP、独立 CLI ZIP、SHA256SUMS |
+| `go run ./scripts/release -signed` | 输出到 `build/release`，另含签名更新归档、平台清单及可用的差分补丁 |
+
+签名构建需要在进程环境中提供与现有公钥匹配的 `MYGO_UPDATER_PRIVATE_KEY`，并在 [CHANGELOG.md](../CHANGELOG.md) 用 `## X.Y.Z` 写入对应版本说明。私钥保存在仓库外并安全备份，不写入命令参数、配置、制品或日志。保留现有密钥，避免已安装客户端失去信任。
+
+MyGo 构建时读取已发布的清单与历史归档，为最近三个可用正式版本分别生成直达新版本的补丁。首次发行、没有可用基线、历史包下载或校验失败、补丁不小于全量包时可能只有全量更新。检查构建日志和清单中的 `deltas`。保留旧 Release 及原始文件名，以便后续生成补丁。[签名校验](../scripts/release/updates.go)检查清单版本、地址、大小、两种 Ed25519 签名和对应文件，只收集清单引用的更新文件。
+
+## GitHub Actions
+
+- [发布工作流](../.github/workflows/release.yml)复用 [CI](../.github/workflows/ci.yml)。手动运行只生成预览制品，不读取签名私钥，也不创建 Release。Windows 运行器静默安装后核对安装目录与 ZIP 中的程序及资源。
+- 准备正式版时，将已有更新私钥配置为仓库 Actions Secret `MYGO_UPDATER_PRIVATE_KEY`。限制版本标签的创建权限。仅推送与配置匹配的 `vX.Y.Z` 标签才会进入签名打包并创建草稿。缺少密钥、版本不一致、验签失败或构建失败均不创建草稿。
+- 仅草稿任务有仓库写权限。它下载工作流制品，复验 `SHA256SUMS`，使用平台清单中的版本说明创建 GitHub Release 草稿。草稿不会触发已安装客户端的更新。
+- 发布前在隔离目录验证升级、损坏补丁回退、损坏全量包拒绝、重启和回滚。检查同一草稿内的安装器、ZIP、`update-windows-amd64.json`、对应的 `.tar.gz`、全部清单引用的 `.delta` 与 `SHA256SUMS`。经确认后再手动公开为 Latest。
 
 ## 系统签名
 
