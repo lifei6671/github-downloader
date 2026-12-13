@@ -35,11 +35,9 @@ func TestBudgetRestoredOnRestart(t *testing.T) {
 	}
 	s, db := open()
 	now := time.Now()
-	for i := 0; i < 20; i++ {
-		if err := s.budget.take(Background(ctx), apiHost, now); err != nil {
-			t.Fatal(err)
-		}
-	}
+	low := budgetResponse(nil, 200)
+	low.Header.Set(headerXRateLimitRemaining, test15)
+	s.budget.observe(apiHost, low, now)
 	res := budgetResponse(nil, 429)
 	res.Header.Set(headerRetryAfter, test120)
 	s.budget.observe(githubHost, res, now)
@@ -76,7 +74,7 @@ func budgetResponse(r *http.Request, status int) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Request: r, Body: io.NopCloser(strings.NewReader(emptyString))}
 }
 
-func TestBackgroundWindowAndForegroundReserve(t *testing.T) {
+func TestBackgroundWithoutHourlyCapsAndForegroundReserve(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	ctx := Background(context.Background())
 	const api = "api.github.com"
@@ -89,21 +87,12 @@ func TestBackgroundWindowAndForegroundReserve(t *testing.T) {
 			}
 		}
 	}
-	take(api, 20)
-	take(iconHost, 6)
-	take(githubHost, 24)
 	for _, host := range []string{api, githubHost, iconHost} {
-		if err := b.take(ctx, host, now.Add(59*time.Minute)); !errors.Is(err, ErrBudget) || !errors.Is(err, ErrBackgroundBudget) || !RetryAt(err).Equal(now.Add(time.Hour)) {
-			t.Fatalf(msgWindow, host, err)
-		}
+		take(host, 60)
 		if err := b.take(context.Background(), host, now); err != nil {
-			t.Fatalf(msgForegroundBlocked, err)
-		}
-		if err := b.take(ctx, host, now.Add(time.Hour)); err != nil {
-			t.Fatalf(msgNotReleased, err)
+			t.Fatal(err)
 		}
 	}
-	now = now.Add(2 * time.Hour)
 	res := budgetResponse(nil, 200)
 	res.Header.Set(headerXRateLimitRemaining, test15)
 	res.Header.Set(headerXRateLimitReset, strconv.FormatInt(now.Add(time.Minute).Unix(), 10))
@@ -126,7 +115,7 @@ func TestBackgroundWindowAndForegroundReserve(t *testing.T) {
 	}
 }
 
-func TestEveryRedirectRetryAndRawReadUsesBudget(t *testing.T) {
+func TestBackgroundRetryAndFirstHop(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
 	calls := 0
@@ -154,8 +143,8 @@ func TestEveryRedirectRetryAndRawReadUsesBudget(t *testing.T) {
 	if err := res.Body.Close(); err != nil {
 		t.Error(err)
 	}
-	if len(s.budget.api) != 3 || calls != 3 {
-		t.Fatalf(msgChargedForCalls, len(s.budget.api), calls)
+	if calls != 3 {
+		t.Fatalf("expected a retry and redirect, got %d calls", calls)
 	}
 	req, requestErr = http.NewRequestWithContext(FirstHop(Background(context.Background())), http.MethodHead, urlGithubComABReleasesLatest, nil)
 	if requestErr != nil {
@@ -169,7 +158,7 @@ func TestEveryRedirectRetryAndRawReadUsesBudget(t *testing.T) {
 	if err := res.Body.Close(); err != nil {
 		t.Error(err)
 	}
-	if calls != 2 || res.StatusCode != 302 || len(s.budget.web) != 1 {
+	if calls != 2 || res.StatusCode != 302 {
 		t.Fatal(msgFollowedFirstHop)
 	}
 }
@@ -210,12 +199,6 @@ func TestIconOnlyUsesRawAndNeverForwardsSecrets(t *testing.T) {
 			t.Fatal(msgRawAllowedInOrdinaryRequest)
 		}
 		res, err := s.DoIcon(req)
-		if i == 6 {
-			if !errors.Is(err, ErrBudget) {
-				t.Fatalf(msgMissingRawSublimit, err)
-			}
-			break
-		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -226,8 +209,8 @@ func TestIconOnlyUsesRawAndNeverForwardsSecrets(t *testing.T) {
 			t.Fatal(msgFollowedRawRedirect)
 		}
 	}
-	if calls != 6 || len(s.budget.web) != 6 {
-		t.Fatalf(msgCallsWeb, calls, len(s.budget.web))
+	if calls != 7 {
+		t.Fatalf("expected all seven icon requests, got %d", calls)
 	}
 }
 

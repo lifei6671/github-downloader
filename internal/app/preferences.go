@@ -16,7 +16,7 @@ import (
 type Preferences struct {
 	Theme, Language, Directory string
 	Mapping, CloseToTray       bool
-	UseAliDoH                  bool
+	DoHProviders               network.DoHSelection
 	RefreshMinutes, MaxActive  int
 	MaxBytesPerSecond          int64
 	Library                    library.Schedule
@@ -56,9 +56,28 @@ func (a *App) Preferences() Preferences {
 	return a.prefs.value
 }
 func (a *App) load(ctx context.Context) error {
-	p := Defaults()
-	if err := a.Store.Get(ctx, preferencesKey, &p); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	saved := struct {
+		Preferences
+		UseAliDoH    *bool
+		DoHProvider  string
+		DoHProviders *network.DoHSelection
+	}{Preferences: Defaults()}
+	if err := a.Store.Get(ctx, preferencesKey, &saved); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	p := saved.Preferences
+	// Old builds saved a master switch even when individual choices were inactive.
+	if saved.UseAliDoH == nil || *saved.UseAliDoH {
+		switch {
+		case saved.DoHProviders != nil:
+			p.DoHProviders = *saved.DoHProviders
+		case saved.DoHProvider != "":
+			for i, name := range network.DoHProviders() {
+				p.DoHProviders[i] = name == saved.DoHProvider
+			}
+		case saved.UseAliDoH != nil:
+			p.DoHProviders[0] = true
+		}
 	}
 	if !p.valid() {
 		return errors.New(errMsgInvalidSavedPreferences)

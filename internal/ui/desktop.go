@@ -129,7 +129,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				items := a.Network.RelayStatuses()
 				snapshot := a.Hosts.Snapshot()
 				post(func() {
-					if len(picks) > 0 || len(v.localIPs.Peek()) > 0 {
+					if picks != nil || v.localIPs.Peek() != nil {
 						v.applyLocalChoices(picks)
 					}
 					relays.Set(items)

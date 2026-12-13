@@ -2,18 +2,20 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/network"
 )
 
-func TestAliDoHPreferenceAcrossRestarts(t *testing.T) {
+func TestDoHPreferenceAcrossRestarts(t *testing.T) {
 	dir := t.TempDir()
-	for _, enabled := range []bool{false, true, false} {
+	for _, want := range []network.DoHSelection{{}, {true, false, true}, {false, false, true}} {
 		a, err := app.Open(t.Context(), dir, false)
 		if err != nil {
 			t.Fatal(err)
@@ -27,18 +29,92 @@ func TestAliDoHPreferenceAcrossRestarts(t *testing.T) {
 		v.prefs.Set(a.Preferences())
 		v.openSettings(pageIPs)
 		tt.Frame()
-		label := v.tr(keyLocalDoh)()
-		if tt.Checked(label) != enabled || v.selecting.Peek() || tt.HasText(v.tr(keyLocalStartDoh)()) != enabled {
-			t.Fatal(msgIncorrectRestoredSelection, enabled, tt.Texts())
+		if a.Preferences().DoHProviders != want || tt.HasText(v.tr(keyLocalStartDoh)()) != (want != (network.DoHSelection{})) {
+			t.Fatal(msgIncorrectRestoredSelection, want, tt.Texts())
 		}
-		click(t, tt, label)
-		tt.Frame()
-		if tt.Checked(label) == enabled || a.Preferences().UseAliDoH == enabled || v.selecting.Peek() {
-			t.Fatal(msgToggleMustSaveWithoutStartingAQuery, enabled)
+		for i, name := range network.DoHProviders() {
+			if !tt.HasExactText(name) || tt.Checked(name) != want[i] {
+				t.Fatal(name, tt.Texts())
+			}
+		}
+		click(t, tt, network.DoHAli)
+		want[0] = !want[0]
+		if !want[2] {
+			click(t, tt, network.DoHGoogle)
+			want[2] = true
+		}
+		if a.Preferences().DoHProviders != want || v.selecting.Peek() {
+			t.Fatal(msgToggleMustSaveWithoutStartingAQuery, want)
 		}
 		if err := a.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestDoHSwitchDuringSave(t *testing.T) {
+	a, err := app.Open(t.Context(), t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	tt, v := shellFixture(t)
+	v.app = a
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	v.ctx = ctx
+	var save func()
+	var reported error
+	v.background = func(f func()) { save = f }
+	v.post = func(f func()) { f() }
+	v.report = func(err error) { reported = err }
+	v.prefs.Set(a.Preferences())
+	v.openSettings(pageIPs)
+	tt.Advance(time.Second)
+	initial, ok := tt.Find(network.DoHCloudflare)
+	if !ok {
+		t.Fatal("missing provider switch")
+	}
+	for _, on := range []bool{true, false} {
+		save = nil
+		click(t, tt, network.DoHAli)
+		if save == nil || !v.saving.Peek() || a.Preferences().DoHProviders[0] == on {
+			t.Fatal("expected a pending DoH save")
+		}
+		for range 18 {
+			tt.Frame()
+			if pos, found := tt.Find(network.DoHCloudflare); !found || pos != initial {
+				t.Fatalf("provider moved during save: %v -> %v", initial, pos)
+			}
+			if tt.Checked(network.DoHAli) != on || tt.HasText(v.tr(keySaving)()) || tt.HasExactText(v.tr(keyLocalStartDoh)()) != on {
+				t.Fatal("transient DoH switch or header state", tt.Texts())
+			}
+		}
+		if !on {
+			cancel()
+		}
+		save()
+		tt.Frame()
+		if v.saving.Peek() || !tt.Checked(network.DoHAli) || !a.Preferences().DoHProviders[0] || (reported != nil) == on {
+			t.Fatal("unexpected state after commit or rollback", reported)
+		}
+	}
+}
+
+func TestDoHChecksCanBeCleared(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.openSettings(pageIPs)
+	tt.Frame()
+	click(t, tt, network.DoHAli)
+	click(t, tt, network.DoHCloudflare)
+	click(t, tt, network.DoHAli)
+	if v.prefs.Peek().DoHProviders != (network.DoHSelection{false, true, false}) {
+		t.Fatal(v.prefs.Peek())
+	}
+	click(t, tt, network.DoHCloudflare)
+	if v.prefs.Peek().DoHProviders != (network.DoHSelection{}) || tt.HasExactText(v.tr(keyLocalStartDoh)()) || !tt.HasExactText(v.tr(keyLocalStart)()) {
+		t.Fatal(tt.Texts())
 	}
 }
 
@@ -90,6 +166,37 @@ func TestLocalChoicesInvalidateSavedChecksOnAddressChange(t *testing.T) {
 	assertCount(0)
 }
 
+func TestLocalSelectionCountdown(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.openSettings(pageIPs)
+	now := v.clock.Peek()
+	v.nextSelection.Set(now.Add(17 * time.Second))
+	tt.Frame()
+	label := fmt.Sprintf(v.tr(keyLocalCountdown)(), 17)
+	if !tt.HasExactText(label) {
+		t.Fatal(tt.Texts())
+	}
+	button, ok := tt.Find(label)
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
+	tt.Frame()
+	if v.selecting.Peek() {
+		t.Fatal("selection restarted during cooldown")
+	}
+	click(t, tt, network.DoHAli)
+	if !tt.HasExactText(label) {
+		t.Fatal(tt.Texts())
+	}
+	v.clock.Set(now.Add(17 * time.Second))
+	tt.Frame()
+	if !tt.HasExactText(v.tr(keyLocalStartDoh)()) || tt.HasExactText(label) {
+		t.Fatal(tt.Texts())
+	}
+}
+
 func TestLocalSelectionCanStopAcrossNavigation(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
@@ -99,7 +206,7 @@ func TestLocalSelectionCanStopAcrossNavigation(t *testing.T) {
 	v.post = func(fn func()) { fn() }
 	v.openSettings(pageIPs)
 	tt.Frame()
-	click(t, tt, v.tr(keyLocalDoh)())
+	click(t, tt, network.DoHAli)
 	click(t, tt, v.tr(keyLocalStartDoh)())
 	if pending == nil || !v.selecting.Peek() || !tt.HasText(v.tr(keyLocalStop)()) {
 		t.Fatal(msgMissingSelectionProgress)
@@ -117,7 +224,7 @@ func TestLocalSelectionCanStopAcrossNavigation(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatal(msgStopWasNotDelivered)
 	}
-	if !tt.Checked(v.tr(keyLocalDoh)()) || !v.prefs.Peek().UseAliDoH {
+	if !tt.Checked(network.DoHAli) || !v.prefs.Peek().DoHProviders[0] {
 		t.Fatal(msgStartingOrStoppingSelectionClearedAliDNS)
 	}
 }
@@ -168,14 +275,18 @@ func TestLocalSelectionScreens(t *testing.T) {
 		}
 		save(testDetail)
 		v.openSettings(pageIPs)
+		p := v.prefs.Peek()
+
+		p.DoHProviders = network.DoHSelection{true, true, false}
+		v.prefs.Set(p)
 		v.localIPs.Set(map[string]network.LocalChoice{
 			githubHost:        {IP: test192021, Source: textHelloGitHub, Level: textHttps, Samples: []time.Duration{32 * time.Millisecond}, Checked: now, Until: now.Add(29 * time.Minute)},
-			releaseAssetsHost: {IP: test192023, Source: testAliDNS, Level: keyLocalCdn, Samples: []time.Duration{38 * time.Millisecond}, Checked: now, Until: now.Add(2 * time.Minute)},
+			releaseAssetsHost: {IP: "2001:db8:1234:abcd::1234", Source: network.DoHCloudflare, Level: keyLocalCdn, Samples: []time.Duration{38 * time.Millisecond}, Checked: now, Until: now.Add(2 * time.Minute)},
 		})
 		v.localResults.Set(map[string]network.LocalResult{
 			githubHost:  {State: keyLocalVerified, TUN: true},
 			apiHost:     {State: keyLocalPending},
-			objectsHost: {State: keyLocalNone, TUN: true},
+			objectsHost: {State: keyLocalLimited, Reason: "local_rate", Status: 429},
 		})
 		save(testSelection)
 		tt.Resize(820, 600)

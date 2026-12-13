@@ -174,7 +174,6 @@ const (
 const (
 	aliDNSEndpoint = "223.5.5.5:443"
 	dnsMediaType   = "application/dns-message"
-	textAliDNS     = "AliDNS"
 )
 
 // local_selection.go

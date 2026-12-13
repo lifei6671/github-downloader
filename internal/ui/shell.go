@@ -53,6 +53,7 @@ type desktopShell struct {
 	localIPs         *ui.Signal[map[string]network.LocalChoice]
 	localResults     *ui.Signal[map[string]network.LocalResult]
 	selecting        *ui.Signal[bool]
+	nextSelection    *ui.Signal[time.Time]
 	stopSelection    context.CancelFunc
 	settingsTab      *ui.Signal[string]
 	viewport         ui.Reader[ui.Size]
@@ -109,6 +110,7 @@ func (v *desktopShell) render() {
 	v.localIPs = ui.NewSignalFunc(map[string]network.LocalChoice{}, nil)
 	v.localResults = ui.NewSignalFunc(map[string]network.LocalResult{}, nil)
 	v.selecting = ui.NewSignal(false)
+	v.nextSelection = ui.NewSignal(time.Time{})
 	v.preferred = ui.NewSignalFunc(map[string]manualIP{}, nil)
 	if v.app != nil {
 		v.preferred.Set(v.preferredHosts())

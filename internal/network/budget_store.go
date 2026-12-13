@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 )
@@ -17,9 +16,6 @@ const budgetKey = "network_request_budget"
 // Only public hostnames and timestamps are persisted. Do not record request
 // paths, IP addresses, repository identities, or headers.
 type budgetSnapshot struct {
-	API          window               `json:"api"`
-	Web          window               `json:"web"`
-	Icons        window               `json:"icons"`
 	ReserveUntil time.Time            `json:"reserve_until"`
 	Cooldown     map[string]time.Time `json:"cooldown"`
 }
@@ -39,7 +35,6 @@ func (s *Service) RestoreBudget(ctx context.Context) error {
 	if err := db.Get(ctx, budgetKey, &snapshot); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf(errMsgRestoreRequestBudget, err)
 	}
-	b.api, b.web, b.icons = snapshot.API, snapshot.Web, snapshot.Icons
 	b.reserveUntil, b.cooldown = snapshot.ReserveUntil, snapshot.Cooldown
 	b.changed = make(chan struct{}, 1)
 	stop, done := make(chan struct{}), make(chan struct{})
@@ -47,7 +42,6 @@ func (s *Service) RestoreBudget(ctx context.Context) error {
 	save := func() {
 		b.mu.Lock()
 		state := budgetSnapshot{
-			API: slices.Clone(b.api), Web: slices.Clone(b.web), Icons: slices.Clone(b.icons),
 			ReserveUntil: b.reserveUntil, Cooldown: maps.Clone(b.cooldown),
 		}
 		b.mu.Unlock()

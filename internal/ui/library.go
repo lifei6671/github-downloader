@@ -473,7 +473,7 @@ func (v *desktopShell) applicationGrid() {
 	}, func() {
 		grid := ui.GridView(filtered, func(c library.Card) int64 { return c.ID }, func(c library.Card, _ ui.ListRow) {
 			v.watchArt(c)
-			panel := v.card(c)
+			panel := v.card(c, func() bool { return filter.Get() == keyLibraryAll })
 			anchors[c.ID] = panel
 			ui.OnCleanup(func() {
 				if anchors[c.ID] == panel {
@@ -501,7 +501,23 @@ func (v *desktopShell) applicationGrid() {
 	})
 }
 
-func (v *desktopShell) card(c library.Card) ui.Element {
+func (v *desktopShell) favoriteStamp() {
+	ink := pair(hexD13415, hexFF977D)
+	frame := s.Of(hairline, s.BorderColor(ink), s.Align(s.Center), s.Justify(s.Center))
+	ui.Box().IgnoreInput(true).Style(frame, s.Position(s.Absolute), s.Left(15), s.Top(13),
+		s.Width(96), s.Height(96), s.Radius(12), s.Rotate(-12), s.Opacity(.19)).Children(func() {
+		ui.Box().Style(frame, s.Width(88), s.Height(88), s.Radius(8)).Children(func() {
+			ui.Text(v.tr(keyFavoriteStamp)).Style(s.TextColor(ink), s.FontWeight(s.Bold), s.Dynamic(func() s.Attr {
+				if v.language.Get() == languageEnglish {
+					return s.FontSize(36)
+				}
+				return s.Of(s.FontSize(72), s.Y(-4))
+			}))
+		})
+	})
+}
+
+func (v *desktopShell) card(c library.Card, allApps func() bool) ui.Element {
 	update := c.State == keyUpdateAvailable
 	checking := func() bool { return v.progress.Get().Current == c.ID }
 	open := func() { v.inspecting.Set(appInspection{id: c.ID}) }
@@ -512,13 +528,16 @@ func (v *desktopShell) card(c library.Card) ui.Element {
 		panel.Style(s.BorderColor(pair(hex90B3FF, hex446BB7)))
 	}
 	panel.Children(func() {
+		if c.Pinned {
+			ui.Show(allApps, v.favoriteStamp)
+		}
 		ui.Button(emptyString).Label(c.Repo).Style(titleButtonStyle, s.Padding(0), s.Width(s.Fill), s.Height(40), s.Gap(10), s.Align(s.Start)).OnClick(open).Children(func() {
 			v.art(c)
 			ui.Column().Style(flexible, s.Gap(3), s.Height(40), s.Justify(s.Center)).Children(func() {
 				ui.Row().Style(rowStyle, s.Gap(5)).Children(func() {
 					ui.Text(c.Name()).Style(headingStyle, s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
 					if c.Pinned {
-						star()
+						ui.Show(func() bool { return !allApps() }, star)
 					}
 				})
 				repoStyle := s.Of(captionStyle, s.FontWeight(s.Regular), s.Font(monospaceFont), s.SingleLine(true))

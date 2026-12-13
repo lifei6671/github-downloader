@@ -36,6 +36,42 @@ func sampleCards(n int) []library.Card {
 	return cards
 }
 
+func TestFavoriteStampOnlyInAllApps(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	cards := sampleCards(1)
+	cards[0].Pinned = true
+	v.cards.Set(cards)
+	click(t, tt, wantMyApps)
+	checkStamp := func(want bool) {
+		t.Helper()
+		if !tt.HasExactText(testMotrix) || tt.HasExactText(v.tr(keyFavoriteStamp)()) != want {
+			t.Fatalf("want favorite stamp visible=%v on Motrix, got %v", want, tt.Texts())
+		}
+	}
+	checkStamp(true)
+	header, ok := tt.Find(testOwner0Motrix)
+	if !ok {
+		t.Fatal("missing pinned card header")
+	}
+	tt.ClickAt(ui.Point{X: header.X + 20, Y: header.Y + 20})
+	tt.Frame()
+	if v.inspecting.Peek().id != cards[0].ID {
+		t.Fatal("favorite stamp blocked the card icon")
+	}
+	click(t, tt, wantDismiss)
+	for _, tab := range []string{wantAvailable, wantPinned} {
+		click(t, tt, tab)
+		checkStamp(false)
+		click(t, tt, v.tr(keyLibraryAll)())
+		checkStamp(true)
+	}
+	unpinned := sampleCards(1)
+	v.cards.Set(unpinned)
+	tt.Frame()
+	checkStamp(false)
+}
+
 func TestCardTitleHoverKeepsContrast(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)

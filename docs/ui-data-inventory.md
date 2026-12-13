@@ -41,7 +41,7 @@
 | `settings.key` | 值、时效和用途 | 代码入口 |
 | --- | --- | --- |
 | `preferences` | 外观、语言、目录、映射、周期、并发、应用库和四个通道的启用状态及顺序 | [Preferences](../internal/app/preferences.go) |
-| `network_request_budget` | 请求时间窗、主机冷却和前台配额预留截止时间 | [RestoreBudget](../internal/network/budget_store.go) |
+| `network_request_budget` | 主机冷却和前台配额预留截止时间 | [RestoreBudget](../internal/network/budget_store.go) |
 | `attachment_fallback` | 布尔，缺省关闭。用户授权公开附件自动回退 | [App.SetFallback](../internal/app/app.go) |
 | `candidate_overrides` | 按主机存 `IPs[]`、`ExpiresAt`，有效 1 小时。与上游映射分开 | [Hosts.Override](../internal/network/hosts.go) |
 | `hosts` | `entries`、`fetched_at`、`confirmed_at`、`etag`、`last_modified`、`sha256`。304 只更新确认时间，当前候选只使用确认后 2 小时内的快照 | [Hosts.Refresh](../internal/network/hosts.go) |
@@ -166,7 +166,7 @@ GitHub 业务请求走共享 [network.Service](../internal/network/network.go)�
 | F1 现有 | `GET https://github.com/{owner}/{repo}/releases/download/{tag}/{file}`，跟随官方重定向 | 使用官方返回的原始附件 URL 或合法直链。实际下载可到 `release-assets.githubusercontent.com`、`objects.githubusercontent.com`。续传核对 Range、If-Range、206 和 Content-Range。签名地址只用于当前请求 |
 | F2 | GitHub 标签源码 ZIP 和 tar.gz、独立 checksums 文件 | 源码归档链接由仓库和标签生成，单独分组，只允许匹配的 `codeload.github.com` 官方跳转。校验清单可作为普通附件下载，首版不自动提取其内容作为可信摘要 |
 
-应用库先查本地，再按期用 W2 比较标签，变化、缺资料或完整核对到期才用 REST。前台查询与后台合并同资源请求。[应用库预算](application-library.md#budget)限制后台 REST 每滚动小时最多 20 次，已知 Remaining ≤ 15 暂停。后台网页与 Raw 共享每滚动小时 30 次，其中图标最多 6 次，两类队列各并发 1。重试、分页和跳转按实际请求计数，匿名 304 计预算。根据 X-RateLimit-* 和 Retry-After 按[官方建议](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)退避。以上为客户端上限，网页和 Raw 均无无限流量保证。
+应用库先查本地，再按期用 W2 比较标签，变化、缺资料或完整核对到期才用 REST。前台查询与后台合并同资源请求。[应用库预算](application-library.md#budget)在已知 Remaining ≤ 15 时暂停后台 REST。后台 REST 和后台网页（含 Raw）各并发 1，均不设置本地小时次数上限。根据 X-RateLimit-* 和 Retry-After 按[官方建议](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)退避。以上为客户端上限，网页和 Raw 均无无限流量保证。
 
 ### 4.2 映射和诊断
 

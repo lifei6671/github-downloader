@@ -416,3 +416,27 @@ func TestAuxiliaryGroupsAndLibraryMatch(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 }
+
+func TestInstallerAliasesExpand(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	r := github.Release{Owner: "example", Repo: "desktop", Tag: "v1.2.3", Assets: []github.Asset{
+		{ID: 1, Name: "App-Setup.exe", Digest: digest},
+		{ID: 2, Name: "App-Setup-1.2.3.exe", Digest: digest},
+	}}
+	if os, cpu := nativeFilters(assetmatch.Rank(r, "windows", "amd64")); os != keyReleaseWindows || cpu != keyReleaseArch {
+		t.Fatal(os, cpu)
+	}
+	v.release.Set(r)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText(r.Assets[0].Name) || !tt.HasText(r.Assets[1].Name) {
+		t.Fatal("expected versioned installer only")
+	}
+	click(t, tt, v.tr(keyReleaseAliases)())
+	tt.Frame()
+	if !tt.HasText(r.Assets[0].Name) {
+		t.Fatal("missing alternate installer")
+	}
+}

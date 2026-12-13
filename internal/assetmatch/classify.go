@@ -5,6 +5,7 @@ package assetmatch
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -37,6 +38,9 @@ type Match struct {
 	Preview                    bool
 	Kind                       Kind
 	CLI, Inferred, Recommended bool
+	Candidate                  bool
+	AliasOf                    string
+	LinuxFormat                string
 	// Companion is a separately downloadable file, never a verified digest.
 	Companion string
 }
@@ -101,6 +105,14 @@ func detect(words []string) platform {
 	return p
 }
 
+func detectAsset(words []string, system string) platform {
+	p := detect(words)
+	if (system == systemDarwin || p.os == systemDarwin) && slices.Contains(words, "intel") {
+		p.cpu = merge(p.cpu, archAmd64)
+	}
+	return p
+}
+
 var sidecars = []string{extSha256, extSha512, extSha256sum, extSha512sum, extSha1, extMd5, extSig, extAsc, extMinisig, extSign, extSha256Txt, extSha512Txt}
 
 func companionOf(name string) string {
@@ -113,11 +125,22 @@ func companionOf(name string) string {
 	return emptyString
 }
 
+var aptIndex = regexp.MustCompile(`^apt-(inrelease|release|packages(-[a-z0-9_]+)?)(\.(gz|xz|bz2|zst))?$`)
+
 // The outermost suffix wins: foo-setup.exe.sha256 is a checksum,
 // even when the rest of its name describes a native installer.
 func fileType(name string) (Kind, string) {
+	switch {
+	case aptIndex.MatchString(name), strings.HasPrefix(name, "rpm-") && strings.HasSuffix(name, ".xml.gz"),
+		strings.HasPrefix(name, "arch-") && strings.HasSuffix(name, ".db"):
+		return Metadata, systemLinux
+	case strings.HasSuffix(name, ".xml.gz"):
+		return Metadata, emptyString
+	case strings.HasSuffix(name, ".pkg.tar.zst"), strings.HasSuffix(name, ".pkg.tar.xz"):
+		return Installer, systemLinux
+	}
 	switch path.Ext(name) {
-	case extAsc, extSig, extSign, extMinisig, extSigstore:
+	case extAsc, extSig, extSign, extMinisig, extSigstore, ".gpg":
 		return Signature, emptyString
 	case extSha256, extSha512, extSha256sum, extSha512sum, extSha1, extMd5:
 		return Checksum, emptyString
@@ -205,8 +228,20 @@ func classify(a github.Asset, repo string) Match {
 		stem = name[len(repo):]
 	}
 	words := tokens(stem)
-	p := detect(words)
+	p := detectAsset(words, os)
 	m := Match{Asset: a, Kind: kind, System: merge(p.os, os), Arch: p.cpu, Preview: preview(words), Locale: packageLocale(words)}
+	if kind == Installer && m.System == systemLinux {
+		switch path.Ext(name) {
+		case extDeb:
+			m.LinuxFormat = "deb"
+		case extRpm:
+			m.LinuxFormat = "rpm"
+		case extAppimage:
+			m.LinuxFormat = "appimage"
+		case extZst, extXz:
+			m.LinuxFormat = "archlinux"
+		}
+	}
 	if name == tokenPkgbuild || name == tokenDockerfile || name == tokenMakefile {
 		m.Kind = Script
 		return m

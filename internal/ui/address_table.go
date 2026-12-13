@@ -160,18 +160,111 @@ func (v *desktopShell) addressOptions(host string, ips func() []string, draft *u
 		})
 	})
 	ui.Show(v.mapping, func() {
-		ui.Text(v.tr(keyIpAddress)).Style(captionStyle)
-		ui.Show(func() bool { return len(ips()) == 0 }, func() { ui.Text(v.noSuggestedIP).Style(captionStyle) })
-		ui.For(ips, func(ip string) string { return ip }, func(ip string) {
+		result := func() network.LocalResult { return v.localResults.Get()[host] }
+		tested := func() bool { return result().State != "" }
+		options := func() []network.LocalChoice {
+			if !tested() {
+				var raw []network.LocalChoice
+				for _, ip := range ips() {
+					raw = append(raw, network.LocalChoice{IP: ip})
+				}
+				return raw
+			}
+			now := v.clock.Get()
+			var verified []network.LocalChoice
+			for _, p := range result().Verified {
+				if now.Before(p.Until) {
+					verified = append(verified, p)
+				}
+			}
+			return verified
+		}
+		ui.Text(func() string {
+			if tested() {
+				return v.tr(keyLocalUsable)()
+			}
+			return v.tr(keyIpAddress)()
+		}).Style(captionStyle)
+		ui.Show(func() bool { return len(options()) == 0 }, func() {
+			ui.Text(func() string {
+				if tested() {
+					return v.tr(keyLocalNoVerified)()
+				}
+				return v.noSuggestedIP()
+			}).Style(captionStyle)
+		})
+		ui.For(options, func(p network.LocalChoice) string { return p.IP }, func(p network.LocalChoice) {
+			ip := p.IP
 			line(func() {
-				ui.Text(ip).Style(flexible, s.Font(monospaceFont), s.FontSize(12), s.SingleLine(true)).Tooltip(ip)
+				ui.Column().Style(flexible, s.Gap(3)).Children(func() {
+					ui.Text(ip).Style(s.Width(s.Fill), s.Font(monospaceFont), s.FontSize(12), s.SingleLine(true)).Tooltip(ip)
+					if !p.Until.IsZero() {
+						ui.Text(func() string { return v.localSources(p) }).Style(captionStyle, s.Width(s.Fill))
+					}
+				})
+				if !p.Until.IsZero() {
+					ui.Text(textHttps+singleSpace+phase(p.Median())).Style(captionStyle, s.SingleLine(true), s.TextColor(latencyInk.color(p.Median(), false)))
+				}
 				ui.Show(func() bool { return v.preferred.Get()[host].ip != ip }, func() {
 					v.ioButton(v.tr(keyPrefer), func() { v.setCandidate(host, ip, false, nil) }).Style(settingsAction, s.TextColor(accentText), s.Background(panelColor)).Disabled(busy)
 				}, func() { ui.Text(v.tr(keyIpManual)).Style(captionStyle) })
 			})
 		})
+		v.lookupDetails(result)
 		preferenceDivider()
 		ui.Text(v.tr(keyIpCustom)).Style(captionStyle)
 		v.candidateInput(host, draft)
 	}, func() { ui.Text(v.tr(keyLocalDisabled)).Style(captionStyle) })
+}
+
+func (v *desktopShell) lookupDetails(result func() network.LocalResult) {
+	ui.Show(func() bool { return len(result().Checks) > 0 }, func() {
+		preferenceDivider()
+		ui.Text(v.tr(keyLocalChecks)).Style(captionStyle)
+		for _, family := range []string{"IPv4", "IPv6"} {
+			summary := func() string {
+				var parts []string
+				for _, check := range result().Checks {
+					if check.Family != family {
+						continue
+					}
+					label := v.tr(check.Reason)()
+					if check.Status != 0 {
+						label = fmt.Sprintf(label, check.Status)
+					}
+					parts = append(parts, fmt.Sprintf("%s × %d", label, check.Count))
+				}
+				return strings.Join(parts, wideSlash)
+			}
+			ui.Show(func() bool { return summary() != "" }, func() {
+				line(func() {
+					ui.Text(family).Style(s.FontSize(12), s.Width(128))
+					ui.Text(summary).Style(captionStyle, flexible)
+				})
+			})
+		}
+	})
+	queries := func() []network.DoHLookup { return result().Lookups }
+	ui.Show(func() bool { return len(queries()) > 0 }, func() {
+		preferenceDivider()
+		ui.Text(v.tr(keyLocalLookups)).Style(captionStyle)
+		ui.For(queries, func(q network.DoHLookup) string { return q.Provider + q.Family }, func(q network.DoHLookup) {
+			line(func() {
+				ui.Text(q.Provider+doubleSpace+q.Family).Style(s.FontSize(12), s.Width(128))
+				ui.Text(func() string {
+					if q.Status != 0 {
+						return fmt.Sprintf(v.tr(q.Reason)(), q.Status)
+					}
+					if q.Reason != "" {
+						return v.tr(q.Reason)()
+					}
+					if q.Answers == 0 {
+						return v.tr(keyLocalNoAnswer)()
+					}
+					return fmt.Sprintf(v.tr(keyLocalAnswers)(), q.Answers)
+				}).Style(captionStyle, flexible)
+				ui.Text(phase(q.Duration)).Style(captionStyle, s.SingleLine(true))
+			})
+		})
+	})
 }

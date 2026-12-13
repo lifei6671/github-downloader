@@ -216,6 +216,8 @@ const (
 	hex513918         = "#513918"
 	hex90B3FF         = "#90b3ff"
 	hexA75A00         = "#a75a00"
+	hexD13415         = "#d13415"
+	hexFF977D         = "#ff977d"
 	hexFFCA76         = "#ffca76"
 	hexFFF0CF         = "#fff0cf"
 	hrefAttribute     = "href"

@@ -33,7 +33,7 @@
 | [产品需求与范围](product-requirements.md) | 交付范围、用户体验、优先级 |
 | [系统架构](architecture.md) | 模块边界、依赖、数据与接口 |
 | [官方连接优化](network-optimization.md) | 域名 IP 候选、探测、直连优先、故障转移 |
-| [本机 DNS 与 IP 优选](local-dns-selection.md) | 手动启动、可选阿里 DoH、多来源候选、本机验证、过期与退出机制 |
+| [本机 DNS 与 IP 优选](local-dns-selection.md) | 手动启动、可选 DoH 服务与双栈优选、多来源候选、本机验证、过期与退出机制 |
 | [第三方通道与元数据](source-manager.md) | 公共资源通道、元数据降级、来源信任 |
 | [下载模块](download-engine.md) | HTTP 传输、续传、状态、校验 |
 | [我的应用](application-library.md) | 下载历史聚合、版本跟踪、缓存、刷新预算及卡片交互 |

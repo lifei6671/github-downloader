@@ -83,33 +83,22 @@ func (s *Service) DoIcon(req *http.Request) (*http.Response, error) {
 	return s.do(r, nil)
 }
 
-type window []time.Time
-
-func (w *window) available(now time.Time, limit int) time.Time {
-	for len(*w) > 0 && !(*w)[0].After(now.Add(-time.Hour)) {
-		*w = (*w)[1:]
-	}
-	if len(*w) >= limit {
-		return (*w)[0].Add(time.Hour)
-	}
-	return time.Time{}
-}
-
 type requestBudget struct {
-	mu              sync.Mutex
-	api, web, icons window
-	reserveUntil    time.Time
-	cooldown        map[string]time.Time
-	slots           [2]chan struct{}
-	global          chan struct{}
-	byHost          map[string]chan struct{}
-	changed         chan struct{}
-	flush           func()
+	mu           sync.Mutex
+	reserveUntil time.Time
+	cooldown     map[string]time.Time
+	slots        [2]chan struct{}
+	doh          chan struct{}
+	global       chan struct{}
+	byHost       map[string]chan struct{}
+	changed      chan struct{}
+	flush        func()
 }
 
 const (
 	maxRequests     = 8
 	maxHostRequests = 3
+	maxDoHRequests  = maxRequests / 2
 )
 
 // All transports, including isolated probes and redirected requests, share
@@ -155,30 +144,11 @@ func (b *requestBudget) take(ctx context.Context, host string, now time.Time) er
 	if until := b.cooldown[host]; now.Before(until) {
 		return &budgetError{until}
 	}
-	if ctx.Value(backgroundKey{}) == nil {
-		return nil
+	// Reserve remaining REST calls for foreground work only when GitHub
+	// has reported a low balance. Host cooldowns above apply to everyone.
+	if host == apiHost && ctx.Value(backgroundKey{}) != nil && now.Before(b.reserveUntil) {
+		return backgroundLimit(b.reserveUntil)
 	}
-	if host == apiHost {
-		if now.Before(b.reserveUntil) {
-			return backgroundLimit(b.reserveUntil)
-		}
-		if until := b.api.available(now, 20); !until.IsZero() {
-			return backgroundLimit(until)
-		}
-		b.api = append(b.api, now)
-	} else {
-		if until := b.web.available(now, 30); !until.IsZero() {
-			return backgroundLimit(until)
-		}
-		if host == iconHost {
-			if until := b.icons.available(now, 6); !until.IsZero() {
-				return backgroundLimit(until)
-			}
-			b.icons = append(b.icons, now)
-		}
-		b.web = append(b.web, now)
-	}
-	b.markChanged()
 	return nil
 }
 

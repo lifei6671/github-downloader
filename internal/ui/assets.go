@@ -32,6 +32,9 @@ func sourceArchives(r github.Release) []assetmatch.Match {
 }
 
 func nativeFilters(rows []assetmatch.Match) (string, string) {
+	if len(rows) > 0 && rows[0].Candidate {
+		return keyReleaseWindows, keyReleaseArch
+	}
 	if len(rows) > 0 && rows[0].Recommended {
 		return prefixRelease + rows[0].System, prefixRelease + rows[0].Arch
 	}
@@ -40,6 +43,8 @@ func nativeFilters(rows []assetmatch.Match) (string, string) {
 
 func assetGroup(m assetmatch.Match) string {
 	switch {
+	case m.AliasOf != "":
+		return keyReleaseAliases
 	case m.Recommended:
 		return keyReleaseSuggested
 	case m.Program():
@@ -117,7 +122,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, showHeading 
 	ui.Watch(func() string { return system.Get() + pathSlash + arch.Get() + pathSlash + releaseURL(release()) }, func(_, _ string) { list.ScrollTo(0, 0) })
 	list.Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			for _, key := range []string{keyReleaseSuggested, keyReleasePackages, keyReleaseComponents, keyReleaseChecks, keyReleaseExtras, keyReleaseSourceGroup, keyReleaseSources} {
+			for _, key := range []string{keyReleaseSuggested, keyReleasePackages, keyReleaseAliases, keyReleaseComponents, keyReleaseChecks, keyReleaseExtras, keyReleaseSourceGroup, keyReleaseSources} {
 				rows := func() []assetmatch.Match { return groups.Get()[key] }
 				ui.Show(func() bool { return len(rows()) > 0 }, func() {
 					content := func() {
@@ -187,6 +192,8 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, download func
 				}
 				if row.Recommended {
 					ui.Text(v.tr(keyReleaseRecommended)).Style(badgeStyle(accentText, pair(hexC8D8FF, hex11264D))).Tooltip(v.tr(keyReleaseRecommendedHint))
+				} else if row.Candidate {
+					ui.Text(v.tr(keyReleaseUnknownArch)).Style(badgeStyle(s.Palette.Warning, pair(hexFFEFD2, hex513917)))
 				}
 			})
 			line(func() {
@@ -210,6 +217,12 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, download func
 						parts = append(parts, v.tr(keyReleaseCli)())
 					}
 					parts = append(parts, v.tr(prefixRelease+string(row.Kind))())
+					if row.LinuxFormat != "" {
+						parts = append(parts, v.tr(prefixRelease+row.LinuxFormat)())
+					}
+					if row.AliasOf != "" {
+						parts = append(parts, fmt.Sprintf(v.tr(keyReleaseAliasOf)(), row.AliasOf))
+					}
 					if row.Inferred {
 						parts = append(parts, v.tr(keyReleaseInferred)())
 					}

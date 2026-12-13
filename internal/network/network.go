@@ -62,6 +62,7 @@ type Service struct {
 func New(hosts *Hosts, systemDNS bool) *Service {
 	s := &Service{assetOrder: DefaultAssetOrder(), Hosts: hosts, SystemDNS: systemDNS, failed: map[string]time.Time{}}
 	s.budget.global = make(chan struct{}, maxRequests)
+	s.budget.doh = make(chan struct{}, maxDoHRequests)
 	s.budget.byHost = make(map[string]chan struct{})
 	for i := range s.budget.slots {
 		s.budget.slots[i] = make(chan struct{}, 1)

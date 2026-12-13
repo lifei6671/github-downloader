@@ -188,8 +188,9 @@ func (v *desktopShell) settings() {
 						}).Style(captionStyle, s.Width(s.Fill))
 					})
 				})
-				ui.Show(func() bool { return v.saving.Get() || v.computingUsage.Get() || v.loginBusy.Get() || v.busy.Get() }, func() { ui.Spinner().Label(v.tr(keyWaitingIo)) })
-				ui.Show(v.saving, func() { ui.Text(v.tr(keySaving)).Style(captionStyle) })
+				showSaving := func() bool { return tab.Get() != pageIPs && v.saving.Get() }
+				ui.Show(func() bool { return showSaving() || v.computingUsage.Get() || v.loginBusy.Get() || v.busy.Get() }, func() { ui.Spinner().Label(v.tr(keyWaitingIo)) })
+				ui.Show(showSaving, func() { ui.Text(v.tr(keySaving)).Style(captionStyle) })
 				ui.Show(func() bool { return tab.Get() == pageChannels }, v.checkRelaysButton)
 				ui.Show(func() bool { return tab.Get() == pageIPs }, func() { v.feedbackButton(v.tr(keyUpdateNow), v.refresh).Style(v.pageActionStyle()).Disabled(v.busy) })
 			})

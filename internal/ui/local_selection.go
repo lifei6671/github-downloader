@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,10 +15,42 @@ import (
 )
 
 func (v *desktopShell) localSelectionCard() {
-	ali := ui.NewSignal(v.prefs.Peek().UseAliDoH)
-	ui.Watch(func() bool { return v.prefs.Get().UseAliDoH }, func(enabled, _ bool) { ali.Set(enabled) })
+	// Keep the clicked switch in place until the save completes. On failure
+	// the committed preferences still contain the previous selection.
+	var switches [len(network.DoHSelection{})]*ui.Signal[bool]
+	for i, on := range v.prefs.Peek().DoHProviders {
+		switches[i] = ui.NewSignal(on)
+	}
+	ui.Effect(func() {
+		if !v.saving.Get() {
+			for i, on := range v.prefs.Get().DoHProviders {
+				if switches[i].Get() != on {
+					switches[i].Set(on)
+				}
+			}
+		}
+	})
+	selection := func() (selected network.DoHSelection) {
+		for i, checked := range switches {
+			selected[i] = checked.Get()
+		}
+		return selected
+	}
+	enabled := func() bool { return selection() != (network.DoHSelection{}) }
+	disabled := func() bool { return v.selecting.Get() || !v.mapping.Get() }
+	remaining := func() int {
+		left := v.nextSelection.Get().Sub(v.clock.Get())
+		if left <= 0 {
+			return 0
+		}
+		return int((left + time.Second - 1) / time.Second)
+	}
+	startUnavailable := func() bool { return remaining() > 0 || !v.mapping.Get() || v.busy.Get() }
 	startLabel := func() string {
-		if ali.Get() {
+		if seconds := remaining(); seconds > 0 {
+			return fmt.Sprintf(v.tr(keyLocalCountdown)(), seconds)
+		}
+		if enabled() {
 			return v.tr(keyLocalStartDoh)()
 		}
 		return v.tr(keyLocalStart)()
@@ -29,7 +62,7 @@ func (v *desktopShell) localSelectionCard() {
 		line(func() {
 			ui.Text(v.tr(keyLocalSelect)).Style(headingStyle, s.TextColor(white), flexible)
 			ui.Text(v.tr(keyShortMapping)).Style(s.FontSize(12), s.TextColor(white))
-			ui.Switch(v.mapping, emptyString).Label(v.tr(keyMappingToggle)).Disabled(v.saving).OnChange(func() { v.setMapping(v.mapping.Peek()) })
+			ui.Switch(v.mapping, emptyString).Label(v.tr(keyMappingToggle)).Disabled(v.saving).DimDisabled(false).OnChange(func() { v.setMapping(v.mapping.Peek()) })
 		})
 		ui.Text(func() string {
 			if !v.mapping.Get() {
@@ -37,19 +70,17 @@ func (v *desktopShell) localSelectionCard() {
 			}
 			return v.tr(keyLocalProvider)() + wideSlash + fmt.Sprintf(v.tr(keyLocalCount)(), len(network.CandidateHosts()))
 		}).Style(s.FontSize(13), s.TextColor(white)).Tooltip(strings.Join(network.CandidateHosts(), lineBreak))
-		line(func() {
-			ui.Switch(ali, emptyString).Label(v.tr(keyLocalDoh)).Disabled(func() bool {
-				return v.selecting.Get() || !v.mapping.Get() || v.saving.Get()
-			}).OnChange(func() {
-				p := v.prefs.Peek()
-				next := ali.Peek()
-				ali.Set(p.UseAliDoH)
-				p.UseAliDoH = next
-				v.savePreferences(p)
-			})
-			ui.Text(v.tr(keyLocalDoh)).Style(s.FontSize(13), s.TextColor(white))
+		ui.Row().Label(v.tr(keyDohProvider)).Style(rowStyle, s.Wrap(true), s.Gap(16)).Disabled(v.saving).DimDisabled(false).Children(func() {
+			for i, name := range network.DoHProviders() {
+				checked := switches[i]
+				ui.Switch(checked, name).Style(s.FontSize(13), s.TextColor(white), s.Gap(5)).Disabled(disabled).OnChange(func() {
+					p := v.prefs.Peek()
+					p.DoHProviders[i] = checked.Peek()
+					v.savePreferences(p)
+				})
+			}
 		})
-		disclosure(ali.Get, s.Gap(0), func() { ui.Text(v.tr(keyLocalScope)).Style(s.FontSize(12), s.TextColor(white)) })
+		ui.Text(v.tr(keyLocalScope)).Style(s.FontSize(12), s.TextColor(white))
 		ui.Row().Style(rowStyle, s.Wrap(true)).Children(func() {
 			ui.Show(v.selecting, func() {
 				ui.Spinner().Label(v.tr(keyLocalWorking)).Style(s.Width(16), s.Height(16), s.TextColor(white))
@@ -65,8 +96,15 @@ func (v *desktopShell) localSelectionCard() {
 				v.actionButton(emptyString, startLabel, func() {
 					stopped(emptyString)
 					cleared(emptyString)
-					v.runSelection(v.prefs.Peek().UseAliDoH, stopped)
-				}, startResult).Style(whiteButton).Disabled(func() bool { return !v.mapping.Get() || v.saving.Get() || v.busy.Get() })
+					v.runSelection(selection(), stopped)
+				}, startResult).Style(whiteButton, s.Dynamic(func() s.Attr {
+					if startUnavailable() {
+						return s.Of(s.Background(s.Hex(hexFFFFFF28)), s.TextColor(white))
+					}
+					return s.Of()
+				})).DimDisabled(false).Disabled(func() bool {
+					return startUnavailable() || v.saving.Get()
+				})
 				ui.Show(func() bool {
 					return clearResult.Get() != emptyString || len(v.localIPs.Get()) > 0 || len(v.localResults.Get()) > 0
 				}, func() {
@@ -82,6 +120,34 @@ func (v *desktopShell) localSelectionCard() {
 func (v *desktopShell) applyLocalChoices(choices map[string]network.LocalChoice) {
 	previous := v.localIPs.Peek()
 	v.localIPs.Set(choices)
+	// The service revokes its routes on network changes. Do not leave
+	// addresses from that network available for a manual override.
+	if !v.selecting.Peek() {
+		var updated map[string]network.LocalResult
+		for host, r := range v.localResults.Peek() {
+			if len(r.Verified) == 0 {
+				continue
+			}
+			now := v.clock.Peek()
+			if choices == nil {
+				r.Verified = nil
+			} else if slices.ContainsFunc(r.Verified, func(p network.LocalChoice) bool { return !now.Before(p.Until) }) {
+				r.Verified = slices.DeleteFunc(slices.Clone(r.Verified), func(p network.LocalChoice) bool { return !now.Before(p.Until) })
+			} else {
+				continue
+			}
+			if !now.Before(r.Choice.Until) || len(r.Verified) == 0 {
+				r.Choice = network.LocalChoice{}
+			}
+			if updated == nil {
+				updated = maps.Clone(v.localResults.Peek())
+			}
+			updated[host] = r
+		}
+		if updated != nil {
+			v.localResults.Set(updated)
+		}
+	}
 	for _, host := range network.CandidateHosts() {
 		if previous[host].IP != choices[host].IP && v.preferred.Peek()[host].ip == emptyString {
 			v.clearChecks(nil)
@@ -90,7 +156,7 @@ func (v *desktopShell) applyLocalChoices(choices map[string]network.LocalChoice)
 	}
 }
 
-func (v *desktopShell) runSelection(ali bool, stopped func(string)) {
+func (v *desktopShell) runSelection(selected network.DoHSelection, stopped func(string)) {
 	if v.selecting.Peek() {
 		return
 	}
@@ -102,7 +168,7 @@ func (v *desktopShell) runSelection(ali bool, stopped func(string)) {
 	v.work(func() {
 		defer cancel()
 		var failed, unavailable bool
-		err := v.app.Network.SelectLocal(ctx, ali, func(r network.LocalResult) {
+		err := v.app.Network.SelectLocal(ctx, selected, func(r network.LocalResult) {
 			failed = failed || r.State == keyLocalNone && !r.TUN || r.State == keyLocalFailed || r.State == keyLocalLimited
 			unavailable = unavailable || r.DoHFailed
 			v.post(func() {
@@ -118,17 +184,23 @@ func (v *desktopShell) runSelection(ali bool, stopped func(string)) {
 			})
 		})
 		choices := v.app.Network.LocalChoices()
+		next := v.app.Network.NextSelectionStart()
 		v.post(func() {
+			v.nextSelection.Set(next)
 			v.selecting.Set(false)
 			v.stopSelection = nil
+			if errors.Is(err, network.ErrSelectionCooldown) || errors.Is(err, context.Canceled) {
+				v.localResults.Set(prev)
+			}
 			v.applyLocalChoices(choices)
 			if !v.mapping.Peek() {
 				v.localResults.Set(nil)
 				return
 			}
 			switch {
+			case errors.Is(err, network.ErrSelectionCooldown):
+				return
 			case errors.Is(err, context.Canceled):
-				v.localResults.Set(prev)
 				stopped(keyLocalPaused)
 			case err != nil:
 				v.report(err)
@@ -169,6 +241,19 @@ func (v *desktopShell) clearSelection(host string, done func(string)) {
 	})
 }
 
+func (v *desktopShell) localSources(p network.LocalChoice) string {
+	names := slices.Clone(p.Sources)
+	if len(names) == 0 {
+		names = []string{p.Source}
+	}
+	for i, name := range names {
+		if name == sourceSystemDNS {
+			names[i] = v.tr(keyDiagnosticBefore)()
+		}
+	}
+	return strings.Join(names, wideSlash)
+}
+
 func (v *desktopShell) localResultRow(host string) {
 	ui.Show(func() bool {
 		state := v.localResults.Get()[host].State
@@ -180,10 +265,7 @@ func (v *desktopShell) localResultRow(host string) {
 				r := v.localResults.Get()[host]
 				var parts []string
 				if p.IP != emptyString {
-					source := p.Source
-					if source == sourceSystemDNS {
-						source = v.tr(keyDiagnosticBefore)()
-					}
+					source := v.localSources(p)
 					if v.preferred.Get()[host].ip != emptyString {
 						parts = append(parts, v.tr(keyIpLocalAlternative)()+singleSpace+p.IP)
 					}
@@ -194,10 +276,14 @@ func (v *desktopShell) localResultRow(host string) {
 					}
 				}
 				if r.State != emptyString && r.State != keyLocalVerified {
-					parts = append(parts, v.tr(r.State)())
-				}
-				if r.State == keyLocalUncached {
-					parts = append(parts, r.Choice.IP)
+					message := v.tr(r.State)()
+					if r.Reason != emptyString {
+						message = v.tr(r.Reason)()
+						if r.Status != 0 {
+							message = fmt.Sprintf(message, r.Status)
+						}
+					}
+					parts = append(parts, message)
 				}
 				if r.TUN {
 					parts = append(parts, v.tr(keyLocalTun)())
@@ -215,9 +301,6 @@ func (v *desktopShell) localResultRow(host string) {
 			median := func() time.Duration {
 				if p := v.localIPs.Get()[host]; p.IP != emptyString {
 					return p.Median()
-				}
-				if r := v.localResults.Get()[host]; r.State == keyLocalUncached {
-					return r.Choice.Median()
 				}
 				return 0
 			}

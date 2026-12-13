@@ -205,3 +205,204 @@ func TestBuildQualifiers(t *testing.T) {
 		}
 	}
 }
+
+func TestNimbraInstallers(t *testing.T) {
+	const setup = "Nimbra-Setup-0.1.58.exe"
+	const dmg = "Nimbra-0.1.58.dmg"
+	const intel = "Nimbra-Intel-0.1.58.dmg"
+	const pkg = "nimbra-bin-0.1.58-1-aarch64.pkg.tar.zst"
+	r := sample("desktop", "Nimbra-Setup.exe", setup, "Nimbra.dmg", dmg, intel, pkg, pkg+".sig", "apt-Release.gpg",
+		"apt-InRelease", "apt-Packages-arm64", "arch-aarch64-nimbra.db", "rpm-x86_64-abc-primary.xml.gz")
+	r.Tag = "v0.1.58"
+	for i, digit := range []string{"a", "a", "b", "b", "c"} {
+		r.Assets[i].Digest = sha256Prefix + strings.Repeat(digit, 64)
+	}
+	for _, arch := range []string{archAmd64, archArm64} {
+		rows := expect(t, r, systemWindows, arch, "")
+		if !rows[setup].Candidate || rows[setup].Arch != systemOther || rows["Nimbra-Setup.exe"].AliasOf != setup || Rank(r, systemWindows, arch)[0].Name != setup {
+			t.Fatal(rows[setup], rows["Nimbra-Setup.exe"])
+		}
+		for _, asset := range r.Assets[8:] {
+			if rows[asset.Name].Kind != Metadata {
+				t.Fatal(rows[asset.Name])
+			}
+		}
+		if rows[pkg].LinuxFormat != "archlinux" || rows[pkg].System != systemLinux || rows[pkg].Kind != Installer || rows[pkg+".sig"].Kind != Signature || rows["apt-Release.gpg"].Kind != Signature {
+			t.Fatal(rows[pkg], rows[pkg+".sig"], rows["apt-Release.gpg"])
+		}
+	}
+	expect(t, r, systemDarwin, archAmd64, intel)
+	rows := expect(t, r, systemDarwin, archArm64, dmg)
+	if !rows[dmg].Inferred || rows["Nimbra.dmg"].AliasOf != dmg || rows["Nimbra.dmg"].Arch != archArm64 {
+		t.Fatal(rows[dmg], rows["Nimbra.dmg"])
+	}
+	r.Assets = append(r.Assets, github.Asset{Name: "Nimbra-universal.dmg"})
+	if got := expect(t, r, systemDarwin, archArm64, "")[dmg]; got.Inferred {
+		t.Fatal(got)
+	}
+}
+
+func TestMacPairRespectsIntelNotes(t *testing.T) {
+	const plain = "App-1.2.3.dmg"
+	r := sample("app", plain, "App-Intel-1.2.3.dmg")
+	r.Tag = "v1.2.3"
+	r.Assets[0].Digest = sha256Prefix + strings.Repeat("a", 64)
+	r.Assets[1].Digest = sha256Prefix + strings.Repeat("b", 64)
+	for _, label := range []string{"macOS Intel", "INTEL", "Intel / Apple Silicon"} {
+		r.Body = label + " | " + plain
+		if m := expect(t, r, systemDarwin, archArm64, "")[plain]; m.Arch == archArm64 {
+			t.Fatal(label, m)
+		}
+	}
+	r.Body = "macOS Intel | App-Intel-1.2.3.dmg"
+	expect(t, r, systemDarwin, archArm64, plain)
+
+	// The product name itself is not an architecture hint.
+	r = sample("intel", "Intel-1.2.3.dmg")
+	r.Body = "macOS | Intel-1.2.3.dmg"
+	expect(t, r, systemDarwin, archAmd64, "")
+}
+
+func TestMacPairIncludesAllProgramDMGs(t *testing.T) {
+	const plain, intel = "App-1.2.3.dmg", "App-Intel-1.2.3.dmg"
+	for _, tc := range []struct {
+		extra string
+		kind  Kind
+		want  string
+	}{
+		{"App-1.2.3-offline.dmg", Offline, ""},
+		{"App-1.2.3-portable.DMG", Portable, ""},
+		{"App-1.2.3-debug.dmg", Debug, plain},
+	} {
+		t.Run(tc.extra, func(t *testing.T) {
+			r := sample("app", plain, intel, tc.extra)
+			r.Tag = "v1.2.3"
+			for i, digit := range []string{"a", "b", "c"} {
+				r.Assets[i].Digest = sha256Prefix + strings.Repeat(digit, 64)
+			}
+			rows := expect(t, r, systemDarwin, archArm64, tc.want)
+			if rows[tc.extra].Kind != tc.kind || rows[plain].Inferred != (tc.want == plain) {
+				t.Fatal(rows)
+			}
+			expect(t, r, systemDarwin, archAmd64, intel)
+		})
+	}
+}
+
+func TestNoteHintsIgnoreParenthesesInLinkTitles(t *testing.T) {
+	const dmg = "App.dmg"
+	for _, title := range []string{
+		`"macOS (Apple Silicon) / Intel"`,
+		`'macOS (Apple Silicon) / Intel'`,
+		`"macOS \"Universal\" (Apple Silicon) / Intel"`,
+		`(macOS \(Apple Silicon\) / Intel)`,
+	} {
+		t.Run(title, func(t *testing.T) {
+			r := sample("app", dmg)
+			r.Body = "[macOS](" + dmg + " " + title + ")"
+			expect(t, r, systemDarwin, archAmd64, "")
+			expect(t, r, systemDarwin, archArm64, "")
+			r.Body += " ARM64"
+			expect(t, r, systemDarwin, archArm64, dmg)
+			r.Body = "[macOS Intel](https://example.com/" + dmg + " " + title + ")"
+			expect(t, r, systemDarwin, archAmd64, dmg)
+		})
+	}
+}
+
+func TestNoteHintsIgnoreLinkDestinations(t *testing.T) {
+	const dmg = "App-1.2.3.dmg"
+	const link = "https://github.com/intel/App/releases/download/v1.2.3/" + dmg
+	r := sample("app", dmg)
+	for _, body := range []string{
+		"[macOS](" + link + ")",
+		"macOS <" + link + ">",
+		"[macOS](../intel/" + dmg + ")",
+		"[macOS](https://example.com/build(1)/intel/" + dmg + ")",
+		"[macOS](https://example.com/" + dmg + " \"Intel\")",
+		"[macOS](https://example.com/" + dmg + ") https://github.com/intel/",
+	} {
+		r.Body = body
+		expect(t, r, systemDarwin, archAmd64, "")
+	}
+	for _, body := range []string{
+		"[macOS Apple Silicon](" + link + ")",
+		"ARM64 | [macOS](" + link + "?platform=intel#x64)",
+		"macOS arm64 " + link,
+		"[ARM64](https://github.com/intel/App/App%2D1.2.3.dmg)",
+	} {
+		r.Body = body
+		expect(t, r, systemDarwin, archArm64, dmg)
+	}
+	r = sample("app", dmg, "Other.dmg")
+	r.Body = "[ARM64](" + link + ") [other](https://example.com/Other.dmg)"
+	expect(t, r, systemDarwin, archArm64, "")
+	r.Body = "[ARM64](https://example.com/" + dmg + "/Other.dmg)"
+	expect(t, r, systemDarwin, archArm64, "Other.dmg")
+	r = sample("app", "App (desktop).dmg")
+	r.Body = "[macOS ARM64](https://example.com/App%20%28desktop%29.dmg)"
+	expect(t, r, systemDarwin, archArm64, "App (desktop).dmg")
+}
+
+func TestMacPairChecksAliasHints(t *testing.T) {
+	const plain, intel, alias = "App-1.2.3.dmg", "App-Intel-1.2.3.dmg", "App-Intel.dmg"
+	r := sample("app", plain, intel, alias, "App.dmg")
+	r.Tag = "v1.2.3"
+	for i, digit := range []string{"a", "b", "b", "a"} {
+		r.Assets[i].Digest = sha256Prefix + strings.Repeat(digit, 64)
+	}
+	for _, body := range []string{"macOS ARM64 | " + alias, "Linux | App.dmg"} {
+		r.Body = body
+		rows := expect(t, r, systemDarwin, archArm64, "")
+		if rows[alias].AliasOf != intel || rows["App.dmg"].AliasOf != plain || rows[plain].Inferred {
+			t.Fatal(body, rows)
+		}
+	}
+	r.Body = "macOS x64 | " + alias + "\nmacOS | App.dmg"
+	expect(t, r, systemDarwin, archArm64, plain)
+}
+
+func TestInstallerAliasUsesWholeTag(t *testing.T) {
+	for _, tc := range []struct{ tag, alias, primary string }{
+		{"v1.2.3-1", "App-Setup.exe", "App-Setup-1.2.3-1.exe"},
+		{"v1.2.3-beta.1", "App-Setup-beta.exe", "App-v1.2.3-beta.1-Setup.exe"},
+		{"v1.2.3-1", "App-Setup-1.2.3-10.exe", "App_1.2.3-1_Setup.exe"},
+		{"v1.2.3-1", "App-Setup-11.2.3-1.exe", "App-Setup-v1.2.3-1.exe"},
+	} {
+		r := sample("app", tc.alias, tc.primary)
+		r.Tag = tc.tag
+		for i := range r.Assets {
+			r.Assets[i].Digest = sha256Prefix + strings.Repeat("a", 64)
+		}
+		for range 2 {
+			rows := Rank(r, systemWindows, archAmd64)
+			if rows[0].Name != tc.primary || !rows[0].Candidate || rows[1].AliasOf != tc.primary {
+				t.Errorf("tag %s: expected %s to be the primary installer, got %s", tc.tag, tc.primary, rows[0].Name)
+			}
+			slices.Reverse(r.Assets)
+		}
+	}
+	const dmg = "App-1.2.3-beta.1.dmg"
+	r := sample("app", dmg, "App-Intel-1.2.3-beta.1.dmg")
+	r.Tag = "v1.2.3-beta.1"
+	r.Assets[0].Digest = sha256Prefix + strings.Repeat("a", 64)
+	r.Assets[1].Digest = sha256Prefix + strings.Repeat("b", 64)
+	expect(t, r, systemDarwin, archArm64, dmg)
+}
+
+func TestUncertainInstallersStaySeparate(t *testing.T) {
+	r := sample("desktop", "App-Setup.exe", "App-Setup-1.2.3.exe", "App-1.2.3.dmg", "App-Intel-1.2.3.dmg")
+	r.Tag = "v1.2.3"
+	for pass := 0; pass < 2; pass++ {
+		for _, m := range expect(t, r, systemWindows, archAmd64, "") {
+			if m.Candidate || m.AliasOf != "" {
+				t.Fatal(m)
+			}
+		}
+		expect(t, r, systemDarwin, archArm64, "")
+		for i := range r.Assets {
+			r.Assets[i].Digest = sha256Prefix + strings.Repeat("a", 64)
+		}
+		r.Assets[0].Size = 100
+	}
+}
