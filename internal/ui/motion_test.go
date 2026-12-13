@@ -327,7 +327,7 @@ func TestCenteredSlidingTabs(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	v.page.Set(pageRelease)
-	for _, bar := range []ui.TitleBar{{Height: 36, Right: 144}, {Height: 36, Left: 92}} {
+	for _, bar := range []ui.TitleBar{{Height: 36, Right: 144}, {Height: 36, Left: 92}, {Height: 64, Left: 78}} {
 		tt.SetTitleBar(bar)
 		for _, lang := range []string{languageChinese, languageEnglish} {
 			v.language.Set(lang)
@@ -336,6 +336,9 @@ func TestCenteredSlidingTabs(t *testing.T) {
 				tt.Frame()
 				left, l := tt.Find(v.tr(pageOverview)())
 				right, r := tt.Find(v.tr(pageSettings)())
+				if title, shown := tt.Find(v.tr(keyTitle)()); shown && (title.X < bar.Left || title.X+title.W >= left.X) {
+					t.Errorf("brand overlaps window controls or navigation: %s width=%v bar=%v title=%v first tab=%v", lang, width, bar, title, left)
+				}
 				if offset := (left.X + right.X + right.W - width) / 2; !l || !r || offset < -1 || offset > 1 {
 					t.Errorf(msgControlsNavigationOffset, lang, width, bar, offset)
 				}

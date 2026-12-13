@@ -210,14 +210,18 @@ func countPassed(checks []network.Check, baseline bool) int {
 
 func (v *desktopShell) checkRing() {
 	total := len(network.DiagnosticHosts())
-	n := ui.NewMemo(func() int {
-		count := 0
+	type result struct{ checked, passed int }
+	latest := ui.NewMemo(func() result {
+		var r result
 		for _, host := range network.DiagnosticHosts() {
-			if c, ok := latestCheck(v.checks.Get(), host); ok && passed(c) {
-				count++
+			if c, ok := latestCheck(v.checks.Get(), host); ok {
+				r.checked++
+				if passed(c) {
+					r.passed++
+				}
 			}
 		}
-		return count
+		return r
 	})
 	ring := ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Justify(s.Center), s.Align(s.Center)).Draw(func(p *ui.Painter, r ui.Rect) {
 		x, y := r.X+r.W/2, r.Y+r.H/2
@@ -226,27 +230,33 @@ func (v *desktopShell) checkRing() {
 			return
 		}
 		p.StrokePath(new(ui.Path).Circle(x, y, radius), 8, p.Theme().SurfaceHover)
-		if n.Get() == 0 {
+		if latest.Get().passed == 0 {
 			return
 		}
 		arc := new(ui.Path).MoveTo(x, y-radius)
-		for i := 1; i <= n.Get()*32; i++ {
+		for i := 1; i <= latest.Get().passed*32; i++ {
 			a := 2 * math.Pi * float64(i) / float64(total*32)
 			arc.LineTo(x+radius*float32(math.Sin(a)), y-radius*float32(math.Cos(a)))
 		}
 		p.StrokePath(arc, 8, p.Theme().Resolve(accentText))
 	})
 	ring.Children(func() {
-		ui.Text(func() string { return fmt.Sprintf(countFormat, n.Get(), total) }).Style(s.FontSize(24), s.FontWeight(s.Bold))
-		ui.Text(func() string {
-			if v.checking.Get() {
-				return v.tr(keyChecking)()
-			}
-			if len(v.checks.Get()) == 0 {
+		ui.Show(func() bool { return latest.Get().checked > 0 }, func() {
+			ui.Text(func() string { return fmt.Sprintf(countFormat, latest.Get().passed, total) }).Style(s.FontSize(24), s.FontWeight(s.Bold))
+			ui.Text(func() string {
+				if v.checking.Get() {
+					return v.tr(keyChecking)()
+				}
+				return v.tr(keyPassed)()
+			}).Style(captionStyle)
+		}, func() {
+			ui.Text(func() string {
+				if v.checking.Get() {
+					return v.tr(keyChecking)()
+				}
 				return v.tr(keyNotChecked)()
-			}
-			return v.tr(keyPassed)()
-		}).Style(captionStyle)
+			}).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+		})
 	})
-	ui.Watch(n.Get, func(_, _ int) { ring.Repaint() })
+	ui.Watch(latest.Get, func(_, _ result) { ring.Repaint() })
 }

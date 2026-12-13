@@ -17,7 +17,7 @@ func TestPageActionStaysInPlace(t *testing.T) {
 			var anchor ui.Rect
 			for _, item := range []struct{ page, action string }{
 				{pageOverview, keyCheckAll}, {pageRelease, keyRefreshPage}, {pageDownloads, keyNewDownload},
-				{pageLibrary, keyCheckUpdates}, {pageDiagnostics, keyDiagStart}, {pageIPs, keyUpdateNow}, {pageChannels, keyCheckRelays},
+				{pageLibrary, keyCheckUpdates}, {pageDiagnostics, keyDiagRetry}, {pageIPs, keyUpdateNow}, {pageChannels, keyCheckRelays},
 			} {
 				if item.page == pageIPs || item.page == pageChannels {
 					v.openSettings(item.page)
@@ -104,7 +104,7 @@ func TestResponsiveLayout(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		src, pref := locate(wantHostsSource), locate(wantLocalSelect)
-		if (pref.Y > src.Y+100) != (i == 0) {
+		if (pref.Y > src.Y+30) != (i == 0) || i == 0 && pref.Y > src.Y+85 {
 			t.Fatalf(msgSettingsWidth, wh, src, pref)
 		}
 		v.openSettings(keyAbout)

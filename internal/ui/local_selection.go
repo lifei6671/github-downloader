@@ -58,7 +58,12 @@ func (v *desktopShell) localSelectionCard() {
 	// The stop button replaces Start while the operation is running.
 	startResult, stopped := v.buttonResult()
 	clearResult, cleared := v.buttonResult()
-	ui.Column().Style(panelStyle, s.MinHeight(198), nightFill, s.Padding(16), s.Gap(9), s.Justify(s.SpaceBetween)).Children(func() {
+	ui.Column().Style(panelStyle, nightFill, s.Dynamic(func() s.Attr {
+		if v.layout.Get().settingsWidth < 660 {
+			return s.Of(s.Padding(12, 16), s.Gap(6))
+		}
+		return s.Of(s.MinHeight(198), s.Padding(16), s.Gap(9))
+	}), s.Justify(s.SpaceBetween)).Children(func() {
 		line(func() {
 			ui.Text(v.tr(keyLocalSelect)).Style(headingStyle, s.TextColor(white), flexible)
 			ui.Text(v.tr(keyShortMapping)).Style(s.FontSize(12), s.TextColor(white))

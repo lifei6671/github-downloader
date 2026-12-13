@@ -60,6 +60,76 @@ func TestDiskCapacityAndFolderSelection(t *testing.T) {
 	}
 }
 
+func TestStorageDirectoryKeepsDestinationOnResize(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.page.Set(pageDownloads)
+	const folder = "Release Archives"
+	path := filepath.Join(t.TempDir(), "Downloads", folder)
+	v.volume.Set(diskSnapshot{path: path})
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasExactText("Downloads") || !tt.HasExactText(folder) {
+		t.Fatal(tt.Texts())
+	}
+	v.tasks.Set([]downloader.Task{{ID: "1", State: downloader.StateQueued, Path: filepath.Join(path, testAZip)}})
+	tt.Resize(820, 820)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasExactText("Downloads") || !tt.HasExactText(folder) || v.directoryLabel() != path {
+		t.Fatal(tt.Texts())
+	}
+	tt.Resize(1180, 840)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasExactText("Downloads") || !tt.HasExactText(folder) {
+		t.Fatal(tt.Texts())
+	}
+}
+
+func TestDirectoryActionsSurviveDashboardChanges(t *testing.T) {
+	for _, key := range []string{keyOpenDir, keyTaskChangeDir} {
+		t.Run(key, func(t *testing.T) {
+			tt, v := shellFixture(t)
+			tt.SetReduceMotion(true)
+			v.page.Set(pageDownloads)
+			v.volume.Set(diskSnapshot{path: t.TempDir()})
+			tasks := []downloader.Task{{ID: "1", State: downloader.StateQueued, Path: testAZip}}
+			v.tasks.Set(tasks)
+			tt.Resize(1180, 840)
+			tt.Frame()
+			label := v.tr(key)()
+			if err := tt.Focus(label); err != nil {
+				t.Fatal(err)
+			}
+			// Hold the native operation pending without opening a system window.
+			jobs := 0
+			v.background = func(func()) { jobs++ }
+			click(t, tt, label)
+			check := func() {
+				t.Helper()
+				tt.Frame()
+				if !tt.Focused(label) || !tt.HasExactText(v.tr(keyWaitingIo)()) {
+					t.Fatal("directory button lost focus or progress", tt.Texts())
+				}
+				click(t, tt, label)
+				if jobs != 1 {
+					t.Fatal(msgDuplicateDispatch, jobs)
+				}
+			}
+			check()
+			tt.Resize(1180, 680)
+			check()
+			tt.Resize(1180, 840)
+			check()
+			v.tasks.Set(nil)
+			check()
+			v.tasks.Set(tasks)
+			check()
+		})
+	}
+}
+
 func TestQuitDownloadConfirmation(t *testing.T) {
 	var c windowControls
 	calls := 0

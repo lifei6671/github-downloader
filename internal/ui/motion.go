@@ -18,7 +18,7 @@ var (
 	detailMotion     = s.Of(dialogTransition,
 		s.Enter(s.Opacity(0), s.Y(6), s.Scale(.985)), s.Exit(s.Opacity(0), s.Y(4), s.Scale(.99)))
 	buttonTiming = ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}
-	buttonMotion = s.Of(s.Pressed(s.Scale(.97), s.Opacity(.78)), ui.Animate(&ui.Transition{
+	buttonMotion = s.Of(s.Pressed(s.Opacity(.94)), ui.Animate(&ui.Transition{
 		Animation: buttonTiming, Opacity: true, Pose: true, Colors: true,
 	}))
 	// When text and fill swap light/dark roles, interpolating both makes
@@ -79,15 +79,15 @@ func tabLabelLift(keys []string) float32 {
 }
 
 func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], compact bool) {
-	gap, h, pt := float32(4), float32(36), float32(14)
+	gap, h, pt, radius := float32(4), float32(36), float32(14), float32(18)
 	if compact {
-		gap, h, pt = 2, 24, 12
+		gap, h, pt, radius = 2, 24, 12, 7
 	}
 	widths := make([]ui.Reader[ui.Size], len(keys))
 	font := s.Of(s.FontSize(pt), s.FontWeight(s.Medium))
 	lift := tabLabelLift(keys)
 	for i, key := range keys {
-		tab := ui.Button(v.tr(key)).Style(downloadTabStyle, s.Height(h), s.Radius(h/2), font, s.Dynamic(func() s.Attr {
+		tab := ui.Button(v.tr(key)).Style(downloadTabStyle, s.Height(h), s.Radius(radius), font, s.Dynamic(func() s.Attr {
 			left, right := float32(8), float32(8)
 			if selected == v.page {
 				left, right = v.navPadding(key, len(keys))
@@ -170,8 +170,13 @@ func (v *desktopShell) movingPill(keys []string, selected *ui.Signal[string], wi
 		if r.W <= 0 {
 			return
 		}
-		p.Fill(r, p.Theme().Resolve(inverse), h/2)
-		p.Clip(r, h/2, func() {
+		radius := h / 2
+		if selected != v.page {
+			radius = h/2 - 5
+			p.Shadow(r, radius, 0, 1, 2, 0, s.Hex(hex00000026))
+		}
+		p.Fill(r, p.Theme().Resolve(inverse), radius)
+		p.Clip(r, radius, func() {
 			left := r.X - x
 			for i, key := range keys {
 				w := widths[i].Get().Width
@@ -333,13 +338,13 @@ func pillSwitch(value *ui.Signal[bool], track, off, thumb s.Color) ui.Element {
 	tint := ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 130 * time.Millisecond, Ease: ui.EaseOut}})
 	ui.Watch(value.Get, func(on, _ bool) { knob.Set(position(on)) })
 	toggle := ui.SwitchBase(value)
-	toggle.Style(s.Width(36), s.Height(20), s.Radius(10), s.Padding(2), tint, s.Dynamic(func() s.Attr {
+	toggle.Style(s.Width(36), s.Height(20), s.Radius(10), s.Padding(2), s.Shadow(s.BoxShadow{Inset: true, Y: 1, Blur: 2, Color: s.Hex(hex00000026)}), tint, s.Dynamic(func() s.Attr {
 		if value.Get() {
 			return s.Background(track)
 		}
 		return s.Background(off)
 	})).Children(func() {
-		ui.Box().Style(s.Width(16), s.Height(16), s.Radius(8), tint, ui.LivePose(ui.AnimatedPose{X: knob}), s.Dynamic(func() s.Attr {
+		ui.Box().Style(s.Width(16), s.Height(16), s.Radius(8), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.Hex(hex00000040)}), tint, ui.LivePose(ui.AnimatedPose{X: knob}), s.Dynamic(func() s.Attr {
 			if value.Get() {
 				return s.Background(thumb)
 			}

@@ -270,7 +270,12 @@ func (v *desktopShell) relayList() {
 		ui.Show(wide, func() {
 			ui.Box().Style(s.Width(s.Fill), columns, s.Gap(10), s.Padding(12, 10)).Children(func() {
 				for _, key := range []string{keyRelayPriority, keyRelayName, keyResult, keyRelayEnabled, keyActions} {
-					ui.Text(v.tr(key)).Style(captionStyle)
+					ui.Text(func() string {
+						if key == keyRelayEnabled && !v.fallback.Get() {
+							return v.tr(keyRelayPreset)()
+						}
+						return v.tr(key)()
+					}).Style(captionStyle)
 				}
 			})
 			divider()
@@ -330,7 +335,12 @@ func (v *desktopShell) relayList() {
 						})
 					})
 					on := ui.NewSignal(r.Enabled)
-					ui.Switch(on, emptyString).Label(source.Name).Disabled(v.saving).OnChange(func() {
+					pillSwitch(on, accentFill, pair(hexDFE2EC, hex51596E), white).Style(s.Dynamic(func() s.Attr {
+						if on.Get() && !v.fallback.Get() {
+							return s.Background(pair(hex848DA2, hex6E778D))
+						}
+						return s.Of()
+					})).Label(source.Name).Disabled(v.saving).OnChange(func() {
 						p := v.prefs.Peek()
 						p.Relays[r.Pos].Enabled = on.Peek()
 						on.Set(r.Enabled)

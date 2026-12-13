@@ -181,7 +181,7 @@ func (v *desktopShell) softwareUpdateButton() {
 			return
 		}
 		v.checkSoftware(done)
-	}).Style(primaryStyle, s.Height(36), s.Radius(18), s.FontSize(12), s.Shrink(0), s.Dynamic(func() s.Attr {
+	}).Style(primaryStyle, s.Height(36), s.Radius(10), s.FontSize(12), s.Shrink(0), s.Dynamic(func() s.Attr {
 		if v.language.Get() == languageEnglish {
 			return s.Width(170)
 		}

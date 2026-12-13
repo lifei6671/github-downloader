@@ -13,10 +13,12 @@
 | [Windows](docs/design/overview/windows-light.png) / [macOS](docs/design/overview/macos-light.png) | 左侧品牌、窗口水平居中的滑动胶囊导航，避让系统窗口按钮。导航位置以居中规则为准 |
 | [连接概览](docs/design/overview/light.png) / [深色](docs/design/overview/dark.png) | 延迟曲线、检测环、数据源三列，下方是域名与通道、下载摘要 |
 | [版本查询](docs/design/release-query/light.png) | 上方查询区、蓝色发行摘要、附件筛选与列表 |
-| [下载任务](docs/design/downloads/light.png) | 速度、任务概览、存储三列，下方是筛选工具栏与任务列表 |
-| [我的应用](docs/design/my-apps/grid-light.png) / [详情](docs/design/my-apps/detail-light.png) | 蓝色状态汇总、筛选搜索、版本对比卡片、居中详情弹窗 |
+| [下载任务](docs/design/downloads/light.png) | 速度、任务概览、存储三列，低矮窗口和空队列使用双卡，下方是任务列表 |
+| [我的应用](docs/design/my-apps/grid-light.png) / [详情](docs/design/my-apps/detail-light.png) | 中性状态汇总、筛选搜索、版本对比卡片、居中详情弹窗 |
 | [网络诊断](docs/design/diagnostics/collapsed-light.png) / [展开](docs/design/diagnostics/expanded-light.png) | 检测结论、前后对照、备用通道、高级详情 |
 | [应用设置](docs/design/settings/general-light.png) | 保留顶部主导航，设置内部使用左侧分类和右侧表单 |
+
+2026-12-13 视觉调整沿用 Stitch 的页面结构和顶部导航。控件材质、紧凑布局与未检测状态按 [UI 设计规范](docs/ui-design.md) 的更新规则执行。
 
 ## 全局约定
 

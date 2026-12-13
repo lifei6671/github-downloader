@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
@@ -36,6 +38,37 @@ func sampleCards(n int) []library.Card {
 	return cards
 }
 
+func TestLibrarySearchFocus(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		tt, v := shellWithTheme(t, dark)
+		v.cards.Set(sampleCards(3))
+		v.page.Set(pageLibrary)
+		tt.Frame()
+		tt.Advance(time.Second)
+		label := v.tr(keySearchApps)()
+		click(t, tt, label)
+		field, found := tt.Find(label)
+		caret, active := tt.TextCaret()
+		if !found || !active || !field.Contains(caret.Center()) {
+			t.Fatalf("search field %v did not receive the caret %v", field, caret)
+		}
+		// Check the insertion point before the first placeholder glyph, then
+		// the outer focus indicator even during the caret's off phase.
+		assertTextContrast(t, tt, label, ui.Rect{X: caret.X - 2, Y: caret.Y, W: 5, H: caret.H})
+		tt.Advance(550 * time.Millisecond)
+		assertTextContrast(t, tt, label, ui.Rect{X: field.Center().X, Y: field.Y - 5, W: 12, H: 9})
+		tt.Type(testMotrix)
+		tt.Frame()
+		if !tt.Focused(label) || !tt.HasExactText(testMotrix) || tt.HasExactText(testLocalSend) {
+			t.Fatalf("search lost focus or did not filter cards: %v", tt.Texts())
+		}
+		tt.KeyPress(0, ui.KeyTab)
+		if tt.Focused(label) {
+			t.Fatal("Tab did not leave search")
+		}
+	}
+}
+
 func TestFavoriteStampOnlyInAllApps(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
@@ -53,6 +86,10 @@ func TestFavoriteStampOnlyInAllApps(t *testing.T) {
 	header, ok := tt.Find(testOwner0Motrix)
 	if !ok {
 		t.Fatal("missing pinned card header")
+	}
+	stamp, ok := tt.Find(v.tr(keyFavoriteStamp)())
+	if !ok || stamp.Y+stamp.H <= header.Y+header.H {
+		t.Fatalf("favorite stamp should extend behind the card body, got stamp %v and header %v", stamp, header)
 	}
 	tt.ClickAt(ui.Point{X: header.X + 20, Y: header.Y + 20})
 	tt.Frame()
@@ -199,14 +236,120 @@ func TestAppHeaderActions(t *testing.T) {
 	if opened != githubBaseURL+cards[0].Repo || tt.HasText(v.tr(keyChangeIcon)()) || tt.HasText(v.tr(keyAutoIcon)()) {
 		t.Fatal(opened, tt.Texts())
 	}
-	click(t, tt, v.tr(keyManageIcon)())
-	if !tt.HasText(v.tr(keyChangeIcon)()) || !tt.HasText(v.tr(keyAutoIcon)()) {
-		t.Fatal("missing icon menu actions", tt.Texts())
+	icon, ok := tt.Find(v.tr(keyManageIcon)())
+	if !ok {
+		t.Fatal("missing app icon button")
+	}
+	tt.ClickAt(ui.Point{X: icon.X + icon.W - 8, Y: icon.Y + icon.H - 8})
+	tt.Frame()
+	choose, ok := tt.Find(v.tr(keyChangeIcon)())
+	if !ok || !tt.HasText(v.tr(keyAutoIcon)()) || choose.Y < icon.Y+icon.H {
+		t.Fatal("icon menu should open below the app icon", choose, icon, tt.Texts())
 	}
 	tt.KeyPress(0, ui.KeyEscape)
 	tt.Advance(time.Second)
 	if !tt.HasText(wantHistory) || tt.HasText(v.tr(keyAutoIcon)()) {
 		t.Fatal("Escape should only dismiss the icon menu")
+	}
+	click(t, tt, v.tr(keyManageIcon)())
+	if !tt.HasText(v.tr(keyChangeIcon)()) || !tt.HasText(v.tr(keyAutoIcon)()) {
+		t.Fatal("missing icon menu actions", tt.Texts())
+	}
+}
+
+func TestAppDetailToggleFeedback(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.Resize(820, 600)
+	db, err := store.Open(filepath.Join(t.TempDir(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	v.ctx = t.Context()
+	id, err := db.AddRepository(v.ctx, testOwner0Motrix, 1, github.Repository{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job func()
+	var reported error
+	v.app = &app.App{Library: library.New(db, nil, nil)}
+	v.background = func(fn func()) { job = fn }
+	v.post = func(fn func()) { fn() }
+	v.report = func(err error) { reported = err }
+	refresh := func() {
+		t.Helper()
+		entries, err := db.Library(v.ctx)
+		if err != nil || len(entries) != 1 {
+			t.Fatal(entries, err)
+		}
+		cards := sampleCards(1)
+		cards[0].Entry = entries[0]
+		if !entries[0].Tracking {
+			cards[0].Problem = keyTrackingPaused
+		}
+		v.cards.Set(cards)
+		tt.Frame()
+	}
+	refresh()
+	v.page.Set(pageLibrary)
+	tt.Frame()
+	v.inspecting.Set(appInspection{id: id})
+	tt.Frame()
+	tt.Advance(time.Second)
+	for _, step := range []struct{ action, result, next string }{
+		{keyPinApp, keyAppPinned, keyUnpinApp},
+		{keyStopTracking, keyChecksPaused, keyResumeTracking},
+		{keyUnpinApp, keyAppUnpinned, keyPinApp},
+		{keyResumeTracking, keyChecksResumed, keyStopTracking},
+	} {
+		label, result := v.tr(step.action)(), v.tr(step.result)()
+		before, ok := tt.Find(label)
+		if !ok {
+			t.Fatal(label, tt.Texts())
+		}
+		click(t, tt, label)
+		tt.Advance(100 * time.Millisecond)
+		if job == nil || tt.HasExactText(result) || tt.HasExactText(v.tr(keyWaitingIo)()) {
+			t.Fatal(label, tt.Texts())
+		}
+		job()
+		job = nil
+		refresh()
+		tt.Advance(250 * time.Millisecond)
+		r, shown := tt.Find(result)
+		if reported != nil || !shown || r.X < before.X || r.X+r.W > before.X+before.W {
+			t.Fatal(reported, before, r, tt.Texts())
+		}
+		tt.Advance(resultDuration)
+		tt.Advance(200 * time.Millisecond)
+		if next, ok := tt.Find(v.tr(step.next)()); !ok || next != before || tt.HasExactText(result) {
+			t.Fatal(before, next, tt.Texts())
+		}
+	}
+	click(t, tt, v.tr(keyStopTracking)())
+	click(t, tt, v.tr(keyDismiss)())
+	tt.Advance(time.Second)
+	job()
+	refresh()
+	v.inspecting.Set(appInspection{id: id})
+	tt.Frame()
+	tt.Advance(time.Second)
+	if tt.HasExactText(v.tr(keyChecksPaused)()) || !tt.HasExactText(v.tr(keyResumeTracking)()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyPinApp)())
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasExactText(v.tr(keyWaitingIo)()) {
+		t.Fatal(tt.Texts())
+	}
+	ctx, cancel := context.WithCancel(v.ctx)
+	cancel()
+	v.ctx = ctx
+	job()
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	if !errors.Is(reported, context.Canceled) || tt.HasExactText(v.tr(keyAppPinned)()) || tt.HasExactText(v.tr(keyWaitingIo)()) {
+		t.Fatal(reported, tt.Texts())
 	}
 }
 

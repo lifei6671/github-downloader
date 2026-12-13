@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/ui/icons"
 )
 
 type diskSnapshot struct {
@@ -165,27 +166,46 @@ func (v *desktopShell) directoryLabel() string {
 	return v.tr(keyAskSave)()
 }
 
-func (v *desktopShell) storageCard() {
+func (v *desktopShell) freeSpace() string {
+	disk := v.volume.Get()
+	if disk.Total == 0 {
+		return v.tr(keySpaceUnknown)()
+	}
+	return fmt.Sprintf(v.tr(keyTaskFree)(), size(int64(disk.Available)))
+}
+
+// The default leaf is the same under every chosen folder. Keep its parent
+// visible when there is room, and expose the exact destination on hover.
+func (v *desktopShell) storageDirectory(onBlue bool) {
+	width, icon, muted, text := flexible, accentText, s.Palette.TextMuted, s.Palette.Text
+	if onBlue {
+		width, icon, muted, text = s.Width(s.Fill), white, s.Hex(hexFFFFFFF2), white
+	}
+	row := ui.Row().Style(width, s.Align(s.Center), s.Gap(5)).Label(v.directoryLabel).Tooltip(v.directoryLabel)
+	area := row.Size()
+	row.Children(func() {
+		ui.Icon(icons.Must(iconFolder)).Style(s.Width(16), s.Height(16), s.Shrink(0), s.TextColor(icon))
+		ui.DynamicOn(v.directoryLabel, func(path string) {
+			name := path
+			if dir := filepath.Dir(filepath.Clean(path)); filepath.IsAbs(path) && dir != filepath.Dir(dir) {
+				name = filepath.Base(path)
+				ui.Show(func() bool { return area.Get().Width >= 224 }, func() {
+					ui.Text(filepath.Base(dir)).Style(captionStyle, s.TextColor(muted), s.SingleLine(true), s.MaxWidth(s.Percent(32)))
+					ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(12), s.Height(12), s.TextColor(muted), s.Shrink(0))
+				})
+			}
+			ui.Text(name).TruncateMiddle().Style(flexible, s.FontSize(13), s.TextColor(text), s.SingleLine(true))
+		})
+	})
+}
+
+func (v *desktopShell) storageSummary() {
 	line(func() {
 		ui.Text(v.tr(keyStorage)).Style(headingStyle, s.TextColor(white), s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
 		space()
 		ui.Show(func() bool { return v.layout.Get().width >= 920 }, func() { taskChip(v.tr(keyTaskAuto)).Tooltip(v.tr(keyVerifyAutomatically)) })
 	})
-	ui.Text(v.directoryLabel).Style(s.FontSize(13), s.TextColor(white), s.SingleLine(true)).TooltipTruncated()
-	capacity := func() string {
-		disk := v.volume.Get()
-		if disk.Total == 0 {
-			return v.tr(keySpaceUnknown)()
-		}
-		return fmt.Sprintf(v.tr(keySpaceFree)(), size(int64(disk.Available)), size(int64(disk.Total)))
-	}
-	ui.Text(func() string {
-		disk := v.volume.Get()
-		if disk.Total != 0 && v.layout.Get().width < 930 {
-			return fmt.Sprintf(v.tr(keyTaskFree)(), size(int64(disk.Available)))
-		}
-		return capacity()
-	}).Style(s.FontSize(12), s.TextColor(white), s.SingleLine(true)).Tooltip(capacity)
+	v.storageDirectory(true)
 	ui.Text(func() string {
 		var bytes int64
 		dir := v.volume.Get().path
@@ -196,20 +216,38 @@ func (v *desktopShell) storageCard() {
 		}
 		return fmt.Sprintf(v.tr(keyTaskRecorded)(), size(bytes))
 	}).Style(s.FontSize(12), s.TextColor(white), s.SingleLine(true)).TooltipTruncated()
-	ui.Show(func() bool { return v.volume.Get().Total > 0 }, func() {
-		used := func() int {
-			d := v.volume.Get()
-			if d.Total == 0 {
-				return 0
-			}
-			return int(1000 * (1 - float64(min(d.Available, d.Total))/float64(d.Total)))
+	usage := func() float64 {
+		d := v.volume.Get()
+		if d.Total == 0 {
+			return 0
 		}
+		return 1 - float64(min(d.Available, d.Total))/float64(d.Total)
+	}
+	line(func() {
+		ui.Text(v.freeSpace).Style(captionStyle, s.TextColor(white), flexible, s.SingleLine(true)).Tooltip(func() string {
+			disk := v.volume.Get()
+			if disk.Total == 0 {
+				return v.tr(keySpaceUnknown)()
+			}
+			return fmt.Sprintf(v.tr(keySpaceFree)(), size(int64(disk.Available)), size(int64(disk.Total)))
+		})
+		ui.Show(func() bool { return v.volume.Get().Total > 0 }, func() {
+			ui.Text(func() string {
+				return fmt.Sprintf(v.tr(keyDiskUsed)(), 100*usage())
+			}).Style(captionStyle, s.TextColor(white))
+		})
+	})
+	ui.Show(func() bool { return v.volume.Get().Total > 0 }, func() {
+		used := func() int { return int(1000 * usage()) }
 		ui.Row().Style(s.Width(s.Fill), s.Height(5), s.Radius(3), s.Background(s.Hex(hexFFFFFF44))).Children(func() {
 			ui.Box().Style(s.Height(5), s.Radius(3), s.Background(white), s.Dynamic(func() s.Attr { return s.Grow(used()) }))
 			ui.Box().Style(s.Dynamic(func() s.Attr { return s.Grow(1000 - used()) }))
 		})
 	})
 	space()
+}
+
+func (v *desktopShell) directoryButtons() {
 	line(func() {
 		buttonLabel := func(key, short string) func() string {
 			return func() string {

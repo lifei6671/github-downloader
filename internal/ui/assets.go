@@ -65,7 +65,7 @@ func assetGroup(m assetmatch.Match) string {
 
 var (
 	assetSecondary   = s.Of(controlStyle, hairline, s.Background(s.Palette.Surface), s.TextColor(accentText))
-	assetActionStyle = s.Of(releaseAction, s.Height(26), s.Radius(13), s.FontSize(12), s.Gap(4), s.Padding(0, 10))
+	assetActionStyle = s.Of(releaseAction, s.Height(26), s.Radius(7), s.FontSize(12), s.Gap(4), s.Padding(0, 10))
 )
 
 func (v *desktopShell) releaseAssets(release func() github.Release, showHeading bool) {
@@ -127,14 +127,21 @@ func (v *desktopShell) releaseAssets(release func() github.Release, showHeading 
 		return n
 	}
 	tabs := func(selection *ui.Signal[string], keys ...string) {
-		ui.Row().Style(s.Gap(2), s.Padding(2), s.Height(28), s.Radius(14), s.Background(insetColor), hairline, s.Shrink(0)).Children(func() { v.tabStrip(keys, selection, true) })
+		ui.Row().Style(s.Gap(2), s.Padding(2), s.Height(28), s.Radius(9), recessed, s.Shrink(0)).Children(func() { v.tabStrip(keys, selection, true) })
 	}
 	ui.Row().Style(rowStyle, s.Padding(0, 10, 0, 0), s.Shrink(0), s.Wrap(true), s.Justify(s.SpaceBetween)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			if showHeading {
 				ui.Text(v.tr(keyReleaseAssets)).Style(headingStyle)
 			}
-			ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseCount)(), count(), len(all.Get())+len(sources.Get())) }).Style(badgeStyle(accentText, insetColor))
+			ui.Show(func() bool { return system.Get() != keyReleasePlatform || arch.Get() != keyReleaseArch }, func() {
+				ui.Button(func() string { return fmt.Sprintf(v.tr(keyShowAllAssets)(), len(all.Get())+len(sources.Get())) }).Style(quietButtonStyle, s.Height(26), s.FontSize(12), s.Padding(0, 6), s.TextColor(accentText)).OnClick(func() {
+					system.Set(keyReleasePlatform)
+					arch.Set(keyReleaseArch)
+				})
+			}, func() {
+				ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseCount)(), count(), len(all.Get())+len(sources.Get())) }).Style(captionStyle)
+			})
 			modeLabel := func() string {
 				if multi.Get() {
 					return v.tr(keyCancel)()
@@ -266,7 +273,7 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, action func(s
 	case row.CLI || row.System == systemLinux:
 		icon = iconTerminal
 	}
-	ui.Row().Style(rowStyle, hairline, s.BorderColor(border), s.Background(fill), s.Padding(9, 10), s.Radius(20)).Children(func() {
+	ui.Row().Style(rowStyle, hairline, s.BorderColor(border), s.Background(fill), s.Padding(9, 10), s.Radius(12)).Children(func() {
 		ui.Box().Style(s.Width(32), s.Height(32), s.Padding(8), s.Radius(16), s.Background(bg)).Children(func() {
 			ui.Icon(icons.Must(icon)).Style(s.Width(16), s.Height(16), s.TextColor(ink))
 		})

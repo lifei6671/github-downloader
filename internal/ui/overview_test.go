@@ -61,6 +61,34 @@ func TestOverviewNavigationAndRealActions(t *testing.T) {
 	}
 }
 
+func TestUncheckedStatusAndSingleDiagnosticAction(t *testing.T) {
+	tt, v := shellFixture(t)
+	v.page.Set(pageOverview)
+	tt.Frame()
+	if !tt.HasText(wantNotChecked) || tt.HasExactText("0/4") {
+		t.Fatal(tt.Texts())
+	}
+	v.page.Set(pageDiagnostics)
+	tt.Frame()
+	if !tt.HasText(v.tr(keyDiagStart)()) || tt.HasText(v.tr(keyDiagRetry)()) {
+		t.Fatal(tt.Texts())
+	}
+	var failed []network.Check
+	for _, host := range network.DiagnosticHosts() {
+		failed = append(failed, network.Check{Host: host, Error: codeConnectionFailed, At: time.Now()})
+	}
+	v.checks.Set(failed)
+	tt.Frame()
+	if tt.HasText(v.tr(keyDiagStart)()) || !tt.HasText(v.tr(keyDiagRetry)()) {
+		t.Fatal(tt.Texts())
+	}
+	v.page.Set(pageOverview)
+	tt.Frame()
+	if !tt.HasExactText("0/4") {
+		t.Fatal(tt.Texts())
+	}
+}
+
 func TestLatencyWindowAndDiagnosticComparison(t *testing.T) {
 	now := time.Now()
 	pts, summary := latencySeries(now, []network.Observation{
@@ -81,9 +109,9 @@ func TestLatencyWindowAndDiagnosticComparison(t *testing.T) {
 		ms   int
 		want latencyComparison
 	}{
-		{40, latencyComparison{keyImprovement, test60}},
-		{100, latencyComparison{keyLatencyChange, zeroPercent}},
-		{447, latencyComparison{keyLatencyIncrease, test347}},
+		{40, latencyComparison{keyImprovement, test60, 1}},
+		{100, latencyComparison{keyLatencyChange, zeroPercent, 1}},
+		{447, latencyComparison{keyLatencyIncrease, test347, 1}},
 	} {
 		c.Duration = time.Duration(tc.ms) * time.Millisecond
 		if got := comparison([]network.Check{c}); got != tc.want {
@@ -135,11 +163,11 @@ func TestReviewedFallbackRequiresExplicitToggle(t *testing.T) {
 	tt.Frame()
 	called := false
 	v.setFallback = func(enabled bool) { called = enabled }
-	if v.fallback.Peek() {
+	if v.fallback.Peek() || !tt.HasText(v.tr(keyRelayPreset)()) {
 		t.Fatal(msgFallbackEnabledByDefault)
 	}
 	click(t, tt, wantFallbackToggle)
-	if !called || !v.fallback.Peek() {
+	if !called || !v.fallback.Peek() || tt.HasText(v.tr(keyRelayPreset)()) {
 		t.Fatal(msgExplicitChannelChoiceNotDispatched)
 	}
 }

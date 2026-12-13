@@ -100,47 +100,28 @@ func (v *desktopShell) releaseSource() string {
 	return v.tr(key)()
 }
 
-func (v *desktopShell) releaseStatus() {
-	ui.Show(func() bool { return v.release.Get().Tag != emptyString && !v.busy.Get() && v.layout.Get().width >= 940 }, func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(6), hairline, s.Radius(14), s.Background(panelColor), s.Padding(5, 10)).Children(func() {
-			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Dynamic(func() s.Attr {
-				if v.release.Get().Cached {
-					return s.Background(accentText)
-				}
-				return s.Background(s.Palette.Success)
-			}))
-			ui.Text(func() string {
-				fallback := keyFallbackDisabled
-				if v.fallback.Get() {
-					fallback = keyFallbackEnabled
-				}
-				source := v.releaseSource()
-				if v.release.Get().Cached {
-					source = v.tr(keyCached)()
-				}
-				return fmt.Sprintf(v.tr(keyReleaseStatus)(), source, v.tr(fallback)())
-			}).Style(captionStyle)
-		})
-	})
-}
-
 func (v *desktopShell) composer() {
+	showRecent := ui.NewSignal(false)
+	hasResult := func() bool { return v.release.Get().Tag != emptyString }
 	ui.Column().Style(panelStyle, s.Padding(16), s.Gap(8), s.Shrink(0)).Children(func() {
 		line(func() {
-			ui.Row().Style(flexible, hairline, s.Height(42), s.Background(insetColor), s.Radius(21), s.Padding(0, 10, 0, 16), s.Align(s.Center), s.Gap(4)).Children(func() {
+			ui.Row().Style(flexible, recessed, s.Height(38), s.Radius(11), s.Padding(0, 10, 0, 16), s.Align(s.Center), s.Gap(4)).Children(func() {
 				ui.Icon(icons.Must(iconSearch)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
 				ui.TextInput(v.input).Placeholder(v.tr(keyPlaceholder)).OnSubmit(func() { v.queryRelease(v.input.Peek()) }).Style(flexible, s.Height(34), s.FontSize(14), s.BorderWidth(float32(0)), s.Background(s.Transparent), s.Padding(0, 4))
+				ui.Show(func() bool { return hasResult() && len(v.recent.Get()) > 0 }, func() {
+					iconButton(iconTime, v.tr(keyReleaseRecent), func() { showRecent.Set(!showRecent.Peek()) }).Expanded(showRecent.Get)
+				})
 				iconButton(iconClipboard, v.tr(keyPaste), func() { v.input.Set(strings.TrimSpace(v.window.Clipboard().Text())) })
 				ui.Show(func() bool { return v.input.Get() != emptyString }, func() { iconButton(iconClose, v.tr(keyReleaseClear), func() { v.input.Set(emptyString) }) })
 			})
-			v.ioAction(iconSearch, v.tr(keyQuery), func() { v.queryRelease(v.input.Peek()) }).Style(primaryStyle, releaseAction, s.Height(36), s.Radius(18), s.Padding(0, 22)).Disabled(v.busy)
+			v.ioAction(iconSearch, v.tr(keyQuery), func() { v.queryRelease(v.input.Peek()) }).Style(primaryStyle, releaseAction, s.Height(38), s.Radius(11), s.Padding(0, 22)).Disabled(v.busy)
 		})
-		ui.Show(func() bool { return len(v.recent.Get()) > 0 }, func() {
+		disclosure(func() bool { return len(v.recent.Get()) > 0 && (!hasResult() || showRecent.Get()) }, s.Gap(0), func() {
 			line(func() {
 				ui.Text(v.tr(keyReleaseRecent)).Style(captionStyle, s.Shrink(0))
 				ui.Row().Style(flexible, s.Height(30), s.Align(s.Center), s.Gap(5), s.Overflow(s.ScrollX)).Children(func() {
 					ui.For(v.recent, func(repo string) string { return repo }, func(repo string) {
-						v.ioButton(func() string { return repo }, func() { v.queryRelease(repo) }).Style(controlStyle, s.FontSize(12), s.Height(26), s.Padding(0, 9), s.Shrink(0), s.Dynamic(func() s.Attr {
+						v.ioButton(func() string { return repo }, func() { v.queryRelease(repo) }).Style(quietButtonStyle, s.Background(insetColor), s.FontSize(12), s.Height(26), s.Padding(0, 9), s.Shrink(0), s.Dynamic(func() s.Attr {
 							if r := v.release.Get(); strings.EqualFold(r.Owner+pathSlash+r.Repo, repo) {
 								return s.TextColor(accentText)
 							}
@@ -148,7 +129,7 @@ func (v *desktopShell) composer() {
 						})).Disabled(v.busy)
 					})
 				})
-				ui.Show(func() bool { return v.layout.Get().width >= 960 }, func() {
+				ui.Show(func() bool { return !hasResult() && v.layout.Get().width >= 960 }, func() {
 					ui.Text(func() string {
 						return fmt.Sprintf(v.tr(keyReleasePolicy)(), v.downloadPath())
 					}).Style(captionStyle, s.Shrink(0))

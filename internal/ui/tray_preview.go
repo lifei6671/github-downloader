@@ -165,7 +165,7 @@ func (v *desktopShell) trayPanel() {
 func (v *desktopShell) trayTask(item *ui.Store[downloader.Task]) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		line(func() {
-			ui.Text(func() string { return filepath.Base(item.Get().Path) }).Style(flexible, s.SingleLine(true), s.FontSize(13))
+			ui.Text(func() string { return filepath.Base(item.Get().Path) }).TruncateMiddle().Style(flexible, s.SingleLine(true), s.FontSize(13))
 			ui.Text(func() string {
 				t := item.Get()
 				label := v.tr(t.State)()
@@ -177,7 +177,10 @@ func (v *desktopShell) trayTask(item *ui.Store[downloader.Task]) {
 					return label + doubleSpace + percent
 				}
 				return label
-			}).Style(captionStyle, s.TextColor(accentText), s.SingleLine(true))
+			}).Style(captionStyle, s.Dynamic(func() s.Attr {
+				_, ink, _ := taskAppearance(item.Get().State)
+				return s.TextColor(ink)
+			}), s.SingleLine(true))
 		})
 		taskBar(item.Get)
 	})

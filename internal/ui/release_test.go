@@ -168,11 +168,17 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 	if !tt.HasText(wantReleaseNoMatches) {
 		t.Fatal(msgUnmatchedFileRemained)
 	}
+	click(t, tt, "显示全部 5 个文件")
+	if !tt.HasText(testLinuxX64Zip) || !tt.HasText(testWinArm64Zip) || !tt.HasText(testWinX64Zip) || tt.HasText(testOtherRepo) {
+		t.Fatalf("show all should clear both filters and keep history collapsed: %v", tt.Texts())
+	}
 	tt.SetClipboard(testExampleTool)
 	click(t, tt, wantPaste)
 	if v.input.Peek() != testExampleTool2 {
 		t.Fatal(msgPasteMissedEditor)
 	}
+	click(t, tt, v.tr(keyReleaseRecent)())
+	tt.Advance(300 * time.Millisecond)
 	click(t, tt, testOtherRepo)
 	if query != testOtherRepo {
 		t.Fatal(msgHistoryDidNotRerunQuery)

@@ -14,29 +14,32 @@ import (
 
 type latencyComparison struct {
 	label, value string
+	pairs        int
 }
 
 func comparison(items []network.Check) latencyComparison {
 	var old, current time.Duration
+	pairs := 0
 	for _, c := range items {
 		b := c.Baseline
 		if b == nil || c.SyntheticDNS || b.SyntheticDNS || !passed(c) || !passed(*b) || b.Duration <= 0 || c.Duration <= 0 {
 			continue
 		}
+		pairs++
 		old += b.Duration
 		current += c.Duration
 	}
 	if old == 0 {
-		return latencyComparison{keyImprovement, emDash}
+		return latencyComparison{keyImprovement, emDash, 0}
 	}
 	delta := math.Round(100 * float64(old-current) / float64(old))
 	if delta < 0 {
-		return latencyComparison{keyLatencyIncrease, fmt.Sprintf(percentFormat, -delta)}
+		return latencyComparison{keyLatencyIncrease, fmt.Sprintf(percentFormat, -delta), pairs}
 	}
 	if delta == 0 {
-		return latencyComparison{keyLatencyChange, zeroPercent}
+		return latencyComparison{keyLatencyChange, zeroPercent, pairs}
 	}
-	return latencyComparison{keyImprovement, fmt.Sprintf(percentFormat, delta)}
+	return latencyComparison{keyImprovement, fmt.Sprintf(percentFormat, delta), pairs}
 }
 
 func cdnRootResponse(c network.Check) bool {
@@ -212,8 +215,14 @@ func (v *desktopShell) diagnosticSummary() {
 	compact := func() bool { return v.layout.Get().width < 930 }
 	ui.Row().Style(panelStyle, nightFill, s.Padding(22, 24), s.MinHeight(142), s.Align(s.Center), s.Gap(16)).Children(func() {
 		ui.Show(func() bool { return !compact() }, func() {
-			ui.Box().Style(s.Width(56), s.Height(56), s.Radius(16), s.Padding(12), s.Background(mint)).Children(func() {
-				ui.Icon(icons.Must(iconShieldCheck)).Style(s.Width(32), s.Height(32), s.TextColor(green))
+			ui.DynamicOn(ready, func(ok bool) {
+				icon, ink, fill := iconFocus3, white, s.Hex(hexFFFFFF28)
+				if ok {
+					icon, ink, fill = iconShieldCheck, green, mint
+				}
+				ui.Box().Style(s.Width(56), s.Height(56), s.Radius(16), s.Padding(12), s.Background(fill)).Children(func() {
+					ui.Icon(icons.Must(icon)).Style(s.Width(32), s.Height(32), s.TextColor(ink))
+				})
 			})
 		})
 		ui.Column().Style(flexible, s.Gap(10)).Children(func() {
@@ -247,11 +256,11 @@ func (v *desktopShell) diagnosticSummary() {
 				}
 				return fmt.Sprintf(v.tr(keyDiagSummary)(), len(items), countPassed(items, false))
 			}).Style(s.FontSize(14), s.TextColor(s.Hex(hexC9CDDC)))
-			small := s.Of(controlStyle, s.Height(26), s.Padding(0, 10), s.FontSize(12), s.Background(s.Hex(hexFFFFFF28)), s.TextColor(white), s.Hover(s.Background(s.Hex(hexFFFFFF40))), s.Pressed(s.Background(s.Hex(hexFFFFFF28))))
+			small := s.Of(quietButtonStyle, s.Height(28), s.Padding(0, 10), s.FontSize(12), s.Background(s.Hex(hexFFFFFF28)), s.TextColor(white), s.Hover(s.Background(s.Hex(hexFFFFFF40))), s.Pressed(s.Background(s.Hex(hexFFFFFF28))))
 			ui.Row().Style(rowStyle, s.Gap(5), s.Wrap(true)).Children(func() {
 				ui.Button(v.tr(keyDiagQuery)).Style(small, s.TextColor(green), s.Background(mint), s.Hover(s.Background(white)), s.Pressed(s.Background(mint))).OnClick(func() { v.page.Set(pageRelease) })
 				v.feedbackButton(v.tr(keyDiagRefresh), v.refresh).Style(small).Disabled(v.busy)
-				v.ioButton(v.tr(keyDiagRetry), func() { v.check(emptyString) }).Style(small).Disabled(v.checking)
+
 			})
 		})
 		ui.Box().Style(s.Width(float32(.5)), s.Height(52), s.Background(s.Hex(hexFFFFFF42)))
@@ -260,7 +269,12 @@ func (v *desktopShell) diagnosticSummary() {
 			ui.Column().Style(s.MinWidth(76), s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string {
 					if k == keyImprovement {
-						return v.tr(change.Get().label)()
+						c := change.Get()
+						label := v.tr(c.label)()
+						if c.pairs > 0 {
+							return fmt.Sprintf(v.tr(keyPairedLatency)(), label, c.pairs)
+						}
+						return label
 					}
 					return v.tr(k)()
 				}).Style(s.FontSize(12), s.TextColor(s.Hex(hexD2DAEB)))
@@ -472,17 +486,9 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 		for _, p := range phases {
 			ui.Column().Style(s.Width(s.Fill), s.Background(insetColor), s.Padding(12), s.Radius(12), s.Gap(6)).Children(func() {
 				line(func() {
-
+					statusDot(p.color)
 					ui.Text(v.tr(p.key)).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
 					ui.Text(func() string { return phase(p.duration(check())) }).Style(s.FontSize(15), s.FontWeight(s.Bold), s.Dynamic(func() s.Attr { return s.TextColor(latencyInk.color(p.duration(check()), false)) }))
-				})
-				ui.Row().Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(separatorColor)).Children(func() {
-					ui.Box().Style(s.Height(6), s.Radius(3), s.Background(p.color), s.Dynamic(func() s.Attr {
-						if total() == 0 {
-							return s.Width(0)
-						}
-						return s.Width(s.Percent(float32(p.duration(check())) * 100 / float32(total())))
-					}))
 				})
 				note := func() (string, s.Color) {
 					c := check()

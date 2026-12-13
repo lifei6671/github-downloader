@@ -14,7 +14,7 @@ import (
 )
 
 func choiceStyle(selected func() bool) s.Attr {
-	return s.Of(controlStyle, s.Padding(0, 10), s.Dynamic(func() s.Attr {
+	return s.Of(quietButtonStyle, s.Height(32), s.Padding(0, 10), s.Dynamic(func() s.Attr {
 		if selected() {
 			return s.Of(s.Background(navSelectionColor), s.TextColor(accentText), s.FontWeight(s.Bold))
 		}
@@ -40,7 +40,7 @@ func preferenceSelect[T comparable](v *desktopShell, label string, options []T, 
 
 func choiceSelect[T comparable](v *desktopShell, selected *ui.Signal[T], keys []T, label string, text func(T) string) ui.Element {
 	sel := ui.SelectBase(selected)
-	sel.Trigger.Label(v.tr(label)).Style(controlStyle, hairline, s.Background(panelColor), s.Height(36), s.Radius(18), s.Padding(0, 12), s.Gap(8), s.Shrink(0)).Children(func() {
+	sel.Trigger.Label(v.tr(label)).Style(controlStyle, hairline, s.Background(panelColor), s.Height(36), s.Radius(10), s.Padding(0, 12), s.Gap(8), s.Shrink(0)).Children(func() {
 		ui.Text(func() string { return text(selected.Get()) }).Style(s.SingleLine(true), s.FontSize(12))
 		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 	})
@@ -223,8 +223,8 @@ func preferenceDivider() {
 
 func preferenceContent(label, hint func() string, control func()) {
 	ui.Column().Style(flexible, s.Gap(4)).Children(func() {
-		ui.Text(label).Style(s.FontSize(14), s.FontWeight(s.Bold), s.Width(s.Fill))
-		ui.Text(hint).Style(captionStyle, s.TextColor(pair(hex626779, hexB4BACB)), s.Width(s.Fill), s.MaxLines(2)).TooltipTruncated()
+		ui.Text(label).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Width(s.Fill))
+		ui.Text(hint).Style(captionStyle, s.FontSize(13), s.TextColor(pair(hex626779, hexB4BACB)), s.Width(s.Fill), s.MaxLines(2)).TooltipTruncated()
 	})
 	control()
 }
@@ -262,12 +262,12 @@ func (v *desktopShell) generalSettings() {
 		v.preferenceRow(keyTheme, v.tr(keyThemeHint), func() {
 			selected := ui.NewSignal(v.prefs.Peek().Theme)
 			ui.Watch(func() string { return v.prefs.Get().Theme }, func(next, _ string) { selected.Set(next) })
-			ui.Row().Style(s.Gap(2), s.Padding(2), s.Radius(14), s.Background(insetColor), hairline, s.Shrink(0)).Children(func() {
+			ui.Row().Style(s.Gap(2), s.Padding(2), s.Radius(9), recessed, s.Shrink(0)).Children(func() {
 				keys := []string{keyThemeSystem, keyThemeLight, keyThemeDark}
 				font := s.Of(s.FontSize(12), s.FontWeight(s.Medium))
 				var widths []ui.Reader[ui.Size]
 				for _, key := range keys {
-					btn := ui.Button(v.tr(key)).Style(downloadTabStyle, font, s.Height(24), s.Radius(12), s.Padding(0, 12)).Disabled(v.saving).OnClick(func() {
+					btn := ui.Button(v.tr(key)).Style(downloadTabStyle, font, s.Height(24), s.Radius(7), s.Padding(0, 12)).Disabled(v.saving).OnClick(func() {
 						p := v.prefs.Peek()
 						if p.Theme != key {
 							p.Theme = key
@@ -387,7 +387,9 @@ func (v *desktopShell) aboutSettings() {
 	const project = "https://github.com/lifei6671/github-downloader"
 	ui.Column().Style(panelStyle, s.Padding(24)).Children(v.selfUpdate)
 	link := func(key, action, path string, hint func() string) {
-		v.preferenceRow(key, hint, func() { v.ioButton(v.tr(action), func() { v.openPolicy(project + path) }).Style(settingsAction) })
+		v.preferenceRow(key, hint, func() {
+			v.ioAction(iconExternalLink, v.tr(action), func() { v.openPolicy(project + path) }).Style(quietButtonStyle, releaseAction, s.TextColor(accentText), s.Height(32), s.FontSize(13))
+		})
 	}
 	ui.Column().Style(panelStyle).Children(func() {
 		v.settingsHeading(keySupport)
@@ -427,7 +429,7 @@ func (v *desktopShell) downloadSettings() {
 		ui.Row().Style(preferenceStyle, s.Background(pair(hexF7F8FF, hex191B23)), s.Radius(0, 0, 20, 20), s.Gap(8)).Children(func() {
 			ui.Icon(icons.Must(iconShieldCheck)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Success))
 			preferenceContent(v.tr(keyIntegrity), v.tr(keyIntegrityHint), func() {
-				ui.Text(v.tr(keySecurityPolicy)).Style(badgeStyle(s.Palette.Success, pair(hexD8F5E5, hex123C31)))
+				ui.Text(v.tr(keySecurityPolicy)).Style(captionStyle, s.TextColor(s.Palette.Success))
 			})
 		})
 	})
@@ -448,7 +450,7 @@ func (v *desktopShell) downloadSettings() {
 			number(keyVersionInterval, keyIntervalHours, []int{6, 12, 24}, func(p *app.Preferences) *int { return &p.Library.CheckHours })
 			number(keyMetadataInterval, keyIntervalDays, []int{3, 7, 14}, func(p *app.Preferences) *int { return &p.Library.MetadataDays })
 		})
-		v.preferenceRow(keyChannel, v.tr(keyStableHint), func() { ui.Text(v.tr(keyStableOnly)).Style(badgeStyle(s.Palette.TextMuted, insetColor)) })
+		v.preferenceRow(keyChannel, v.tr(keyStableHint), func() { ui.Text(v.tr(keyStableOnly)).Style(captionStyle) })
 	})
 }
 
@@ -507,8 +509,8 @@ func (v *desktopShell) dataSettings() {
 	})
 	ui.Column().Style(panelStyle).Children(func() {
 		v.settingsHeading(keyLogs)
-		v.cleanupRow(confirming, keyClearMapping)
 		v.logSettings()
+		v.cleanupRow(confirming, keyClearMapping)
 		v.cleanupRow(confirming, keyClearCompleted)
 	})
 	ui.Column().Style(panelStyle).Children(func() {

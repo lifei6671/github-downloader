@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -143,7 +144,7 @@ func (v *desktopShell) render() {
 	v.notifications()
 	v.initPlatform()
 
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvasColor), s.Align(s.Center), s.FontWeight(s.Medium)).Draw(drawCanvas).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvasColor), s.Align(s.Center), s.FontWeight(s.Regular)).Draw(drawCanvas).Children(func() {
 		v.titleBar()
 		ui.Column().Style(pageFill, s.Gap(14), s.Dynamic(func() s.Attr {
 			l := v.layout.Get()
@@ -159,10 +160,12 @@ func (v *desktopShell) render() {
 			})
 			page(pageRelease, func() {
 				v.pageHeader(pageRelease, v.tr(keyReleaseHint), func() {
-					v.releaseStatus()
+					ui.Show(func() bool { return v.release.Get().Tag != emptyString && !v.busy.Get() && v.layout.Get().width >= 960 }, func() {
+						ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleasePolicy)(), v.downloadPath()) }).Style(captionStyle, s.SingleLine(true))
+					})
 					v.ioAction(keyRefresh, v.tr(keyRefreshPage), func() {
 						v.requery()
-					}).Style(v.pageActionStyle()).Disabled(func() bool {
+					}).Style(v.pageActionStyle(), controlStyle, s.Height(36), s.Radius(10)).Disabled(func() bool {
 						q, err := github.Parse(v.input.Get())
 						return v.busy.Get() || err != nil || q.AssetURL != emptyString
 					})
@@ -195,18 +198,35 @@ func (v *desktopShell) titleBar() {
 		}
 		return s.Of(s.Height(h), s.Padding(min(float32(14), 4+(h-60)*.55), 0, 0))
 	})).Children(func() {
-		ui.Row().Style(flexible, s.Height(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Box().Style(s.Dynamic(func() s.Attr { return s.Width(max(v.layout.Get().margin-10, bar.Get().Left)) }))
-			ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
-				ui.Box().Style(s.Width(float32(.5)), s.Height(16), s.Background(separatorColor))
-			})
-			brandIcon(36)
-			ui.Show(func() bool { return v.viewport.Get().Width >= max(1100, 1020+2*bar.Get().Left) }, func() { ui.Text(v.tr(keyTitle)).Style(headingStyle) })
+		gap, title := float32(10), headingStyle
+		if runtime.GOOS == systemDarwin {
+			gap = 7
+			title = s.Of(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true))
+		}
+		ui.Row().Style(flexible, s.Height(s.Fill), s.Align(s.Center), s.Gap(gap)).Children(func() {
+			ui.Box().Style(s.Dynamic(func() s.Attr {
+				inset := v.layout.Get().margin
+				if left := bar.Get().Left; left > 0 {
+					inset = left + 24
+				}
+				return s.Width(inset - gap)
+			}))
+			if runtime.GOOS == systemDarwin {
+				ui.Icon(titlebarMark).Style(s.Width(24), s.Height(24), s.Shrink(0), s.TextColor(s.Palette.Text))
+			} else {
+				brandIcon(36)
+			}
+			ui.Show(func() bool { return v.viewport.Get().Width >= max(1100, 1020+2*bar.Get().Left) }, func() { ui.Text(v.tr(keyTitle)).Style(title) })
 		})
 		ui.Row().Style(surfaceStyle, s.Background(pair(hexFFFFFFF2, hex202333F2)), s.Padding(4), s.Radius(24), s.Gap(4), s.Align(s.Center), s.Shrink(0), s.Shadow(s.BoxShadow{Y: 2, Blur: 5, Color: s.Hex(hex0000000E)})).Children(v.slidingTabs)
 		ui.Box().Style(flexible, s.Height(s.Fill), s.Dynamic(func() s.Attr { return s.MinWidth(bar.Get().Right + 8) }))
 	})
 }
+
+//go:embed brand/titlebar.svg
+var titlebarSVG []byte
+
+var titlebarMark = ui.MustParseSVG(titlebarSVG)
 
 //go:embed brand/app.png
 var brandPNG []byte
@@ -246,7 +266,7 @@ func (v *desktopShell) pageHeader(key string, subtitle func() string, actions fu
 			actions()
 		})
 		if subtitle != nil {
-			ui.Text(subtitle).Style(captionStyle, s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
+			ui.Text(subtitle).Style(captionStyle, s.FontSize(13), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
 		}
 	})
 }
@@ -256,11 +276,11 @@ func (v *desktopShell) openSettings(key string) { v.settingsTab.Set(key); v.page
 func (v *desktopShell) downloadTabs(filter *ui.Signal[string]) {
 	keys := []string{keyAll, keyActive, keyWaiting, keyFailed, keyCompleted}
 	count := tabCounts(keys, func(k string) string { return fmt.Sprint(taskCount(v.tasks.Get(), k)) })
-	ui.Row().Style(downloadTabsStyle, s.Height(28), s.Radius(14), s.Padding(2)).Children(func() {
+	ui.Row().Style(downloadTabsStyle, s.Height(28), s.Radius(9), s.Padding(2)).Children(func() {
 		widths := make([]ui.Reader[ui.Size], len(keys))
 		font := s.Of(s.FontSize(12), s.FontWeight(s.Medium))
 		for i, key := range keys {
-			tab := ui.Button(emptyString).Label(v.tr(key)).Style(downloadTabStyle, font, s.Height(24), s.Radius(12), s.Dynamic(func() s.Attr {
+			tab := ui.Button(emptyString).Label(v.tr(key)).Style(downloadTabStyle, font, s.Height(24), s.Radius(7), s.Dynamic(func() s.Attr {
 				if v.layout.Get().width < 920 {
 					return s.Padding(0, 6)
 				}
@@ -299,7 +319,7 @@ func iconButton(name string, label func() string, onClick func()) ui.Element {
 }
 
 func iconControl(label func() string, onClick func()) ui.Element {
-	return ui.Button(emptyString).Label(label).Style(quietButtonStyle, s.Width(32), s.Height(32), s.Padding(8), s.Shrink(0)).OnClick(onClick).Tooltip(label)
+	return ui.Button(emptyString).Label(label).Style(quietButtonStyle, s.Width(32), s.Height(32), s.Padding(8), s.Shrink(0), s.Pressed(s.Shadow(s.BoxShadow{Inset: true, Y: 1, Blur: 2, Color: s.Hex(hex0000000E)}))).OnClick(onClick).Tooltip(label)
 }
 
 func emptyState(icon string, text func() string) {

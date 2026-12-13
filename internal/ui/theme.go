@@ -20,20 +20,35 @@ var (
 	inverse           = pair(inverseLightHex, inverseDarkHex)
 	onInverse         = pair(onInverseLightHex, inverseLightHex)
 	separatorColor    = pair(separatorColorLightHex, separatorColorDarkHex)
-	captionStyle      = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	captionStyle      = s.Of(s.FontSize(12), s.FontWeight(s.Regular), s.TextColor(s.Palette.TextMuted))
 	headingStyle      = s.Of(s.FontSize(15), s.FontWeight(s.Bold), s.SingleLine(true))
 	metricStyle       = s.Of(s.FontSize(36), s.FontWeight(s.Bold), s.TextColor(white), s.SingleLine(true))
 	hairline          = s.Of(s.BorderWidth(float32(.5)), s.BorderColor(separatorColor))
 	// MyGo interpolates an unset foreground through transparent on hover
 	// exit and deselection. Use the theme's explicit text color as the starting point.
-	quietButtonStyle  = s.Of(buttonMotion, s.TextColor(s.Palette.Text), s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Radius(16), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
-	titleButtonStyle  = s.Of(quietButtonStyle, s.Hover(s.Background(s.Transparent), s.TextColor(accentText)), s.Pressed(s.Background(s.Transparent), s.TextColor(accentText)))
-	controlStyle      = s.Of(quietButtonStyle, s.FontSize(14), s.Height(32), s.Padding(0, 14), s.Background(insetColor))
-	primaryStyle      = s.Of(controlStyle, s.Background(accentFill), s.TextColor(white), s.Hover(s.Background(s.Hex(hex1D63ED))), s.Pressed(s.Background(s.Hex(hex003794))))
-	inverseStyle      = s.Of(controlStyle, s.Height(36), s.Radius(18), s.Padding(0, 18), s.Background(inverse), s.TextColor(onInverse), s.Hover(s.Background(pair(hex424655, hexC3C6D7))), s.Pressed(s.Background(inverse)))
+	quietButtonStyle = s.Of(buttonMotion, s.TextColor(s.Palette.Text), s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Radius(8), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	titleButtonStyle = s.Of(quietButtonStyle, s.Hover(s.Background(s.Transparent), s.TextColor(accentText)), s.Pressed(s.Background(s.Transparent), s.TextColor(accentText)))
+	// The small contact shadow defines the edge. The broader shadow falls
+	// away on press, leaving a recessed top edge without moving the label.
+	raised = s.Of(hairline, s.BorderColor(pair(hex15203B24, hexFFFFFF27)),
+		s.Shadow(
+			s.BoxShadow{Inset: true, Y: 1, Color: pair(hexFFFFFFDF, hexFFFFFF16)},
+			s.BoxShadow{Y: 1, Blur: 2, Color: pair(hex0B173118, hex00000050)},
+			s.BoxShadow{Y: 3, Blur: 6, Spread: -1, Color: pair(hex0B173111, hex00000034)}),
+		s.Pressed(s.Shadow(s.BoxShadow{Inset: true, Y: 1, Blur: 3, Color: s.Hex(hex00000026)})))
+	tinted = s.Of(s.BorderColor(s.Hex(hex00000024)), s.Shadow(
+		s.BoxShadow{Inset: true, Y: 1, Color: s.Hex(hexFFFFFF38)},
+		s.BoxShadow{Inset: true, Y: -2, Blur: 5, Color: s.Hex(hex00000014)},
+		s.BoxShadow{Y: 1, Blur: 2, Color: s.Hex(hex00000021)},
+		s.BoxShadow{Y: 3, Blur: 6, Spread: -1, Color: s.Hex(hex00000016)}))
+	controlStyle = s.Of(quietButtonStyle, raised, s.FontSize(14), s.FontWeight(s.Medium), s.Height(32), s.Radius(9), s.Padding(0, 14), s.Background(pair(hexFDFDFE, hex303643)),
+		s.Hover(s.Background(pair(hexF6F8FF, hex3A4152))), s.Pressed(s.Background(pair(hexE9ECF5, hex212733))))
+	primaryStyle      = s.Of(controlStyle, tinted, s.Background(s.Hex(hex145DE2)), s.TextColor(white), s.Hover(s.Background(s.Hex(hex1D63ED))), s.Pressed(s.Background(s.Hex(hex003794))))
+	inverseStyle      = s.Of(controlStyle, tinted, s.Height(36), s.Radius(10), s.Padding(0, 18), s.Background(inverse), s.TextColor(onInverse), s.Hover(s.Background(pair(hex424655, hexC3C6D7))), s.Pressed(s.Background(pair(hex191B23, hexCBDCFF))))
 	whiteButton       = s.Of(controlStyle, s.Background(white), s.TextColor(accentFill), s.Hover(s.Background(s.Hex(navSelectionColorLightHex))), s.Pressed(s.Background(s.Hex(hexCBDCFF))))
-	searchStyle       = s.Of(hairline, s.Background(insetColor), s.Height(32), s.MinWidth(0), s.FontSize(14), s.Radius(16), s.Padding(0, 14))
-	downloadTabsStyle = s.Of(s.Height(38), s.Padding(3), s.Gap(2), s.Radius(19), s.Background(insetColor), s.Shrink(1), s.MinWidth(0), s.Overflow(s.ScrollX))
+	recessed          = s.Of(hairline, s.Background(pair(hexF5F6FB, hex191B23)), s.Shadow(s.BoxShadow{Inset: true, Y: 1, Blur: 2, Color: pair(hex13204412, hex00000040)}))
+	searchStyle       = s.Of(recessed, s.Height(32), s.MinWidth(0), s.FontSize(14), s.Radius(10), s.Padding(0, 14))
+	downloadTabsStyle = s.Of(recessed, s.Height(38), s.Padding(3), s.Gap(2), s.Radius(10), s.Shrink(1), s.MinWidth(0), s.Overflow(s.ScrollX))
 	downloadTabStyle  = s.Of(quietButtonStyle, s.FontSize(13), s.Height(32), s.Shrink(0), s.Padding(0, 10), s.TextColor(s.Palette.TextMuted))
 	surfaceStyle      = s.Of(hairline, s.Background(panelColor), s.Radius(20), s.Shadow(s.BoxShadow{Y: 10, Blur: 32, Spread: -12, Color: pair(hex004BC315, hex00000040)}))
 	panelStyle        = s.Of(s.Width(s.Fill), surfaceStyle)
@@ -46,7 +61,7 @@ var (
 )
 
 func badgeStyle(ink, fill s.Color) s.Attr {
-	return s.Of(s.FontSize(12), s.SingleLine(true), s.Shrink(0), s.Padding(2, 8), s.Radius(10), s.TextColor(ink), s.Background(fill))
+	return s.Of(s.FontSize(12), s.SingleLine(true), s.Shrink(0), s.Padding(2, 7), s.Radius(6), hairline, s.BorderColor(pair(hex12244517, hexFFFFFF21)), s.FontWeight(s.Medium), s.TextColor(ink), s.Background(fill))
 }
 
 func selectedPill(active func() bool) s.Attr {

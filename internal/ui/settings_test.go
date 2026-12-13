@@ -94,7 +94,7 @@ func TestDownloadPreferences(t *testing.T) {
 	}
 	v.page.Set(pageDownloads)
 	tt.Frame()
-	if !tt.HasText(test00KiBS0) {
+	if !tt.HasText(wantUnlimitedSlots) || !tt.HasText(wantUnlimitedSpeed) || !tt.HasText("0.0 KiB/s") {
 		t.Fatal(tt.Texts())
 	}
 }
