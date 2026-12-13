@@ -178,6 +178,8 @@ type AssetPolicy struct {
 	SHA256           string
 	AfterBodyFailure bool
 	FailedSource     string
+	// OnSwitch runs synchronously before a subsequent route is tried.
+	OnSwitch func()
 }
 
 func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID string, err error) {
@@ -219,13 +221,21 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 			if skip {
 				continue
 			}
-			lastSource = source.ID
-			res, err = s.requestRelay(req, source, false, false)
-			if errors.Is(err, errRelayBusy) {
+			res, requestErr := s.requestRelay(req, source, false, false)
+			if errors.Is(requestErr, errRelayBusy) {
 				pending = append(pending, source)
 				continue
 			}
+			lastSource, err = source.ID, requestErr
 			if err != nil {
+				continue
+			}
+			// Relay eligibility already requires a trusted full SHA-256.
+			if res.StatusCode == http.StatusOK && req.Header.Get(headerRange) != "" {
+				if err := res.Body.Close(); err != nil {
+					return nil, source.ID, err
+				}
+				err = ErrNoRange
 				continue
 			}
 			if res.StatusCode == 200 || res.StatusCode == 206 {
@@ -251,8 +261,8 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 		}
 		sources = pending
 	}
-	if err == nil || errors.Is(err, errRelayBusy) {
-		err = errors.New(errMsgNoAvailableAttachmentFallback)
+	if err == nil {
+		err = errNoAvailableRelay
 	}
 	return nil, lastSource, err
 }
@@ -260,6 +270,7 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 func (s *Service) wakeRelaysLocked() { close(s.relayWake); s.relayWake = make(chan struct{}) }
 
 var errRelayBusy = errors.New(errMsgAttachmentFallbackBusy)
+var errNoAvailableRelay = errors.New(errMsgNoAvailableAttachmentFallback)
 
 func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wait bool) (*http.Response, error) {
 	state := s.relays[source.ID]
@@ -312,6 +323,9 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	start := time.Now()
 	client := *s.relayClient
 	client.Transport = budgetTransport{&s.budget, client.Transport}
+	if setup, ok := req.Context().Value(setupKey{}).(*assetSetup); ok {
+		setup.attempting()
+	}
 	res, err := client.Do(proxyReq)
 	if err != nil && req.Context().Err() == nil && ctx.Err() != nil {
 		err = context.DeadlineExceeded

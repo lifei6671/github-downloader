@@ -70,6 +70,14 @@ func (v *desktopShell) updateBadge(position s.Attr) {
 	})
 }
 
+// Keep the base text and the inverse copy on the same optical baseline.
+func tabLabelLift(keys []string) float32 {
+	if keys[0] == keyReleasePlatform || keys[0] == keyReleaseArch {
+		return 1
+	}
+	return 0
+}
+
 func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], compact bool) {
 	gap, h, pt := float32(4), float32(36), float32(14)
 	if compact {
@@ -77,13 +85,14 @@ func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], comp
 	}
 	widths := make([]ui.Reader[ui.Size], len(keys))
 	font := s.Of(s.FontSize(pt), s.FontWeight(s.Medium))
+	lift := tabLabelLift(keys)
 	for i, key := range keys {
 		tab := ui.Button(v.tr(key)).Style(downloadTabStyle, s.Height(h), s.Radius(h/2), font, s.Dynamic(func() s.Attr {
 			left, right := float32(8), float32(8)
 			if selected == v.page {
 				left, right = v.navPadding(key, len(keys))
 			}
-			return s.Of(s.Padding(0, right, 0, left), s.Hover(s.Background(s.Hex(hex80808013))))
+			return s.Of(s.Padding(0, right, 2*lift, left), s.Hover(s.Background(s.Hex(hex80808013))))
 		})).OnClick(func() { selected.Set(key) })
 		widths[i] = tab.Size()
 	}
@@ -109,6 +118,7 @@ func tabCounts(keys []string, count func(string) string) func(string) string {
 }
 
 func (v *desktopShell) movingPill(keys []string, selected *ui.Signal[string], widths []ui.Reader[ui.Size], gap, h float32, font s.Attr, count func(string) string) {
+	lift := tabLabelLift(keys)
 	// Animate in DIPs. Intermediate tabs are not waypoints, and their
 	// lengths must not change the speed or width of the selection.
 	type target struct {
@@ -177,7 +187,7 @@ func (v *desktopShell) movingPill(keys []string, selected *ui.Signal[string], wi
 						start -= (n.Width + 4) / 2
 						p.Text(n, start+l.Width+4, r.Y+(r.H-n.Height)/2, p.Theme().Resolve(onInverse))
 					}
-					p.Text(l, start, r.Y+(r.H-l.Height)/2, p.Theme().Resolve(onInverse))
+					p.Text(l, start, r.Y+(r.H-l.Height)/2-lift, p.Theme().Resolve(onInverse))
 				}
 				left += w + gap
 			}

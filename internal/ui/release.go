@@ -18,6 +18,10 @@ import (
 )
 
 func (v *desktopShell) downloadRelease(r github.Release, asset github.Asset) {
+	v.download(v.releaseResource(r, asset), asset.Name)
+}
+
+func (v *desktopShell) releaseResource(r github.Release, asset github.Asset) downloader.Resource {
 	resource := downloader.Resource{
 		URL: asset.URL, Size: asset.Size, SHA256: asset.SHA256(), AssetID: asset.ID,
 		UpdatedAt: asset.UpdatedAt, DigestSource: r.Provider, Owner: r.Owner, Repo: r.Repo,
@@ -36,7 +40,7 @@ func (v *desktopShell) downloadRelease(r github.Release, asset github.Asset) {
 		matched = true
 		resource.RepositoryID = card.RepositoryID
 	}
-	v.download(resource, asset.Name)
+	return resource
 }
 
 // Use the repository and tag selected by the user, never an arbitrary URL

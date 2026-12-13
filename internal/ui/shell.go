@@ -74,6 +74,9 @@ type desktopShell struct {
 	query, requery                func()
 	refresh                       func(func(string))
 	download                      func(downloader.Resource, string)
+	downloadBatch                 func([]downloader.Selection)
+	restartDownload               func(string)
+	showDownloads                 func()
 	resume, pause, cancel         func(string)
 	clock                         *ui.Signal[time.Time]
 	hosts                         *ui.Signal[network.HostsSnapshot]

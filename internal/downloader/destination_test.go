@@ -1,11 +1,63 @@
 package downloader
 
 import (
+	"errors"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestSelectionReservationsAndIdentity(t *testing.T) {
+	e, server, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := w.Write([]byte(testTest)); err != nil {
+			t.Error(err)
+		}
+	})
+	dir := t.TempDir()
+	item := Selection{Resource: Resource{URL: server.URL, AssetID: 1, Size: 4, UpdatedAt: "v1"}, Name: "app.zip"}
+	other := item
+	other.Resource.AssetID = 2
+	bad := item
+	bad.Name = testEscape
+	bad.Resource.AssetID = 3
+	huge := item
+	huge.Resource.Size = math.MaxInt64
+	if _, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, huge}); !errors.Is(err, ErrDiskSpace) || len(e.Tasks()) != 0 {
+		t.Fatal(err, e.Tasks())
+	}
+	added, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, bad, item, other})
+	if err == nil || len(added) != 2 || added[0].Path == added[1].Path || added[1].Resource.AssetID != 2 {
+		t.Fatal(added, err)
+	}
+	if err := e.RunQueued(t.Context(), added[0].ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, other}); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	if err := os.Remove(added[0].Path); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 2)
+	for range 2 {
+		go func() {
+			got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item})
+			if err != nil {
+				t.Error(err)
+			}
+			done <- len(got)
+		}()
+	}
+	if count := <-done + <-done; count != 1 {
+		t.Fatal(count)
+	}
+	item.Resource.UpdatedAt = "v2"
+	if got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item}); err != nil || len(got) != 1 {
+		t.Fatal(got, err)
+	}
+}
 
 func TestAutomaticDestinations(t *testing.T) {
 	e, server, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {

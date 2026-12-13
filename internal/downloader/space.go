@@ -27,7 +27,11 @@ func (v Volume) budget(remaining int64) (int64, error) {
 }
 
 func writeBudget(path string, remaining int64) (int64, error) {
-	volume, err := DiskUsage(filepath.Dir(path))
+	return directoryBudget(filepath.Dir(path), remaining)
+}
+
+func directoryBudget(dir string, remaining int64) (int64, error) {
+	volume, err := DiskUsage(dir)
 	if errors.Is(err, errors.ErrUnsupported) {
 		return 16 << 20, nil
 	}

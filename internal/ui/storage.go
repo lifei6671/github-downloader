@@ -95,7 +95,7 @@ func (v *desktopShell) initPlatform() {
 	var last time.Time
 	var directory string
 	ui.Effect(func() {
-		if v.page.Get() != pageDownloads {
+		if page := v.page.Get(); page != pageDownloads && page != pageRelease && !(page == pageLibrary && v.inspecting.Get().id != 0) {
 			return
 		}
 		now := v.clock.Get()

@@ -43,6 +43,17 @@ type Resource struct {
 	UpdatedAt    string
 	DigestSource string
 }
+
+// TransferStep is transient, never part of the persisted task lifecycle.
+type TransferStep uint8
+
+const (
+	CheckingPrefix TransferStep = iota + 1
+	Resuming
+	Reconnecting
+	SwitchingRoute
+)
+
 type Task struct {
 	ID           string
 	CreatedAt    time.Time
@@ -65,9 +76,10 @@ type Task struct {
 	// A length learned from the response belongs to this generation only.
 	SizeInferred bool `json:",omitempty"`
 	// Live samples never change a durable checkpoint.
-	Transferred    int64 `json:"-"`
-	BytesPerSecond int64 `json:"-"`
-	VerifiedBytes  int64 `json:"-"`
+	Transferred    int64        `json:"-"`
+	BytesPerSecond int64        `json:"-"`
+	VerifiedBytes  int64        `json:"-"`
+	Step           TransferStep `json:"-"`
 }
 
 type running struct {
@@ -316,7 +328,7 @@ func (e *Engine) Run(ctx context.Context, id string, progress func(Task)) error 
 			notify(t)
 		}
 	}
-	return e.prepareRun(ctx, id, progress, false)()
+	return e.prepareRun(ctx, id, progress, false, false)()
 }
 
 // RunQueued waits for admission in FIFO order. A duplicate start is a no-op.
@@ -329,6 +341,15 @@ func (e *Engine) RunQueued(ctx context.Context, id string, progress func(Task)) 
 // background work. The caller must run the returned function exactly once,
 // even after cancellation, to release the reservation.
 func (e *Engine) PrepareQueued(ctx context.Context, id string, progress func(Task)) func() error {
+	return e.prepareQueued(ctx, id, progress, false)
+}
+
+// PrepareRestartQueued discards a retained prefix only on explicit request.
+func (e *Engine) PrepareRestartQueued(ctx context.Context, id string, progress func(Task)) func() error {
+	return e.prepareQueued(ctx, id, progress, true)
+}
+
+func (e *Engine) prepareQueued(ctx context.Context, id string, progress func(Task), restart bool) func() error {
 	return e.prepareRun(ctx, id, func(snapshot Task) {
 		e.mu.Lock()
 		e.running[id].live = &snapshot
@@ -336,10 +357,10 @@ func (e *Engine) PrepareQueued(ctx context.Context, id string, progress func(Tas
 		if progress != nil {
 			progress(snapshot)
 		}
-	}, true)
+	}, true, restart)
 }
 
-func (e *Engine) prepareRun(ctx context.Context, id string, progress func(Task), queue bool) func() error {
+func (e *Engine) prepareRun(ctx context.Context, id string, progress func(Task), queue, restart bool) func() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t, ok := e.tasks[id]
@@ -358,6 +379,7 @@ func (e *Engine) prepareRun(ctx context.Context, id string, progress func(Task),
 	if t.State == StateCompleted || t.State == StateCanceled {
 		return func() error { return errors.New(errMsgTaskIsFinished) }
 	}
+	restart = restart && t.State == StateFailed && t.Error == network.ErrNoRange.Error()
 	if !queue && e.maxActive != 0 && len(e.running) >= e.maxActive {
 		return func() error { return ErrCapacity }
 	}
@@ -367,10 +389,10 @@ func (e *Engine) prepareRun(ctx context.Context, id string, progress func(Task),
 	e.waiting = append(e.waiting, id)
 	e.admitLocked()
 	waiting := len(e.waiting) > 0
-	return func() error { return e.run(ctx, t, worker, progress, queue, waiting) }
+	return func() error { return e.run(ctx, t, worker, progress, queue, waiting, restart) }
 }
 
-func (e *Engine) run(ctx context.Context, t Task, worker *running, progress func(Task), queue, waiting bool) error {
+func (e *Engine) run(ctx context.Context, t Task, worker *running, progress func(Task), queue, waiting, restart bool) error {
 	id := t.ID
 	defer func() {
 		worker.cancel(nil)
@@ -404,6 +426,9 @@ func (e *Engine) run(ctx context.Context, t Task, worker *running, progress func
 		}
 	}
 	err := ctx.Err()
+	if err == nil && restart {
+		err = e.reset(ctx, &t)
+	}
 	if err == nil {
 		if queue && t.State != StateFinalizing {
 			snapshot := t
@@ -486,6 +511,13 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 			return err
 		}
 	}
+	notify := func(step TransferStep) {
+		if progress != nil {
+			snapshot := *t
+			snapshot.State, snapshot.Error, snapshot.Step = StateResolving, emptyString, step
+			progress(snapshot)
+		}
+	}
 	// Prefix validation also reconstructs the incremental hash state.
 	h := sha256.New()
 	f, err := os.OpenFile(t.TempPath, os.O_RDWR|os.O_CREATE, 0600)
@@ -514,6 +546,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		return errors.New(errMsgTemporaryPathIsNotARegularFile)
 	}
 	if t.Committed > 0 {
+		notify(CheckingPrefix)
 		_, err = io.CopyN(h, f, t.Committed)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
@@ -552,6 +585,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		return finish()
 	}
 	policy.OfficialOnly = t.OfficialOnly
+	policy.OnSwitch = func() { notify(SwitchingRoute) }
 	for attempt := 0; attempt < 3; attempt++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -568,6 +602,11 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 			if t.Validator != emptyString {
 				req.Header.Set(headerIfRange, t.Validator)
 			}
+		}
+		if policy.AfterBodyFailure && attempt == 0 {
+			notify(Reconnecting)
+		} else if !policy.AfterBodyFailure && t.Committed > 0 {
+			notify(Resuming)
 		}
 		res, source, err := e.openAsset(req, policy)
 		if err != nil {
@@ -589,7 +628,14 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		if err = network.CheckStatus(res); err != nil {
 			return closeResponse(err)
 		}
-		if res.StatusCode == 200 && t.Committed > 0 {
+		etag := res.Header.Get(headerETag)
+		// Never append a partial response that contradicts the only validator.
+		changed := t.Resource.SHA256 == "" && etag != "" && etag != t.Validator
+		if t.Committed > 0 && (res.StatusCode == 200 || changed) {
+			// A single-source HTTP client has no further routes to try.
+			if t.Resource.SHA256 != "" || t.Validator != "" && res.Header.Get(headerETag) == t.Validator {
+				return closeResponse(network.ErrNoRange)
+			}
 			if closeErr := closeResponse(nil); closeErr != nil {
 				return closeErr
 			}
@@ -611,7 +657,6 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 			}
 			return closeResponse(err)
 		}
-		etag := res.Header.Get(headerETag)
 		if strings.HasPrefix(etag, doubleQuote) && !strings.HasPrefix(etag, weakETagPrefix) {
 			t.Validator = etag
 		}
@@ -640,6 +685,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 			return err
 		}
 		policy.AfterBodyFailure = true
+		notify(Reconnecting)
 		policy.FailedSource = source
 		policy.FailedRoute = network.AssetResponseRoute(res)
 		if t.Validator == emptyString && t.Resource.SHA256 == emptyString {

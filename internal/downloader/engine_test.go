@@ -147,6 +147,45 @@ func TestResumeVerifiesPrefixAndTruncatesTail(t *testing.T) {
 	}
 }
 
+func TestResumeRejectsChangedETagWithoutDigest(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusPartialContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set(headerETag, `"changed"`)
+				data := testAbcdefghij
+				if r.Header.Get(headerRange) != "" && status == http.StatusPartialContent {
+					w.Header().Set(headerContentRange, testBytes4910)
+					w.WriteHeader(status)
+					data = data[4:]
+				}
+				if _, err := fmt.Fprint(w, data); err != nil {
+					t.Error(err)
+				}
+			})
+			task, err := e.Enqueue(t.Context(), Resource{URL: s.URL, Size: 10}, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.Committed = 4
+			task.PrefixSHA256 = digest(testOops)
+			task.Validator = quotedV1
+			task.State = StatePaused
+			if err := os.WriteFile(task.TempPath, []byte(testOops), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.save(t.Context(), task); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.RunQueued(t.Context(), task.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.Tasks()[0]; got.Generation != 2 || got.FinalSHA256 != digest(testAbcdefghij) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
 func TestInvalidRangeAndDigestNeverPublish(t *testing.T) {
 	for _, mode := range []string{testRange, testDigest} {
 		t.Run(mode, func(t *testing.T) {

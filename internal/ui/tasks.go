@@ -276,6 +276,11 @@ func (v *desktopShell) taskFooter() {
 func (v *desktopShell) taskContent(filter *ui.Signal[string]) {
 	search := ui.NewSignal(emptyString)
 	expanded := ui.NewSignal(emptyString)
+	v.showDownloads = func() {
+		filter.Set(keyAll)
+		search.Set(emptyString)
+		v.page.Set(pageDownloads)
+	}
 	filtered := ui.NewMemoFunc(func() []downloader.Task {
 		items := selectTasks(v.tasks.Get(), filter.Get())
 		q := strings.ToLower(strings.TrimSpace(search.Get()))
@@ -369,6 +374,11 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 					v.taskSourceBadge(item, false)
 				})
 				ui.DynamicOn(state.Get, func(string) { v.taskMetadata(item) })
+				ui.Show(func() bool {
+					return state.Get() == downloader.StateFailed && item.Get().Error == network.ErrNoRange.Error()
+				}, func() {
+					ui.Button(v.tr(keyRestartDownload)).Style(controlStyle, s.Height(28), s.AlignSelf(s.Start)).OnClick(func() { v.restartDownload(id) })
+				})
 				taskBar(item.Get)
 			})
 			ui.Row().Style(s.Width(108), s.Gap(6), s.Justify(s.End), s.Shrink(0)).Children(func() {
@@ -451,6 +461,9 @@ func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 }
 
 func (v *desktopShell) taskError(reason string) string {
+	if reason == network.ErrNoRange.Error() {
+		return v.tr(keyNoRange)()
+	}
 	if reason == downloader.ErrDiskSpace.Error() {
 		return v.tr(keyNoSpace)()
 	}
@@ -495,6 +508,17 @@ func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 		}
 		ui.Text(func() string {
 			switch t.State {
+			case downloader.StateResolving:
+				switch item.Get().Step {
+				case downloader.CheckingPrefix:
+					return v.tr(keyCheckingPrefix)()
+				case downloader.Resuming:
+					return fmt.Sprintf(v.tr(keyResumingAt)(), size(item.Get().Committed))
+				case downloader.Reconnecting:
+					return v.tr(keyReconnecting)()
+				case downloader.SwitchingRoute:
+					return v.tr(keySwitchRoute)()
+				}
 			case downloader.StateQueued:
 				return v.tr(keyTaskQueued)()
 			case downloader.StatePaused:

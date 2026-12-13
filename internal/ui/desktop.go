@@ -156,8 +156,12 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 			hosts.Set(a.Hosts.Snapshot())
 		})
 	}
-	startTask := func(id string) {
-		run := a.Downloads.PrepareQueued(ctx, id, func(downloader.Task) { post(func() { v.refreshTasks(false) }) })
+	launch := func(id string, restart bool) {
+		prepare := a.Downloads.PrepareQueued
+		if restart {
+			prepare = a.Downloads.PrepareRestartQueued
+		}
+		run := prepare(ctx, id, func(downloader.Task) { post(func() { v.refreshTasks(false) }) })
 		v.work(func() {
 			err := run()
 			a.RecordEvent(keyDownload, err)
@@ -170,20 +174,33 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 			report(err)
 		})
 	}
-	download := func(resource downloader.Resource, name string) {
+	startTask := func(id string) { launch(id, false) }
+	downloadBatch := func(items []downloader.Selection) {
 		v.work(func() {
 			dir, err := downloadDirectory(a.Preferences().Directory)
 			if err != nil {
 				report(err)
 				return
 			}
-			task, err := a.Downloads.EnqueueIn(ctx, resource, dir, name)
-			if err != nil {
-				report(err)
-				return
-			}
-			post(func() { v.refreshTasks(false); page.Set(pageDownloads); startTask(task.ID) })
+			added, err := a.Downloads.EnqueueSelection(ctx, dir, items)
+			post(func() {
+				v.refreshTasks(false)
+				if len(added) != 0 || err == nil {
+					v.showDownloads()
+				}
+				for _, task := range added {
+					startTask(task.ID)
+				}
+				if err != nil {
+					v.alert(errorText(language.Get(), err, false))
+				} else if len(added) < len(items) {
+					v.notice(keyAlreadyQueued)
+				}
+			})
 		})
+	}
+	download := func(resource downloader.Resource, name string) {
+		downloadBatch([]downloader.Selection{{Resource: resource, Name: name}})
 	}
 	query := func(force bool) {
 		if busy.Peek() {
@@ -247,6 +264,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		language: language, page: page, input: input, busy: busy, status: status,
 		release: release, tasks: tasks, light: light, dark: dark,
 		query: func() { query(false) }, requery: func() { query(true) }, download: download, refresh: refresh, resume: startTask,
+		downloadBatch: downloadBatch, restartDownload: func(id string) { launch(id, true) },
 		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, check: v.runChecks,
 
 		fallback: fallback, setFallback: func(enabled bool) {

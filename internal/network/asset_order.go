@@ -48,9 +48,32 @@ type setupKey struct{}
 // One ordered pass has one header deadline. Only the serial request path
 // changes it; the timer callback just cancels the context.
 type assetSetup struct {
-	timer    *time.Timer
-	deadline time.Time
-	retried  bool
+	timer     *time.Timer
+	deadline  time.Time
+	retried   bool
+	attempted bool
+	onSwitch  func()
+}
+
+// ErrNoRange signals that a resume request received a whole file instead.
+var ErrNoRange = errors.New("download route does not support resuming")
+
+func (a *assetSetup) attempting() {
+	if a.attempted && a.onSwitch != nil {
+		a.onSwitch()
+	}
+	a.attempted = true
+}
+
+// Only skip whole responses if the checkpoint has an independent identity.
+// A changed If-Range validator without a digest requires a fresh generation.
+func skipWholeFile(req *http.Request, res *http.Response, digest string) bool {
+	if res.StatusCode != http.StatusOK || req.Header.Get(headerRange) == "" {
+		return false
+	}
+	tag := req.Header.Get(headerIfRange)
+	sum, err := hex.DecodeString(digest)
+	return err == nil && len(sum) == sha256.Size || strings.HasPrefix(tag, `"`) && tag == res.Header.Get(headerETag)
 }
 
 func pauseAssetSetup(ctx context.Context) func() {
@@ -116,7 +139,7 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	}
 	const timeout = 12 * time.Second
 	ctx, cancel := context.WithCancel(req.Context())
-	setup := &assetSetup{deadline: time.Now().Add(timeout), timer: time.AfterFunc(timeout, cancel)}
+	setup := &assetSetup{deadline: time.Now().Add(timeout), timer: time.AfterFunc(timeout, cancel), onSwitch: policy.OnSwitch}
 	res, source, err := s.doAsset(req.WithContext(context.WithValue(ctx, setupKey{}, setup)), policy)
 	stopped := setup.timer.Stop()
 	if err != nil || !stopped || ctx.Err() != nil {
@@ -140,6 +163,8 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 }
 
 func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response, string, error) {
+	setup := req.Context().Value(setupKey{}).(*assetSetup)
+	setup.attempted = policy.AfterBodyFailure
 	order := policy.Order
 	if !order.Valid() {
 		order = s.AssetOrder()
@@ -180,6 +205,10 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			if err == nil {
 				return res, id, nil
 			}
+			// A skipped relay group has no response to supersede the last route.
+			if lastErr != nil && errors.Is(err, errNoAvailableRelay) {
+				continue
+			}
 			source, lastErr = id, err
 			continue
 		}
@@ -189,12 +218,20 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		source = sourceOfficial
 		path := assetPath{route: route, entryHost: req.URL.Hostname()}
 		attempt := req.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path))
+		setup.attempting()
 		res, err := s.do(attempt, nil)
 		if errors.Is(err, ErrBudget) {
 			return nil, source, err
 		}
 		if err != nil {
 			lastErr = err
+			continue
+		}
+		if skipWholeFile(req, res, policy.SHA256) {
+			if err := res.Body.Close(); err != nil {
+				return nil, source, err
+			}
+			lastErr = ErrNoRange
 			continue
 		}
 		status := &StatusError{Status: res.StatusCode, RetryAfter: res.Header.Get(headerRetryAfter)}
@@ -214,6 +251,9 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		// Let the engine's bounded retry resume on the same official path.
 		path := assetPath{route: policy.FailedRoute, entryHost: req.URL.Hostname()}
 		res, err := s.do(req.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path)), nil)
+		if err == nil && skipWholeFile(req, res, policy.SHA256) {
+			return nil, sourceOfficial, errors.Join(ErrNoRange, res.Body.Close())
+		}
 		return res, sourceOfficial, err
 	}
 	return nil, source, lastErr

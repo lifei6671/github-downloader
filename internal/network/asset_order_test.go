@@ -186,6 +186,9 @@ func TestResumeAfterLastRouteDoesNotReplayEarlierRelays(t *testing.T) {
 	if route != SystemDNS || calls != len(RelaySources()) {
 		t.Fatalf(msgFirstPassRouteRelayCalls, route, calls)
 	}
+	s.client.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 206, Header: http.Header{headerContentRange: {testBytes356}}, Request: req, Body: http.NoBody}, nil
+	})
 	req.Header.Set(headerRange, testBytes3)
 	res, _, err = s.DoAsset(req, AssetPolicy{
 		SHA256: testSHA, AfterBodyFailure: true, FailedSource: source, FailedRoute: route,
@@ -200,6 +203,80 @@ func TestResumeAfterLastRouteDoesNotReplayEarlierRelays(t *testing.T) {
 	}()
 	if AssetResponseRoute(res) != SystemDNS || calls != len(RelaySources()) {
 		t.Fatalf(msgResumeRouteRelayCalls, AssetResponseRoute(res), calls)
+	}
+}
+
+func TestResumeSkipsWholeResponsesWithinOnePass(t *testing.T) {
+	for _, allWhole := range []bool{false, true} {
+		s, _ := relayFixture(t, 200, nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(headerRange, testBytes3)
+		calls, switches := 0, 0
+		s.relayClient.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.Header.Get(headerRange) != testBytes3 {
+				t.Fatal(r.Header)
+			}
+			code := 200
+			if calls == 2 && !allWhole {
+				code = 206
+			}
+			return &http.Response{StatusCode: code, Request: r, Body: http.NoBody, Header: make(http.Header)}, nil
+		})
+		res, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA, OnSwitch: func() { switches++ }})
+		if allWhole {
+			if res != nil || !errors.Is(err, ErrNoRange) || calls != len(RelaySources()) {
+				t.Fatal(res, err, calls)
+			}
+		} else {
+			if err != nil || res.StatusCode != 206 || calls != 2 {
+				t.Fatal(res, err, calls)
+			}
+			if err := res.Body.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if switches != calls {
+			t.Fatal(switches, calls)
+		}
+	}
+}
+
+func TestResumePreservesNoRangeWhenRelaysCooling(t *testing.T) {
+	s, calls := relayFixture(t, http.StatusOK, nil)
+	s.mu.Lock()
+	for _, state := range s.relays {
+		state.status.CoolingUntil = time.Now().Add(time.Minute)
+	}
+	s.mu.Unlock()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(headerRange, testBytes3)
+	res, source, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA})
+	if res != nil || source != sourceOfficial || !errors.Is(err, ErrNoRange) || *calls != 0 {
+		t.Fatal(res, source, err, *calls)
+	}
+}
+
+func TestChangedValidatorCannotResumeThroughRelay(t *testing.T) {
+	s, calls := relayFixture(t, 200, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(headerRange, testBytes3)
+	req.Header.Set(headerIfRange, `"old"`)
+	res, _, err := s.DoAsset(req, AssetPolicy{})
+	if err != nil || res.StatusCode != 200 || *calls != 0 {
+		t.Fatal(res, err, *calls)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

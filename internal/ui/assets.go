@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/assetmatch"
+	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
 )
@@ -62,13 +63,43 @@ func assetGroup(m assetmatch.Match) string {
 	}
 }
 
+var (
+	assetSecondary   = s.Of(controlStyle, hairline, s.Background(s.Palette.Surface), s.TextColor(accentText))
+	assetActionStyle = s.Of(releaseAction, s.Height(26), s.Radius(13), s.FontSize(12), s.Gap(4), s.Padding(0, 10))
+)
+
 func (v *desktopShell) releaseAssets(release func() github.Release, showHeading bool) {
 	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
 	all := ui.NewMemoFunc(func() []assetmatch.Match {
 		return assetmatch.RankForLanguage(release(), runtime.GOOS, runtime.GOARCH, v.language.Get())
 	}, nil)
 	sources := ui.NewMemoFunc(func() []assetmatch.Match { return sourceArchives(release()) }, nil)
+	assets := ui.NewMemoFunc(func() []github.Asset {
+		files := append([]github.Asset(nil), release().Assets...)
+		for _, row := range sources.Get() {
+			files = append(files, row.Asset)
+		}
+		return files
+	}, nil)
+	page := pageRelease
+	if !showHeading {
+		page = pageLibrary
+	}
+	status := v.observeAssets(page, release, assets.Get)
+	multi := ui.NewSignal(false)
+	checked := ui.NewMemoFunc(func() map[github.Asset]*ui.Signal[bool] {
+		items := make(map[github.Asset]*ui.Signal[bool])
+		for _, a := range assets.Get() {
+			items[a] = ui.NewSignal(false)
+		}
+		return items
+	}, nil)
+	expanded := make(map[string]*ui.Signal[bool])
+	for _, key := range []string{keyReleaseAliases, keyReleaseComponents, keyReleaseChecks, keyReleaseExtras, keyReleaseSourceGroup, keyReleaseSources} {
+		expanded[key] = ui.NewSignal(false)
+	}
 	ui.WatchFunc(release, func(_, _ github.Release) {
+		multi.Set(false)
 		osKey, cpuKey := nativeFilters(all.Get())
 		system.Set(osKey)
 		arch.Set(cpuKey)
@@ -104,10 +135,63 @@ func (v *desktopShell) releaseAssets(release func() github.Release, showHeading 
 				ui.Text(v.tr(keyReleaseAssets)).Style(headingStyle)
 			}
 			ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseCount)(), count(), len(all.Get())+len(sources.Get())) }).Style(badgeStyle(accentText, insetColor))
+			modeLabel := func() string {
+				if multi.Get() {
+					return v.tr(keyCancel)()
+				}
+				return v.tr(keyMultiSelect)()
+			}
+			ui.Button(emptyString).Label(modeLabel).Style(assetSecondary, assetActionStyle).OnClick(func() {
+				if multi.Peek() {
+					for _, pick := range checked.Get() {
+						pick.Set(false)
+					}
+				}
+				multi.Set(!multi.Peek())
+			}).Disabled(func() bool { return len(assets.Get()) == 0 }).Children(func() {
+				ui.DynamicOn(multi.Get, func(active bool) {
+					icon := iconCheckboxCircle
+					if active {
+						icon = iconClose
+					}
+					ui.Icon(icons.Must(icon)).Style(s.Width(14), s.Height(14))
+				})
+				ui.Text(modeLabel).Style(s.SingleLine(true))
+			})
 		})
 		ui.Row().Style(s.Gap(10), s.Shrink(0)).Children(func() {
 			tabs(system, keyReleasePlatform, keyReleaseWindows, keyReleaseDarwin, keyReleaseLinux, keyReleaseOther)
 			tabs(arch, keyReleaseArch, keyReleaseAmd64, keyReleaseArm64, keyReleaseOther)
+		})
+	})
+	ui.Show(multi.Get, func() {
+		v.selectionBar(func() []github.Asset {
+			var rows []github.Asset
+			for key, group := range groups.Get() {
+				if open := expanded[key]; open != nil && !open.Get() {
+					continue
+				}
+				for _, row := range group {
+					if status(row.Asset).available() {
+						rows = append(rows, row.Asset)
+					}
+				}
+			}
+			return rows
+		}, func() []github.Asset {
+			var picked []github.Asset
+			for _, a := range assets.Get() {
+				if checked.Get()[a].Get() && status(a).available() {
+					picked = append(picked, a)
+				}
+			}
+			return picked
+		}, checked.Get, func(picked []github.Asset) {
+			items := make([]downloader.Selection, 0, len(picked))
+			for _, a := range picked {
+				items = append(items, downloader.Selection{Resource: v.releaseResource(release(), a), Name: a.Name})
+			}
+			v.downloadBatch(items)
 		})
 	})
 	ui.Show(func() bool { return count() == 0 }, func() {
@@ -127,7 +211,14 @@ func (v *desktopShell) releaseAssets(release func() github.Release, showHeading 
 				ui.Show(func() bool { return len(rows()) > 0 }, func() {
 					content := func() {
 						ui.For(rows, func(row assetmatch.Match) assetmatch.Match { return row }, func(row assetmatch.Match) {
-							v.assetRow(row, key == keyReleaseSources, func() { v.downloadRelease(release(), row.Asset) })
+							v.assetRow(row, key == keyReleaseSources, func(button s.Attr) {
+								state := func() assetStatus { return status(row.Asset) }
+								ui.Show(func() bool { return multi.Get() && state().available() }, func() {
+									ui.Checkbox(checked.Get()[row.Asset], emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), row.Name) }).Style(s.Padding(8))
+								}, func() {
+									v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, button)
+								})
+							})
 						})
 					}
 					if key == keyReleaseSuggested || key == keyReleasePackages {
@@ -144,7 +235,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, showHeading 
 						content()
 						return
 					}
-					open := ui.NewSignal(false)
+					open := expanded[key]
 					ui.Watch(func() string { r := release(); return r.Owner + pathSlash + r.Repo + pathSlash + r.Tag }, func(_, _ string) { open.Set(key == keyReleaseSources && len(release().Assets) == 0) })
 					ui.Button(emptyString).Label(v.tr(key)).Expanded(open.Get).Style(quietButtonStyle, rowStyle, s.Height(32), s.Radius(12), s.Padding(0, 12), s.Background(pair(hexF6F7FF, hex202635))).OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
 						ui.Text(v.tr(key)).Style(captionStyle, s.FontWeight(s.Medium))
@@ -159,9 +250,9 @@ func (v *desktopShell) releaseAssets(release func() github.Release, showHeading 
 	})
 }
 
-func (v *desktopShell) assetRow(row assetmatch.Match, source bool, download func()) {
+func (v *desktopShell) assetRow(row assetmatch.Match, source bool, action func(s.Attr)) {
 	fill, border := pair(hexF6F7FF, hex202635), separatorColor
-	button := s.Of(controlStyle, hairline, s.Background(s.Palette.Surface), s.TextColor(accentText))
+	button := assetSecondary
 	icon, ink, bg := iconFolder, s.Palette.TextMuted, panelColor
 	switch {
 	case row.Recommended:
@@ -242,6 +333,6 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, download func
 				}
 			})
 		})
-		v.ioAction(keyDownload, v.tr(keyDownload), download).Style(button, releaseAction)
+		action(button)
 	})
 }

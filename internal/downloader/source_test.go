@@ -145,6 +145,43 @@ type sourceClient struct {
 	source, expected string
 }
 
+func TestRetainPrefixUntilExplicitRestart(t *testing.T) {
+	e, s, path := fixture(t, nil)
+	client := &retryClient{Client: s.Client(), err: network.ErrNoRange, relayData: testGood}
+	e.http = client
+	task, err := e.Enqueue(t.Context(), Resource{URL: s.URL, Size: 4, SHA256: digest(testGood)}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.State = StatePaused
+	task.Committed = 2
+	task.PrefixSHA256 = digest(testGood[:2])
+	if err := os.WriteFile(task.TempPath, []byte(testGood[:2]), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.save(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		seen := map[TransferStep]bool{}
+		err := e.RunQueued(t.Context(), task.ID, func(t Task) { seen[t.Step] = true })
+		saved := e.Tasks()[0]
+		if !errors.Is(err, network.ErrNoRange) || !seen[CheckingPrefix] || !seen[Resuming] || saved.Generation != 1 || saved.Committed != 2 || saved.Step != 0 || saved.State != StateFailed {
+			t.Fatal(saved, seen, err)
+		}
+		if b, err := os.ReadFile(task.TempPath); err != nil || string(b) != testGood[:2] {
+			t.Fatal(b, err)
+		}
+	}
+	client.err = nil
+	if err := e.PrepareRestartQueued(t.Context(), task.ID, nil)(); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Tasks()[0]; got.Generation != 2 || got.State != StateCompleted || got.FinalSHA256 != digest(testGood) {
+		t.Fatal(got)
+	}
+}
+
 func (c *sourceClient) DoAsset(req *http.Request, policy network.AssetPolicy) (*http.Response, string, error) {
 	if policy.SHA256 != c.expected {
 		return nil, c.source, errors.New(testTrustedDigestWasNotPassedToTransport)
