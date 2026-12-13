@@ -1,101 +1,105 @@
-<img src="resources/icon.png" width="80" height="80" alt="GitHub Downloader Logo">
+<p align="center">
+  <img src="resources/icon.png" width="96" height="96" alt="GitHub Downloader 图标">
+</p>
 
-# GitHub Downloader
+<h1 align="center">GitHub Downloader</h1>
 
-面向 GitHub 公开 Release 的 Windows 和 macOS 原生客户端。支持应用内官方域名映射、版本查询、单流下载、暂停续传、SHA-256 校验、应用库及 SQLite 状态恢复。
+<p align="center">
+  <strong>GitHub 网页能打开，安装包却总是下不动？</strong><br>
+  连接失败自动换地址，下载中断支持续传。
+</p>
 
-桌面界面以 [Stitch 视觉稿](docs/design/README.md) 为准。开发前阅读 [设计基准](DESIGN.md) 和 [MyGo UI 规范](docs/ui-design.md)。当前程序与目标稿的差异见[实施记录](docs/implementation-status.md)。
+<p align="center">
+  <a href="https://github.com/lifei6671/github-downloader/releases/download/v0.1.0/github-downloader-setup-0.1.0-amd64.exe"><strong>下载 Windows x64 版</strong></a> ·
+  <a href="https://github.com/lifei6671/github-downloader/releases/download/v0.1.0/github-downloader-0.1.0.dmg"><strong>下载 macOS 通用版</strong></a>
+</p>
 
-## 开发与构建
+<p align="center">
+  v0.1.0 · <a href="https://github.com/lifei6671/github-downloader/releases/download/v0.1.0/github-downloader-0.1.0-windows-amd64.zip">Windows ZIP</a> ·
+  <a href="https://github.com/lifei6671/github-downloader/releases/latest">最新发布</a> ·
+  <a href="#安装与首次打开">安装说明</a>
+</p>
 
-依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.12、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](docs/implementation-status.md)。
+GitHub Downloader 是一款免费开源的 Windows 和 macOS 下载工具，帮助你在国内网络下更稳定地下载 **GitHub Releases 上的安装包、压缩包和命令行工具**。
 
-### macOS
+把公开仓库地址、Release 页面链接或附件直链粘到「版本查询」，选好文件就能下载。无需登录 GitHub，也不用自己找镜像、改 Hosts 或配置系统代理。
 
-在安装了 Xcode Command Line Tools 的 Mac 上，从仓库根目录执行以下命令。
+![深色模式下的下载任务，四个来自 GitHub 官方的文件均已通过 SHA-256 校验](docs/screenshots/downloads.png)
+
+## 它怎么帮你把文件下完？
+
+项目主页和安装包往往来自不同的服务器。即使能浏览代码、看更新日志，点击下载时也可能连不上 GitHub 的附件服务器。
+
+- **连不上时，自动尝试其他地址。** 应用默认先用优选 IP 直连 GitHub，连接失败后再尝试系统 DNS 解析出的地址。整个过程只影响应用自己的请求。
+- **下载中断后，保留已下载的进度。** 在「下载任务」点「继续」或「重试」。如果服务器支持续传、文件未变且已有内容通过校验，就能从上次保存的位置接着下。
+- **下载完成后，核对文件是否完整。** 如果有官方 SHA-256 摘要，应用默认会自动校验。下载来源和校验结果都显示在文件名旁边。
+
+如果官方连接仍不稳定，可以在「网络诊断」里分别检查网页、API 和附件服务器。也可以在「应用设置 → 网络优化」里启用备用下载通道。**第三方通道默认关闭**，仅用于有可信 SHA-256 摘要的公开附件。
+
+## 一个版本有 24 个文件，该下哪一个？
+
+试试在「版本查询」里输入 `cli/cli`。以 GitHub CLI 的 `v2.107.0` 为例，在搭载 Apple 芯片的 Mac 上，应用会从 24 个文件中挑出 `gh_2.107.0_macOS_arm64.zip`，放在列表第一位。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/release-dark.png">
+  <img src="docs/screenshots/release-light.png" width="100%" alt="查询 GitHub CLI 的 24 个发行文件，适合当前 Mac 的 ARM64 压缩包排在第一位">
+</picture>
+
+给另一台电脑下载也很方便。选中 **Windows** 和 **x64**，列表就只显示匹配的文件。需要旧版时，切换版本或直接粘贴那一版的 Release 链接。
+
+## 下次想更新，先看「我的应用」
+
+下载成功后，项目会自动收录到「我的应用」。每张卡片都把 **最近下载版本** 和 **最新稳定版** 并排显示。
+
+比如下图中的 jq，上次下载的是 `jq-1.8.1`。点「查看版本」就能读到 `jq-1.8.2` 的更新日志，再决定要不要下载。
+
+还没下载过的项目也能手动添加。常用的可以收藏置顶，暂时不想跟进的可以单独暂停检查。
+
+![我的应用按仓库展示下载记录，收藏的 GitHub Downloader 已是最新版，jq 的两个版本不同](docs/screenshots/library.png)
+
+## 安装与首次打开
+
+**Windows x64** 下载并运行安装程序即可。使用免安装版时，请先完整解压 ZIP，再打开文件夹中的 `GitHub Downloader.exe`。
+
+**macOS** 的 DMG 同时支持 Apple Silicon 和 Intel。打开 DMG，把 GitHub Downloader 拖到「应用程序」，再从那里启动。
+
+<details>
+<summary>macOS 提示无法验证开发者，怎么打开？</summary>
+
+当前版本使用临时签名，未使用 Apple Developer ID 签名，也未经过 Apple 公证。仅在确认文件来自[本项目发布页](https://github.com/lifei6671/github-downloader/releases/latest)且未被篡改后继续。
+
+1. 从「应用程序」尝试打开一次，关闭系统提示。
+2. 前往「系统设置 → 隐私与安全性」，向下滚动到「安全性」。
+3. 在 GitHub Downloader 旁点击「仍要打开」，按提示验证身份并确认打开。
+
+如果系统明确提示应用已损坏或会损害电脑，请停止安装。参阅 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
+
+</details>
+
+<details>
+<summary>会自动更新我下载的软件吗？</summary>
+
+不会。「我的应用」记录你下载过的版本，不扫描电脑上的已安装软件。是否下载和安装新版由你决定。
+
+GitHub Downloader 自身支持[应用内更新](docs/software-updates.md)。打开「应用设置 → 关于软件」即可检查更新。
+
+</details>
+
+<details>
+<summary>想用命令行下载或写脚本？</summary>
+
+在[发布页](https://github.com/lifei6671/github-downloader/releases/latest)下载文件名包含 `-cli-` 的 ZIP。先退出桌面应用，再进入解压出的 `github-downloader-cli` 目录，运行以下命令查询 GitHub CLI 的最新版本。
 
 ```sh
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -platform darwin/universal -skip-dmg
-open "build/darwin-universal/GitHub Downloader.app"
+./github-downloader-cli release cli/cli
 ```
 
-用 `⌘,` 打开设置。启用「关闭窗口后在菜单栏保持运行」后，关窗不会中断下载，单击菜单栏图标可恢复窗口，`⌘Q` 退出应用。默认下载目录为 `~/Downloads/GitHub Downloader`，状态保存在 `~/Library/Application Support/GitHubDownloader/state.db`。
+更多用法见[命令行与构建指南](docs/build-and-cli.md#cli)。
 
-运行 `go run ./scripts/release -out build/preview` 可在新目录中生成 DMG、独立的 Universal CLI ZIP 和 `SHA256SUMS`。打开 DMG 后将应用拖到「应用程序」，从可写位置启动。当前使用临时签名，未做 Developer ID 签名或公证。构建目标为 macOS 13.0 起，旧系统和 Intel 实机兼容性待验证。
+</details>
 
-### Windows x64
+## 参与项目
 
-```powershell
-go test ./...
-go vet ./...
-go test -race ./internal/...
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -skip-installer
-go build -o build/github-downloader-cli.exe ./cmd/cli
-```
+遇到下载问题，欢迎[提交 Issue](https://github.com/lifei6671/github-downloader/issues/new)，附上操作系统、公开仓库链接和错误提示。请隐去个人路径、令牌和临时下载地址。
 
-原生程序输出为 `build/windows-amd64/GitHub Downloader.exe`。状态默认保存在系统用户配置目录下的 `GitHubDownloader/state.db`；Windows 对应 `%APPDATA%/GitHubDownloader/state.db`。CLI 可通过 `--data-dir` 使用独立状态目录。
-
-### Windows x64 打包
-
-在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.12/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
-
-推荐使用安装器按当前用户安装。免安装版需将整个目录解压到可写位置，保留 `.mygo-files` 及资源文件。两个版本共用用户配置和下载记录。
-
-## 软件更新
-
-桌面程序每 24 小时检查一次自身更新，也可以在「应用设置 → 关于软件」手动检查。检查和下载直接使用 GitHub Releases 发行附件，不消耗 GitHub REST API 配额。看到「新」徽章时，点击关于页的「有新版本」查看更新日志。选择「下载更新」即可原地更新程序，下载任务完成或暂停后再重启。应用库与仓库查询仍采用各自的版本检查策略。
-
-更新优先下载与当前版本匹配的签名补丁，无法应用时自动改用完整更新包。下次启动使用新版，无需重新运行安装器。签名构建、GitHub Actions 草稿流程与验收见[桌面更新说明](docs/software-updates.md)。
-
-## CLI
-
-下例使用 Windows 可执行文件路径。macOS 可执行 `go build -o build/github-downloader-cli ./cmd/cli`，将示例中的程序路径换成 `./build/github-downloader-cli`。全局参数放在子命令之前。
-
-```powershell
-build/github-downloader-cli.exe hosts
-build/github-downloader-cli.exe release jqlang/jq
-build/github-downloader-cli.exe release https://github.com/jqlang/jq/releases/tag/jq-1.8.2
-build/github-downloader-cli.exe download <原始附件URL> <新文件路径> [官方SHA256]
-build/github-downloader-cli.exe tasks
-build/github-downloader-cli.exe resume <任务ID>
-build/github-downloader-cli.exe --system-dns release jqlang/jq
-```
-
-`download` 可用 Ctrl+C 暂停，之后用同一状态目录中的任务 ID 恢复。只接受原始公开 GitHub Release 附件入口；临时签名地址不持久化。显式提供的摘要需来自独立可信来源；CLI 不把用户输入的摘要来源自动认证为 GitHub 官方。原生界面从官方资产 API 获取摘要并关联资产身份。
-
-已准入的官方域名及已启用的备用服务可经系统 DNS 返回的 `198.18.0.0/15` 尝试 TUN 连接，仅限原域名 HTTPS 443，保留证书校验。其他特殊地址仍拒绝。若当前映射或 TUN 不可用，可显式配置已验证的公网候选。
-
-```powershell
-build/github-downloader-cli.exe candidate github.com <公网IP>
-build/github-downloader-cli.exe candidate release-assets.githubusercontent.com <公网IP1> <公网IP2>
-```
-
-本地候选与 HelloGitHub 快照分开保存，一小时过期，仍使用原始域名和正常 TLS 验证。程序不修改系统 DNS、Hosts、代理或证书。候选地址应按当前网络验证，不把文档中的实验 IP 作为永久配置。
-
-## 验证与范围
-
-普通测试不依赖互联网。手动开启真实公开资源验收：
-
-```powershell
-$env:GHD_LIVE_TEST = '1'
-go test ./tests -run TestOfficialDownloadResume -v -count=1
-```
-
-需要本地候选时，可通过 `GHD_LIVE_CANDIDATES` 提供测试专用的主机到 IP 数组 JSON；不会修改用户配置或系统网络。验收只读取官方公开元数据和附件，不执行下载文件。
-
-本轮进度、实际网络限制及未验证部分见 [实施与验收记录](docs/implementation-status.md)，完整设计见 [技术文档](docs/README.md)。M2 能力及边界见 [核验记录](docs/m2-verification.md)。完整管理页面、M3 完善和多运营商对照仍按后续阶段推进。
-
-## 附件回退
-
-默认关闭。在代理通道页或 CLI 显式启用已核验的 GH-Proxy 主站/CDN/EdgeOne 和 GHProxy.net，支持有序回退、同运营方共享限流、实际来源显示及逐项分段检测。清单和实测见 [DevSidecar 通道融合](docs/devsidecar-proxies.md)：
-
-```powershell
-build/github-downloader-cli.exe fallback
-build/github-downloader-cli.exe fallback on
-build/github-downloader-cli.exe relay-test ghproxy-net
-build/github-downloader-cli.exe fallback off
-```
-
-只在官方连接/传输故障或允许的服务错误后回退，官方 401/403/404/429 不触发回退。首批仅支持已有可信 SHA-256 的附件，最终匹配才保存。CLI 下载使用独立可信来源提供摘要；桌面查询可从官方 API 或官方网页取得摘要。`--system-dns` 对照模式当次不使用回退，不更改已保存开关。
-
-若服务域名的系统路由连接失败，可用现有 `candidate <服务主机> <公网IP>` 命令显式配置一小时候选，仍核验服务域名 TLS。不要使用未经当前网络核验的长期固定 IP，也不要关闭证书或特殊地址校验。GUI 和 CLI 共用状态目录时互斥打开，配置时先退出 GUI，或通过 `--data-dir` 使用独立目录。
+[从源码构建](docs/build-and-cli.md) · [技术文档](docs/README.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [MIT 许可证](LICENSE)

@@ -30,6 +30,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [构建与命令行指南](build-and-cli.md) | 本地构建与打包、CLI 下载和续传、网络排查 |
 | [产品需求与范围](product-requirements.md) | 交付范围、用户体验、优先级 |
 | [系统架构](architecture.md) | 模块边界、依赖、数据与接口 |
 | [官方连接优化](network-optimization.md) | 域名 IP 候选、探测、直连优先、故障转移 |

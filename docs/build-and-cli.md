@@ -1,0 +1,101 @@
+# 构建与命令行指南
+
+想直接使用桌面应用？请前往 [GitHub Releases](https://github.com/lifei6671/github-downloader/releases/latest) 下载安装包。首次在 Mac 上打开时，见 [安装说明](../README.md#安装与首次打开)。
+
+从源码开发时，请先阅读[设计基准](../DESIGN.md)、[界面规范](ui-design.md)和[技术文档索引](README.md)。界面参考 [Stitch 视觉稿](design/README.md)，各阶段的实测范围见[实施记录](implementation-status.md)。
+
+## 开发与构建
+
+依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.12、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](implementation-status.md)。
+
+### macOS
+
+在安装了 Xcode Command Line Tools 的 Mac 上，从仓库根目录执行以下命令。
+
+```sh
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -platform darwin/universal -skip-dmg
+open "build/darwin-universal/GitHub Downloader.app"
+```
+
+用 `⌘,` 打开设置。启用「关闭窗口后在菜单栏保持运行」后，关窗不会中断下载，单击菜单栏图标可恢复窗口，`⌘Q` 退出应用。默认下载目录为 `~/Downloads/GitHub Downloader`，状态保存在 `~/Library/Application Support/GitHubDownloader/state.db`。
+
+运行 `go run ./scripts/release -out build/preview` 可在新目录中生成 DMG、独立的 Universal CLI ZIP 和 `SHA256SUMS`。打开 DMG 后将应用拖到「应用程序」，从可写位置启动。当前使用临时签名，未做 Developer ID 签名或公证。构建目标为 macOS 13.0 起，旧系统和 Intel 实机兼容性待验证。
+
+### Windows x64
+
+```powershell
+go test ./...
+go vet ./...
+go test -race ./internal/...
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -skip-installer
+go build -o build/github-downloader-cli.exe ./cmd/cli
+```
+
+原生程序输出为 `build/windows-amd64/GitHub Downloader.exe`。状态默认保存在系统用户配置目录下的 `GitHubDownloader/state.db`；Windows 对应 `%APPDATA%/GitHubDownloader/state.db`。CLI 可通过 `--data-dir` 使用独立状态目录。
+
+### Windows x64 打包
+
+在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.12/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
+
+推荐使用安装器按当前用户安装。免安装版需将整个目录解压到可写位置，保留 `.mygo-files` 及资源文件。两个版本共用用户配置和下载记录。
+
+## 软件更新
+
+桌面程序每 24 小时检查一次自身更新，也可以在「应用设置 → 关于软件」手动检查。检查和下载直接使用 GitHub Releases 发行附件，不消耗 GitHub REST API 配额。看到「新」徽章时，点击关于页的「有新版本」查看更新日志。选择「下载更新」即可原地更新程序，下载任务完成或暂停后再重启。应用库与仓库查询仍采用各自的版本检查策略。
+
+更新优先下载与当前版本匹配的签名补丁，无法应用时自动改用完整更新包。下次启动使用新版，无需重新运行安装器。签名构建、GitHub Actions 草稿流程与验收见[桌面更新说明](software-updates.md)。
+
+## CLI
+
+在 [Releases](https://github.com/lifei6671/github-downloader/releases/latest) 下载文件名含 `-cli-` 的对应平台 ZIP，解压即可使用。也可以从源码构建。桌面程序和 CLI 不能同时打开同一状态目录，请先退出桌面程序，或通过 `--data-dir` 指定独立目录。
+
+下例使用 Windows 可执行文件路径。macOS 可执行 `go build -o build/github-downloader-cli ./cmd/cli`，将示例中的程序路径换成 `./build/github-downloader-cli`。全局参数放在子命令之前。
+
+```powershell
+build/github-downloader-cli.exe hosts
+build/github-downloader-cli.exe release jqlang/jq
+build/github-downloader-cli.exe release https://github.com/jqlang/jq/releases/tag/jq-1.8.2
+build/github-downloader-cli.exe download <原始附件URL> <新文件路径> [官方SHA256]
+build/github-downloader-cli.exe tasks
+build/github-downloader-cli.exe resume <任务ID>
+build/github-downloader-cli.exe --system-dns release jqlang/jq
+```
+
+`download` 可用 Ctrl+C 暂停，之后用同一状态目录中的任务 ID 恢复。只接受原始公开 GitHub Release 附件入口；临时签名地址不持久化。手动传入的摘要应来自独立可信来源。CLI 会用它校验文件，并区分用户提供的摘要和官方摘要。
+
+已准入的官方域名及已启用的备用服务可经系统 DNS 返回的 `198.18.0.0/15` 尝试 TUN 连接，仅限原域名 HTTPS 443，保留证书校验。其他特殊地址仍拒绝。若当前映射或 TUN 不可用，可显式配置已验证的公网候选。
+
+```powershell
+build/github-downloader-cli.exe candidate github.com <公网IP>
+build/github-downloader-cli.exe candidate release-assets.githubusercontent.com <公网IP1> <公网IP2>
+```
+
+本地候选与 HelloGitHub 快照分开保存，一小时过期，仍使用原始域名和正常 TLS 验证。程序不修改系统 DNS、Hosts、代理或证书。候选地址应按当前网络验证。文档中的实验 IP 仅适用于当时的网络环境。
+
+## 验证与范围
+
+普通测试不依赖互联网。以下命令会访问公开 GitHub 资源，验证实际下载和续传。
+
+```powershell
+$env:GHD_LIVE_TEST = '1'
+go test ./tests -run TestOfficialDownloadResume -v -count=1
+```
+
+需要本地候选时，可通过 `GHD_LIVE_CANDIDATES` 提供测试专用的主机到 IP 数组 JSON；不会修改用户配置或系统网络。验收只读取官方公开元数据和附件，不执行下载文件。
+
+本轮进度、实际网络限制及未验证部分见 [实施与验收记录](implementation-status.md)，完整设计见 [技术文档](README.md)。M2 能力及边界见 [核验记录](m2-verification.md)。不同运营商和地区的表现可能不同。
+
+## 附件回退
+
+第三方通道默认关闭。在「应用设置 → 网络优化」中开启后，可在「下载通道」调整顺序。内置通道和实测结果见 [DevSidecar 通道融合](devsidecar-proxies.md)。也可以通过 CLI 查看状态、启用、检测和关闭通道。
+
+```powershell
+build/github-downloader-cli.exe fallback
+build/github-downloader-cli.exe fallback on
+build/github-downloader-cli.exe relay-test ghproxy-net
+build/github-downloader-cli.exe fallback off
+```
+
+采用官方优先顺序时，仅在官方连接或传输故障、允许回退的服务错误后切换通道。官方 401/403/404/429 不触发回退。首批仅支持已有可信 SHA-256 的附件，最终匹配才保存。CLI 下载使用独立可信来源提供摘要；桌面查询可从官方 API 或官方网页取得摘要。`--system-dns` 对照模式当次不使用回退，不更改已保存开关。
+
+若服务域名的系统路由连接失败，可用现有 `candidate <服务主机> <公网IP>` 命令显式配置一小时候选，仍核验服务域名 TLS。不要使用未经当前网络核验的长期固定 IP，也不要关闭证书或特殊地址校验。
