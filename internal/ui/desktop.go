@@ -203,13 +203,10 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		downloadBatch([]downloader.Selection{{Resource: resource, Name: name}})
 	}
 	query := func(force bool) {
-		if busy.Peek() {
+		if !v.beginQuery() {
 			return
 		}
 		text := input.Peek()
-		busy.Set(true)
-		status.Set(keyWorking)
-
 		v.work(func() {
 			q, err := github.Parse(text)
 			if err != nil {

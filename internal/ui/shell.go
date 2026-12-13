@@ -237,8 +237,10 @@ func (v *desktopShell) pageHeader(key string, subtitle func() string, actions fu
 	ui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Gap(3)).Children(func() {
 		line(func() {
 			ui.Text(v.tr(key)).Style(flexible, s.FontSize(28), s.FontWeight(s.Bold), s.SingleLine(true))
-			ui.Show(v.busy, func() {
-				ui.Spinner().Label(v.tr(keyWaitingIo))
+			ui.Show(func() bool { return v.busy.Get() && v.status.Get() != emptyString }, func() {
+				if key != pageRelease {
+					ui.Spinner().Label(v.tr(keyWaitingIo))
+				}
 				ui.Text(func() string { return v.tr(v.status.Get())() }).Style(captionStyle)
 			})
 			actions()

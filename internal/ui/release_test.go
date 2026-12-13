@@ -18,6 +18,55 @@ import (
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
+func TestReleaseProgressStaysOnTrigger(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		tt, v := shellWithTheme(t, dark)
+		tt.SetTitleBar(ui.TitleBar{Height: 64, Left: 78})
+		var finish func()
+		v.background = func(f func()) { finish = f }
+		v.post = func(f func()) { f() }
+		v.query = func() {
+			if !v.beginQuery() {
+				t.Fatal("query unexpectedly blocked")
+			}
+			v.work(func() { v.busy.Set(false) })
+		}
+		v.requery = v.query
+		for _, name := range []string{wantQuery, wantRefreshPage} {
+			click(t, tt, name)
+			tt.Advance(300 * time.Millisecond)
+			if tt.HasText(v.tr(keyWorking)()) {
+				t.Fatal("duplicate query status in header")
+			}
+			for _, label := range []string{wantQuery, wantRefreshPage} {
+				button, ok := tt.AccessNamed(label)
+				if !ok || !button.Disabled || button.Busy != (label == name) {
+					t.Fatalf("clicked %q, got %+v", name, button)
+				}
+			}
+			spinner, ok := tt.Find(v.tr(keyWaitingIo)())
+			button, _ := tt.Find(name)
+			if !ok || !button.Contains(spinner.Center()) {
+				t.Fatalf("spinner %v outside %q %v", spinner, name, button)
+			}
+			finish()
+			tt.Frame()
+			if _, ok := tt.Find(v.tr(keyWaitingIo)()); ok {
+				t.Fatal(msgProgressDidNotEnd)
+			}
+		}
+		v.queryRelease(v.input.Peek())
+		tt.Frame()
+		if !tt.HasText(v.tr(keyWorking)()) {
+			t.Fatal("missing status for a query without a button")
+		}
+		if _, ok := tt.Find(v.tr(keyWaitingIo)()); ok {
+			t.Fatal("unexpected spinner next to Refresh")
+		}
+		finish()
+	}
+}
+
 func TestReleaseRefreshNeverSubmitsAssetURL(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)

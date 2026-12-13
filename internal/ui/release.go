@@ -62,6 +62,21 @@ func releaseURL(r github.Release) string {
 	return link
 }
 
+func (v *desktopShell) beginQuery() bool {
+	if v.busy.Peek() {
+		return false
+	}
+	// Only Enter and the version picker need a header message. Buttons
+	// already show their own progress while their work is pending.
+	if v.actionPending == nil {
+		v.status.Set(keyWorking)
+	} else {
+		v.status.Set(emptyString)
+	}
+	v.busy.Set(true)
+	return true
+}
+
 func (v *desktopShell) queryRelease(input string) {
 	if v.busy.Peek() {
 		return
