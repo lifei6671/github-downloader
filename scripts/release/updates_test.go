@@ -12,6 +12,12 @@ import (
 )
 
 func TestCollectSignedUpdates(t *testing.T) {
+	for _, target := range []string{windowsTarget, macTarget} {
+		t.Run(target, func(t *testing.T) { checkSignedUpdates(t, target) })
+	}
+}
+
+func checkSignedUpdates(t *testing.T, target string) {
 	pub, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -20,10 +26,10 @@ func TestCollectSignedUpdates(t *testing.T) {
 	c.Updates.PublicKey = base64.StdEncoding.EncodeToString(pub)
 	c.Updates.GitHub = "owner/repo"
 	c.Updates.Deltas = 3
-	const archive = "app-1.2.3-windows-amd64.tar.gz"
-	const delta = "app-1.2.2-to-1.2.3-windows-amd64.delta"
-	const manifest = "update-windows-amd64.json"
-	for _, mode := range []string{"first", "incremental", "changed-file", "wrong-kind", "wrong-repo", "missing-delta"} {
+	archive := "app-1.2.3-" + target + ".tar.gz"
+	delta := "app-1.2.2-to-1.2.3-" + target + ".delta"
+	manifest := "update-" + target + ".json"
+	for _, mode := range []string{"first", "incremental", "changed-file", "wrong-platform", "wrong-kind", "wrong-repo", "missing-delta"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, dest := t.TempDir(), t.TempDir()
 			write := func(name string, b []byte) {
@@ -35,7 +41,11 @@ func TestCollectSignedUpdates(t *testing.T) {
 			sign := func(name, kind, from, data string) updateFile {
 				write(name, []byte(data))
 				digest := sha256.Sum256([]byte(data))
-				statement := fmt.Sprintf("mygo-update-file-2\napp test.app\nkind %s\ntarget windows-amd64\nversion 1.2.3\nfrom %s\nsha256 %x\n", kind, from, digest)
+				signedTarget := target
+				if mode == "wrong-platform" {
+					signedTarget = "darwin-arm64"
+				}
+				statement := fmt.Sprintf("mygo-update-file-2\napp test.app\nkind %s\ntarget %s\nversion 1.2.3\nfrom %s\nsha256 %x\n", kind, signedTarget, from, digest)
 				return updateFile{
 					From: from, Size: int64(len(data)),
 					URL:        "https://github.com/owner/repo/releases/download/v1.2.3/" + name,
@@ -70,7 +80,7 @@ func TestCollectSignedUpdates(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(manifest, b)
-			err = c.collectUpdates(dir, dest)
+			err = c.collectUpdates(dir, dest, target)
 			if mode != "first" && mode != "incremental" {
 				if err == nil {
 					t.Fatal("accepted invalid update")

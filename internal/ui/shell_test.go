@@ -40,8 +40,12 @@ func TestDragWindowAboveNavigation(t *testing.T) {
 func TestStitchNavigationAndWindowControls(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.language.Set(languageEnglish)
-	tt.Resize(820, 600)
-	for _, bar := range []ui.TitleBar{{Height: 36, Right: 144}, {Height: 36, Left: 92}} {
+	for _, bar := range []ui.TitleBar{{Height: 36, Right: 144}, {Height: 36, Left: 92}, {Height: 64, Left: 78}} {
+		tt.Resize(820, 600)
+		if bar.Height == 64 {
+			// Extra title bar space must stay below the macOS controls.
+			tt.Resize(820, 900)
+		}
 		tt.SetTitleBar(bar)
 		v.page.Set(pageRelease)
 		tt.Frame()
@@ -54,6 +58,9 @@ func TestStitchNavigationAndWindowControls(t *testing.T) {
 			rect, ok := tt.Find(label)
 			if !ok || rect.Y > 60 || rect.X < x || rect.X+rect.W > 820-bar.Right {
 				t.Fatalf(msgMisplacedWith, label, bar, rect)
+			}
+			if bar.Height == 64 && (rect.Y+rect.H/2 < 30 || rect.Y+rect.H/2 > 34) {
+				t.Fatalf("navigation %q not centered on traffic lights: %v", label, rect)
 			}
 			click(t, tt, label)
 			if v.page.Peek() != key {

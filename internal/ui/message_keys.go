@@ -257,6 +257,7 @@ const (
 	keyLocalWorking           = "local_working"
 	keyLogDirectory           = "log_directory"
 	keyLogDirectoryHint       = "log_directory_hint"
+	keyMenuSettings           = "menu_settings"
 	keyLogin                  = "login"
 	keyLoginFailed            = "login_failed"
 	keyLoginHint              = "login_hint"

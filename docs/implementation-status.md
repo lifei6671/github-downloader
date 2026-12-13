@@ -4,6 +4,13 @@
 
 > **界面基准已于 2026-12-12 更新。** 下文的全局侧栏、Bettbox 风格和底部查询框属于旧版实现。后续开发使用[设计基准](../DESIGN.md)、[Stitch 原稿](design/README.md)和 [MyGo 验收要求](ui-design.md#acceptance)。
 
+## 2026-12-13 macOS 桌面与打包
+
+- Go 1.27.5、MyGo v1.0.0-beta.12，macOS 27.0.1 arm64。对照 [macOS 标题栏 PNG](design/overview/macos-light.png) 和 [HTML](design/overview/macos-light.html)，使用系统窗口按钮，保留项目品牌与居中六项导航。原生窗口截图保存在本次本地构建的 `build/macos-evidence/`，分别为跟随系统浅色简中 1180×840（`overview.png`）、深色英文 820×600（`dark-en.png`）、深色英文 1412×900（`wide.png`），均为 2× 显示。窄窗隐藏品牌文字。未完成其他缩放及全页面视觉验收。
+- 使用隔离用户目录验证了 `⌘,`、中英文切换、深色主题、目录选择器打开与取消、关窗隐藏及菜单栏恢复。由 DMG 复制出的 Universal 应用能启动，最小化后再次启动可恢复原来的查询页，`⌘Q` 正常退出。未更改系统登录项，未实测开机登录、活动下载中退出或真实 CDN 下载续传。
+- `go test ./...`、`go vet ./...`、`go test -race ./internal/...` 通过。Windows amd64 桌面、CLI、打包程序交叉编译通过，未运行 Windows 程序。DMG、CLI ZIP 的 SHA-256 与解包后临时签名通过验证，两个可执行文件均含 arm64 和 x86_64，Mach-O 最低版本为 13.0。Intel CLI 在本机启动返回 `Bad CPU type in executable`，Intel 和低版本系统运行未验证。
+- [打包与更新](software-updates.md)已用隔离副本和一次性密钥生成并复验 `update-darwin-universal.json` 和完整归档。此次无差分包。首次 arm64 开发构建查询线上更新返回 HTTP 404，尚未验证正式更新源、安装和回滚。macOS 制品检查脚本已在本地运行，双平台清单合并用 Windows 夹具验证。远程 Actions、Developer ID 签名、公证及正式发布未执行。
+
 ## 2026-12-12 版本查询与下载目录
 
 - [查询页](../internal/ui/release.go)改用内嵌输入操作、紧凑版本摘要和原生 Markdown。系统与架构滑动标签取代下拉控件，移除附件文件名筛选，按本机平台和架构初选。发行附件与源码分组共用面板内的滚动区。

@@ -1,4 +1,4 @@
-// Command release builds a local Windows distribution. It never uploads files.
+// Command release builds a local Windows or macOS distribution. It never uploads files.
 package main
 
 import (
@@ -17,7 +17,10 @@ import (
 	"strings"
 )
 
-const target = "windows-amd64"
+const (
+	windowsTarget = "windows-amd64"
+	macTarget     = "darwin-universal"
+)
 
 type config struct {
 	Name, Slug, Identifier, Version string
@@ -51,8 +54,13 @@ func build(out string, signed bool, tag string) error {
 	if !stable.MatchString(c.Version) || tag != "" && tag != "v"+c.Version {
 		return fmt.Errorf("expected stable tag v%s from mygo.json, got %q", c.Version, tag)
 	}
-	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
-		return errors.New("run on Windows x64")
+	target := runtime.GOOS + "-" + runtime.GOARCH
+	switch target {
+	case windowsTarget:
+	case "darwin-arm64", "darwin-amd64":
+		target = macTarget
+	default:
+		return errors.New("run on Windows x64 or macOS arm64/amd64")
 	}
 	const secret = "MYGO_UPDATER_PRIVATE_KEY"
 	key := os.Getenv(secret)
@@ -81,7 +89,7 @@ func build(out string, signed bool, tag string) error {
 	if err != nil {
 		return fmt.Errorf("resolve MyGo version: %w", err)
 	}
-	cmd := exec.Command("go", "run", "github.com/egoist/mygo/cmd/mygo@"+strings.TrimSpace(string(version)), "build", "-platform", "windows/amd64", "-o", work)
+	cmd := exec.Command("go", "run", "github.com/egoist/mygo/cmd/mygo@"+strings.TrimSpace(string(version)), "build", "-platform", strings.Replace(target, "-", "/", 1), "-o", work)
 	if signed {
 		cmd.Env = append(os.Environ(), secret+"="+strings.TrimSpace(key))
 	}
@@ -91,45 +99,34 @@ func build(out string, signed bool, tag string) error {
 	}
 	dir := filepath.Join(work, target)
 	setup := c.Slug + "-setup-" + c.Version + "-amd64.exe"
+	if target == macTarget {
+		setup = c.Slug + "-" + c.Version + ".dmg"
+	}
 	if err := os.Rename(filepath.Join(dir, setup), filepath.Join(dest, setup)); err != nil {
 		return err
 	}
 	if signed {
-		if err := c.collectUpdates(dir, dest); err != nil {
-			return err
-		}
-	}
-	// The updater owns only the entries in .mygo-files. Keep the list in
-	// the ZIP too, and leave the installer and update archives outside it.
-	list, err := os.ReadFile(filepath.Join(dir, ".mygo-files"))
-	if err != nil {
-		return err
-	}
-	desktop := filepath.Join(work, "desktop", c.Slug)
-	if err := os.MkdirAll(desktop, 0755); err != nil {
-		return err
-	}
-	for _, name := range strings.Split(strings.TrimSpace(string(list))+"\n.mygo-files", "\n") {
-		name = strings.TrimSuffix(name, "\r")
-		if err := os.Rename(filepath.Join(dir, name), filepath.Join(desktop, name)); err != nil {
+		if err := c.collectUpdates(dir, dest, target); err != nil {
 			return err
 		}
 	}
 	suffix := "-" + c.Version + "-" + target + ".zip"
-	if err := pack(desktop, filepath.Join(dest, c.Slug+suffix)); err != nil {
-		return err
+	resources := filepath.Join(dir, c.Name+".app", "Contents", "Resources")
+	if target == windowsTarget {
+		resources, err = c.packWindowsDesktop(dir, work, filepath.Join(dest, c.Slug+suffix))
+		if err != nil {
+			return err
+		}
 	}
 	cli := filepath.Join(work, "cli", c.Slug+"-cli")
 	if err := os.MkdirAll(cli, 0755); err != nil {
 		return err
 	}
-	cmd = exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", filepath.Join(cli, c.Slug+"-cli.exe"), "./cmd/cli")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := buildCLI(work, filepath.Join(cli, c.Slug+"-cli"), target); err != nil {
 		return err
 	}
 	for _, name := range []string{"licenses", "THIRD_PARTY_NOTICES.md"} {
-		if err := os.Rename(filepath.Join(desktop, name), filepath.Join(cli, name)); err != nil {
+		if err := os.Rename(filepath.Join(resources, name), filepath.Join(cli, name)); err != nil {
 			return err
 		}
 	}
@@ -140,6 +137,55 @@ func build(out string, signed bool, tag string) error {
 		return err
 	}
 	return os.Rename(dest, out)
+}
+
+func (c config) packWindowsDesktop(dir, work, dest string) (string, error) {
+	// The updater owns only the entries in .mygo-files. Keep the list in
+	// the ZIP too, and leave the installer and update archives outside it.
+	list, err := os.ReadFile(filepath.Join(dir, ".mygo-files"))
+	if err != nil {
+		return "", err
+	}
+	desktop := filepath.Join(work, "desktop", c.Slug)
+	if err := os.MkdirAll(desktop, 0755); err != nil {
+		return "", err
+	}
+	for _, name := range strings.Split(strings.TrimSpace(string(list))+"\n.mygo-files", "\n") {
+		name = strings.TrimSuffix(name, "\r")
+		if err := os.Rename(filepath.Join(dir, name), filepath.Join(desktop, name)); err != nil {
+			return "", err
+		}
+	}
+	if err := pack(desktop, dest); err != nil {
+		return "", err
+	}
+	return desktop, nil
+}
+
+func buildCLI(work, path, target string) error {
+	build := func(arch, out string) error {
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", out, "./cmd/cli")
+		cmd.Env = append(os.Environ(), "GOARCH="+arch)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+	if target == windowsTarget {
+		return build("amd64", path+".exe")
+	}
+	arm, intel := filepath.Join(work, "cli-arm64"), filepath.Join(work, "cli-amd64")
+	if err := build("arm64", arm); err != nil {
+		return err
+	}
+	if err := build("amd64", intel); err != nil {
+		return err
+	}
+	if out, err := exec.Command("lipo", "-create", arm, intel, "-output", path).CombinedOutput(); err != nil {
+		return fmt.Errorf("combine CLI: %w: %s", err, out)
+	}
+	if out, err := exec.Command("codesign", "--force", "--sign", "-", path).CombinedOutput(); err != nil {
+		return fmt.Errorf("sign CLI: %w: %s", err, out)
+	}
+	return nil
 }
 
 func pack(dir, dest string) (err error) {

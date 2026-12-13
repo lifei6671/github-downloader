@@ -12,9 +12,16 @@ jobs:
   verify:
     uses: ./.github/workflows/ci.yml
 
-  windows:
+  package:
     needs: verify
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-amd64
+          - os: macos-latest
+            target: darwin-universal
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -31,12 +38,12 @@ jobs:
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          if ((Get-Content -Raw mygo.json | ConvertFrom-Json).updates.github -ne $env:GITHUB_REPOSITORY) {
-            throw "Update repository does not match this repository"
-          }
-          go run ./scripts/release -tag "$env:GITHUB_REF_NAME"
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.updates.github == $repo' mygo.json
+          go run ./scripts/release -tag "$GITHUB_REF_NAME"
       - name: Compare a silent NSIS installation with the desktop ZIP
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $config = Get-Content -Raw mygo.json | ConvertFrom-Json
@@ -52,16 +59,38 @@ jobs:
               throw "Installer/ZIP mismatch for $name"
             }
           }
+      - name: Verify the macOS disk image and CLI
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd build/release
+          shasum -a 256 -c SHA256SUMS
+          mount="$RUNNER_TEMP/volume"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" ./*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/GitHub Downloader.app"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/GitHub Downloader" -verify_arch arm64
+          lipo "$app/Contents/MacOS/GitHub Downloader" -verify_arch x86_64
+          test -s "$app/Contents/Resources/licenses/mygo-LICENSE"
+          test -s "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+          unzip -q ./*-cli-*.zip -d "$RUNNER_TEMP/cli"
+          cli="$RUNNER_TEMP/cli/github-downloader-cli/github-downloader-cli"
+          codesign --verify --strict "$cli"
+          lipo "$cli" -verify_arch arm64
+          lipo "$cli" -verify_arch x86_64
+          "$cli" --data-dir "$RUNNER_TEMP/state" tasks
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-amd64
+          name: ${{ matrix.target }}
           path: build/release/
           if-no-files-found: error
           compression-level: 0
 
   draft:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: windows
+    needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -69,14 +98,21 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-amd64
-          path: assets
+          path: packages
       - name: Verify artifacts and create an unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          mkdir assets
+          for target in windows-amd64 darwin-universal; do
+            dir="packages/$target"
+            (cd "$dir" && sha256sum --strict --check SHA256SUMS)
+            cat "$dir/SHA256SUMS" >> assets/SHA256SUMS
+            mv "$dir/SHA256SUMS" "packages/$target.sha256"
+            mv "$dir"/* assets/
+          done
           (cd assets && sha256sum --strict --check SHA256SUMS)
           jq -er '.notes' assets/update-windows-amd64.json > notes.md
           gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \

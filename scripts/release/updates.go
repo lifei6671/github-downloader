@@ -18,7 +18,7 @@ type updateFile struct {
 
 // Collect only files the generated manifest actually offers. Check the
 // signatures again against the configured client key before distribution.
-func (c config) collectUpdates(dir, dest string) error {
+func (c config) collectUpdates(dir, dest, target string) error {
 	manifest := "update-" + target + ".json"
 	b, err := os.ReadFile(filepath.Join(dir, manifest))
 	if err != nil {

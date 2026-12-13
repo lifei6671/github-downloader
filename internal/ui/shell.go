@@ -189,10 +189,17 @@ func (v *desktopShell) titleBar() {
 	ui.Row().DragWindow().Style(rowStyle, s.Gap(0), s.Shrink(0), s.Dynamic(func() s.Attr {
 		b := bar.Get()
 		h := titleExtent(v.viewport.Get(), b.Height)
+		// MyGo reports the height centered on the native traffic lights.
+		if b.Left > 0 && b.Height >= 60 {
+			return s.Of(s.Height(h), s.Padding(0, 0, h-b.Height))
+		}
 		return s.Of(s.Height(h), s.Padding(min(float32(14), 4+(h-60)*.55), 0, 0))
 	})).Children(func() {
 		ui.Row().Style(flexible, s.Height(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			ui.Box().Style(s.Dynamic(func() s.Attr { return s.Width(max(v.layout.Get().margin-10, bar.Get().Left)) }))
+			ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
+				ui.Box().Style(s.Width(float32(.5)), s.Height(16), s.Background(separatorColor))
+			})
 			brandIcon(36)
 			ui.Show(func() bool { return v.viewport.Get().Width >= max(1100, 1020+2*bar.Get().Left) }, func() { ui.Text(v.tr(keyTitle)).Style(headingStyle) })
 		})

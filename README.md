@@ -2,13 +2,28 @@
 
 # GitHub Downloader
 
-面向 GitHub 公开 Release 的 Windows 原生客户端。支持应用内官方域名映射、版本查询、单流下载、暂停续传、SHA-256 校验、应用库及 SQLite 状态恢复。
+面向 GitHub 公开 Release 的 Windows 和 macOS 原生客户端。支持应用内官方域名映射、版本查询、单流下载、暂停续传、SHA-256 校验、应用库及 SQLite 状态恢复。
 
 桌面界面以 [Stitch 视觉稿](docs/design/README.md) 为准。开发前阅读 [设计基准](DESIGN.md) 和 [MyGo UI 规范](docs/ui-design.md)。当前程序与目标稿的差异见[实施记录](docs/implementation-status.md)。
 
 ## 开发与构建
 
-依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.12、modernc.org/sqlite v1.64.0。当前验证平台为 Windows x64。
+依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.12、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](docs/implementation-status.md)。
+
+### macOS
+
+在安装了 Xcode Command Line Tools 的 Mac 上，从仓库根目录执行以下命令。
+
+```sh
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -platform darwin/universal -skip-dmg
+open "build/darwin-universal/GitHub Downloader.app"
+```
+
+用 `⌘,` 打开设置。启用「关闭窗口后在菜单栏保持运行」后，关窗不会中断下载，单击菜单栏图标可恢复窗口，`⌘Q` 退出应用。默认下载目录为 `~/Downloads/GitHub Downloader`，状态保存在 `~/Library/Application Support/GitHubDownloader/state.db`。
+
+运行 `go run ./scripts/release -out build/preview` 可在新目录中生成 DMG、独立的 Universal CLI ZIP 和 `SHA256SUMS`。打开 DMG 后将应用拖到「应用程序」，从可写位置启动。当前使用临时签名，未做 Developer ID 签名或公证。构建目标为 macOS 13.0 起，旧系统和 Intel 实机兼容性待验证。
+
+### Windows x64
 
 ```powershell
 go test ./...
@@ -20,7 +35,7 @@ go build -o build/github-downloader-cli.exe ./cmd/cli
 
 原生程序输出为 `build/windows-amd64/GitHub Downloader.exe`。状态默认保存在系统用户配置目录下的 `GitHubDownloader/state.db`；Windows 对应 `%APPDATA%/GitHubDownloader/state.db`。CLI 可通过 `--data-dir` 使用独立状态目录。
 
-## Windows x64 打包
+### Windows x64 打包
 
 在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.12/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
 
@@ -34,7 +49,7 @@ go build -o build/github-downloader-cli.exe ./cmd/cli
 
 ## CLI
 
-全局参数放在子命令之前：
+下例使用 Windows 可执行文件路径。macOS 可执行 `go build -o build/github-downloader-cli ./cmd/cli`，将示例中的程序路径换成 `./build/github-downloader-cli`。全局参数放在子命令之前。
 
 ```powershell
 build/github-downloader-cli.exe hosts

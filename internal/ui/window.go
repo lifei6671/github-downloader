@@ -14,11 +14,33 @@ import (
 const traySupported = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
 func mainWindowOptions(lang string, openedAtLogin, canHideToTray bool) mygo.WindowOptions {
-	return mygo.WindowOptions{
+	opts := mygo.WindowOptions{
 		Title: locales.T(lang, keyTitle), Width: 1180, Height: 840, MinWidth: 820, MinHeight: 600,
 		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 36,
 		Hidden: openedAtLogin && canHideToTray,
 	}
+	if runtime.GOOS == systemDarwin {
+		opts.TrafficLightPosition = &mygo.Point{X: 18, Y: 25}
+	}
+	return opts
+}
+
+// Keep the standard macOS menus and route Settings to the existing window.
+func (v *desktopShell) macMenu() *mygo.Menu {
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout}, mygo.Separator(),
+			{Label: v.tr(keyMenuSettings)(), Accelerator: "Cmd+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+				v.controls.show()
+				v.openSettings(keyAppearance)
+			}},
+			mygo.Separator(), {Role: mygo.RoleServices}, mygo.Separator(),
+			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide},
+			mygo.Separator(), {Role: mygo.RoleQuit},
+		}},
+		{Role: mygo.RoleFileMenu}, {Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleViewMenu}, {Role: mygo.RoleWindowMenu},
+	})
 }
 
 // Managed on MyGo's main thread. A failed tray must never intercept Close.

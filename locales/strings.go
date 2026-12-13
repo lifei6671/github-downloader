@@ -4,6 +4,7 @@ package locales
 import (
 	"embed"
 	"encoding/json"
+	"runtime"
 )
 
 //go:embed *.json
@@ -20,6 +21,11 @@ func load() map[string]map[string]string {
 		var messages map[string]string
 		if err := json.Unmarshal(data, &messages); err != nil {
 			panic(err)
+		}
+		if runtime.GOOS == "darwin" {
+			for _, key := range []string{"login", "login_tray_hint", "tray", "tray_failed"} {
+				messages[key] = messages[key+"_macos"]
+			}
 		}
 		result[language] = messages
 	}

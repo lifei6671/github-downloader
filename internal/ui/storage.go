@@ -61,6 +61,9 @@ func (v *desktopShell) initPlatform() {
 	if v.controls == nil {
 		return
 	}
+	if runtime.GOOS == systemDarwin {
+		ui.Effect(func() { mygo.App.SetMenu(v.macMenu()) })
+	}
 	v.quitDialog(v.controls, mygo.App.Quit)
 	if traySupported && v.controls.tray == nil {
 		v.post(func() { v.alert(v.tr(keyTrayFailed)()) })

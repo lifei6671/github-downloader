@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -213,17 +214,24 @@ func TestUpdateNotFoundToastDoesNotMoveSettings(t *testing.T) {
 func TestWindowSettingsUseSharedPreferences(t *testing.T) {
 	tt, v := shellFixture(t)
 	click(t, tt, wantSettings)
-	if !tt.HasText(wantLogin) {
+	loginLabel, trayLabel := wantLogin, wantTray
+	if runtime.GOOS == systemDarwin {
+		loginLabel, trayLabel = "登录时打开", "关闭窗口后在菜单栏保持运行"
+	}
+	if !tt.HasText(loginLabel) {
 		t.Fatal(tt.Texts())
 	}
-	if !tt.HasText(wantTray) {
+	if !traySupported {
 		return
 	}
-	click(t, tt, wantTray)
+	if !tt.HasText(trayLabel) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, trayLabel)
 	if !v.prefs.Peek().CloseToTray || !tt.HasText(v.tr(keyLoginTrayHint)()) {
 		t.Fatal(msgTrayOptionOrBackgroundStartupHintMissing, tt.Texts())
 	}
-	click(t, tt, wantTray)
+	click(t, tt, trayLabel)
 	if v.prefs.Peek().CloseToTray || !tt.HasText(v.tr(keyLoginHint)()) {
 		t.Fatal(msgTrayNotDisabledOrNormalStartupHintMissing, tt.Texts())
 	}
