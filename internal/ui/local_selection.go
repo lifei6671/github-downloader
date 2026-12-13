@@ -310,7 +310,7 @@ func (v *desktopShell) localResultRow(host string) {
 				return 0
 			}
 			ui.Show(func() bool { return median() > 0 }, func() {
-				ui.Text(func() string { return phase(median()) }).Style(captionStyle, s.FontWeight(s.Bold), s.SingleLine(true), s.Dynamic(func() s.Attr {
+				ui.Text(func() string { return phase(median()) }).Style(captionStyle, s.FontWeight(s.Semibold), s.SingleLine(true), s.Dynamic(func() s.Attr {
 					return s.TextColor(latencyInk.color(median(), false))
 				}))
 			})

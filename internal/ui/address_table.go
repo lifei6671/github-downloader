@@ -62,7 +62,7 @@ func (v *desktopShell) addressTable() {
 			preferenceDivider()
 			ui.Box().Style(row, s.Padding(11, 0)).Children(func() {
 				ui.Column().Style(s.MinWidth(0), s.Width(s.Fill), s.Gap(3)).Children(func() {
-					ui.Text(v.tr(serviceKey(host))).Style(s.FontWeight(s.Medium), s.FontSize(14))
+					ui.Text(v.tr(serviceKey(host))).Style(labelStyle)
 					ui.Text(host).Style(captionStyle, s.Font(monospaceFont), s.Width(s.Fill), s.MaxLines(2)).Tooltip(host)
 				})
 				ui.Show(wide, func() {

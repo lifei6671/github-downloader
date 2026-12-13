@@ -320,7 +320,7 @@ func (v *desktopShell) art(c library.Card) {
 		ui.Show(func() bool { return v.artwork.Get()[c.ID] != nil }, func() {
 			ui.Image(func() ui.ImageSource { return v.artwork.Get()[c.ID] }).Style(s.Width(36), s.Height(36))
 		}, func() {
-			ui.Text(strings.ToUpper(string([]rune(c.Name() + questionMark)[0]))).Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(accentText))
+			ui.Text(strings.ToUpper(string([]rune(c.Name() + questionMark)[0]))).Style(s.FontSize(20), s.FontWeight(s.Semibold), s.TextColor(accentText))
 		})
 	})
 }
@@ -377,8 +377,8 @@ func (v *desktopShell) addAppDialog(open *ui.Signal[bool], added func(int64)) {
 				})
 			})
 		}
-		ui.Text(v.tr(keyAddApp)).Style(s.FontSize(20), s.FontWeight(s.Bold))
-		ui.TextInput(input).Placeholder(v.tr(keyRepoInput)).OnSubmit(submit).Label(v.tr(keyRepoInput)).Style(s.Width(s.Fill), s.Height(36), s.FontSize(14)).Disabled(busy.Get).AutoFocus()
+		ui.Text(v.tr(keyAddApp)).Style(dialogTitleStyle)
+		ui.TextInput(input).Placeholder(v.tr(keyRepoInput)).OnSubmit(submit).Label(v.tr(keyRepoInput)).Style(s.Width(s.Fill), s.Height(36), bodyStyle).Disabled(busy.Get).AutoFocus()
 		ui.Show(func() bool { return message.Get() != emptyString }, func() {
 			ui.Text(message.Get).Style(captionStyle, s.TextColor(s.Palette.Danger))
 		})
@@ -427,7 +427,7 @@ func (v *desktopShell) applicationGrid() {
 		}).Children(func() {
 			icon := s.Of(s.Width(16), s.Height(16), s.TextColor(onInverse))
 			ui.Show(v.running, func() { ui.Spinner().Label(v.tr(keyWaitingIo)).Style(icon) }, func() { ui.Icon(icons.Must(keyRefresh)).Style(icon) })
-			ui.Text(label).Style(s.SingleLine(true), s.FontSize(14), s.FontWeight(s.Medium))
+			ui.Text(label).Style(s.SingleLine(true))
 		})
 	})
 	empty := func() bool { return len(v.cards.Get()) == 0 && !v.running.Get() }
@@ -450,7 +450,7 @@ func (v *desktopShell) applicationGrid() {
 				}
 			}
 			return fmt.Sprintf(locales.T(lang, keyLibrarySummary), len(cards), updates, failed)
-		}).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+		}).Style(labelStyle, s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
 		ui.Text(func() string {
 			var latest time.Time
 			for _, c := range v.cards.Get() {
@@ -573,8 +573,7 @@ func (v *desktopShell) card(c library.Card, allApps func() bool) ui.Element {
 						ui.Show(func() bool { return !allApps() }, star)
 					}
 				})
-				repoStyle := s.Of(captionStyle, s.FontWeight(s.Regular), s.Font(monospaceFont), s.SingleLine(true))
-				ui.Text(c.Repo).Style(repoStyle).TooltipTruncated()
+				ui.Text(c.Repo).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 			})
 			ui.Text(func() string {
 				if checking() {
@@ -601,7 +600,7 @@ func (v *desktopShell) card(c library.Card, allApps func() bool) ui.Element {
 				return s.Of()
 			})).TooltipTruncated()
 		})
-		ui.Text(orDash(c.Metadata.Description)).Style(captionStyle, s.Height(48), s.MaxLines(3)).TooltipTruncated()
+		ui.Text(orDash(c.Metadata.Description)).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.LineHeight(16/bodyFontSize), s.Height(48), s.MaxLines(3)).TooltipTruncated()
 		ui.Row().Style(rowStyle, s.Gap(5)).Children(func() {
 			star()
 			ui.Text(starCount(c.Metadata.Stars)).Style(captionStyle, s.Font(monospaceFont))
@@ -639,7 +638,7 @@ func (v *desktopShell) card(c library.Card, allApps func() bool) ui.Element {
 		ui.Row().Style(rowStyle, s.Radius(11), s.Height(60), s.Background(insetColor), s.Padding(0, 10), s.Shrink(0)).Children(func() {
 			ui.Column().Style(flexible, s.Gap(3)).Children(func() {
 				ui.Text(v.tr(keyLibraryDownloaded)).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
-				ui.Text(orDash(c.Last().Tag)).Style(s.Font(monospaceFont), s.FontSize(14), s.SingleLine(true)).TooltipTruncated()
+				ui.Text(orDash(c.Last().Tag)).Style(versionStyle).TooltipTruncated()
 			})
 			if c.State == keyDownloadedLatest && c.Last().Tag == c.Latest.Tag {
 				ui.Text(v.tr(keyLibrarySame)).Style(badgeStyle(s.Palette.TextMuted, separatorColor))
@@ -648,11 +647,11 @@ func (v *desktopShell) card(c library.Card, allApps func() bool) ui.Element {
 			}
 			ui.Column().Style(flexible, s.Gap(3), s.Align(s.End)).Children(func() {
 				ui.Text(func() string { return v.versionLabel(c) }).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
-				ui.Text(orDash(c.Latest.Tag)).Style(s.Font(monospaceFont), s.FontSize(14), s.SingleLine(true)).TooltipTruncated()
+				ui.Text(orDash(c.Latest.Tag)).Style(versionStyle).TooltipTruncated()
 			})
 		})
 		ui.Row().Style(rowStyle, s.Height(36), s.Shrink(0)).Children(func() {
-			action := s.Of(flexible, s.Height(36), s.Radius(10), s.FontWeight(s.Medium), s.FontSize(13))
+			action := s.Of(flexible, s.Height(36), s.Radius(10))
 			label, initial := keySeeVersions, keyReleaseNotes
 			style := s.Of(controlStyle, hairline)
 			if update {
@@ -769,7 +768,7 @@ func (v *desktopShell) details(anchors map[int64]ui.Element) {
 		}, func(c library.Card) {
 			ui.Row().Style(rowStyle, s.Gap(4), s.Shrink(0)).Children(func() {
 				v.appIconMenu(c)
-				ui.Text(c.Repo).Style(s.MinWidth(0), s.Shrink(1), s.SingleLine(true), s.FontSize(20), s.FontWeight(s.Bold)).TooltipTruncated()
+				ui.Text(c.Repo).Style(s.MinWidth(0), s.Shrink(1), s.SingleLine(true), dialogTitleStyle).TooltipTruncated()
 				iconButton(iconExternalLink, v.tr(keyOpenRepo), func() { v.openPolicy(githubBaseURL + c.Repo) }).Disabled(c.Problem == keyIdentityChanged)
 				space()
 				iconButton(iconClose, v.tr(keyDismiss), func() { v.inspecting.Set(appInspection{}) })
@@ -848,10 +847,10 @@ func (v *desktopShell) appOverview(c library.Card) {
 	ui.ScrollView().Style(pageFill, s.Padding(0, 12, 0, 0)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			if c.Metadata.Description != emptyString {
-				ui.Text(c.Metadata.Description).Style(s.FontSize(14))
+				ui.Text(c.Metadata.Description).Style(bodyStyle, s.LineHeight(1.4))
 			}
 			ui.Text(func() string { return v.tr(keyLastChecked)() + doubleSpace + date(c.Checked) }).Style(captionStyle)
-			ui.Text(v.tr(keyHistory)).Style(s.FontSize(14), s.FontWeight(s.Bold))
+			ui.Text(v.tr(keyHistory)).Style(headingStyle)
 			if len(c.History) == 0 {
 				ui.Text(v.tr(keyNotDownloaded)).Style(captionStyle)
 			}
@@ -866,7 +865,7 @@ func (v *desktopShell) appControls(id int64, current func() *library.Card) {
 	confirm := ui.NewSignal(false)
 	ui.Row().Style(rowStyle, s.Shrink(0)).Children(func() {
 		ui.Show(confirm.Get, func() {
-			ui.Text(v.tr(keyRemoveAppHint)).Style(flexible, s.FontSize(14))
+			ui.Text(v.tr(keyRemoveAppHint)).Style(flexible, bodyStyle)
 			ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(func() { confirm.Set(false) }).AutoFocus()
 			v.ioButton(v.tr(keyConfirmRemove), func() { v.removeApp(id) }).Style(controlStyle, s.TextColor(s.Palette.Danger))
 		}, func() {
@@ -949,7 +948,7 @@ func (v *desktopShell) appToggle(id int64, action func() (string, string)) ui.El
 func (v *desktopShell) historyRow(h store.History) {
 	ui.Row().Style(listRowStyle, s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-			ui.Text(orDash(h.Tag)+tripleSpace+filepath.Base(h.Path)).Style(s.FontSize(14), s.SingleLine(true)).Tooltip(h.Path)
+			ui.Text(orDash(h.Tag)+tripleSpace+filepath.Base(h.Path)).Style(bodyStyle, s.SingleLine(true)).Tooltip(h.Path)
 			ui.Text(func() string {
 				key := keyUnverified
 				if h.Verified {

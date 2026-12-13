@@ -99,8 +99,8 @@ func (v *desktopShell) quitDialog(c *windowControls, quit func()) {
 	c.prompt = ui.NewSignal(false)
 	ui.Dialog(c.prompt, func(panel ui.Element) {
 		panel.Style(detailMotion, s.Width(400), s.Padding(22), s.Gap(14), hairline, s.Background(s.Palette.Surface), s.Radius(20))
-		ui.Text(v.tr(keyQuitDownloads)).Style(s.FontSize(20), s.FontWeight(s.Bold))
-		ui.Text(v.tr(keyQuitResume)).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		ui.Text(v.tr(keyQuitDownloads)).Style(dialogTitleStyle)
+		ui.Text(v.tr(keyQuitResume)).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
 		line(func() {
 			space()
 			ui.Button(v.tr(keyQuitKeep)).Style(controlStyle).OnClick(func() { c.prompt.Set(false) })

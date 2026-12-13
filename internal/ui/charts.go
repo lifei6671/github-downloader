@@ -242,7 +242,7 @@ func (v *desktopShell) checkRing() {
 	})
 	ring.Children(func() {
 		ui.Show(func() bool { return latest.Get().checked > 0 }, func() {
-			ui.Text(func() string { return fmt.Sprintf(countFormat, latest.Get().passed, total) }).Style(s.FontSize(24), s.FontWeight(s.Bold))
+			ui.Text(func() string { return fmt.Sprintf(countFormat, latest.Get().passed, total) }).Style(s.FontSize(24), s.FontWeight(s.Semibold))
 			ui.Text(func() string {
 				if v.checking.Get() {
 					return v.tr(keyChecking)()

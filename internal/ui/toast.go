@@ -41,7 +41,7 @@ func (v *desktopShell) notifications() {
 		ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center), s.Background(fill)).Children(func() {
 			ui.Icon(icons.Must(symbol)).Style(s.Width(16), s.Height(16), s.TextColor(ink))
 		})
-		ui.Text(t.Title).Style(s.TextColor(s.Palette.Text), s.FontSize(14), s.FontWeight(s.Medium), s.Shrink(1), s.MinWidth(0), s.MaxLines(4)).TooltipTruncated()
+		ui.Text(t.Title).Style(s.TextColor(s.Palette.Text), labelStyle, s.Shrink(1), s.MinWidth(0), s.MaxLines(4)).TooltipTruncated()
 		t.CloseButton().Label(v.tr(keyDismiss)).Style(quietButtonStyle, s.Width(28), s.Height(28), s.Radius(14), s.Padding(7), s.Shrink(0)).Children(func() {
 			ui.Icon(icons.Must(iconClose)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 		})

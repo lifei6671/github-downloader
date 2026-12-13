@@ -284,7 +284,7 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, action func(s
 						return fmt.Sprintf(v.tr(keyReleaseSourceFile)(), row.Kind)
 					}
 					return row.Name
-				}).Style(s.MinWidth(0), s.Shrink(1), s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true)).Tooltip(row.Name)
+				}).Style(s.MinWidth(0), s.Shrink(1), labelStyle, s.SingleLine(true)).Tooltip(row.Name)
 				if row.Preview && row.Program() {
 					ui.Text(v.tr(keyReleasePreview)).Style(badgeStyle(s.Palette.Warning, pair(hexFFEFD2, hex513917)))
 				}

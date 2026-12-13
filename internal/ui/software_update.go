@@ -200,7 +200,7 @@ func (v *desktopShell) updateDialog() {
 		offer := u.offer.Peek()
 		panel.Style(v.readingDialog(detailMotion))
 		line(func() {
-			ui.Text(v.tr(keyReleaseNotes)).Style(s.FontSize(20), s.FontWeight(s.Bold))
+			ui.Text(v.tr(keyReleaseNotes)).Style(dialogTitleStyle)
 			ui.Text(versionPrefix+strings.TrimPrefix(offer.Version, versionPrefix)).Style(badgeStyle(accentText, navSelectionColor), s.MinWidth(0)).TooltipTruncated()
 			space()
 			iconButton(iconClose, v.tr(keyReleaseClose), closeDialog)

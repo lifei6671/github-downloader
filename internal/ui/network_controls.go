@@ -188,7 +188,7 @@ func (v *desktopShell) diagnosticTools() {
 }
 func (v *desktopShell) candidateInput(host string, value *ui.Signal[string]) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.TextInput(value).Placeholder(v.tr(keyPublicIp)).Label(host).Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.FontSize(14))
+		ui.TextInput(value).Placeholder(v.tr(keyPublicIp)).Label(host).Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Font(monospaceFont), s.FontSize(13))
 		v.ioButton(v.tr(keyUseIpHour), func() {
 			v.setCandidate(host, strings.TrimSpace(value.Peek()), false, func() { value.Set(emptyString) })
 		}).Style(primaryStyle, s.FontSize(12)).Disabled(func() bool {
@@ -316,7 +316,7 @@ func (v *desktopShell) relayList() {
 						ui.Text(func() string { return fmt.Sprint(d.position(r.Pos) + 1) }).Style(captionStyle, s.Width(18))
 					})
 					ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-						ui.Text(source.Name).Style(s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true)).TooltipTruncated()
+						ui.Text(source.Name).Style(labelStyle, s.SingleLine(true)).TooltipTruncated()
 						ui.Text(source.Host).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true)).Tooltip(source.Host)
 					})
 					result := ui.NewMemo(func() relayPresentation { return v.relayResult(r.ID) })

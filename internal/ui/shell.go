@@ -256,7 +256,7 @@ func (v *desktopShell) pageActionStyle() s.Attr {
 func (v *desktopShell) pageHeader(key string, subtitle func() string, actions func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Gap(3)).Children(func() {
 		line(func() {
-			ui.Text(v.tr(key)).Style(flexible, s.FontSize(28), s.FontWeight(s.Bold), s.SingleLine(true))
+			ui.Text(v.tr(key)).Style(flexible, pageTitleStyle, s.SingleLine(true))
 			ui.Show(func() bool { return v.busy.Get() && v.status.Get() != emptyString }, func() {
 				if key != pageRelease {
 					ui.Spinner().Label(v.tr(keyWaitingIo))
@@ -325,7 +325,7 @@ func iconControl(label func() string, onClick func()) ui.Element {
 func emptyState(icon string, text func() string) {
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(80), s.Justify(s.Center), s.Align(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 		ui.Box().Style(s.Width(44), s.Height(44), s.Radius(10), s.Background(s.Palette.SurfaceHover), s.Padding(12)).Children(func() { ui.Icon(icons.Must(icon)).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted)) })
-		ui.Text(text).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		ui.Text(text).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
 	})
 }
 

@@ -16,7 +16,7 @@ import (
 func choiceStyle(selected func() bool) s.Attr {
 	return s.Of(quietButtonStyle, s.Height(32), s.Padding(0, 10), s.Dynamic(func() s.Attr {
 		if selected() {
-			return s.Of(s.Background(navSelectionColor), s.TextColor(accentText), s.FontWeight(s.Bold))
+			return s.Of(s.Background(navSelectionColor), s.TextColor(accentText), s.FontWeight(s.Medium))
 		}
 		return s.Background(s.Palette.SurfaceHover)
 	}))
@@ -127,7 +127,7 @@ func (v *desktopShell) savePreferences(p app.Preferences) {
 
 func (v *desktopShell) settingRow(key string, contents func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(12, 18), s.MinHeight(56), s.Gap(8)).Children(func() {
-		ui.Text(v.tr(key)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(14), s.MaxLines(3)).TooltipTruncated()
+		ui.Text(v.tr(key)).Style(s.Grow(1), s.MinWidth(0), bodyStyle, s.MaxLines(3)).TooltipTruncated()
 		contents()
 	})
 }
@@ -150,7 +150,7 @@ func (v *desktopShell) settings() {
 				}
 				ui.Button(emptyString).Label(v.tr(item.key)).Style(quietButtonStyle, s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Dynamic(func() s.Attr {
 					if tab.Get() == item.key {
-						return s.Of(s.Background(navSelectionColor), s.TextColor(accentText), s.FontWeight(s.Bold), s.Hover(s.Background(navSelectionColor)))
+						return s.Of(s.Background(navSelectionColor), s.TextColor(accentText), s.FontWeight(s.Medium), s.Hover(s.Background(navSelectionColor)))
 					}
 					return s.Of()
 				})).OnClick(func() { tab.Set(item.key) }).Children(func() {
@@ -178,7 +178,7 @@ func (v *desktopShell) settings() {
 		ui.Column().Style(flexible, s.Height(s.Fill), s.Gap(14)).Children(func() {
 			ui.Row().Style(rowStyle, formWidth).Children(func() {
 				ui.Column().Style(flexible, s.Gap(3), s.Padding(0, 4)).Children(func() {
-					ui.Text(func() string { return v.tr(tab.Get())() }).Style(s.FontSize(28), s.FontWeight(s.Bold))
+					ui.Text(func() string { return v.tr(tab.Get())() }).Style(pageTitleStyle)
 					ui.Show(func() bool { return hints[tab.Get()] != emptyString }, func() {
 						ui.Text(func() string {
 							if key := hints[tab.Get()]; key != emptyString {
@@ -223,7 +223,7 @@ func preferenceDivider() {
 
 func preferenceContent(label, hint func() string, control func()) {
 	ui.Column().Style(flexible, s.Gap(4)).Children(func() {
-		ui.Text(label).Style(s.FontSize(14), s.FontWeight(s.Medium), s.Width(s.Fill))
+		ui.Text(label).Style(labelStyle, s.Width(s.Fill))
 		ui.Text(hint).Style(captionStyle, s.FontSize(13), s.TextColor(pair(hex626779, hexB4BACB)), s.Width(s.Fill), s.MaxLines(2)).TooltipTruncated()
 	})
 	control()
@@ -328,7 +328,7 @@ func (v *desktopShell) networkSettings() {
 				return fmt.Sprintf(v.tr(keyNetworkSummary)(), v.mappingCount(), n)
 			}).Style(s.FontSize(12), s.TextColor(white), flexible)
 		})
-		ui.Text(func() string { return v.tr(keyCurrentPath)() + fourSpaces + v.downloadPath() }).Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(white), s.Width(s.Fill))
+		ui.Text(func() string { return v.tr(keyCurrentPath)() + fourSpaces + v.downloadPath() }).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.TextColor(white), s.Width(s.Fill))
 		line(func() {
 			ui.Icon(icons.Must(iconShieldCheck)).Style(s.Width(14), s.Height(14), s.TextColor(white))
 			ui.Text(v.tr(keyNetworkScope)).Style(s.TextColor(white), s.FontSize(12), flexible)

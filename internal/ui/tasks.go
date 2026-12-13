@@ -391,7 +391,7 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 			})
 			ui.Column().Style(flexible, s.Gap(5)).Children(func() {
 				line(func() {
-					ui.Text(func() string { return filepath.Base(path.Get()) }).TruncateMiddle().Style(s.Font(monospaceFont), s.FontSize(14), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).Tooltip(path.Get)
+					ui.Text(func() string { return filepath.Base(path.Get()) }).TruncateMiddle().Style(labelStyle, s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).Tooltip(path.Get)
 					ui.Show(func() bool {
 						status := state.Get()
 						return status == downloader.StateResolving || status == downloader.StateVerifying || status == downloader.StateFinalizing
@@ -471,17 +471,17 @@ func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 					path = t.TempPath
 				}
 				v.showFile(path)
-			}).Style(quietButtonStyle, s.Direction(s.Horizontal), s.Justify(s.Start), s.Align(s.Center), s.Gap(6), s.Padding(0), s.Height(26), s.Font(monospaceFont), s.FontSize(13), s.TextColor(accentText), s.MinWidth(0), s.Shrink(1)).Tooltip(func() string { return v.tr(keyTaskLocate)() + lineBreak + item.Get().Path })
+			}).Style(quietButtonStyle, s.Direction(s.Horizontal), s.Justify(s.Start), s.Align(s.Center), s.Gap(6), s.Padding(0), s.Height(26), bodyStyle, s.TextColor(accentText), s.MinWidth(0), s.Shrink(1)).Tooltip(func() string { return v.tr(keyTaskLocate)() + lineBreak + item.Get().Path })
 			space()
 			copyValue(keyTaskCopyPath, func() string { return item.Peek().Path })
 		})
 		if t.Resource.Tag != emptyString || t.Resource.Repo != emptyString {
 			field(keyTaskVersion, func() {
 				if t.Resource.Tag != emptyString {
-					ui.Text(t.Resource.Tag).Style(badgeStyle(accentText, navSelectionColor), s.MaxWidth(205), s.Shrink(1), s.MinWidth(0), s.FontWeight(s.Medium)).TooltipTruncated()
+					ui.Text(t.Resource.Tag).Style(badgeStyle(accentText, navSelectionColor), s.MaxWidth(205), s.Shrink(1), s.MinWidth(0), s.Font(monospaceFont)).TooltipTruncated()
 				}
 				if t.Resource.Repo != emptyString {
-					ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(s.Font(monospaceFont), s.FontSize(13), s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+					ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(bodyStyle, s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
 				}
 			})
 		}
@@ -531,7 +531,7 @@ func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 	t := item.Peek()
 	ui.Row().Style(rowStyle).Children(func() {
 		if t.Resource.Repo != emptyString {
-			ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true), s.MaxWidth(190), s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
+			ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(captionStyle, s.SingleLine(true), s.MaxWidth(190), s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
 		}
 		if t.State == downloader.StateCompleted {
 			ui.Text(size(t.Committed)).Style(captionStyle)

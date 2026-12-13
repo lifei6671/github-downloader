@@ -107,7 +107,7 @@ func (v *desktopShell) composer() {
 		line(func() {
 			ui.Row().Style(flexible, recessed, s.Height(38), s.Radius(11), s.Padding(0, 10, 0, 16), s.Align(s.Center), s.Gap(4)).Children(func() {
 				ui.Icon(icons.Must(iconSearch)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
-				ui.TextInput(v.input).Placeholder(v.tr(keyPlaceholder)).OnSubmit(func() { v.queryRelease(v.input.Peek()) }).Style(flexible, s.Height(34), s.FontSize(14), s.BorderWidth(float32(0)), s.Background(s.Transparent), s.Padding(0, 4))
+				ui.TextInput(v.input).Placeholder(v.tr(keyPlaceholder)).OnSubmit(func() { v.queryRelease(v.input.Peek()) }).Style(flexible, s.Height(34), bodyStyle, s.BorderWidth(float32(0)), s.Background(s.Transparent), s.Padding(0, 4))
 				ui.Show(func() bool { return hasResult() && len(v.recent.Get()) > 0 }, func() {
 					iconButton(iconTime, v.tr(keyReleaseRecent), func() { showRecent.Set(!showRecent.Peek()) }).Expanded(showRecent.Get)
 				})
@@ -153,7 +153,7 @@ func (v *desktopShell) releaseContent() {
 							return r.Tag
 						}
 						return r.Owner + spacedSlash + r.Repo
-					}).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(white), s.Shrink(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+					}).Style(s.FontSize(17), s.FontWeight(s.Semibold), s.TextColor(white), s.Shrink(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
 					ui.Show(func() bool {
 						return !v.release.Get().Draft && v.release.Get().Provider == sourceOfficialAPI && v.layout.Get().width > 870
 					}, func() {
@@ -213,7 +213,7 @@ func (v *desktopShell) markdownNotes(body func() string) {
 			if u, err := url.Parse(raw); err == nil && u.Scheme == httpsScheme && u.Hostname() != emptyString && u.User == nil {
 				v.openPolicy(u.String())
 			}
-		}}).Style(s.Width(s.Fill), s.FontSize(14))
+		}}).Style(s.Width(s.Fill), bodyStyle)
 }
 
 func (v *desktopShell) notesCode(block *markdown.CodeBlockView) {
@@ -237,7 +237,7 @@ func (v *desktopShell) releaseNotes() {
 	ui.Dialog(open, func(panel ui.Element) {
 		panel.Style(v.readingDialog(detailMotion))
 		line(func() {
-			ui.Text(v.tr(keyReleaseNotes)).Style(s.Grow(1), s.FontWeight(s.Bold), s.FontSize(20))
+			ui.Text(v.tr(keyReleaseNotes)).Style(s.Grow(1), dialogTitleStyle)
 			iconButton(iconClose, v.tr(keyReleaseClose), func() { open.Set(false) })
 		})
 		ui.ScrollView().Style(v.readingBody(84)).Children(func() {
@@ -257,7 +257,7 @@ func (v *desktopShell) releasePicker() {
 	trigger.Children(func() {
 		ui.Text(func() string {
 			return v.release.Get().Tag
-		}).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+		}).Style(versionStyle, s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
 		space()
 		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(16), s.Height(16), s.TextColor(white))
 	})
@@ -320,7 +320,7 @@ func (v *desktopShell) releasePicker() {
 									v.queryRelease(link)
 								}
 							}).Children(func() {
-								ui.Text(item.Tag).Style(s.MinWidth(0), s.Grow(1), s.SingleLine(true)).TooltipTruncated()
+								ui.Text(item.Tag).Style(versionStyle, s.MinWidth(0), s.Grow(1)).TooltipTruncated()
 								if assetmatch.IsPreview(item) {
 									ui.Text(v.tr(keyReleasePreview)).Style(captionStyle)
 								}

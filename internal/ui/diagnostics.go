@@ -235,7 +235,7 @@ func (v *desktopShell) diagnosticSummary() {
 						return v.tr(keyDiagnosticOk)()
 					}
 					return v.conclusion()
-				}).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(white))
+				}).Style(s.FontSize(24), s.FontWeight(s.Semibold), s.TextColor(white))
 				ui.Show(ready, func() {
 					ui.Row().Style(s.Padding(3, 10), s.Radius(12), s.Align(s.Center), s.Background(mint), s.Gap(5)).Children(func() {
 						statusDot(green)
@@ -255,7 +255,7 @@ func (v *desktopShell) diagnosticSummary() {
 					return fmt.Sprintf(v.tr(keyDiagRecovery)(), n)
 				}
 				return fmt.Sprintf(v.tr(keyDiagSummary)(), len(items), countPassed(items, false))
-			}).Style(s.FontSize(14), s.TextColor(s.Hex(hexC9CDDC)))
+			}).Style(bodyStyle, s.TextColor(s.Hex(hexC9CDDC)))
 			small := s.Of(quietButtonStyle, s.Height(28), s.Padding(0, 10), s.FontSize(12), s.Background(s.Hex(hexFFFFFF28)), s.TextColor(white), s.Hover(s.Background(s.Hex(hexFFFFFF40))), s.Pressed(s.Background(s.Hex(hexFFFFFF28))))
 			ui.Row().Style(rowStyle, s.Gap(5), s.Wrap(true)).Children(func() {
 				ui.Button(v.tr(keyDiagQuery)).Style(small, s.TextColor(green), s.Background(mint), s.Hover(s.Background(white)), s.Pressed(s.Background(mint))).OnClick(func() { v.page.Set(pageRelease) })
@@ -297,7 +297,7 @@ func (v *desktopShell) diagnosticSummary() {
 						return emDash
 					}
 					return fmt.Sprintf(spacedCountFormat, countPassed(items, base), total)
-				}).Style(s.FontSize(24), s.TextColor(white), s.FontWeight(s.Bold))
+				}).Style(s.FontSize(24), s.TextColor(white), s.FontWeight(s.Semibold))
 			})
 		}
 	})
@@ -349,7 +349,7 @@ func (v *desktopShell) serviceTable(selected func() string, show func(string)) {
 				}
 				show(host)
 			}).Children(func() {
-				ui.Text(v.tr(names[i])).Style(s.FontSize(14), s.SingleLine(true), s.Dynamic(func() s.Attr {
+				ui.Text(v.tr(names[i])).Style(bodyStyle, s.SingleLine(true), s.Dynamic(func() s.Attr {
 					if selected() == host {
 						return s.TextColor(accentText)
 					}
@@ -453,7 +453,7 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 	line(func() {
 		ui.Text(v.tr(keyDiagStage)).Style(captionStyle)
 		ui.Text(v.tr(keyDiagnosticTotal)).Style(captionStyle)
-		ui.Text(func() string { return phase(check().Duration) }).Style(s.FontWeight(s.Bold), s.FontSize(13), s.Dynamic(func() s.Attr { return s.TextColor(checkColor(check())) }))
+		ui.Text(func() string { return phase(check().Duration) }).Style(s.FontWeight(s.Semibold), s.FontSize(13), s.Dynamic(func() s.Attr { return s.TextColor(checkColor(check())) }))
 		space()
 		ui.Text(func() string {
 			if total() == 0 {
@@ -488,7 +488,7 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 				line(func() {
 					statusDot(p.color)
 					ui.Text(v.tr(p.key)).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
-					ui.Text(func() string { return phase(p.duration(check())) }).Style(s.FontSize(15), s.FontWeight(s.Bold), s.Dynamic(func() s.Attr { return s.TextColor(latencyInk.color(p.duration(check()), false)) }))
+					ui.Text(func() string { return phase(p.duration(check())) }).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.Dynamic(func() s.Attr { return s.TextColor(latencyInk.color(p.duration(check()), false)) }))
 				})
 				note := func() (string, s.Color) {
 					c := check()
@@ -525,7 +525,10 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 		field := func(k string, value func(network.Check) string) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 				ui.Text(v.tr(k)).Style(captionStyle, s.TextColor(pair(hex59647C, hexABB6CF)))
-				ui.Text(func() string { return orDash(value(check())) }).Style(s.FontSize(14), s.FontWeight(s.Bold), s.MaxLines(2), s.Dynamic(func() s.Attr {
+				ui.Text(func() string { return orDash(value(check())) }).Style(labelStyle, s.MaxLines(2), s.Dynamic(func() s.Attr {
+					if k == keyDiagnosticIp {
+						return s.Font(monospaceFont)
+					}
 					if k == keyDiagnosticTotal {
 						return s.TextColor(checkColor(check()))
 					}
@@ -596,7 +599,7 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 					return phase(b.Duration)
 				}
 				return emDash
-			}).Style(captionStyle, s.FontWeight(s.Bold), s.Dynamic(func() s.Attr {
+			}).Style(captionStyle, s.FontWeight(s.Semibold), s.Dynamic(func() s.Attr {
 				if b := check().Baseline; b != nil {
 					return s.TextColor(checkColor(*b))
 				}
