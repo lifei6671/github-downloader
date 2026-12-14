@@ -15,7 +15,8 @@ const traySupported = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
 func mainWindowOptions(lang string, openedAtLogin, canHideToTray bool) mygo.WindowOptions {
 	opts := mygo.WindowOptions{
-		Title: locales.T(lang, keyTitle), Width: 1180, Height: 840, MinWidth: 820, MinHeight: 600,
+		StateKey: "main",
+		Title:    locales.T(lang, keyTitle), Width: 1180, Height: 840, MinWidth: 820, MinHeight: 600,
 		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 36,
 		Hidden: openedAtLogin && canHideToTray,
 	}

@@ -48,8 +48,12 @@ func TestStartupVisibility(t *testing.T) {
 		{testLoginWithTray, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := mainWindowOptions(languageChinese, tc.login, tc.tray).Hidden; got != tc.hidden {
-				t.Fatalf(msgHiddenWant, got, tc.hidden)
+			opts := mainWindowOptions(languageChinese, tc.login, tc.tray)
+			if opts.Hidden != tc.hidden {
+				t.Fatalf(msgHiddenWant, opts.Hidden, tc.hidden)
+			}
+			if opts.StateKey != "main" || mainWindowOptions(languageEnglish, tc.login, tc.tray).StateKey != opts.StateKey {
+				t.Fatal("manual, login and tray launches must share the same main window state across languages")
 			}
 		})
 	}
