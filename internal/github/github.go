@@ -36,6 +36,8 @@ type Query struct {
 var namePattern = regexp.MustCompile(patternVarNamePattern)
 
 // Parse accepts owner/repo, repository pages, release tags and opaque asset URLs.
+// A repository page identifies only its owner and name. Never forward page
+// filters, fragments or file paths to release or repository requests.
 func Parse(input string) (Query, error) {
 	input = strings.TrimSpace(input)
 	var u *url.URL
@@ -45,7 +47,7 @@ func Parse(input string) (Query, error) {
 		if err != nil {
 			return Query{}, errors.New(errMsgInvalidGitHubURL)
 		}
-		if u.Scheme != httpsScheme || u.Host != githubHost || u.User != nil || u.RawQuery != emptyString || u.Fragment != emptyString {
+		if u.Scheme != httpsScheme || u.Host != githubHost || u.User != nil {
 			return Query{}, errors.New(errMsgExpectedAPublicGithubComHttpsLink)
 		}
 		input = strings.Trim(u.Path, slash)
@@ -58,11 +60,15 @@ func Parse(input string) (Query, error) {
 	if !validRepo(q.Owner, q.Repo) {
 		return Query{}, errors.New(errMsgInvalidRepository)
 	}
-	if len(parts) == 2 {
+	if len(parts) == 2 || (u != nil && repositoryPage(parts[2])) {
 		return q, nil
 	}
 	if parts[2] != releasesSegment {
 		return Query{}, errors.New(errMsgUnsupportedRepositoryPath)
+	}
+	// Explicit release and asset links retain their existing URL restrictions.
+	if u != nil && (u.RawQuery != emptyString || u.Fragment != emptyString) {
+		return Query{}, errors.New(errMsgExpectedAPublicGithubComHttpsLink)
 	}
 	if len(parts) == 3 || (len(parts) == 4 && parts[3] == latestRef) {
 		return q, nil
@@ -76,6 +82,18 @@ func Parse(input string) (Query, error) {
 		return q, nil
 	}
 	return Query{}, errors.New(errMsgUnsupportedReleaseLink)
+}
+
+// Only recognized repository tabs and their detail pages can stand in
+// for the repository. In particular, never reinterpret malformed releases.
+func repositoryPage(section string) bool {
+	switch section {
+	case "issues", "pull", "pulls", "discussions", "labels", "milestones", "projects",
+		"tree", "blob", "blame", "commit", "commits", "compare", "branches", "tags",
+		"actions", "wiki", "security", "pulse", "graphs", "activity", "network", "forks", "stargazers", "watchers":
+		return true
+	}
+	return false
 }
 
 type Asset struct {

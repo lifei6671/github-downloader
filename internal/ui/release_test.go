@@ -235,6 +235,9 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 	a.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		var body string
+		if req.URL.RawQuery != "" || req.URL.Fragment != "" {
+			t.Fatalf("page parameters leaked: %s", req.URL)
+		}
 		switch req.URL.Path {
 		case "/repos/o/r":
 			body = `{"id":101,"full_name":"o/r"}`
@@ -256,7 +259,7 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 		t.Fatal(tt.Texts(), calls)
 	}
 	click(t, tt, v.tr(keyCancel)())
-	add("https://github.com/o/r")
+	add("https://github.com/o/r/issues/17?q=is%3Aopen#issuecomment-2")
 	if calls != 2 || v.page.Peek() != pageLibrary || tt.HasText(v.tr(keyRepoInput)()) {
 		t.Fatal(tt.Texts(), calls)
 	}

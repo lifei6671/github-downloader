@@ -95,7 +95,7 @@ ReleaseResult 包含版本和附件、provider ID、来源类型、获取时间�
 
 ## 4. 链接与身份
 
-接受 owner/repo、GitHub 仓库及 Release 页面、latest、tag 和附件直链。使用 net/url 严格解析主机及路径，保留原始编码。对于标签含斜杠等歧义直链，优先按官方 API 返回的 browser_download_url 匹配；API 不可达时按完整原始 URL 建立不透明资源身份，不猜测标签。仅取 URL 路径末段作为本地文件名，按下载模块规则验证后自动入队。暂时未知 Asset ID、tag 或 size 不阻塞单源直链。
+接受 owner/repo、GitHub 仓库及 Release 页面、latest、tag 和附件直链。GitHub 仓库首页及常见子页面（Issues、Pull Requests、文件、分支、提交等）只提取 owner/repo，忽略页面查询参数与锚点。未知子路径和格式错误的 Release 链接不作为仓库处理。使用 net/url 严格解析主机及路径，保留原始编码。对于标签含斜杠等歧义直链，优先按官方 API 返回的 browser_download_url 匹配；API 不可达时按完整原始 URL 建立不透明资源身份，不猜测标签。仅取 URL 路径末段作为本地文件名，按下载模块规则验证后自动入队。暂时未知 Asset ID、tag 或 size 不阻塞单源直链。
 
 可信身份以官方 Asset ID、更新时间、长度、可信摘要及规范 URL 组成；短期签名地址不进入持久化、日志或第三方模板。第三方元数据只能用于发现候选，不能证明文件真实性；第三方同时返回文件与摘要不能构成独立验证。官方页面只证明所观察的官方内容；已验证的附件片段中 clipboard-copy 的 SHA-256 按单个附件行绑定。未提供摘要就不能标为摘要已验证，ID 和精确长度仍可未知。
 

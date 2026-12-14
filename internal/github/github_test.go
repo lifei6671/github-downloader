@@ -16,7 +16,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
-	for _, input := range []string{testOwnerRepo, urlGithubComOwnerRepo, urlGithubComOwnerRepoReleasesLatest, urlGithubComOwnerRepoReleasesTagReleaseV1} {
+	for _, input := range []string{testOwnerRepo, urlGithubComOwnerRepo, urlGithubComOwnerRepoIssues, urlGithubComOwnerRepoReleasesLatest, urlGithubComOwnerRepoReleasesTagReleaseV1} {
 		q, err := Parse(input)
 		if err != nil || q.Owner != testOwner || q.Repo != testRepo {
 			t.Fatalf(msgParse, input, q, err)
@@ -27,10 +27,37 @@ func TestParse(t *testing.T) {
 	if err != nil || q.AssetURL != input || q.Tag != emptyString {
 		t.Fatalf(msgOpaqueIdentityLost, q, err)
 	}
-	for _, input := range []string{urlEvilTestOwnerRepo, urlGithubComOwnerRepoIssues, urlUserGithubComAB, testOwner2} {
+	for _, input := range []string{urlEvilTestOwnerRepo, urlGithubComOwnerRepo + "/unknown", urlUserGithubComAB, testOwner2} {
 		if _, err := Parse(input); err == nil {
 			t.Fatalf(msgAccepted, input)
 		}
+	}
+}
+
+func TestParseRepositoryPages(t *testing.T) {
+	const base = "https://github.com/gelenmedya/rustyfiles"
+	for _, path := range []string{
+		"/issues", "/issues/", "/issues/42#issuecomment-17", "/issues?q=is%3Aopen+label%3Abug",
+		"/pull/3/files", "/pulls", "/tree/main/src", "/blob/main/README.md?plain=1#L5",
+		"/commit/abc", "/commits/main", "/discussions/9", "/actions/runs/1", "/wiki/Home",
+		"/compare/a...b", "/tags", "?tab=readme-ov-file#install",
+	} {
+		got, err := Parse(base + path)
+		if err != nil || got != (Query{Owner: "gelenmedya", Repo: "rustyfiles"}) {
+			t.Errorf("%s: %+v %v", path, got, err)
+		}
+	}
+	for _, input := range []string{
+		"gelenmedya/rustyfiles/issues", "http://github.com/o/r/issues", "https://github.com.invalid/o/r/issues",
+		"https://user@github.com/o/r/issues", "https://github.com/o/../issues",
+		base + "/releases/download/v1/a.zip?raw=true", base + "/releases/tag", base + "/unknown?x=1",
+	} {
+		if got, err := Parse(input); err == nil {
+			t.Errorf("accepted %q as %+v", input, got)
+		}
+	}
+	if got, err := Parse(base + "/releases/tag/release/v1"); err != nil || got.Tag != "release/v1" || got.AssetURL != "" {
+		t.Fatal(got, err)
 	}
 }
 
