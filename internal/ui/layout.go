@@ -50,8 +50,13 @@ func pairedColumns(two bool) s.Attr {
 	return s.Columns(s.Tracks(s.Fr(1)))
 }
 
-// Extend the scroll viewport through the right page margin. Content keeps
-// the original insets, including the inset inside a card or a virtual grid.
+// Let MyGo hit the native scrollbar track all the way to the window edge.
+// Move the original margins inside the viewport so content stays aligned.
+func (l pageLayout) edgeScroll(width, right, bottom float32) s.Attr {
+	gutter := l.margin + right
+	return s.Of(s.Width(width+gutter), s.Padding(0, gutter, bottom, 0))
+}
+
 func (v *desktopShell) scrollArea(settings bool) s.Attr {
 	return s.Of(pageFill, s.Dynamic(func() s.Attr {
 		l := v.layout.Get()
@@ -59,8 +64,7 @@ func (v *desktopShell) scrollArea(settings bool) s.Attr {
 		if settings {
 			width = l.settingsWidth
 		}
-		gutter := l.margin - 2
-		return s.Of(s.Width(width+gutter), s.Padding(0, gutter, 0, 0))
+		return l.edgeScroll(width, 0, 0)
 	}))
 }
 

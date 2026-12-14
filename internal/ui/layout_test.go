@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -221,6 +223,71 @@ func TestToolbarsAndSettingsReflow(t *testing.T) {
 		tt.Frame()
 		if tt.HasText(v.tr(keyRelayPriority)()) != (width == 1280) {
 			t.Fatalf(msgUnexpectedFallbackHeaderAt, width)
+		}
+	}
+}
+
+func TestRightEdgeScrollbarDrag(t *testing.T) {
+	for _, page := range []string{pageLibrary, pageDownloads, pageRelease, pageDiagnostics, pageOverview, pageSettings} {
+		for _, scale := range []float32{1, 1.5, 2} {
+			t.Run(fmt.Sprintf("%s/%g", page, scale), func(t *testing.T) {
+				tt, v := shellFixture(t)
+				tt.SetReduceMotion(true)
+				populateLayout(v)
+				w, h := float32(1920), float32(1080)
+				label := testOwner0Motrix
+				switch page {
+				case pageLibrary:
+					v.cards.Set(sampleCards(100))
+				case pageRelease:
+					release := v.release.Peek()
+					release.Assets = slices.Clone(release.Assets)
+					for i := range release.Assets {
+						release.Assets[i].Name = fmt.Sprintf(testAssetZip, i)
+						release.Assets[i].URL = fmt.Sprintf(urlGithubComORReleasesDownloadV1AssetZip, i)
+					}
+					v.release.Set(release)
+					label = testAsset00Zip
+				case pageDownloads:
+					label = v.tasks.Peek()[0].Path
+				case pageDiagnostics:
+					label = v.tr(keyConnectionChecked)()
+					w, h = 1000, 640
+				case pageOverview:
+					label = wantAverageResponse
+					w, h = 820, 600
+				case pageSettings:
+					v.openSettings(pageIPs)
+					label = v.tr(keyHostsSource)()
+					w, h = 820, 600
+				}
+				tt.Resize(w, h)
+				tt.SetScale(scale)
+				v.page.Set(page)
+				tt.Frame()
+				tt.Frame()
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatal(label, tt.Texts())
+				}
+				// Press at the last physical pixel, then drag without using the wheel.
+				from := ui.Point{X: w - 1/scale, Y: r.Y + 6}
+				tt.MoveTo(from)
+				tt.Frame()
+				tt.Press(from, 0)
+				tt.Frame()
+				if after, ok := tt.Find(label); !ok || after.Y != r.Y {
+					t.Fatal("track paged on press", after)
+				}
+				to := ui.Point{X: from.X, Y: from.Y + 150}
+				tt.MoveTo(to)
+				tt.Frame()
+				tt.Release(to)
+				tt.Frame()
+				if after, ok := tt.Find(label); ok && after.Y >= r.Y-1 {
+					t.Fatal("right edge did not drag", after)
+				}
+			})
 		}
 	}
 }

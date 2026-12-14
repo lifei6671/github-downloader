@@ -368,7 +368,7 @@ func (v *desktopShell) taskContent(filter *ui.Signal[string]) {
 				})
 			})
 		})
-		ui.ScrollView().Hidden(func() bool { return len(filtered()) == 0 }).Style(pageFill).Children(func() {
+		ui.ScrollView().Hidden(func() bool { return len(filtered()) == 0 }).Style(v.scrollArea(false)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 22)).Children(func() {
 				ui.ForStore(filtered, func(t downloader.Task) string { return t.ID }, func(task *ui.Store[downloader.Task]) {
 					v.taskRow(task, expanded)

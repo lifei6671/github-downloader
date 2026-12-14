@@ -209,7 +209,15 @@ func (v *desktopShell) releaseAssets(release func() github.Release, showHeading 
 			return v.tr(keyReleaseNoMatches)()
 		})
 	})
-	list := ui.ScrollView().Hidden(func() bool { return count() == 0 }).Style(pageFill, s.Padding(0, 10, 0, 0))
+	insets := s.Padding(0, 10, 0, 0)
+	if showHeading {
+		// Main release panel: 20 DIP on the left, 10 on the right plus 10 inside the list.
+		insets = s.Dynamic(func() s.Attr {
+			l := v.layout.Get()
+			return l.edgeScroll(l.width-40, 20, 0)
+		})
+	}
+	list := ui.ScrollView().Hidden(func() bool { return count() == 0 }).Style(pageFill, insets)
 	ui.Watch(func() string { return system.Get() + pathSlash + arch.Get() + pathSlash + releaseURL(release()) }, func(_, _ string) { list.ScrollTo(0, 0) })
 	list.Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
