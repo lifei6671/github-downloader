@@ -14,14 +14,14 @@
 | P0 | 仓库基本信息、Star、最近下载版本、跟踪范围内的最新版本及来源/时效状态 |
 | P0 | 自动低频检查、单项刷新、全部检查与停止、统一配额调度 |
 | P0 | 搜索、排序、有新版本筛选、历史下载、查看版本、移除应用 |
-| P1 | 暂停跟踪、收藏/置顶、应用内新版本通知、从下载包与仓库识别项目图标、自定义名称及图标 |
+| P1 | 单层分类、批量整理、暂停跟踪、收藏/置顶、应用内新版本通知、从下载包与仓库识别项目图标、自定义名称及图标 |
 | P2 | 可选官方 API 认证及 GraphQL 批量查询 |
 
 P0 是应用库自身验收范围，不改变网络优化、基础下载的全局研发优先级。无自动安装、系统软件扫描、后台常驻系统服务或云同步。
 
 ## 2. 当前工程接入点
 
-本轮开发已接入 [App.Library](../internal/app/app.go)、[收录与版本比较](../internal/library/library.go)、[调度器](../internal/library/scheduler.go) 和 [MyGo 应用库](../internal/ui/library.go)。SQLite 升级至 v2。实际表名和设置键以[数据盘点](ui-data-inventory.md#storage)为准，下文保留设计目标及验收标准。[实施记录](implementation-status.md#library-v2)单列尚未交付的部分。
+本轮开发已接入 [App.Library](../internal/app/app.go)、[收录与版本比较](../internal/library/library.go)、[调度器](../internal/library/scheduler.go) 和 [MyGo 应用库](../internal/ui/library.go)。SQLite 升级至 v4。实际表名和设置键以[数据盘点](ui-data-inventory.md#storage)为准，下文保留设计目标及验收标准。[实施记录](implementation-status.md#library-v2)单列尚未交付的部分。
 
 桌面端退出时先取消并等待后台工作，再关闭下载、网络及数据库。CLI 共享偏好与历史，不启动定时检查。
 
@@ -157,7 +157,8 @@ Windows 选取下载历史中最近一份仍在本地且大小相符的 EXE 或 
 
 | 逻辑数据 | 字段/约束 |
 | --- | --- |
-| library_entries | 本地稳定 ID；可空 GitHub numeric repository_id（非零时唯一）；canonical_owner/repo、normalized_path（不区分大小写）；added_at、tracking、removed_at、last_download_task_id |
+| library_categories | 自增 ID、名称、本地图标名、可选颜色和排序位置。名称去除两端空格后限 1 至 32 个字符，不区分大小写，保留中英文系统分类名 |
+| library_entries | 可空 category_id 关联本地分类，删除分类时置空。本地稳定 ID；可空 GitHub numeric repository_id（非零时唯一）；canonical_owner/repo、normalized_path（不区分大小写）；added_at、tracking、removed_at、last_download_task_id |
 | repository_metadata | 本地仓库 ID、provider、name、description、stars（可空）、language、license、default_branch、owner_avatar_url、archived、fetched_at、etag、last_modified |
 | library_icon | 每应用一份图标缓存描述和缩略图引用，具体字段见第 3.3 节。可重新生成，不另建关系表 |
 | library_release_cache | 本地仓库 ID、版本跟踪范围、release_id（可空）、tag、published_at、provider、fetched_at、tag_checked_at、confirmed_at、候选变化标签；与现有完整 Release 缓存共用或引用，不复制整套附件 |
@@ -212,6 +213,14 @@ GitHub 生成的标签源码归档（ZIP、tar.gz）与发行附件共用历史�
 卡片标题和更多按钮打开「详情」，「查看版本」打开「更新日志」，「下载新版本」打开「发行附件」。三个标签共用当前应用的详情弹窗。没有更新日志时直接查看附件。详情保留下载历史、打开目录、收藏、图标、跟踪及移除操作。附件使用[版本查询页的识别规则](../internal/assetmatch/match.go)和现有下载目录设置，操作不改变版本查询页的输入和结果。
 
 各跟踪范围内最新版本的正文、附件和官方摘要复用 SQLite 中同一份已确认的 Release 快照。打开弹窗和切换标签只读取本地数据。手动检查与定期刷新继续遵循共享配额和冷却期，失败时保留上次确认的信息。
+
+### 8.1 应用分类
+
+首次使用分类功能时，按当前界面语言预置开发工具、网络工具、效率工具、系统工具、影音娱乐和图形设计。已有分类保留原名称和顺序，只在末尾追加缺少的分类。预置分类与手动创建的分类一样可改名、排序、删除。重启或切换语言不重建或翻译已经保存的名称。早期已预置分类的库升级时，只对名称与中英文预置名完全一致、仍使用默认文件夹且没有指定颜色的分类补齐图标和配色，执行一次。
+
+每个应用最多属于一个分类。历史应用和首次下载自动收录的应用归入「未分类」。手动添加时默认选中当前分类，在智能视图下默认未分类。仓库身份不变时，重复下载、改名和转移保留分类。合并临时条目时优先保留已确认仓库的分类，缺失时沿用临时条目的分类。分类只影响浏览范围，与收藏、跟踪和检查更新互相独立。
+
+全部应用、有新版本和收藏应用是实时计算的智能视图。导航计数取自完整应用库，搜索和分类内状态筛选仅改变右侧应用列表。分类名称、图标、颜色及顺序写入成功后再更新界面，失败时保留已保存状态并提示。整理模式只操作当前可见的筛选结果，包含未滚动到的卡片，筛选后隐藏的条目取消选择。移动与撤销分别通过单个事务提交，任一条目已移除或原分类不符时整批回滚。删除非空分类前确认受影响的应用数，保留所有应用、历史和本地文件。
 
 ## 9. 模块接口示意
 

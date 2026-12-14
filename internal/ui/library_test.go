@@ -275,7 +275,7 @@ func TestAppDetailToggleFeedback(t *testing.T) {
 	}
 	defer db.Close()
 	v.ctx = t.Context()
-	id, err := db.AddRepository(v.ctx, testOwner0Motrix, 1, github.Repository{})
+	id, err := db.AddRepository(v.ctx, testOwner0Motrix, 1, 0, github.Repository{})
 	if err != nil {
 		t.Fatal(err)
 	}

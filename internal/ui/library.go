@@ -25,6 +25,12 @@ import (
 )
 
 func (v *desktopShell) observeLibrary() {
+	list, err := v.app.Library.Categories(v.ctx)
+	if err != nil {
+		v.report(err)
+	} else {
+		v.post(func() { v.categories.list.Set(list) })
+	}
 	for {
 		select {
 		case <-v.ctx.Done():
@@ -32,6 +38,7 @@ func (v *desktopShell) observeLibrary() {
 		case <-v.app.Library.Changed:
 		}
 		policy := v.app.Preferences().Library
+		revision := v.categories.revision.Load()
 		cards, err := v.app.Library.Cards(v.ctx, policy)
 		if err != nil {
 			v.report(err)
@@ -44,6 +51,10 @@ func (v *desktopShell) observeLibrary() {
 		}
 		v.post(func() {
 			if policy.IncludePrereleases != v.app.Preferences().Library.IncludePrereleases {
+				return
+			}
+			if v.categories.revision.Load() != revision {
+				v.app.Library.Notify()
 				return
 			}
 			v.cards.Set(cards)
@@ -151,18 +162,22 @@ func (v *desktopShell) putArt(ctx context.Context, id int64, data []byte) {
 	})
 }
 
-func mustMenuIcon(name string) *mygo.MenuIcon {
+// NewMenuIconSVG rasterizes the template. Reuse it across menus and
+// category rows, all of which are built on the window's UI thread.
+func (v *desktopShell) menuIcon(name string) *mygo.MenuIcon {
+	if icon := v.menuIcons[name]; icon != nil {
+		return icon
+	}
 	icon, err := mygo.NewMenuIconSVG(icons.Must(name), true)
 	if err != nil {
 		panic(err)
 	}
+	if v.menuIcons == nil {
+		v.menuIcons = make(map[string]*mygo.MenuIcon)
+	}
+	v.menuIcons[name] = icon
 	return icon
 }
-
-var (
-	chooseArtIcon = mustMenuIcon(iconFolder)
-	resetArtIcon  = mustMenuIcon(iconRestart)
-)
 
 func (v *desktopShell) appIconMenu(c library.Card) {
 	art := iconControl(v.tr(keyManageIcon), nil).Style(titleButtonStyle, s.Width(42), s.Height(42),
@@ -177,8 +192,8 @@ func (v *desktopShell) appIconMenu(c library.Card) {
 		})
 	})
 	art.PopoverMenuButton(func(menu *ui.Menu) {
-		menu.Item(v.tr(keyChangeIcon)()).Icon(chooseArtIcon).OnClick(func() { v.chooseArt(c, false) })
-		menu.Item(v.tr(keyAutoIcon)()).Icon(resetArtIcon).OnClick(func() { v.chooseArt(c, true) })
+		menu.Item(v.tr(keyChangeIcon)()).Icon(v.menuIcon(iconFolder)).OnClick(func() { v.chooseArt(c, false) })
+		menu.Item(v.tr(keyAutoIcon)()).Icon(v.menuIcon(iconRestart)).OnClick(func() { v.chooseArt(c, true) })
 	}, ui.PopoverMenuButtonOptions{
 		Placement: ui.Placement{Side: ui.SideBottom, Offset: 5},
 		Panel:     s.Of(hairline, s.Background(pair(whiteHex, hex212733)), s.Radius(11), s.Padding(4)),
@@ -335,18 +350,17 @@ const (
 	appCellGap    = 16 - 12
 )
 
-func (v *desktopShell) addAppDialog(open *ui.Signal[bool], added func(int64)) {
+func (v *desktopShell) addAppDialog(open *ui.Signal[bool], added func(int64, int64)) {
 	ui.Dialog(open, func(panel ui.Element) {
-		panel.Style(s.Width(456), s.Padding(22), s.Gap(14), hairline, s.Background(s.Palette.Surface), s.Radius(20))
-		if !v.window.Preferences().ReduceMotion {
-			panel.Style(detailMotion)
-		}
+		v.categories.dialog(panel, keyAddApp)
+		categoryDraft := ui.NewSignal[*categoryEdit](nil)
 		input, message := ui.NewSignal(emptyString), ui.NewSignal(emptyString)
+		category := ui.NewSignal(max(int64(0), v.categories.active.Peek()))
 		busy := ui.NewSignal(false)
 		ctx, cancel := context.WithCancel(v.ctx)
 		ui.OnCleanup(cancel)
 		submit := func() {
-			if busy.Peek() {
+			if busy.Peek() || categoryDraft.Peek() != nil {
 				return
 			}
 			q, err := github.Parse(input.Peek())
@@ -356,8 +370,9 @@ func (v *desktopShell) addAppDialog(open *ui.Signal[bool], added func(int64)) {
 			}
 			busy.Set(true)
 			message.Set(emptyString)
+			categoryID := category.Peek()
 			v.work(func() {
-				id, err := v.app.Library.Add(ctx, q)
+				id, err := v.app.Library.Add(ctx, q, categoryID)
 				cached := false
 				if err == nil {
 					_, cached = v.app.GitHub.CachedLatest(ctx, q.Owner, q.Repo, v.app.Preferences().Library.IncludePrereleases)
@@ -373,7 +388,7 @@ func (v *desktopShell) addAppDialog(open *ui.Signal[bool], added func(int64)) {
 						message.Set(errorText(v.language.Peek(), err, false))
 					} else {
 						open.Set(false)
-						added(id)
+						added(id, categoryID)
 						if !cached {
 							v.batch(id)
 						}
@@ -381,36 +396,86 @@ func (v *desktopShell) addAppDialog(open *ui.Signal[bool], added func(int64)) {
 				})
 			})
 		}
-		ui.Text(v.tr(keyAddApp)).Style(dialogTitleStyle)
-		ui.TextInput(input).Placeholder(v.tr(keyRepoInput)).OnSubmit(submit).Label(v.tr(keyRepoInput)).Style(s.Width(s.Fill), s.Height(36), bodyStyle).Disabled(busy.Get).AutoFocus()
-		ui.Show(func() bool { return message.Get() != emptyString }, func() {
-			ui.Text(message.Get).Style(captionStyle, s.TextColor(s.Palette.Danger))
-		})
+		ui.TextInput(input).Placeholder(v.tr(keyRepoInput)).OnSubmit(submit).Label(v.tr(keyRepoInput)).
+			OnChange(func() { message.Set(emptyString) }).
+			Style(s.Width(s.Fill), s.Height(36), bodyStyle).Disabled(busy.Get).AutoFocus()
 		line(func() {
+			ui.Text(v.tr(keyAppCategory)).Style(labelStyle)
 			space()
-			ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(func() { cancel(); open.Set(false) })
-			v.progressButton(emptyString, v.tr(keyAddRepo), busy.Get, nil).Style(primaryStyle).Disabled(func() bool { return busy.Get() || strings.TrimSpace(input.Get()) == emptyString }).OnClick(submit)
+			v.categories.picker(category.Get, category.Set, 256, busy.Get, categoryDraft)
+		})
+		// Share the action row so validation and network errors never resize the dialog.
+		ui.Row().Style(rowStyle, s.Height(32), s.Shrink(0)).Children(func() {
+			ui.Text(message.Get).Style(flexible, captionStyle, s.TextColor(s.Palette.Danger), s.MaxLines(2), s.LineHeight(1.2)).TooltipTruncated()
+			ui.Button(v.tr(keyCancel)).Style(controlStyle, s.Shrink(0)).OnClick(func() { cancel(); open.Set(false) })
+			v.progressButton(emptyString, v.tr(keyAddRepo), busy.Get, nil).Style(primaryStyle, s.Shrink(0)).Disabled(func() bool {
+				return busy.Get() || categoryDraft.Get() != nil || strings.TrimSpace(input.Get()) == emptyString
+			}).OnClick(submit)
 		})
 	})
 }
 
 func (v *desktopShell) applicationGrid() {
 	anchors := make(map[int64]ui.Element)
+	v.initCategories()
+	a := &v.categories
 	v.details(anchors)
 	search := ui.NewSignal(emptyString)
-	filter := ui.NewSignal(keyLibraryAll)
+	filter := a.status
 	order := ui.NewSignal(keyByAdded)
-	filtered := ui.NewMemoFunc(func() []library.Card {
-		return (library.Filter{Search: search.Get(), Order: order.Get(), Updates: filter.Get() == keyAvailable, Pinned: filter.Get() == keyPinned}).Apply(v.cards.Get())
+	scoped := ui.NewMemoFunc(func() []library.Card {
+		id := a.active.Get()
+		cards := v.cards.Get()
+		if id < 0 {
+			return cards
+		}
+		var out []library.Card
+		for _, c := range cards {
+			if c.CategoryID == id {
+				out = append(out, c)
+			}
+		}
+		return out
 	}, nil).Get
-	adding := ui.NewSignal(false)
+	filtered := ui.NewMemoFunc(func() []library.Card {
+		return (library.Filter{Search: search.Get(), Order: order.Get(), Updates: a.active.Get() == updatedApps || filter.Get() == keyAvailable, Pinned: a.active.Get() == pinnedApps || filter.Get() == keyPinned}).Apply(scoped())
+	}, nil).Get
+	ui.WatchFunc(filtered, func(cards, _ []library.Card) {
+		if a.selected.PeekLen() == 0 {
+			return
+		}
+		var visible []int64
+		for _, c := range cards {
+			if a.selected.PeekHas(c.ID) {
+				visible = append(visible, c.ID)
+			}
+		}
+		a.selected.Replace(visible...)
+	}, nil)
+	adding := a.adding
 	revealAdded := ui.NewSignal(int64(0))
-	v.addAppDialog(adding, func(id int64) {
-		filter.Set(keyLibraryAll)
+	v.addAppDialog(adding, func(id, categoryID int64) {
+		if a.active.Peek() < 0 {
+			a.choose(allCategories)
+		} else {
+			a.choose(categoryID)
+		}
 		search.Set(emptyString)
 		revealAdded.Set(id)
 	})
 	v.pageHeader(pageLibrary, nil, func() {
+		ui.Button(func() string {
+			if a.organizing.Get() {
+				return v.tr(keyFinishOrganizing)()
+			}
+			return v.tr(keyOrganizeApps)()
+		}).Style(controlStyle, s.Height(36), s.Radius(10)).Disabled(func() bool { return len(v.cards.Get()) == 0 }).OnClick(func() {
+			if a.organizing.Peek() {
+				a.finish()
+			} else {
+				a.organizing.Set(true)
+			}
+		})
 		v.ioAction(iconAdd, v.tr(keyAddApp), func() { adding.Set(true) }).Style(
 			controlStyle, s.Direction(s.Horizontal), s.Gap(6), s.Height(36), s.MinWidth(116), s.Radius(10), s.Shrink(0),
 			s.FontWeight(s.Medium), s.TextColor(accentText), s.Background(navSelectionColor),
@@ -435,6 +500,7 @@ func (v *desktopShell) applicationGrid() {
 		})
 	})
 	empty := func() bool { return len(v.cards.Get()) == 0 && !v.running.Get() }
+
 	ui.Row().Hidden(empty).Style(panelStyle, s.Padding(12, 18), s.Gap(10), s.Align(s.Center), s.Shrink(0)).Children(func() {
 		ui.Icon(icons.Must(iconApps2)).Style(s.Width(18), s.Height(18), s.TextColor(accentText))
 		ui.Text(func() string {
@@ -468,75 +534,92 @@ func (v *desktopShell) applicationGrid() {
 			return v.tr(keyLastChecked)() + doubleSpace + date(latest)
 		}).Style(captionStyle, s.SingleLine(true))
 	})
-	ui.Row().Hidden(empty).Style(rowStyle, s.Shrink(0)).Children(func() {
-		keys := []string{keyLibraryAll, keyAvailable, keyPinned}
-		count := tabCounts(keys, func(key string) string {
-			n := 0
-			for _, c := range v.cards.Get() {
-				if key == keyLibraryAll || key == keyAvailable && c.State == keyUpdateAvailable || key == keyPinned && c.Pinned {
-					n++
-				}
-			}
-			return fmt.Sprintf(parenthesizedCountFormat, n)
+
+	// Track the preview between categories. Only a category row commits a drop.
+	body := ui.Row().Style(pageFill, s.Gap(categoryRailGap))
+	body.OnDragMove(a.positionDrag).OnDrop(func(appDrag, ui.Point) {})
+	body.Children(func() {
+		ui.Show(func() bool { return !a.narrow() }, func() {
+			ui.Column().Style(surfaceStyle, s.Width(categoryRailWidth), s.Height(s.Fill), s.Padding(10), s.Shrink(0), s.Radius(18)).Children(a.navigation)
 		})
-		ui.Row().Style(downloadTabsStyle, hairline, s.Background(panelColor), s.Height(36), s.Padding(4), s.Gap(4), s.Radius(10), s.Shrink(0)).Children(func() {
-			widths := make([]ui.Reader[ui.Size], len(keys))
-			font := s.Of(s.FontSize(12), s.FontWeight(s.Medium))
-			for i, key := range keys {
-				tab := ui.Button(emptyString).Label(v.tr(key)).Style(downloadTabStyle, font, s.Height(28), s.Radius(9), s.Padding(0, 12), s.Gap(4)).OnClick(func() { filter.Set(key) }).Children(func() {
-					ui.Text(v.tr(key)).Style(font)
-					ui.Text(func() string { return count(key) }).Style(font)
+		ui.Column().Style(flexible, s.Height(s.Fill), s.Gap(10)).Children(func() {
+			ui.Row().Style(rowStyle, s.Shrink(0), s.Padding(0, 4)).Children(func() {
+				ui.Show(a.narrow, a.compactNavigation)
+				ui.Row().Style(searchStyle, flexible, s.Height(36), s.Shrink(1), s.MinWidth(100), s.Align(s.Center), s.Gap(4), s.Background(panelColor),
+					s.FocusWithin(s.BorderColor(s.Palette.Focus), s.Shadow(s.BoxShadow{Inset: true, Spread: 1, Color: s.Palette.Focus}))).Children(func() {
+					ui.Icon(icons.Must(iconSearch)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+					// MyGo paints the empty field's caret at the placeholder's origin.
+					label := v.tr(keySearchApps)
+					ui.TextInput(search).Placeholder(func() string { return singleSpace + label() }).Label(label).Style(
+						flexible, s.Height(32), s.FontSize(12), s.Padding(0), s.Radius(0), s.Background(s.Transparent), s.BorderWidth(float32(0)),
+						s.CaretWidth(2), s.CaretColor(s.Palette.Focus))
 				})
-				widths[i] = tab.Size()
-			}
-			v.movingPill(keys, filter, widths, 4, 28, font, count)
-		})
-		space()
-		ui.Row().Style(searchStyle, s.Width(256), s.Height(36), s.Shrink(1), s.MinWidth(100), s.Align(s.Center), s.Gap(4), s.Background(panelColor),
-			s.FocusWithin(s.BorderColor(s.Palette.Focus), s.Shadow(s.BoxShadow{Inset: true, Spread: 1, Color: s.Palette.Focus}))).Children(func() {
-			ui.Icon(icons.Must(iconSearch)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
-			// MyGo paints the empty field's caret at the placeholder's origin.
-			label := v.tr(keySearchApps)
-			ui.TextInput(search).Placeholder(func() string { return singleSpace + label() }).Label(label).Style(
-				flexible, s.Height(32), s.FontSize(12), s.Padding(0), s.Radius(0), s.Background(s.Transparent), s.BorderWidth(float32(0)),
-				s.CaretWidth(2), s.CaretColor(s.Palette.Focus))
-		})
-		selectKey(v, order, []string{keyByAdded, keyByRelease, keyByStars, keyByName}, keySortOrder)
-	})
-	ui.Show(func() bool { return len(filtered()) == 0 }, func() {
-		emptyState(iconApps2, func() string {
-			if len(v.cards.Get()) == 0 {
-				return v.tr(keyEmptyLibrary)()
-			}
-			return v.tr(keyNoMatches)()
-		})
-	}, func() {
-		grid := ui.GridView(filtered, func(c library.Card) int64 { return c.ID }, func(c library.Card, _ ui.ListRow) {
-			v.watchArt(c)
-			panel := v.card(c, func() bool { return filter.Get() == keyLibraryAll })
-			anchors[c.ID] = panel
-			ui.OnCleanup(func() {
-				if anchors[c.ID] == panel {
-					delete(anchors, c.ID)
-				}
+
+				ui.Show(func() bool { return a.active.Get() >= 0 }, func() {
+					selectKey(v, filter, []string{keyLibraryAll, keyAvailable, keyPinned}, keyCategoryFilter)
+				})
+				selectKey(v, order, []string{keyByAdded, keyByRelease, keyByStars, keyByName}, keySortOrder)
 			})
-		}).CellSize(318, appCellHeight).ItemLabel(func(c library.Card) string { return c.Name() }).OnActivate(func(c library.Card) { v.inspecting.Set(appInspection{id: c.ID}) }).Style(v.scrollArea(false), s.Gap(appCellGap))
-		// The library observer can publish the new card before or after
-		// the add dialog closes. Reveal it once, in the user's sort order.
-		ui.Watch(func() int {
-			if id := revealAdded.Get(); id != 0 {
-				for i, c := range filtered() {
-					if c.ID == id {
-						return i
+			ui.Show(func() bool { return len(filtered()) == 0 }, func() {
+				emptyState(iconApps2, func() string {
+					if len(v.cards.Get()) == 0 {
+						return v.tr(keyEmptyLibrary)()
 					}
-				}
-			}
-			return -1
-		}, func(i, _ int) {
-			if i >= 0 {
-				grid.ScrollTo(i, s.Start)
-				revealAdded.Set(0)
-			}
+					if id := a.active.Get(); id >= 0 && a.count(id) == 0 {
+						return v.tr(keyCategoryEmpty)()
+					}
+					return v.tr(keyNoMatches)()
+				})
+			}, func() {
+				grid := ui.GridView(filtered, func(c library.Card) int64 { return c.ID }, func(c library.Card, row ui.ListRow) {
+					row.Element().PopoverMenu(func(m *ui.Menu) { a.cardMenu(m, c) })
+					v.watchArt(c)
+					panel := v.card(c, func() bool { return filter.Get() == keyLibraryAll && a.active.Get() == allCategories })
+					a.bindCardDrag(row.Element(), panel, c)
+					anchors[c.ID] = panel
+					ui.OnCleanup(func() {
+						if anchors[c.ID] == panel {
+							delete(anchors, c.ID)
+						}
+					})
+				}).CellSize(300, appCellHeight).ItemLabel(func(c library.Card) string { return c.Name() }).OnActivate(func(c library.Card) {
+					if a.organizing.Peek() {
+						a.selected.Toggle(c.ID)
+						return
+					}
+					v.inspecting.Set(appInspection{id: c.ID})
+				}).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr {
+					l := v.layout.Get()
+					w := l.width
+					if !a.narrow() {
+						w -= categoryRailWidth + categoryRailGap
+					}
+					bottom := float32(0)
+					if a.organizing.Get() {
+						bottom = 68
+					}
+					return l.edgeScroll(w, 0, bottom)
+				}))
+				// The library observer can publish the new card before or after
+				// the add dialog closes. Reveal it once, in the user's sort order.
+				ui.Watch(func() int {
+					if id := revealAdded.Get(); id != 0 {
+						for i, c := range filtered() {
+							if c.ID == id {
+								return i
+							}
+						}
+					}
+					return -1
+				}, func(i, _ int) {
+					if i >= 0 {
+						grid.ScrollTo(i, s.Start)
+						revealAdded.Set(0)
+					}
+				})
+			})
+
+			ui.Show(a.organizing.Get, func() { a.toolbar(filtered) })
 		})
 	})
 }
@@ -564,45 +647,52 @@ func (v *desktopShell) card(c library.Card, allApps func() bool) ui.Element {
 	gold := pair(hexA75A00, hexFFCA76)
 	star := func() { ui.Icon(icons.Must(iconStar)).Style(s.Width(14), s.Height(14), s.TextColor(gold), s.Shrink(0)) }
 	panel := ui.Column().Style(panelStyle, s.Height(s.Fill), s.Padding(16), s.Gap(10))
+	size := panel.Size()
 	panel.Children(func() {
 		if c.Pinned {
 			ui.Show(allApps, v.favoriteStamp)
 		}
-		ui.Button(emptyString).Label(c.Repo).Style(titleButtonStyle, s.Padding(0), s.Width(s.Fill), s.Height(40), s.Gap(10), s.Align(s.Start)).OnClick(open).Children(func() {
-			v.art(c)
-			ui.Column().Style(flexible, s.Gap(3), s.Height(40), s.Justify(s.Center)).Children(func() {
-				ui.Row().Style(rowStyle, s.Gap(5)).Children(func() {
-					ui.Text(c.Name()).Style(headingStyle, s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
-					if c.Pinned {
-						ui.Show(func() bool { return !allApps() }, star)
-					}
+		ui.Row().Style(rowStyle, s.Gap(4), s.Height(40), s.Align(s.Start), s.Shrink(0)).Children(func() {
+			ui.Button(emptyString).Label(c.Repo).IgnoreInput(v.categories.organizing).Style(titleButtonStyle, s.Padding(0), flexible, s.Height(40), s.Gap(7), s.Align(s.Start)).OnClick(open).Children(func() {
+				v.art(c)
+				ui.Column().Style(flexible, s.Gap(1), s.Height(40), s.Justify(s.Center)).Children(func() {
+					ui.Row().Style(rowStyle, s.Gap(5)).Children(func() {
+						ui.Text(c.Name()).Style(headingStyle, s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+						if c.Pinned {
+							ui.Show(func() bool { return !allApps() }, star)
+						}
+						space()
+						ui.Text(func() string {
+							if checking() {
+								return v.tr(keyLibraryChecking)()
+							}
+							if c.Problem == keyTrackingPaused || c.Problem == keyIdentityChanged {
+								return v.tr(c.Problem)()
+							}
+							if c.Candidate != emptyString || c.Problem != emptyString && !update {
+								return v.tr(keyLibraryPending)()
+							}
+							return v.tr(c.State)()
+						}).Style(badgeStyle(s.Palette.TextMuted, insetColor), s.Padding(2, 5), s.MaxWidth(118), s.Dynamic(func() s.Attr {
+							switch {
+							case checking(), c.Problem == keyTrackingPaused, c.Problem == keyIdentityChanged:
+								return s.Of()
+							case c.Candidate != emptyString || c.Problem != emptyString && !update:
+								return s.Of(s.TextColor(gold), s.Background(pair(hexFFF0CF, hex513918)))
+							case update:
+								return s.Of(s.TextColor(accentText), s.Background(pair(hexE9EFFF, hex11264D)))
+							case c.State == keyDownloadedLatest:
+								return s.Of(s.TextColor(s.Palette.Success), s.Background(pair(hexD8F5E5, hex123C31)))
+							}
+							return s.Of()
+						})).TooltipTruncated()
+					})
+					ui.Text(c.Repo).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 				})
-				ui.Text(c.Repo).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 			})
-			ui.Text(func() string {
-				if checking() {
-					return v.tr(keyLibraryChecking)()
-				}
-				if c.Problem == keyTrackingPaused || c.Problem == keyIdentityChanged {
-					return v.tr(c.Problem)()
-				}
-				if c.Candidate != emptyString || c.Problem != emptyString && !update {
-					return v.tr(keyLibraryPending)()
-				}
-				return v.tr(c.State)()
-			}).Style(badgeStyle(s.Palette.TextMuted, insetColor), s.MaxWidth(128), s.Dynamic(func() s.Attr {
-				switch {
-				case checking(), c.Problem == keyTrackingPaused, c.Problem == keyIdentityChanged:
-					return s.Of()
-				case c.Candidate != emptyString || c.Problem != emptyString && !update:
-					return s.Of(s.TextColor(gold), s.Background(pair(hexFFF0CF, hex513918)))
-				case update:
-					return s.Of(s.TextColor(accentText), s.Background(pair(hexE9EFFF, hex11264D)))
-				case c.State == keyDownloadedLatest:
-					return s.Of(s.TextColor(s.Palette.Success), s.Background(pair(hexD8F5E5, hex123C31)))
-				}
-				return s.Of()
-			})).TooltipTruncated()
+			ui.Show(func() bool { return !v.categories.organizing.Get() }, func() {
+				iconButton(iconMore, func() string { return fmt.Sprintf(v.tr(keyCategoryMore)(), c.Name()) }, nil).Style(s.Width(24), s.Height(24), s.Margin(-2, -5, 0, 0), s.Padding(4), s.TextColor(s.Palette.TextMuted)).PopoverMenuButton(func(m *ui.Menu) { v.categories.cardMenu(m, c) }, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4}})
+			})
 		})
 		ui.Text(orDash(c.Metadata.Description)).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.LineHeight(16/bodyFontSize), s.Height(48), s.MaxLines(3)).TooltipTruncated()
 		ui.Row().Style(rowStyle, s.Gap(5)).Children(func() {
@@ -611,6 +701,11 @@ func (v *desktopShell) card(c library.Card, allApps func() bool) ui.Element {
 			if c.Metadata.Language != emptyString {
 				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(accentText), s.Shrink(0))
 				ui.Text(c.Metadata.Language).Style(captionStyle, s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
+			}
+			if c.CategoryID > 0 {
+				ui.Show(func() bool { return v.categories.active.Get() < 0 && size.Get().Width >= 350 }, func() {
+					ui.Text(func() string { return v.categories.name(c.CategoryID) }).Style(captionStyle, s.SingleLine(true), s.Shrink(2), s.MaxWidth(88), s.MinWidth(0), s.Margin(0, 0, 0, 4)).TooltipTruncated()
+				})
 			}
 			space()
 			ui.Text(func() string {
@@ -654,25 +749,27 @@ func (v *desktopShell) card(c library.Card, allApps func() bool) ui.Element {
 				ui.Text(orDash(c.Latest.Tag)).Style(versionStyle).TooltipTruncated()
 			})
 		})
-		ui.Row().Style(rowStyle, s.Height(36), s.Shrink(0)).Children(func() {
-			action := s.Of(flexible, s.Height(36), s.Radius(10))
-			label, initial := keySeeVersions, keyReleaseNotes
-			style := s.Of(controlStyle, hairline)
-			if update {
-				label, initial, style = keyDownloadUpdate, keyReleaseAssets, primaryStyle
-			}
-			version := appInspection{id: c.ID, tab: initial}
-			trigger := ui.Button(v.tr(label)).Style(style, action).Disabled(c.Problem == keyIdentityChanged).OnClick(func() { v.inspecting.Set(version) })
-			// A refresh can replace the original focus target mid-dialog.
-			if current := v.inspecting.Peek(); current.id == c.ID && current.tab != emptyString {
-				ui.Watch(v.inspecting.Get, func(now, prev appInspection) {
-					if prev == current && now.id == 0 && v.page.Peek() == pageLibrary {
-						trigger.Focus()
-					}
+		ui.Show(v.categories.organizing.Get, func() { v.categories.cardSelection(c) }, func() {
+			ui.Row().Style(rowStyle, s.Height(36), s.Shrink(0)).Children(func() {
+				action := s.Of(flexible, s.Height(36), s.Radius(10))
+				label, initial := keySeeVersions, keyReleaseNotes
+				style := s.Of(controlStyle, hairline)
+				if update {
+					label, initial, style = keyDownloadUpdate, keyReleaseAssets, primaryStyle
+				}
+				version := appInspection{id: c.ID, tab: initial}
+				trigger := ui.Button(v.tr(label)).Style(style, action).Disabled(c.Problem == keyIdentityChanged).OnClick(func() { v.inspecting.Set(version) })
+				// A refresh can replace the original focus target mid-dialog.
+				if current := v.inspecting.Peek(); current.id == c.ID && current.tab != emptyString {
+					ui.Watch(v.inspecting.Get, func(now, prev appInspection) {
+						if prev == current && now.id == 0 && v.page.Peek() == pageLibrary {
+							trigger.Focus()
+						}
+					})
+				}
+				iconControl(v.tr(keyAppDetails), open).Style(controlStyle, s.Padding(0), s.Width(36), s.Height(36), s.Radius(10)).Children(func() {
+					ui.Icon(icons.Must(iconInformation)).Style(s.Width(18), s.Height(18))
 				})
-			}
-			iconControl(v.tr(keyAppDetails), open).Style(controlStyle, s.Padding(0), s.Width(36), s.Height(36), s.Radius(10)).Children(func() {
-				ui.Icon(icons.Must(iconInformation)).Style(s.Width(18), s.Height(18))
 			})
 		})
 	})
@@ -737,8 +834,9 @@ func appDialogMotion(anchor ui.Element, size ui.Size) s.Attr {
 }
 
 type appInspection struct {
-	id  int64
-	tab string
+	remove bool
+	id     int64
+	tab    string
 }
 
 func (v *desktopShell) details(anchors map[int64]ui.Element) {
@@ -875,7 +973,21 @@ func (v *desktopShell) appOverview(c library.Card) {
 }
 
 func (v *desktopShell) appControls(id int64, current func() *library.Card) {
-	confirm := ui.NewSignal(false)
+	confirm := ui.NewSignal(v.inspecting.Peek().remove)
+	line(func() {
+		ui.Text(v.tr(keyAppCategory)).Style(labelStyle)
+		space()
+		v.categories.picker(func() int64 {
+			if c := current(); c != nil {
+				return c.CategoryID
+			}
+			return 0
+		}, func(id int64) {
+			if c := current(); c != nil {
+				v.categories.move([]library.Card{*c}, id)
+			}
+		}, 208, v.categories.busy.Get, ui.NewSignal[*categoryEdit](nil))
+	})
 	ui.Row().Style(rowStyle, s.Shrink(0)).Children(func() {
 		ui.Show(confirm.Get, func() {
 			ui.Text(v.tr(keyRemoveAppHint)).Style(flexible, bodyStyle)

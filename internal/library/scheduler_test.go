@@ -49,7 +49,11 @@ func TestAddWithoutDownloadAndReuseHistory(t *testing.T) {
 	client.tag = "v2"
 	ctx := t.Context()
 	q := github.Query{Owner: "org", Repo: "project"}
-	id, err := l.Add(ctx, q)
+	category, err := l.SaveCategory(ctx, store.Category{Name: " Projects "})
+	if err != nil || category.Name != "Projects" {
+		t.Fatal(category, err)
+	}
+	id, err := l.Add(ctx, q, category.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,11 +65,11 @@ func TestAddWithoutDownloadAndReuseHistory(t *testing.T) {
 		}
 		return cards[1]
 	}
-	if c := card(); c.State != keyNotDownloaded || !c.Tracking || len(c.History) != 0 || c.Metadata.ID != 101 {
+	if c := card(); c.State != keyNotDownloaded || !c.Tracking || len(c.History) != 0 || c.Metadata.ID != 101 || c.CategoryID != category.ID {
 		t.Fatal(c)
 	}
 	q.Repo = "PROJECT"
-	if _, err := l.Add(ctx, q); !errors.Is(err, ErrAlreadyAdded) {
+	if _, err := l.Add(ctx, q, 0); !errors.Is(err, ErrAlreadyAdded) {
 		t.Fatal(err)
 	}
 	client.release = github.Release{}
@@ -86,7 +90,7 @@ func TestAddWithoutDownloadAndReuseHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	readded := time.Now()
-	if restored, err := l.Add(ctx, q); err != nil || restored != id || !card().Tracking || len(card().History) != 1 || card().AddedAt.Before(readded) {
+	if restored, err := l.Add(ctx, q, 0); err != nil || restored != id || !card().Tracking || len(card().History) != 1 || card().AddedAt.Before(readded) {
 		t.Fatal(restored, err)
 	}
 }

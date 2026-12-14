@@ -26,8 +26,14 @@ func (v *desktopShell) notifications() {
 }
 
 func (v *desktopShell) toastViewport() {
+	mainWindow := ui.Current() == v.window
 	ui.ToastViewportBase(func(box ui.Element) {
-		box.Style(s.Attach(s.AnchorBottom, s.AnchorBottom), s.Bottom(24), s.Gap(10), s.Align(s.Center))
+		box.Style(s.Attach(s.AnchorBottom, s.AnchorBottom), s.Bottom(func() float32 {
+			if mainWindow && v.page != nil && v.page.Get() == pageLibrary && v.categories.organizing != nil && v.categories.organizing.Get() {
+				return 94
+			}
+			return 24
+		}), s.Gap(10), s.Align(s.Center))
 	}, func(t ui.ToastParts) {
 		t.Root.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(9, 10, 9, 12), s.MaxWidth(440), s.Radius(16),
 			s.Background(pair(hexFFFFFFFA, hex242B3AFC)), hairline,
@@ -46,6 +52,9 @@ func (v *desktopShell) toastViewport() {
 			ui.Icon(icons.Must(symbol)).Style(s.Width(16), s.Height(16), s.TextColor(ink))
 		})
 		ui.Text(t.Title).Style(s.TextColor(s.Palette.Text), labelStyle, s.Shrink(1), s.MinWidth(0), s.MaxLines(4)).TooltipTruncated()
+		if t.Action != emptyString {
+			t.ActionButton().Style(quietButtonStyle, labelStyle, s.TextColor(accentText), s.Padding(4, 8), s.Shrink(0)).Children(func() { ui.Text(t.Action) })
+		}
 		t.CloseButton().Label(v.tr(keyDismiss)).Style(quietButtonStyle, s.Width(28), s.Height(28), s.Radius(14), s.Padding(7), s.Shrink(0)).Children(func() {
 			ui.Icon(icons.Must(iconClose)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 		})

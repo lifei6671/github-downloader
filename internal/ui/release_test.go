@@ -3,6 +3,7 @@ package ui
 import (
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -195,6 +196,51 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 type releaseHTTPFunc func(*http.Request) (*http.Response, error)
 
 func (f releaseHTTPFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAddAppErrorKeepsLayout(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		tt, v := shellWithTheme(t, lang == languageEnglish)
+		tt.SetReduceMotion(true)
+		tt.Resize(820, 600)
+		tt.SetScale(1.5)
+		v.ctx = t.Context()
+		v.language.Set(lang)
+		v.page.Set(pageLibrary)
+		tt.Frame()
+		click(t, tt, v.tr(keyAddApp)())
+		tt.Type("invalid")
+		tt.Frame()
+		positions := func() [4]ui.Rect {
+			var result [4]ui.Rect
+			for i, key := range []string{keyRepoInput, keyAppCategory, keyCancel, keyAddRepo} {
+				r, ok := tt.Find(v.tr(key)())
+				if !ok {
+					t.Fatal(key, tt.Texts())
+				}
+				result[i] = r
+			}
+			return result
+		}
+		before := positions()
+		click(t, tt, v.tr(keyAddRepo)())
+		if !tt.HasText(v.tr(keyInvalidRepo)()) {
+			t.Fatal(tt.Texts())
+		}
+		if dir := os.Getenv(testStitchPreview); dir != "" {
+			savePreview(t, filepath.Join(dir, "repo-error-"+lang+".png"), tt.Image())
+		}
+		if after := positions(); before != after {
+			t.Errorf("%s: changed on error: %v -> %v", lang, before, after)
+		}
+		click(t, tt, v.tr(keyRepoInput)())
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Type("https://github.com/gelenmedya/rustyfiles/issues")
+		tt.Frame()
+		if tt.HasText(v.tr(keyInvalidRepo)()) || before != positions() {
+			t.Errorf("%s: stale error or layout shift after editing", lang)
+		}
+	}
+}
 
 func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 	tt, v := shellFixture(t)

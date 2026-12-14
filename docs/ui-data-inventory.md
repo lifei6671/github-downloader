@@ -15,7 +15,7 @@
 | [连接概览](design/overview/light.html)、[macOS](design/overview/macos-light.html)、[Windows](design/overview/windows-light.html) | 映射快照、连接观测、检测结果、回退偏好和任务快照 | 全部检测 D1，立即更新 H1。待补最近 30 分钟曲线、实际路由和最近任务摘要。平台差异仅涉及窗口控件 |
 | [版本查询](design/release-query/light.html) | Release 缓存、最近查询、设备系统与架构 | G1–G3、W1、F1。已接入历史版本、发布时间、更新日志、最近查询、附件筛选与本机推荐。校验清单及源码归档见 F2 |
 | [下载任务](design/downloads/light.html) | 任务及检查点、传输采样、目录和卷容量 | F1，满足条件才使用 R1。已接入队列、批量暂停和继续、失败重试、速度、剩余时间、校验进度及磁盘余量检查。待补回退详情 |
-| [我的应用](design/my-apps/grid-light.html)、[应用详情](design/my-apps/detail-light.html) | 按仓库汇总完成历史、仓库资料、跟踪范围内的版本、刷新进度和本地图标 | 优先缓存，稳定版通过 W2 轻量检查，包含预发布版时通过 G3 检查，按需 G1、G2、G4。I1 低优先级补图。下载新版本回到版本查询选择附件。详情可收藏置顶、停止跟踪、改图标或移除 |
+| [我的应用](design/my-apps/grid-light.html)、[应用详情](design/my-apps/detail-light.html) | 按仓库汇总完成历史、仓库资料、跟踪范围内的版本、刷新进度、本地图标和分类 | 优先缓存，稳定版通过 W2 轻量检查，包含预发布版时通过 G3 检查，按需 G1、G2、G4。I1 低优先级补图。下载新版本回到版本查询选择附件。详情可调整分类、收藏置顶、停止跟踪、改图标或移除 |
 | [网络诊断](design/diagnostics/collapsed-light.html)、[展开详情](design/diagnostics/expanded-light.html) | 单次检测批次、阶段耗时、连接与证书信息 | D1、D2，显式检测通道使用 R2。已接入符合条件的双路径对照、分段耗时、复制报告与清空结果。阶段图待补 |
 | [常规设置](design/settings/general-light.html) | 主题、语言、启动与窗口选项。快捷入口读取同一份网络和下载偏好 | 无远程请求。启动和托盘操作依赖平台支持 |
 | [网络优化](design/settings/network-light.html) | IP 优选、回退、更新周期、超时与重试 | H1。与概览、IP 地址库、备用通道共享开关。已接入周期调度，超时与重试仍为固定策略 |
@@ -31,7 +31,7 @@
 
 ### 2.1 已建表和实际键名
 
-[App.Open](../internal/app/app.go) 默认打开 `os.UserConfigDir()/GitHubDownloader/state.db`，指定数据目录时使用该目录下的 `state.db`。[Store.Open](../internal/store/store.go) 使用[事务迁移](../internal/store/schema.go)升级至 `user_version=3`、WAL、外键和单连接。下列 BLOB 存储 JSON。
+[App.Open](../internal/app/app.go) 默认打开 `os.UserConfigDir()/GitHubDownloader/state.db`，指定数据目录时使用该目录下的 `state.db`。[Store.Open](../internal/store/store.go) 使用[事务迁移](../internal/store/schema.go)升级至 `user_version=5`、WAL、外键和单连接。下列 BLOB 存储 JSON。
 
 | 表及主键 | 目前内容 | 读取与写入 |
 | --- | --- | --- |
@@ -41,6 +41,7 @@
 | `settings.key` | 值、时效和用途 | 代码入口 |
 | --- | --- | --- |
 | `preferences` | 外观、语言、目录、映射、周期、并发、应用库和四个通道的启用状态及顺序 | [Preferences](../internal/app/preferences.go) |
+| `library_categories_seeded` | 首次预置时与分类一并写入版本 2。旧标记 true 在补齐内置图标后升级，删除分类仍保留标记 | [SeedCategories](../internal/store/categories.go) |
 | `network_request_budget` | 主机冷却和前台配额预留截止时间 | [RestoreBudget](../internal/network/budget_store.go) |
 | `attachment_fallback` | 布尔，缺省关闭。用户授权公开附件自动回退 | [App.SetFallback](../internal/app/app.go) |
 | `candidate_overrides` | 按主机存 `IPs[]`、`ExpiresAt`，有效 1 小时。与上游映射分开 | [Hosts.Override](../internal/network/hosts.go) |
@@ -64,7 +65,8 @@
 
 | 实际表 | 最小字段和约束 | 支持的界面行为 |
 | --- | --- | --- |
-| `library_entries` | 本地 `id` 主键，可空 `repository_id` 有值时唯一，`repo` 存 owner/name 并按 NOCASE 比较，另有 `added_at`、`removed_at`、`tracking`、`pinned` | 一仓库一卡。未知 ID 按规范路径临时聚合。官方 ID 相同可合并，路径复用但 ID 不同须分开 |
+| `library_categories` | `id` 自增主键，`name` 唯一，`icon` 为本地图标名，`color` 为可空颜色标识（预设名或 `#RRGGBB`、`#RRGGBBAA` 色值），`sort_order` 持久排序 | 单层本地分类，删除时关联的应用改为未分类 |
+| `library_entries` | 本地 `id` 主键，可空 `repository_id` 有值时唯一，`repo` 存 owner/name 并按 NOCASE 比较，另有 `added_at`、`removed_at`、`tracking`、`pinned` 和可空外键 `category_id` | 一仓库一卡。未知 ID 按规范路径临时聚合。官方 ID 相同可合并，路径复用但 ID 不同须分开 |
 | `download_history` | `task_id` 唯一，`entry_id` 关联库条目，release ID/tag、预发行标记 `prerelease`、asset ID、完成时间、文件名、路径、大小、来源与校验依据。按 `(entry_id, completed_at)` 索引 | 按任务幂等收录，支持详情和最近下载。允许清除任务行时保留最小历史记录，不对任务删除做级联删除 |
 | `refresh_state` | `(entry_id, kind)` 唯一，`next_due_at`、`last_attempt_at`、`last_success_at`、`last_error`、`failure_count`、`cooldown_until`。按到期时间索引 | 标签、完整发行、仓库资料分开调度。重启恢复退避，卡片能区分上次成功、待刷新、失败、限流 |
 

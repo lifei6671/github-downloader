@@ -52,7 +52,7 @@ func TestMigrateV1AndReopen(t *testing.T) {
 		requireOK(t, db.Get(ctx, testAttachmentFallback, &enabled))
 		tasks, err := db.Tasks(ctx)
 		requireOK(t, err)
-		if version != 3 || !enabled || len(tasks) != 1 || string(tasks[0]) != fixtureMigrateV1AndReopen {
+		if version != len(migrations) || !enabled || len(tasks) != 1 || string(tasks[0]) != fixtureMigrateV1AndReopen {
 			t.Fatalf(msgVersionEnabledTasks, version, enabled, tasks)
 		}
 		requireOK(t, db.RecordDownload(ctx, testAB, 0, History{TaskID: testOld}))

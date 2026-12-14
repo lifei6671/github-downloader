@@ -32,6 +32,8 @@ const (
 
 type desktopShell struct {
 	updates          softwareUpdates
+	categories       categoryUI
+	menuIcons        map[string]*mygo.MenuIcon
 	app              *app.App
 	ctx              context.Context
 	win              **mygo.Window

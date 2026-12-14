@@ -91,7 +91,7 @@ func TestResponsiveLayout(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		first := locate(testOwner0Motrix)
-		columns := []int{2, 3, 3, 4, 5, 7}[i]
+		columns := []int{2, 3, 3, 3, 5, 7}[i]
 		next := locate(v.cards.Peek()[columns].Repo)
 		if next.Y <= first.Y+200 {
 			t.Fatalf(msgGridNextRow, wh, first, next)

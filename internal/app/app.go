@@ -14,6 +14,7 @@ import (
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
+	"github.com/lifei6671/github-downloader/locales"
 )
 
 type App struct {
@@ -69,6 +70,12 @@ func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
 	if err := a.load(ctx); err != nil {
 		return nil, errors.Join(err, a.Close())
 	}
+	defaults := DefaultCategories(a.Preferences().Language)
+	// Preset names keep their original language after a language switch.
+	legacy := append(DefaultCategories(languageChinese), DefaultCategories(languageEnglish)...)
+	if err := db.SeedCategories(ctx, defaults, legacy); err != nil {
+		return nil, errors.Join(err, a.Close())
+	}
 	if err := a.Library.Reconcile(ctx, engine.Tasks()); err != nil {
 		return nil, errors.Join(err, a.Close())
 	}
@@ -84,4 +91,16 @@ func (a *App) SetFallback(ctx context.Context, enabled bool) error {
 	}
 	a.Network.SetFallbackEnabled(enabled && !a.prefs.baseline)
 	return nil
+}
+
+// DefaultCategories creates editable presets for a new library.
+func DefaultCategories(lang string) []store.Category {
+	return []store.Category{
+		{Name: locales.T(lang, "category_development"), Icon: "code-s-slash", Color: "blue"},
+		{Name: locales.T(lang, "category_network"), Icon: "router", Color: "teal"},
+		{Name: locales.T(lang, "category_productivity"), Icon: "checkbox-circle", Color: "orange"},
+		{Name: locales.T(lang, "category_system"), Icon: "settings-3"},
+		{Name: locales.T(lang, "category_media"), Icon: "play", Color: "purple"},
+		{Name: locales.T(lang, "category_design"), Icon: "focus-3", Color: "pink"},
+	}
 }

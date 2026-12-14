@@ -55,6 +55,14 @@ const (
 // Icon names
 const (
 	iconAdd            = "add"
+	iconEdit           = "edit"
+	iconPalette        = "palette"
+	iconArrowUp        = "arrow-up"
+	iconArrowDown      = "arrow-down"
+	iconDeleteBin      = "delete-bin"
+	iconFolderTransfer = "folder-transfer"
+	iconFolderAdd      = "folder-add"
+	iconHistory        = "history"
 	iconApps2          = "apps-2"
 	iconArrowDownS     = "arrow-down-s"
 	iconArrowRightS    = "arrow-right-s"

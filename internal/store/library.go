@@ -12,12 +12,12 @@ import (
 
 // Entry identifies one repository. Repo holds the canonical owner/name.
 type Entry struct {
-	ID, RepositoryID int64
-	Repo             string
-	Tracking, Pinned bool
-	SharedPath       bool // Another known repository, possibly removed, used this path.
-	AddedAt          time.Time
-	History          []History
+	ID, RepositoryID, CategoryID int64
+	Repo                         string
+	Tracking, Pinned             bool
+	SharedPath                   bool // Another known repository, possibly removed, used this path.
+	AddedAt                      time.Time
+	History                      []History
 }
 
 // BindReleaseCache isolates path-based caches once GitHub confirms path reuse.
@@ -144,7 +144,7 @@ func RepositoryMetadataKey(id int64) string {
 
 // AddRepository records an explicit subscription, including the validated
 // identity and snapshot, without manufacturing a completed download.
-func (s *Store) AddRepository(ctx context.Context, repo string, repositoryID int64, metadata any) (id int64, returnErr error) {
+func (s *Store) AddRepository(ctx context.Context, repo string, repositoryID, categoryID int64, metadata any) (id int64, returnErr error) {
 	if repositoryID <= 0 {
 		return 0, errors.New(errMsgMissingGitHubRepositoryID)
 	}
@@ -162,7 +162,7 @@ func (s *Store) AddRepository(ctx context.Context, repo string, repositoryID int
 	if err != nil {
 		return 0, err
 	}
-	if _, err = tx.ExecContext(ctx, sqlAddRepository, repo, now.UnixNano(), id); err != nil {
+	if _, err = tx.ExecContext(ctx, sqlAddRepository, repo, categoryID, now.UnixNano(), id); err != nil {
 		return 0, err
 	}
 	var shared bool
@@ -200,7 +200,7 @@ func (s *Store) Library(ctx context.Context) (result []Entry, returnErr error) {
 		var h History
 		var task sql.NullString
 		var added, completed sql.NullInt64
-		if err = rows.Scan(&e.ID, &e.RepositoryID, &e.Repo, &e.Tracking, &e.Pinned, &added, &e.SharedPath, &task, &h.Path, &h.Tag, &h.Source, &h.AssetID, &h.ReleaseID, &h.Size, &completed, &h.Verified, &h.UpdatedAt, &h.SHA256, &h.DigestSource, &h.FinalSHA256, &h.Prerelease); err != nil {
+		if err = rows.Scan(&e.ID, &e.RepositoryID, &e.Repo, &e.Tracking, &e.Pinned, &e.CategoryID, &added, &e.SharedPath, &task, &h.Path, &h.Tag, &h.Source, &h.AssetID, &h.ReleaseID, &h.Size, &completed, &h.Verified, &h.UpdatedAt, &h.SHA256, &h.DigestSource, &h.FinalSHA256, &h.Prerelease); err != nil {
 			return nil, err
 		}
 		if len(entries) == 0 || entries[len(entries)-1].ID != e.ID {

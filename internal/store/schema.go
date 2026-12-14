@@ -11,6 +11,8 @@ var migrations = [...]string{
 	sqlCreateSettings,
 	sqlCreateLibraryEntries,
 	sqlAlterDownloadHistory,
+	sqlCreateCategories,
+	sqlCategoryAppearance,
 }
 
 func initialize(db *sql.DB) (returnErr error) {

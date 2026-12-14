@@ -329,7 +329,7 @@ var ErrAlreadyAdded = errors.New("repository already in library")
 
 // Add requires a confirmed public GitHub identity, even for a repository
 // without a stable release. A later download attaches to that same entry.
-func (l *Library) Add(ctx context.Context, q github.Query) (int64, error) {
+func (l *Library) Add(ctx context.Context, q github.Query, categoryID int64) (int64, error) {
 	entries, err := l.db.Library(ctx)
 	if err != nil {
 		return 0, err
@@ -354,7 +354,7 @@ func (l *Library) Add(ctx context.Context, q github.Query) (int64, error) {
 			return 0, ErrAlreadyAdded
 		}
 	}
-	id, err := l.db.AddRepository(ctx, r.FullName, r.ID, r)
+	id, err := l.db.AddRepository(ctx, r.FullName, r.ID, categoryID, r)
 	if err != nil {
 		return 0, err
 	}

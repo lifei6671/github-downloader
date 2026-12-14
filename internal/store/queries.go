@@ -7,14 +7,14 @@ const (
 	sqlEntryByRepositoryID               = `SELECT id FROM library_entries WHERE repository_id=?`
 	sqlHasEntrySelectLibraryEntries      = `SELECT EXISTS(SELECT 1 FROM library_entries WHERE id=? AND removed_at IS NULL)`
 	sqlIdentifySelectLibraryEntries      = `SELECT COALESCE(repository_id,0) FROM library_entries WHERE id=? AND removed_at IS NULL`
-	sqlLibrarySelectLibraryEntries       = `SELECT e.id,COALESCE(e.repository_id,0),e.repo,e.tracking,e.pinned,e.added_at,
+	sqlLibrarySelectLibraryEntries       = `SELECT e.id,COALESCE(e.repository_id,0),e.repo,e.tracking,e.pinned,COALESCE(e.category_id,0),e.added_at,
  EXISTS(SELECT 1 FROM library_entries other WHERE other.repo=e.repo AND other.id<>e.id AND other.repository_id IS NOT NULL),
  h.task_id,COALESCE(h.path,''),COALESCE(h.tag,''),COALESCE(h.source,''),COALESCE(h.asset_id,0),COALESCE(h.release_id,0),
  COALESCE(h.size,0),h.completed_at,COALESCE(h.verified,0),COALESCE(h.updated_at,''),COALESCE(h.sha256,''),
  COALESCE(h.digest_source,''),COALESCE(h.final_sha256,''),COALESCE(h.prerelease,0)
  FROM library_entries e LEFT JOIN download_history h ON h.entry_id=e.id
  WHERE e.removed_at IS NULL ORDER BY e.id,h.completed_at DESC,h.task_id`
-	sqlAddRepository = `UPDATE library_entries SET repo=?,
+	sqlAddRepository = `UPDATE library_entries SET repo=?,category_id=NULLIF(?,0),
  added_at=CASE WHEN removed_at IS NULL THEN added_at ELSE ? END,
  tracking=CASE WHEN removed_at IS NULL THEN tracking ELSE 1 END,removed_at=NULL WHERE id=?`
 	sqlSharedRepositoryPath           = `SELECT EXISTS(SELECT 1 FROM library_entries WHERE repo=? AND id<>? AND repository_id IS NOT NULL)`
@@ -32,6 +32,7 @@ const (
 	sqlMergeEntryUpdateLibraryEntries  = `UPDATE library_entries AS dst SET
  added_at=CASE WHEN dst.removed_at IS NOT NULL THEN src.added_at ELSE MIN(dst.added_at,src.added_at) END,
  pinned=dst.pinned OR src.pinned,
+ category_id=COALESCE(dst.category_id,src.category_id),
  tracking=(dst.tracking OR dst.removed_at IS NOT NULL) AND src.tracking,
  removed_at=CASE WHEN dst.removed_at < (SELECT MAX(completed_at) FROM download_history WHERE entry_id=src.id) THEN NULL ELSE dst.removed_at END
  FROM library_entries AS src WHERE src.id=? AND dst.id=?`
