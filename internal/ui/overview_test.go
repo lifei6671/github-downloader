@@ -4,8 +4,58 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/network"
 )
+
+func TestCheckRingSeparatesFailedAndPending(t *testing.T) {
+	light, dark := themes()
+	for _, theme := range []*ui.Theme{light, dark} {
+		var v desktopShell
+		tt := ui.NewTester(func() {
+			ui.Current().SetTheme(theme)
+			v.language = ui.NewSignal(languageChinese)
+			v.checks = ui.NewSignalFunc([]network.Check{}, nil)
+			v.checking = ui.NewSignal(false)
+			ui.Column().Style(pageFill).Children(v.checkRing)
+		}, 200, 200)
+		t.Cleanup(tt.Close)
+		for _, tc := range []struct {
+			checked, passed int
+			want            string
+		}{
+			{0, 0, "----"}, {2, 1, "BR--"}, {4, 2, "BBRR"}, {4, 0, "RRRR"}, {4, 4, "BBBB"},
+		} {
+			var checks []network.Check
+			for i, host := range network.DiagnosticHosts()[:tc.checked] {
+				c := network.Check{Host: host, Status: 200}
+				if i >= tc.passed {
+					c.Error = codeConnectionFailed
+				}
+				checks = append(checks, c)
+			}
+			v.checking.Set(tc.checked > 0 && tc.checked < 4)
+			v.checks.Set(checks)
+			tt.Frame()
+			img := tt.Image()
+			// Scan each quadrant diagonally, away from text and segment joins.
+			got := []byte("----")
+			for i, dir := range [][2]int{{1, -1}, {1, 1}, {-1, 1}, {-1, -1}} {
+				for d := 36; d < 65; d++ {
+					c := img.RGBAAt(100+dir[0]*d, 100+dir[1]*d)
+					if int(c.R)-int(c.B) > 40 {
+						got[i] = 'R'
+					} else if int(c.B)-int(c.R) > 40 {
+						got[i] = 'B'
+					}
+				}
+			}
+			if string(got) != tc.want {
+				t.Errorf("%d checked, %d passed: ring %s, want %s", tc.checked, tc.passed, got, tc.want)
+			}
+		}
+	}
+}
 
 func TestOverviewNavigationAndRealActions(t *testing.T) {
 	tt, v := shellFixture(t)

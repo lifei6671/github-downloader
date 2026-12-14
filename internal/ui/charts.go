@@ -229,16 +229,30 @@ func (v *desktopShell) checkRing() {
 		if radius <= 0 {
 			return
 		}
-		p.StrokePath(new(ui.Path).Circle(x, y, radius), 8, p.Theme().SurfaceHover)
-		if latest.Get().passed == 0 {
-			return
+		stats := latest.Get()
+		theme := p.Theme()
+		// Paint completed checks under passes so only pending checks stay gray.
+		stroke := func(count int, color s.Color) {
+			if count == total {
+				p.StrokePath(new(ui.Path).Circle(x, y, radius), 8, color)
+				return
+			}
+			arc := new(ui.Path).Cap(ui.ButtCap).MoveTo(x, y-radius)
+			for i := 1; i <= count*32; i++ {
+				a := 2 * math.Pi * float64(i) / float64(total*32)
+				arc.LineTo(x+radius*float32(math.Sin(a)), y-radius*float32(math.Cos(a)))
+			}
+			p.StrokePath(arc, 8, color)
 		}
-		arc := new(ui.Path).MoveTo(x, y-radius)
-		for i := 1; i <= latest.Get().passed*32; i++ {
-			a := 2 * math.Pi * float64(i) / float64(total*32)
-			arc.LineTo(x+radius*float32(math.Sin(a)), y-radius*float32(math.Cos(a)))
+		if stats.checked < total {
+			stroke(total, theme.SurfaceHover)
 		}
-		p.StrokePath(arc, 8, p.Theme().Resolve(accentText))
+		if stats.checked > stats.passed {
+			stroke(stats.checked, theme.Danger)
+		}
+		if stats.passed > 0 {
+			stroke(stats.passed, theme.Resolve(accentText))
+		}
 	})
 	ring.Children(func() {
 		ui.Show(func() bool { return latest.Get().checked > 0 }, func() {
