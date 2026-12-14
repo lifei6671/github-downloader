@@ -385,7 +385,8 @@ const (
 	separatorColorDarkHex     = "#424655aa"
 	separatorColorLightHex    = "#c3c6d766"
 	whiteHex                  = "#ffffff"
-	windowsUIFont             = "Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
+	raiseSansFamily           = "Raise Sans"
+	windowsUIFont             = raiseSansFamily + ", Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
 )
 
 // toast.go

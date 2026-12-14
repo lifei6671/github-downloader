@@ -106,7 +106,7 @@
 
 单行文字按系统字体度量居中。应用卡片简介保留 48 DIP 高度，行高 16 DIP，最多三行。仓库名、路径和文件名用系统比例字体，独立版本号、IP 地址和 SHA-256 摘要用等宽字体。
 
-最小字号 **12 DIP**，原型中的 11 px 标签提升至 12 DIP。图表刻度和徽标同样遵守此限。Windows 界面优先使用 Segoe UI Variable Text，缺失时使用 Segoe UI，中文回退到 Microsoft YaHei UI。等宽文本使用 MyGo 的 monospace，Windows 优先 Cascadia Mono，缺失时使用 Consolas 等系统等宽字体。macOS 使用系统界面和等宽字体。数值列使用等宽数字或等宽字体。字体随包分发前核对许可，不依赖在线字体服务。
+最小字号 **12 DIP**，原型中的 11 px 标签提升至 12 DIP。图表刻度和徽标同样遵守此限。Windows 界面使用应用内嵌的 [Raise Sans](../internal/ui/fonts/RaiseSans.ttf)，缺字或加载失败时依次回退到 Segoe UI Variable Text、Segoe UI 和 Microsoft YaHei UI。等宽文本使用 MyGo 的 monospace，Windows 优先 Cascadia Mono，缺失时使用 Consolas 等系统等宽字体。macOS 使用系统界面和等宽字体。数值列使用等宽数字或等宽字体。字体随包分发前核对许可，不依赖在线字体服务。
 
 ## 4. 六个页面的视觉验收点
 
