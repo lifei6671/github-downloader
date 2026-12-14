@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -59,7 +60,13 @@ func TestSoftwareUpdateBadgesAndDialog(t *testing.T) {
 		if v.settingsTab.Peek() != keyAbout {
 			t.Fatal("badge blocked about click")
 		}
-		click(t, tt, v.tr(keyUpdateAvailable)())
+		version, ok := tt.Find(fmt.Sprintf(v.tr(keyUpdateVersion)(), "v1.2.3"))
+		notes, hasNotes := tt.Find(v.tr(keyViewUpdate)())
+		download, hasDownload := tt.Find(v.tr(keyInstallUpdate)())
+		if !ok || !hasNotes || !hasDownload || version.X+version.W > notes.X || notes.X+notes.W > download.X || download.X+download.W > 820 {
+			t.Fatal(lang, version, notes, download, tt.Texts())
+		}
+		click(t, tt, v.tr(keyViewUpdate)())
 		if !tt.HasText(v.tr(keyNoUpdateNotes)()) {
 			t.Fatal(tt.Texts())
 		}
@@ -69,6 +76,35 @@ func TestSoftwareUpdateBadgesAndDialog(t *testing.T) {
 		if _, shown := tt.Find(label); shown || !tt.HasText(v.tr(keyCheckSelf)()) {
 			t.Fatal("badge did not clear")
 		}
+	}
+}
+
+func TestSoftwareUpdateManualCheckShowsInlineOffer(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	a, err := app.Open(t.Context(), t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	v.ctx, v.app = t.Context(), a
+	v.post = func(f func()) { f() }
+	var pending func()
+	v.background = func(f func()) { pending = f }
+	v.updates.check = func(context.Context) (*mygo.Update, error) {
+		return &mygo.Update{Version: "v1.2.3"}, nil
+	}
+	v.openSettings(keyAbout)
+	tt.Frame()
+	click(t, tt, v.tr(keyCheckSelf)())
+	if pending == nil || !tt.HasText(v.tr(keyCheckingSelf)()) {
+		t.Fatal("missing check progress", tt.Texts())
+	}
+	pending()
+	tt.Frame()
+	if v.updates.open.Peek() || v.updates.installing.Peek() || tt.HasText(v.tr(keyCheckSelf)()) ||
+		!tt.HasText(fmt.Sprintf(v.tr(keyUpdateVersion)(), "v1.2.3")) || !tt.HasText(v.tr(keyViewUpdate)()) || !tt.HasText(v.tr(keyInstallUpdate)()) {
+		t.Fatal("manual check should offer a choice without starting an update", tt.Texts())
 	}
 }
 
@@ -111,10 +147,10 @@ func TestSoftwareUpdateRequiresExplicitInstall(t *testing.T) {
 	v.openSettings(keyAbout)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.HasText(offer.Notes) || tt.HasText(v.tr(keyInstallUpdate)()) {
-		t.Fatal("about page exposed the update details")
+	if tt.HasText(offer.Notes) || !tt.HasText(v.tr(keyInstallUpdate)()) || !tt.HasText(v.tr(keyUpdateHint)()) {
+		t.Fatal("expected inline update actions with notes still closed")
 	}
-	click(t, tt, v.tr(keyUpdateAvailable)())
+	click(t, tt, v.tr(keyViewUpdate)())
 	tt.Advance(time.Second)
 	if !tt.HasText(offer.Notes) || !tt.HasText("v1.2.3") || installs != 0 || count != 1 {
 		t.Fatal(tt.Texts())
@@ -124,21 +160,21 @@ func TestSoftwareUpdateRequiresExplicitInstall(t *testing.T) {
 	if tt.HasText(offer.Notes) || installs != 0 {
 		t.Fatal("dismissed update started or remained visible")
 	}
-	click(t, tt, v.tr(keyUpdateAvailable)())
-	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyInstallUpdate)())
-	if v.updates.ready.Peek() || !tt.HasText(v.tr(keyInstallFailed)()) {
+	if v.updates.open.Peek() || v.updates.ready.Peek() || !tt.HasText(v.tr(keyInstallFailed)()) || !tt.HasText(v.tr(keyUpdateRetry)()) {
 		t.Fatal(tt.Texts())
 	}
+	click(t, tt, v.tr(keyViewUpdate)())
+	tt.Advance(time.Second)
 	var complete func()
 	v.background = func(fn func()) { complete = fn }
-	click(t, tt, v.tr(keyInstallUpdate)())
-	click(t, tt, v.tr(keyUpdateLater)())
+	click(t, tt, v.tr(keyAssetRetry)())
+	click(t, tt, v.tr(keyUpdateBackground)())
 	tt.Advance(time.Second)
-	if !v.updates.installing.Peek() || complete == nil {
+	if !v.updates.installing.Peek() || complete == nil || !tt.HasText(fmt.Sprintf(v.tr(keyInstallingUpdate)(), 0)) {
 		t.Fatal("closing the dialog interrupted the download")
 	}
-	click(t, tt, v.updateProgress())
+	click(t, tt, v.tr(keyViewUpdate)())
 	tt.Advance(time.Second)
 	complete()
 	tt.Frame()
@@ -147,7 +183,10 @@ func TestSoftwareUpdateRequiresExplicitInstall(t *testing.T) {
 	}
 	tt.KeyPress(0, ui.KeyEscape)
 	tt.Advance(time.Second)
-	click(t, tt, v.tr(keyUpdateReady)())
+	if !tt.HasText(v.tr(keyUpdateReady)()) || !tt.HasText(v.tr(keyRestartUpdate)()) {
+		t.Fatal("missing inline restart action", tt.Texts())
+	}
+	click(t, tt, v.tr(keyViewUpdate)())
 	tt.Advance(time.Second)
 	if !tt.HasText(v.tr(keyRestartUpdate)()) || installs != 2 || count != 1 {
 		t.Fatal("reopening lost the ready update")

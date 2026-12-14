@@ -627,8 +627,9 @@ func (v *desktopShell) selfUpdate() {
 			})
 			ui.Text(v.tr(keyProductDescription)).Style(captionStyle, s.Width(s.Fill), s.MaxLines(2)).TooltipTruncated()
 		})
-		v.softwareUpdateButton()
+		ui.Show(func() bool { return !v.updates.available() }, v.softwareCheckButton)
 	})
+	disclosure(v.updates.available, s.Padding(16, 0, 0), v.softwareUpdateRow)
 	v.updateDialog()
 }
 

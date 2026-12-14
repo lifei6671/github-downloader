@@ -12,10 +12,18 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/ui/icons"
 )
 
 const (
 	keyInstallUpdate     = "install_update"
+	keyCheckingSelf      = "checking_self"
+	keyUpdateVersion     = "update_version"
+	keyUpdateHint        = "update_hint"
+	keyViewUpdate        = "view_update"
+	keyUpdateInstalling  = "update_installing"
+	keyUpdateBackground  = "update_background"
+	keyUpdateRetry       = "update_retry"
 	keyInstallingUpdate  = "installing_update"
 	keyRestartUpdate     = "restart_update"
 	keyRestartAfterTasks = "restart_after_tasks"
@@ -30,19 +38,20 @@ const (
 )
 
 type softwareUpdates struct {
-	offer                       *ui.Signal[*mygo.Update]
-	open                        *ui.Signal[bool]
-	checking, installing, ready *ui.Signal[bool]
-	percent                     *ui.Signal[int]
-	cancelTimer                 func()
-	check                       func(context.Context) (*mygo.Update, error)
-	install                     func(*mygo.Update, context.Context, func(int64, int64)) error
+	offer                               *ui.Signal[*mygo.Update]
+	open                                *ui.Signal[bool]
+	checking, installing, ready, failed *ui.Signal[bool]
+	percent                             *ui.Signal[int]
+	cancelTimer                         func()
+	check                               func(context.Context) (*mygo.Update, error)
+	install                             func(*mygo.Update, context.Context, func(int64, int64)) error
 }
 
 func newSoftwareUpdates() softwareUpdates {
 	return softwareUpdates{
 		offer: ui.NewSignal[*mygo.Update](nil), open: ui.NewSignal(false),
-		checking: ui.NewSignal(false), installing: ui.NewSignal(false), ready: ui.NewSignal(false), percent: ui.NewSignal(0),
+		checking: ui.NewSignal(false), installing: ui.NewSignal(false), ready: ui.NewSignal(false),
+		failed: ui.NewSignal(false), percent: ui.NewSignal(0),
 		check: mygo.Updater.Check, install: (*mygo.Update).Install,
 	}
 }
@@ -100,6 +109,9 @@ func (v *desktopShell) checkSoftware(done func(string)) {
 				}
 				return
 			}
+			if old := u.offer.Peek(); old == nil || offer == nil || old.Version != offer.Version {
+				u.failed.Set(false)
+			}
 			u.offer.Set(offer)
 			if !automatic && offer == nil {
 				done(keyUpToDate)
@@ -128,7 +140,9 @@ func (v *desktopShell) installSoftware() {
 	if offer == nil || u.busy() {
 		return
 	}
+	v.window.CloseToast(updateResultEvent)
 	u.percent.Set(0)
+	u.failed.Set(false)
 	u.installing.Set(true)
 	v.work(func() {
 		ctx, cancel := context.WithTimeout(v.ctx, 30*time.Minute)
@@ -149,6 +163,7 @@ func (v *desktopShell) installSoftware() {
 		v.post(func() {
 			u.installing.Set(false)
 			if err != nil {
+				u.failed.Set(true)
 				v.toastError(updateResultEvent, v.tr(keyInstallFailed)())
 				return
 			}
@@ -161,27 +176,14 @@ func (v *desktopShell) installSoftware() {
 	})
 }
 
-func (v *desktopShell) softwareUpdateButton() {
+func (v *desktopShell) softwareCheckButton() {
 	u := &v.updates
-	label := func() string {
-		switch {
-		case u.ready.Get():
-			return v.tr(keyUpdateReady)()
-		case u.installing.Get():
-			return v.updateProgress()
-		case u.available():
-			return v.tr(keyUpdateAvailable)()
-		default:
-			return v.tr(keyCheckSelf)()
+	v.feedbackButton(func() string {
+		if u.checking.Get() {
+			return v.tr(keyCheckingSelf)()
 		}
-	}
-	v.feedbackButton(label, func(done func(string)) {
-		if u.available() {
-			u.open.Set(true)
-			return
-		}
-		v.checkSoftware(done)
-	}).Style(primaryStyle, s.Height(36), s.Radius(10), s.FontSize(12), s.Shrink(0), s.Dynamic(func() s.Attr {
+		return v.tr(keyCheckSelf)()
+	}, v.checkSoftware).Style(primaryStyle, s.Height(36), s.Radius(10), s.FontSize(12), s.Shrink(0), s.Dynamic(func() s.Attr {
 		if v.language.Get() == languageEnglish {
 			return s.Width(170)
 		}
@@ -189,8 +191,81 @@ func (v *desktopShell) softwareUpdateButton() {
 	})).Disabled(u.checking)
 }
 
-func (v *desktopShell) updateProgress() string {
-	return fmt.Sprintf(v.tr(keyInstallingUpdate)(), v.updates.percent.Get())
+func updateVersion(offer *mygo.Update) string {
+	return versionPrefix + strings.TrimPrefix(offer.Version, versionPrefix)
+}
+
+func (v *desktopShell) softwareUpdateRow() {
+	u := &v.updates
+	ui.Row().Style(rowStyle, s.MinHeight(64), s.Padding(12, 14), s.Radius(12), s.Background(navSelectionColor)).Children(func() {
+		icon := s.Of(s.Width(20), s.Height(20), s.TextColor(accentText))
+		ui.Show(u.ready.Get, func() { ui.Icon(icons.Must(iconCheckboxCircle)).Style(icon) },
+			func() { ui.Icon(icons.Must(keyDownload)).Style(icon) })
+		ui.Column().Style(flexible, s.Gap(4)).Children(func() {
+			ui.Text(func() string {
+				if offer := u.offer.Get(); offer != nil {
+					return fmt.Sprintf(v.tr(keyUpdateVersion)(), updateVersion(offer))
+				}
+				return emptyString
+			}).Style(labelStyle, s.FontWeight(s.Semibold), s.TextColor(accentText), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
+			ui.Show(u.installing.Get, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(4), s.Radius(2), s.Background(separatorColor)).Children(func() {
+					ui.Box().Style(s.Height(4), s.Radius(2), s.Background(accentText), s.Dynamic(func() s.Attr {
+						return s.Width(s.Percent(float32(u.percent.Get())))
+					}))
+				})
+			}, func() {
+				ui.Text(func() string {
+					switch {
+					case u.ready.Get():
+						return v.tr(keyUpdateReady)()
+					case u.failed.Get():
+						return v.tr(keyUpdateRetry)()
+					default:
+						return v.tr(keyUpdateHint)()
+					}
+				}).Style(captionStyle, s.Width(s.Fill), s.MaxLines(2)).TooltipTruncated()
+			})
+		})
+		ui.Button(v.tr(keyViewUpdate)).Style(quietButtonStyle, s.TextColor(accentText), s.FontSize(13), s.Height(36), s.Padding(0, 10), s.Shrink(0)).
+			Disabled(u.checking).OnClick(func() { u.open.Set(true) })
+		v.updateAction()
+	})
+}
+
+func (v *desktopShell) updateAction() {
+	u := &v.updates
+	ui.Button(func() string {
+		switch {
+		case u.ready.Get():
+			return v.tr(keyRestartUpdate)()
+		case u.installing.Get():
+			if u.percent.Get() >= 100 {
+				return v.tr(keyUpdateInstalling)()
+			}
+			return fmt.Sprintf(v.tr(keyInstallingUpdate)(), u.percent.Get())
+		case u.failed.Get():
+			return v.tr(keyAssetRetry)()
+		default:
+			return v.tr(keyInstallUpdate)()
+		}
+	}).Style(primaryStyle, s.Height(36), s.FontSize(13), s.Shrink(0), s.Dynamic(func() s.Attr {
+		if v.language.Get() == languageEnglish {
+			return s.Width(146)
+		}
+		return s.Width(112)
+	})).
+		Disabled(func() bool { return u.installing.Get() || u.checking.Get() }).OnClick(func() {
+		if !u.ready.Peek() {
+			v.installSoftware()
+			return
+		}
+		if v.app.Downloads.HasWork() {
+			v.toastError(updateResultEvent, v.tr(keyRestartAfterTasks)())
+			return
+		}
+		mygo.App.Relaunch()
+	})
 }
 
 func (v *desktopShell) updateDialog() {
@@ -201,7 +276,7 @@ func (v *desktopShell) updateDialog() {
 		panel.Style(v.readingDialog(detailMotion))
 		line(func() {
 			ui.Text(v.tr(keyReleaseNotes)).Style(dialogTitleStyle)
-			ui.Text(versionPrefix+strings.TrimPrefix(offer.Version, versionPrefix)).Style(badgeStyle(accentText, navSelectionColor), s.MinWidth(0)).TooltipTruncated()
+			ui.Text(updateVersion(offer)).Style(badgeStyle(accentText, navSelectionColor), s.MinWidth(0)).TooltipTruncated()
 			space()
 			iconButton(iconClose, v.tr(keyReleaseClose), closeDialog)
 		})
@@ -214,26 +289,13 @@ func (v *desktopShell) updateDialog() {
 		})
 		line(func() {
 			space()
-			ui.Button(v.tr(keyUpdateLater)).Style(controlStyle).OnClick(closeDialog)
 			ui.Button(func() string {
-				if u.ready.Get() {
-					return v.tr(keyRestartUpdate)()
-				}
 				if u.installing.Get() {
-					return v.updateProgress()
+					return v.tr(keyUpdateBackground)()
 				}
-				return v.tr(keyInstallUpdate)()
-			}).Style(primaryStyle, s.MinWidth(120)).Disabled(u.installing).OnClick(func() {
-				if !u.ready.Peek() {
-					v.installSoftware()
-					return
-				}
-				if v.app.Downloads.HasWork() {
-					v.toastError(updateResultEvent, v.tr(keyRestartAfterTasks)())
-					return
-				}
-				mygo.App.Relaunch()
-			})
+				return v.tr(keyUpdateLater)()
+			}).Style(controlStyle).OnClick(closeDialog)
+			v.updateAction()
 		})
 	})
 }

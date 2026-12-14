@@ -9,11 +9,43 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 )
+
+func TestSoftwareUpdateScreens(t *testing.T) {
+	dir := os.Getenv(testStitchPreview)
+	if dir == emptyString {
+		t.Skip(msgOptionalNativeScreenshots)
+	}
+	defer mygo.App.SetVersion(mygo.App.Version())
+	mygo.App.SetVersion("1.2.2")
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		tt, v := shellWithTheme(t, lang == languageEnglish)
+		tt.SetReduceMotion(true)
+		if lang == languageEnglish {
+			tt.Resize(820, 600)
+		}
+		v.language.Set(lang)
+		v.openSettings(keyAbout)
+		v.updates.offer.Set(&mygo.Update{Version: "1.2.3"})
+		capture := func(name string) {
+			tt.Frame()
+			tt.Frame()
+			savePreview(t, filepath.Join(dir, "update-"+name+hyphen+lang+extPng), tt.Image())
+		}
+		capture("available")
+		v.updates.installing.Set(true)
+		v.updates.percent.Set(64)
+		capture("progress")
+		v.updates.installing.Set(false)
+		v.updates.ready.Set(true)
+		capture("ready")
+	}
+}
 
 func TestTrayScreens(t *testing.T) {
 	dir := os.Getenv(testStitchPreview)
