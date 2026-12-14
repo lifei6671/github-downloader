@@ -20,14 +20,13 @@ const (
 )
 
 type trayPreview struct {
-	panel                *mygo.Window
-	entered              time.Time
-	last                 mygo.Point
-	suppressed, menuOpen bool
+	panel      *mygo.Window
+	entered    time.Time
+	last       mygo.Point
+	suppressed bool
 }
 
-// A click dismisses the preview until the pointer leaves the icon. The
-// native menu may run a nested event loop while the pointer is elsewhere.
+// A click dismisses the preview until the pointer leaves the icon.
 func (p *trayPreview) dismiss() {
 	p.suppressed = true
 	p.entered = time.Time{}
@@ -62,7 +61,7 @@ func (p *trayPreview) hover(now time.Time, pt mygo.Point, icon mygo.Rectangle) b
 func (v *desktopShell) pollTray() {
 	c := v.controls
 	p := &c.preview
-	if c.tray != nil && !c.quitting && !p.menuOpen {
+	if c.tray != nil && !c.quitting && c.panel == nil {
 		v.updateTrayHover(mygo.Screen.CursorScreenPoint())
 	}
 	interval := trayPollInterval
@@ -119,7 +118,7 @@ func previewDownloads(tasks []downloader.Task) trayDownloads {
 
 func (v *desktopShell) trayPanel() {
 	c := ui.Current()
-	c.SetTheme(v.window.Theme())
+	ui.Effect(func() { c.SetTheme(v.window.Theme()) })
 	c.Root().Style(s.Background(s.Palette.Surface))
 	downloads := ui.NewMemoFunc(func() trayDownloads { return previewDownloads(v.tasks.Get()) }, nil)
 	active := func() bool { return downloads.Get().active > 0 }
@@ -186,16 +185,31 @@ func (v *desktopShell) trayTask(item *ui.Store[downloader.Task]) {
 	})
 }
 
+func trayInfoRow(icon string, label, value func() string, ink s.Attr) {
+	line(func() {
+		ui.Icon(icons.Must(icon)).Style(s.Width(16), s.Height(16), s.TextColor(accentText))
+		ui.Text(label).Style(flexible, s.SingleLine(true), s.FontSize(13))
+		if value != nil {
+			ui.Text(value).Style(s.Font(monospaceFont), s.FontWeight(s.Medium), s.FontSize(13), ink)
+		}
+	})
+}
+
 func (v *desktopShell) trayIdle() {
-	row := func(icon string, label, value func() string, ink s.Attr) {
-		line(func() {
-			ui.Icon(icons.Must(icon)).Style(s.Width(16), s.Height(16), s.TextColor(accentText))
-			ui.Text(label).Style(flexible, s.SingleLine(true), s.FontSize(13))
-			if value != nil {
-				ui.Text(value).Style(s.Font(monospaceFont), s.FontWeight(s.Medium), s.FontSize(13), ink)
+	v.trayLatency()
+	trayInfoRow(keyDownload, v.tr(keyTrayIdle), nil, s.Of())
+	trayInfoRow(iconApps2, v.tr(keyTrayUpdates), func() string {
+		n := 0
+		for _, card := range v.cards.Get() {
+			if card.State == keyUpdateAvailable {
+				n++
 			}
-		})
-	}
+		}
+		return strconv.Itoa(n)
+	}, s.TextColor(accentText))
+}
+
+func (v *desktopShell) trayLatency() {
 	latency := ui.NewMemo(func() time.Duration {
 		_, stats := latencySeries(v.clock.Get(), v.observations.Get())
 		if stats.responded == 0 || v.checking.Get() || countPassed(v.checks.Get(), false) < len(v.checks.Get()) {
@@ -203,7 +217,7 @@ func (v *desktopShell) trayIdle() {
 		}
 		return stats.average
 	})
-	row(iconRouter, func() string {
+	trayInfoRow(iconRouter, func() string {
 		if latency.Get() > 0 {
 			return v.tr(keyTrayLatency)()
 		}
@@ -214,14 +228,4 @@ func (v *desktopShell) trayIdle() {
 		}
 		return fmt.Sprintf(millisecondFormat, float64(latency.Get())/float64(time.Millisecond))
 	}, s.Dynamic(func() s.Attr { return s.TextColor(latencyInk.color(latency.Get(), false)) }))
-	row(keyDownload, v.tr(keyTrayIdle), nil, s.Of())
-	row(iconApps2, v.tr(keyTrayUpdates), func() string {
-		n := 0
-		for _, card := range v.cards.Get() {
-			if card.State == keyUpdateAvailable {
-				n++
-			}
-		}
-		return strconv.Itoa(n)
-	}, s.TextColor(accentText))
 }

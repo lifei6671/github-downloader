@@ -22,6 +22,10 @@ import (
 
 func (v *desktopShell) notifications() {
 	v.window = ui.Current()
+	v.toastViewport()
+}
+
+func (v *desktopShell) toastViewport() {
 	ui.ToastViewportBase(func(box ui.Element) {
 		box.Style(s.Attach(s.AnchorBottom, s.AnchorBottom), s.Bottom(24), s.Gap(10), s.Align(s.Center))
 	}, func(t ui.ToastParts) {
@@ -55,7 +59,11 @@ func (v *desktopShell) alert(text string) {
 }
 
 func (v *desktopShell) toastError(id, text string) {
-	v.window.AddToast(ui.Toast{ID: id, Title: text, Type: fieldError, Timeout: 6 * time.Second})
+	target := v.window
+	if v.trayWindow != nil {
+		target = v.trayWindow
+	}
+	target.AddToast(ui.Toast{ID: id, Title: text, Type: fieldError, Timeout: 6 * time.Second})
 }
 
 func errorText(lang string, err error, update bool) string {

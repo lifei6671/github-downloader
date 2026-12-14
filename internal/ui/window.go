@@ -48,13 +48,13 @@ type windowControls struct {
 	win                              *mygo.Window
 	tray                             *mygo.Tray
 	preview                          trayPreview
+	panel                            *mygo.Window
+	panelView                        func()
 	closeToTray, quitting, confirmed bool
 	prompt                           *ui.Signal[bool]
-	language                         string
 }
 
 func (c *windowControls) applyTrayPreferences(p app.Preferences) {
-	c.language = p.Language
 	c.closeToTray = p.CloseToTray && c.tray != nil
 }
 
@@ -70,7 +70,7 @@ func (c *windowControls) bind(w *mygo.Window, hasWork func() bool) {
 		}
 	})
 	w.OnClose(func(e *mygo.CloseEvent) {
-		c.preview.dismiss()
+		c.dismissTray()
 		if !c.quitting && c.canHideToTray() {
 			e.PreventDefault()
 			c.prompt.Set(false)
@@ -114,7 +114,7 @@ func (v *desktopShell) quitDialog(c *windowControls, quit func()) {
 }
 
 func (c *windowControls) remove() {
-	c.preview.dismiss()
+	c.dismissTray()
 	c.closeToTray = false
 	if c.tray != nil {
 		c.tray.Destroy()
@@ -123,7 +123,7 @@ func (c *windowControls) remove() {
 }
 
 func (c *windowControls) show() {
-	c.preview.dismiss()
+	c.dismissTray()
 	c.win.Show()
 	if c.win.IsMinimized() {
 		c.win.Restore()
@@ -150,17 +150,10 @@ func (c *windowControls) ensureTray() error {
 		}
 		c.tray = tray
 		tray.OnClick(c.show)
-		tray.OnRightClick(func() {
-			c.preview.dismiss()
-			c.preview.menuOpen = true
-			defer func() { c.preview.menuOpen = false }()
-			tray.SetMenu(c.menu())
-			defer tray.SetMenu(nil)
-			tray.PopUpMenu()
-		})
+		tray.OnRightClick(c.togglePanel)
 		tray.OnVisibleChange(func(visible bool) {
 			if !visible {
-				c.preview.dismiss()
+				c.dismissTray()
 			}
 			if !visible && c.closeToTray && !c.quitting && c.win != nil {
 				c.show()
@@ -168,14 +161,6 @@ func (c *windowControls) ensureTray() error {
 		})
 	}
 	return nil
-}
-
-func (c *windowControls) menu() *mygo.Menu {
-	return mygo.NewMenu([]*mygo.MenuItem{
-		{Label: locales.T(c.language, keyShowWindow), Click: func(*mygo.MenuItem, *mygo.Window) { c.show() }},
-		mygo.Separator(),
-		{Label: locales.T(c.language, keyQuit), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-	})
 }
 
 func (v *desktopShell) windowSettings() {

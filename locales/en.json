@@ -525,7 +525,7 @@
   "login": "Start at login",
   "tray": "Keep running in the system tray when closed",
   "tray_open": "Click to open",
-  "tray_menu": "Right-click for menu",
+  "tray_menu": "Right-click for panel",
   "tray_idle": "No active downloads",
   "tray_updates": "Apps with updates",
   "tray_latency": "Avg. latency (30 min)",

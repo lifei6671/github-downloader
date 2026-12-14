@@ -609,18 +609,21 @@ func (v *desktopShell) runCleanup(key string, running *ui.Signal[bool], done fun
 	})
 }
 
-func (v *desktopShell) selfUpdate() {
+func buildVersion() string {
 	current := mygo.App.Version()
+	if current == emptyString {
+		return orDash(current)
+	}
+	return versionPrefix + strings.TrimPrefix(current, versionPrefix)
+}
+
+func (v *desktopShell) selfUpdate() {
 	ui.Row().Style(rowStyle, s.Gap(16)).Children(func() {
 		brandIcon(56)
 		ui.Column().Style(flexible, s.Gap(6)).Children(func() {
 			line(func() {
 				ui.Text(v.tr(keyTitle)).Style(headingStyle, s.MinWidth(0)).TooltipTruncated()
-				version := orDash(current)
-				if current != emptyString {
-					version = versionPrefix + strings.TrimPrefix(current, versionPrefix)
-				}
-				ui.Text(version).Label(v.tr(keyCurrentBuild)).Style(badgeStyle(white, accentFill)).Tooltip(v.tr(keyCurrentBuild))
+				ui.Text(buildVersion()).Label(v.tr(keyCurrentBuild)).Style(badgeStyle(white, accentFill)).Tooltip(v.tr(keyCurrentBuild))
 			})
 			ui.Text(v.tr(keyProductDescription)).Style(captionStyle, s.Width(s.Fill), s.MaxLines(2)).TooltipTruncated()
 		})

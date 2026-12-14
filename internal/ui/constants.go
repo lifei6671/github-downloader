@@ -69,6 +69,7 @@ const (
 	iconFocus3         = "focus-3"
 	iconFolder         = "folder"
 	iconInformation    = "information"
+	iconLogout         = "logout-box-r"
 	iconMore           = "more"
 	iconNodeTree       = "node-tree"
 	iconPlay           = "play"

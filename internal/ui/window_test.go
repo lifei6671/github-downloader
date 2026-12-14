@@ -14,7 +14,7 @@ func TestTraySurvivesPreferenceChanges(t *testing.T) {
 	p := v.prefs.Peek()
 	p.Language = languageEnglish
 	v.savePreferences(p)
-	if v.controls.tray != tray || v.controls.language != languageEnglish || v.controls.canHideToTray() {
+	if v.controls.tray != tray || v.language.Peek() != languageEnglish || v.controls.canHideToTray() {
 		t.Fatal("changing language must keep the tray and the default close behavior")
 	}
 	p.CloseToTray = true

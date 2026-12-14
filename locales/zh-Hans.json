@@ -525,7 +525,7 @@
   "login": "开机自动启动",
   "tray": "关闭窗口时最小化至托盘",
   "tray_open": "单击打开主窗口",
-  "tray_menu": "右键打开菜单",
+  "tray_menu": "右键打开面板",
   "tray_idle": "当前没有进行中的下载",
   "tray_updates": "可更新应用",
   "tray_latency": "最近 30 分钟平均延迟",

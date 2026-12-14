@@ -294,6 +294,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	v.setMapping = func(enabled bool) { p := prefs.Peek(); p.Mapping = enabled; v.savePreferences(p) }
 	v.render()
 	if traySupported {
+		controls.panelView = func() { v.trayControls(controls.show, mygo.App.Quit) }
 		v.window.After(trayPollInterval, v.pollTray)
 	}
 	v.startSoftwareUpdates()

@@ -107,7 +107,7 @@
 | 主题 `ui.theme` | 枚举 system / light / dark，默认 system | [原生设置](../internal/ui/settings.go)立即应用，启动恢复 |
 | 界面语言 `ui.language` | 枚举 zh-Hans / en，默认 zh-Hans | [桌面初始化](../internal/ui/desktop.go)切换立即更新，启动恢复 |
 | 开机启动 | 布尔，读取系统注册状态 | MyGo OpenAtLogin / SetOpenAtLogin，切换后回读，不在 SQLite 保存副本。仅当 WasOpenedAtLogin 为真且关闭到托盘已启用、托盘可见时隐藏启动窗口。手动启动始终显示主窗口 |
-| 关闭到托盘 `CloseToTray` | 布尔，默认关闭 | Windows 托盘和 macOS 菜单栏图标随应用启动，退出时移除。仅当此选项开启且图标可见时，关闭窗口才隐藏至托盘。菜单可显示主窗口或退出 |
+| 关闭到托盘 `CloseToTray` | 布尔，默认关闭 | Windows 托盘和 macOS 菜单栏图标随应用启动，退出时移除。仅当此选项开启且图标可见时，关闭窗口才隐藏至托盘。左键打开主窗口，右键面板复用延迟、速率和下载快照，支持暂停、继续、打开下载页或设置及退出 |
 | 自动 IP 优选 `network.mapping_enabled` | 布尔，桌面默认开启 | 持久化开关，作用于新连接。概览、网络优化、IP 地址库同步。CLI 系统 DNS 对照模式独立 |
 | 映射更新周期 `network.hosts_refresh_minutes` | 整数分钟，建议 30，原型有 30 / 60 / 360 / 0（手动） | 桌面运行期间按期检查，支持手动刷新。选 6 小时或手动也不能延长 2 小时有效期，过期走系统 DNS |
 | 手动优先 IP `candidate_overrides` | 主机到 IP 列表及过期时间，缺省空，单主机 1–8 个公网地址 | CLI 和界面可设置，限时 1 小时，支持按域名撤销。首期只提供允许的业务域名 |
@@ -193,7 +193,7 @@ GitHub 业务请求走共享 [network.Service](../internal/network/network.go)�
 - **R2 显式检测**用同一入口 GET 固定样本 `jqlang/jq/releases/download/jq-1.8.2/jq-1.8.2.tar.gz` 的 `bytes=0-16383`。检查 206、Content-Range、长度和分段摘要，结果仅表示分段可读。可在总开关关闭时由用户触发，不改变授权。完整文件验证需要真实下载并比对可信全文件摘要。
 - 原型的 MirrorFly、Cloudflare Edge 是示例。未接入第三方元数据、第三方 Raw 文件或任意自定义中转。DevSidecar 仅作机制参考，程序不远程执行其脚本。
 
-主页、反馈、发布页和条款交给系统浏览器按用户操作打开。原型的 `github-downloader/app` 和 `v1.4.2` 是占位信息。当前 [mygo.json](../mygo.json) 为 `0.1.0`，项目主页及 Issues 链接应随正式仓库确认。文件选择、打开目录、剪贴板、启动注册和托盘均为本地平台能力。
+主页、反馈、发布页和条款交给系统浏览器按用户操作打开。原型的 `github-downloader/app` 和 `v1.4.2` 是占位信息。当前版本以 [mygo.json](../mygo.json) 为准，项目主页及 Issues 链接应随正式仓库确认。文件选择、打开目录、剪贴板、启动注册和托盘均为本地平台能力。
 
 <a id="checks"></a>
 

@@ -38,30 +38,37 @@ func taskAppearance(state string) (string, s.Color, s.Color) {
 	return keyDownload, accentText, pair(hexE9EFFF, hex11264D)
 }
 
-func (v *desktopShell) taskActions(filtered func() []downloader.Task) {
-	actions := []struct {
-		label, icon string
-		enabled     func(downloader.Task) bool
-		run         func(string)
-	}{
-		{keyPauseAll, keyPause, canPause, func(id string) { v.pause(id) }},
-		{keyResumeAll, iconPlay, func(t downloader.Task) bool { return t.State == downloader.StatePaused }, func(id string) { v.resume(id) }},
-		{keyRetryAll, iconRestart, func(t downloader.Task) bool { return t.State == downloader.StateFailed }, func(id string) { v.resume(id) }},
+func (v *desktopShell) batchButton(tasks func() []downloader.Task, label string) {
+	icon, enabled := keyPause, canPause
+	run := func(id string) { v.pause(id) }
+	switch label {
+	case keyResumeAll:
+		icon = iconPlay
+		enabled = func(t downloader.Task) bool { return t.State == downloader.StatePaused }
+		run = func(id string) { v.resume(id) }
+	case keyRetryAll:
+		icon = iconRestart
+		enabled = func(t downloader.Task) bool { return t.State == downloader.StateFailed }
+		run = func(id string) { v.resume(id) }
 	}
+	iconControl(v.tr(label), func() {
+		for _, task := range tasks() {
+			if enabled(task) {
+				run(task.ID)
+			}
+		}
+	}).Disabled(func() bool { return !slices.ContainsFunc(tasks(), enabled) }).Children(func() {
+		glyph := ui.Icon(icons.Must(icon)).Style(s.Width(16), s.Height(16))
+		if label == keyRetryAll {
+			glyph.Style(s.TextColor(accentText))
+		}
+	})
+}
+
+func (v *desktopShell) taskActions(filtered func() []downloader.Task) {
 	ui.Row().Style(s.Align(s.Center), s.Shrink(0)).Children(func() {
-		for _, action := range actions {
-			iconControl(v.tr(action.label), func() {
-				for _, task := range filtered() {
-					if action.enabled(task) {
-						action.run(task.ID)
-					}
-				}
-			}).Disabled(func() bool { return !slices.ContainsFunc(filtered(), action.enabled) }).Children(func() {
-				icon := ui.Icon(icons.Must(action.icon)).Style(s.Width(16), s.Height(16))
-				if action.label == keyRetryAll {
-					icon.Style(s.TextColor(accentText))
-				}
-			})
+		for _, label := range []string{keyPauseAll, keyResumeAll, keyRetryAll} {
+			v.batchButton(filtered, label)
 		}
 		ui.Box().Style(s.Width(float32(.5)), s.Height(16), s.Background(separatorColor), s.Margin(0, 4))
 		iconButton(keyRefresh, v.tr(keyRefreshPage), func() {
@@ -159,6 +166,7 @@ func speed(tasks []downloader.Task) int64 {
 
 func (v *desktopShell) taskDashboard() {
 	history := ui.NewSignalFunc([]sample{}, nil)
+	v.speedHistory = history
 	ui.Watch(v.clock.Get, func(now, _ time.Time) {
 		xs := history.Peek()
 		for len(xs) > 0 && now.Sub(xs[0].at) > time.Minute {

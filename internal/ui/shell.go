@@ -61,6 +61,7 @@ type desktopShell struct {
 	layout           ui.Reader[pageLayout]
 
 	window                        *ui.Context
+	trayWindow                    *ui.Context
 	controls                      *windowControls
 	login, loginBusy, trayOn      *ui.Signal[bool]
 	volume                        *ui.Signal[diskSnapshot]
@@ -80,6 +81,7 @@ type desktopShell struct {
 	showDownloads                 func()
 	resume, pause, cancel         func(string)
 	clock                         *ui.Signal[time.Time]
+	speedHistory                  *ui.Signal[[]sample]
 	hosts                         *ui.Signal[network.HostsSnapshot]
 	observations                  *ui.Signal[[]network.Observation]
 	checks                        *ui.Signal[[]network.Check]
