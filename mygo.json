@@ -2,7 +2,7 @@
   "name": "GitHub Downloader",
   "slug": "github-downloader",
   "identifier": "com.lifei6671.githubdownloader",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "updates": {
     "github": "lifei6671/github-downloader",
     "publicKey": "teLK+iFqUWU/0XoCN6mmsuFY7p9/zRreBdbIkknbALg=",
