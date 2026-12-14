@@ -58,7 +58,7 @@ func (c config) collectUpdates(dir, dest, target string) error {
 			return err
 		}
 		digest := sha256.Sum256(data)
-		// MyGo v1.0.0-beta.12 internal/update.File.Statement.
+		// MyGo v1.0.0-beta.13 internal/update.File.Statement.
 		statement := fmt.Appendf(nil, "mygo-update-file-2\napp %s\nkind %s\ntarget %s\nversion %s\nfrom %s\nsha256 %x\n", c.Identifier, kind, target, c.Version, file.From, digest)
 		if file.Size <= 0 || int64(len(data)) != file.Size || !validSignature(key, digest[:], file.Signature) || !validSignature(key, statement, file.Signature2) {
 			return fmt.Errorf("size or signature mismatch for %s", name)

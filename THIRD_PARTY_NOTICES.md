@@ -2,7 +2,7 @@
 
 | Component | Version | License | Use |
 | --- | --- | --- | --- |
-| [MyGo](https://github.com/egoist/mygo/tree/v1.0.0-beta.12) | v1.0.0-beta.12 | MIT | Native UI and packaging |
+| [MyGo](https://github.com/egoist/mygo/tree/v1.0.0-beta.13) | v1.0.0-beta.13 | MIT | Native UI and packaging |
 | [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite@v1.64.0) | v1.64.0 | BSD-3-Clause | SQLite driver; transitive notices remain in the module sources |
 | [Remix Icon](https://github.com/Remix-Design/RemixIcon/tree/v4.8.0) | v4.8.0 | Apache-2.0 | Embedded navigation, status and action SVGs; full license in internal/ui/icons/LICENSE |
 | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys@v0.51.0) | v0.51.0 | BSD-3-Clause | Disk space and Windows system APIs, resources/licenses/x-sys-LICENSE |

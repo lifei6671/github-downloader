@@ -3,7 +3,7 @@
 ## 客户端行为
 
 - 仅桌面程序检查自身更新。启动 8 秒后检查，SQLite 的 `desktop_update_feed` 保存上次检查时间和最近一次成功读取的平台清单。24 小时内再次启动时在本地重新比较版本。手动检查跳过缓存，仍遵守服务端冷却。检查失败保留上一次可用清单。
-- 由 [MyGo v1.0.0-beta.12](https://github.com/egoist/mygo/tree/v1.0.0-beta.12) 根据构建目标选择清单。Windows x64 读取 `https://github.com/lifei6671/github-downloader/releases/latest/download/update-windows-amd64.json`。macOS Universal 构建读取同一路径下的 `update-darwin-universal.json`，两种处理器共用清单和更新包。归档与补丁使用同一仓库下 `releases/download/vX.Y.Z/` 的版本固定地址。客户端不调用仓库元数据查询，不启用预发布或标签前缀筛选。
+- 由 [MyGo v1.0.0-beta.13](https://github.com/egoist/mygo/tree/v1.0.0-beta.13) 根据构建目标选择清单。Windows x64 读取 `https://github.com/lifei6671/github-downloader/releases/latest/download/update-windows-amd64.json`。macOS Universal 构建读取同一路径下的 `update-darwin-universal.json`，两种处理器共用清单和更新包。归档与补丁使用同一仓库下 `releases/download/vX.Y.Z/` 的版本固定地址。客户端不调用仓库元数据查询，不启用预发布或标签前缀筛选。
 - [更新客户端](../internal/app/software_update.go)经共享 NetworkService 发送每一跳，只允许本项目发行附件和重定向后的官方附件域名。拒绝 API、第三方地址及其他仓库，失败不会切换到 API。短期重定向地址不持久化。
 - 点击[关于软件](../internal/ui/software_update.go)中的「有新版本」查看更新日志，点击「下载更新」后开始后台安装。MyGo 优先下载从当前版本直接升级到目标版本的 `.delta`，用内置的 Ed25519 公钥验证文件摘要、应用标识、平台、文件类型、目标和起始版本。在旁边的临时目录还原新版本并校验文件。缺少补丁、补丁损坏或本地基线不符时，改用同样需要验签的全量包，进度随之重置。取消操作不会触发全量回退。
 - Windows 在程序运行时将旧文件改名并放入新版文件，保留回滚副本。关闭更新弹窗不取消下载，安装后当前进程继续运行，下次启动生效，无需弹出安装向导。有运行或排队任务时「重启使用新版」会提示先完成或暂停任务。应用目录及其父目录须可写。

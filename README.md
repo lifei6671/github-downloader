@@ -239,13 +239,13 @@ go test ./...
 Windows x64 桌面版：
 
 ```powershell
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -skip-installer
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -skip-installer
 ```
 
 macOS Universal 桌面版：
 
 ```sh
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -platform darwin/universal -skip-dmg
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -platform darwin/universal -skip-dmg
 ```
 
 完整构建、打包、测试及平台验证说明见[构建与命令行指南](docs/build-and-cli.md)和[实施与验收记录](docs/implementation-status.md)。

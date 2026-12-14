@@ -28,7 +28,7 @@ jobs:
       - run: go test ./...
       - run: go test -race ./internal/...
       - run: go build -o build/github-downloader-cli.exe ./cmd/cli
-      - run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -skip-installer
+      - run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -skip-installer
 
   macos:
     runs-on: macos-latest
@@ -42,7 +42,7 @@ jobs:
       - run: go test ./...
       - run: go test -race ./internal/...
       - run: go build -o build/github-downloader-cli ./cmd/cli
-      - run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.12 build -platform darwin/universal -skip-dmg
+      - run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -platform darwin/universal -skip-dmg
       - name: Check universal bundle
         run: |
           app="build/darwin-universal/GitHub Downloader.app"
