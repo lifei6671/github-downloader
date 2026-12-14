@@ -25,11 +25,12 @@ type HTTPDoer interface {
 }
 
 type Query struct {
-	Owner       string
-	Repo        string
-	Tag         string
-	AssetURL    string
-	cachePrefix string
+	Owner              string
+	Repo               string
+	Tag                string
+	AssetURL           string
+	cachePrefix        string
+	includePrereleases bool
 }
 
 var namePattern = regexp.MustCompile(patternVarNamePattern)
@@ -229,6 +230,9 @@ func (c *Client) readRelease(ctx context.Context, q Query, suffix string) (Relea
 }
 
 func apiEndpoint(q Query) string {
+	if q.includePrereleases {
+		return fmt.Sprintf(releasePageURLFormat, q.Owner, q.Repo, trackingPageSize, 1)
+	}
 	path := latestRef
 	if q.Tag != emptyString {
 		path = pathTags + url.PathEscape(q.Tag)
@@ -277,7 +281,22 @@ func (c *Client) fetchAPI(ctx context.Context, q Query) (result Release, returnE
 		return previous, nil
 	}
 	var release Release
-	if err := decodeAPI(res, &release); err != nil {
+	if q.includePrereleases {
+		var releases []Release
+		if err := decodeAPI(res, &releases); err != nil {
+			return Release{}, err
+		}
+		if len(releases) > trackingPageSize {
+			return Release{}, errors.New(errMsgInvalidReleaseList)
+		}
+		// Keep the full release (including notes and digests) under the
+		// list's validators. Its ETag must never validate /latest or a tag.
+		for _, r := range releases {
+			if !r.Draft && r.PublishedAt.After(release.PublishedAt) {
+				release = r
+			}
+		}
+	} else if err := decodeAPI(res, &release); err != nil {
 		return Release{}, err
 	}
 	if err := validateRelease(&release, q); err != nil {

@@ -108,10 +108,14 @@ func (a *App) apply(p Preferences) {
 	}
 	a.Downloads.SetBytesPerSecond(p.MaxBytesPerSecond)
 	a.Downloads.SetMaxActive(p.MaxActive)
-	if old.Library.Auto && !p.Library.Auto {
+	channelChanged := old.Library.IncludePrereleases != p.Library.IncludePrereleases
+	if old.Library.Auto && (!p.Library.Auto || channelChanged) {
 		a.Library.Interrupt()
 	}
 	a.prefs.value = p
+	if channelChanged {
+		a.Library.Notify()
+	}
 }
 
 func (a *App) MappingDue() bool {

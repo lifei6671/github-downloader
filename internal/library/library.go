@@ -24,8 +24,8 @@ import (
 type Client interface {
 	RepositoryIfChanged(context.Context, string, string, github.Repository) (github.Repository, error)
 	CheckLatest(context.Context, string, string) (string, error)
-	Latest(context.Context, string, string) (github.Release, error)
-	CachedLatest(context.Context, string, string) (github.Release, bool)
+	Latest(context.Context, string, string, bool) (github.Release, error)
+	CachedLatest(context.Context, string, string, bool) (github.Release, bool)
 }
 
 type Library struct {
@@ -118,8 +118,8 @@ func (c Card) Last() store.History {
 	return store.History{}
 }
 
-func Version(latest github.Release, history []store.History) string {
-	if latest.Tag == emptyString || latest.Draft || latest.Prerelease || len(history) == 0 {
+func (s Schedule) Version(latest github.Release, history []store.History) string {
+	if latest.Tag == emptyString || latest.Draft || latest.Prerelease && !s.IncludePrereleases || len(history) == 0 {
 		return keyUnknownVersion
 	}
 	// History is newest first. Re-downloading one asset supersedes only
@@ -135,7 +135,7 @@ func Version(latest github.Release, history []store.History) string {
 		}
 		// A preview can be promoted in place, but its tag alone does not
 		// establish that the user downloaded the stable release.
-		if h.Prerelease && (latest.ID == 0 || h.ReleaseID != latest.ID) {
+		if h.Prerelease && !latest.Prerelease && (latest.ID == 0 || h.ReleaseID != latest.ID) {
 			continue
 		}
 		downloaded = true
@@ -160,26 +160,26 @@ func Version(latest github.Release, history []store.History) string {
 	if downloaded {
 		return keyDownloadedLatest
 	}
-	last := slices.IndexFunc(history, func(h store.History) bool { return !h.Prerelease })
+	last := slices.IndexFunc(history, func(h store.History) bool { return s.IncludePrereleases || !h.Prerelease })
 	if last < 0 || history[last].Tag == emptyString {
 		return keyUnknownVersion
 	}
 	normalize := func(v string) string { return versionPrefix + strings.TrimPrefix(v, versionPrefix) }
 	current := normalize(latest.Tag)
-	if !semver.IsValid(current) || semver.Prerelease(current) != emptyString || !semver.IsValid(normalize(history[last].Tag)) {
+	if !semver.IsValid(current) || !s.IncludePrereleases && semver.Prerelease(current) != emptyString || !semver.IsValid(normalize(history[last].Tag)) {
 		return keyDifferentVersion
 	}
 	// The most recent download may be a downgrade or a preview build.
 	var highest string
 	for _, h := range history {
-		if h.Prerelease {
+		if h.Prerelease && !s.IncludePrereleases {
 			continue
 		}
 		if latest.ID > 0 && latest.ID == h.ReleaseID {
 			return keyDifferentVersion
 		}
 		v := normalize(h.Tag)
-		if semver.IsValid(v) && semver.Prerelease(v) == emptyString && (highest == emptyString || semver.Compare(v, highest) > 0) {
+		if semver.IsValid(v) && (s.IncludePrereleases || semver.Prerelease(v) == emptyString) && (highest == emptyString || semver.Compare(v, highest) > 0) {
 			highest = v
 		}
 	}
@@ -243,7 +243,7 @@ func (f Filter) Apply(cards []Card) []Card {
 }
 
 func key(kind string, id int64) string { return fmt.Sprintf(idPathFormat, kind, id) }
-func (l *Library) Cards(ctx context.Context) ([]Card, error) {
+func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 	entries, err := l.db.Library(ctx)
 	if err != nil {
 		return nil, err
@@ -266,6 +266,10 @@ func (l *Library) Cards(ctx context.Context) ([]Card, error) {
 			confirmed[p] = e
 		}
 	}
+	kind := releaseKind
+	if policy.IncludePrereleases {
+		kind = releaseListKind
+	}
 	cards := make([]Card, 0, len(entries))
 	for _, e := range entries {
 		c := Card{Entry: e}
@@ -273,26 +277,29 @@ func (l *Library) Cards(ctx context.Context) ([]Card, error) {
 			return nil, err
 		}
 		owner, name, _ := strings.Cut(e.Repo, slash)
-		c.Latest, _ = l.client.CachedLatest(ctx, owner, name)
+		c.Latest, _ = l.client.CachedLatest(ctx, owner, name, policy.IncludePrereleases)
 		status := states[e.ID]
 		// Repository confirmation alone does not establish ownership of a
 		// path-keyed release. Wait for a fresh foreground or scheduled fetch.
 		if e.SharedPath && (status[repositoryKind].LastSuccessAt.IsZero() ||
-			status[releaseKind].LastSuccessAt.IsZero() && c.Latest.FetchedAt.Before(status[repositoryKind].LastSuccessAt)) {
+			status[kind].LastSuccessAt.IsZero() && c.Latest.FetchedAt.Before(status[repositoryKind].LastSuccessAt)) {
 			c.Latest = github.Release{}
 		}
-		var candidate string
-		if err := l.db.Get(ctx, key(candidateTagKey, e.ID), &candidate); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		if candidate != c.Latest.Tag && status[tagKind].LastSuccessAt.After(c.Latest.FetchedAt) {
-			c.Candidate = candidate
-		}
 		c.Checked = c.Latest.FetchedAt
-		if at := status[tagKind].LastSuccessAt; at.After(c.Checked) {
+		if at := status[tagKind].LastSuccessAt; !policy.IncludePrereleases && at.After(c.Checked) {
+			var candidate string
+			if err := l.db.Get(ctx, key(candidateTagKey, e.ID), &candidate); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if candidate != c.Latest.Tag {
+				c.Candidate = candidate
+			}
 			c.Checked = at
 		}
-		for _, k := range []string{repositoryKind, tagKind, releaseKind} {
+		for _, k := range []string{repositoryKind, tagKind, kind} {
+			if k == tagKind && policy.IncludePrereleases {
+				continue
+			}
 			state := status[k]
 			if k != repositoryKind && !state.LastAttemptAt.After(c.Latest.FetchedAt) {
 				continue
@@ -309,7 +316,7 @@ func (l *Library) Cards(ctx context.Context) ([]Card, error) {
 		} else if !e.Tracking {
 			c.Problem = keyTrackingPaused
 		}
-		c.State = Version(c.Latest, e.History)
+		c.State = policy.Version(c.Latest, e.History)
 		if len(e.History) == 0 {
 			c.State = keyNotDownloaded
 		}

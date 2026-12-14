@@ -42,7 +42,7 @@ func TestOpenSkipsMismatchedLegacyDownload(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	cards, err := a.Library.Cards(ctx)
+	cards, err := a.Library.Cards(ctx, a.Preferences().Library)
 	if err != nil || len(cards) != 1 || cards[0].Repo != testNewProject || len(cards[0].History) != 1 || cards[0].Last().TaskID != testNew {
 		t.Fatalf(msgUnexpectedHistory, cards, err)
 	}
@@ -86,6 +86,7 @@ func TestPreferencesReconcileAndClear(t *testing.T) {
 	p.MaxBytesPerSecond = 1536 << 10
 	p.RefreshMinutes = 0
 	p.Library.Auto = false
+	p.Library.IncludePrereleases = true
 	p.Relays[0], p.Relays[2] = p.Relays[2], p.Relays[0]
 	p.Relays[1].Enabled = false
 	must(a.Save(ctx, p))
@@ -123,14 +124,14 @@ func TestPreferencesReconcileAndClear(t *testing.T) {
 	if !a.Network.MappingEnabled() || !a.Network.FallbackEnabled() || a.MappingDue() {
 		t.Fatal(msgNetworkSettings)
 	}
-	cards, err := a.Library.Cards(ctx)
+	cards, err := a.Library.Cards(ctx, a.Preferences().Library)
 	must(err)
 	if len(cards) != 1 || len(cards[0].History) != 1 || cards[0].Last().Tag != testV1 || !cards[0].Last().Prerelease {
 		t.Fatal(cards)
 	}
 	must(a.Library.Change(ctx, cards[0].ID, testRemoveApp))
 	must(a.Library.Reconcile(ctx, []downloader.Task{task}))
-	cards, err = a.Library.Cards(ctx)
+	cards, err = a.Library.Cards(ctx, a.Preferences().Library)
 	must(err)
 	if len(cards) != 0 {
 		t.Fatal(msgReappeared)
@@ -173,7 +174,7 @@ func TestSourceArchivesReconcileAndClear(t *testing.T) {
 	if err := a.ClearCompleted(ctx); err != nil || len(a.Downloads.Tasks()) != 0 {
 		t.Fatal(msgClearArchives, err, a.Downloads.Tasks())
 	}
-	cards, err := a.Library.Cards(ctx)
+	cards, err := a.Library.Cards(ctx, a.Preferences().Library)
 	if err != nil || len(cards) != 1 || cards[0].Repo != testOR || len(cards[0].History) != 2 {
 		t.Fatal(cards, err)
 	}

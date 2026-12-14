@@ -31,7 +31,8 @@ func (v *desktopShell) observeLibrary() {
 			return
 		case <-v.app.Library.Changed:
 		}
-		cards, err := v.app.Library.Cards(v.ctx)
+		policy := v.app.Preferences().Library
+		cards, err := v.app.Library.Cards(v.ctx, policy)
 		if err != nil {
 			v.report(err)
 			continue
@@ -42,6 +43,9 @@ func (v *desktopShell) observeLibrary() {
 			continue
 		}
 		v.post(func() {
+			if policy.IncludePrereleases != v.app.Preferences().Library.IncludePrereleases {
+				return
+			}
 			v.cards.Set(cards)
 			v.recent.Set(recent)
 			if id := v.inspecting.Peek().id; id != 0 {
@@ -356,7 +360,7 @@ func (v *desktopShell) addAppDialog(open *ui.Signal[bool], added func(int64)) {
 				id, err := v.app.Library.Add(ctx, q)
 				cached := false
 				if err == nil {
-					_, cached = v.app.GitHub.CachedLatest(ctx, q.Owner, q.Repo)
+					_, cached = v.app.GitHub.CachedLatest(ctx, q.Owner, q.Repo, v.app.Preferences().Library.IncludePrereleases)
 				}
 				v.post(func() {
 					if ctx.Err() != nil {
@@ -693,8 +697,17 @@ func (v *desktopShell) versionStale(c library.Card) bool {
 }
 
 func (v *desktopShell) versionLabel(c library.Card) string {
+	if c.Latest.Prerelease {
+		if v.versionStale(c) {
+			return v.tr(keyLastPreview)()
+		}
+		return v.tr(keyReleasePreview)()
+	}
 	if c.Latest.Tag != emptyString && v.versionStale(c) {
 		return v.tr(keyLastKnown)()
+	}
+	if c.Latest.Tag == emptyString && v.prefs.Get().Library.IncludePrereleases {
+		return v.tr(keyTaskVersion)()
 	}
 	return v.tr(keyStableRelease)()
 }

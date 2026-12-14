@@ -18,6 +18,62 @@ func apiResult(code int, body string) *http.Response {
 	return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
 }
 
+func TestTrackedPrereleaseUsesSeparateValidatedSnapshot(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), databaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	const stable = `{"id":1,"tag_name":"v1.0.0","published_at":"2026-01-01T00:00:00Z"}`
+	const preview = `{"id":2,"tag_name":"v1.1.0-rc.1","published_at":"2026-02-01T00:00:00Z","prerelease":true,"body":"Changes","assets":[{"id":42,"browser_download_url":"https://github.com/o/r/releases/download/v1.1.0-rc.1/app.zip","size":50}]}`
+	const draft = `{"tag_name":"draft","draft":true,"published_at":"2026-03-01T00:00:00Z"}`
+	list := "[" + draft + "," + stable + "," + preview + "]"
+	var seenValidator string
+	client := Client{Store: db, HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/repos/o/r/releases/latest":
+			return apiResult(200, stable), nil
+		case "/repos/o/r/releases":
+			seenValidator = req.Header.Get(headerIfNoneMatch)
+			if list == "" {
+				return apiResult(304, ""), nil
+			}
+			response := apiResult(200, list)
+			response.Header.Set(headerETag, "list-tag")
+			return response, nil
+		default:
+			return nil, errors.New("unexpected request")
+		}
+	})}
+	if _, err := client.Latest(ctx, "o", "r", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := client.CachedLatest(ctx, "o", "r", true); ok {
+		t.Fatal("stable snapshot leaked into preview tracking")
+	}
+	first, err := client.Latest(ctx, "o", "r", true)
+	if err != nil || first.ID != 2 || !first.Prerelease || first.Body != "Changes" || len(first.Assets) != 1 || seenValidator != "" {
+		t.Fatal(first, err, seenValidator)
+	}
+	list = ""
+	next, err := client.Latest(ctx, "o", "r", true)
+	if err != nil || seenValidator != "list-tag" || next.ID != 2 || next.Cached {
+		t.Fatal(next, err, seenValidator)
+	}
+	for _, invalid := range []string{"[]", "[" + draft + "]", "[" + strings.Replace(preview, "/o/r/", "/other/repo/", 1) + "]"} {
+		list = invalid
+		if _, err := client.Latest(ctx, "o", "r", true); err == nil {
+			t.Fatal("accepted invalid release list", list)
+		}
+	}
+	for include, want := range map[bool]int64{false: 1, true: 2} {
+		if r, ok := client.CachedLatest(ctx, "o", "r", include); !ok || r.ID != want {
+			t.Fatal(include, r, ok)
+		}
+	}
+}
+
 func TestReleaseCacheIsolatedAfterPathReuse(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(filepath.Join(t.TempDir(), databaseFilename))
@@ -57,7 +113,7 @@ func TestReleaseCacheIsolatedAfterPathReuse(t *testing.T) {
 		}
 		return nil, network.ErrBudget
 	})
-	if _, ok := c.CachedLatest(ctx, q.Owner, q.Repo); ok {
+	if _, ok := c.CachedLatest(ctx, q.Owner, q.Repo, false); ok {
 		t.Fatal(msgReusedCachedLatest)
 	}
 	if _, err := c.Fetch(ctx, q); !errors.Is(err, network.ErrBudget) {
@@ -69,10 +125,10 @@ func TestReleaseCacheIsolatedAfterPathReuse(t *testing.T) {
 	c.HTTP = doerFunc(func(*http.Request) (*http.Response, error) {
 		return apiResult(200, fixtureReleaseCacheIsolatedAfterPathReuse2), nil
 	})
-	if _, err := c.Latest(ctx, q.Owner, q.Repo); err != nil {
+	if _, err := c.Latest(ctx, q.Owner, q.Repo, false); err != nil {
 		t.Fatal(err)
 	}
-	if r, ok := c.CachedLatest(ctx, testOld, testTool2); !ok || r.ID != 2 {
+	if r, ok := c.CachedLatest(ctx, testOld, testTool2, false); !ok || r.ID != 2 {
 		t.Fatalf(msgNewScopedReleaseMissing, r)
 	}
 }
@@ -185,15 +241,15 @@ func TestLibraryReusesForegroundMetadataAndNoStaleConfirmation(t *testing.T) {
 	if err != nil || first.Owner != testOwner3 || first.Repo != testRepo2 || first.ID != 44 || first.PublishedAt.IsZero() || first.Body != testReleaseNotes {
 		t.Fatalf(msgOfficialDigestAndAccessFailure, first, err)
 	}
-	cached, ok := c.CachedLatest(ctx, testOwner, testRepo)
+	cached, ok := c.CachedLatest(ctx, testOwner, testRepo, false)
 	if !ok || !cached.Cached || cached.ID != 44 || calls != 1 {
 		t.Fatalf(msgCached, cached)
 	}
-	latest, err := c.Latest(ctx, testOwner, testRepo)
+	latest, err := c.Latest(ctx, testOwner, testRepo, false)
 	if err != nil || latest.Cached || latest.ID != 44 {
 		t.Fatalf(msgLatest, latest, err)
 	}
-	if _, err = c.Latest(ctx, testOwner, testRepo); !errors.Is(err, network.ErrBudget) || calls != 3 {
+	if _, err = c.Latest(ctx, testOwner, testRepo, false); !errors.Is(err, network.ErrBudget) || calls != 3 {
 		t.Fatalf(msgBudgetDenialBecameSuccessfulCheckCalls, err, calls)
 	}
 	cached, err = c.Fetch(ctx, Query{Owner: testOwner, Repo: testRepo})
@@ -230,7 +286,7 @@ func TestReleasePageCachesSummariesAndRejectsCrossRepositoryAssets(t *testing.T)
 	c.HTTP = doerFunc(func(req *http.Request) (*http.Response, error) {
 		return apiResult(200, fixtureReleasePageCachesSummariesAndRejectsCrossRepositoryAssets2), nil
 	})
-	if _, err := c.Latest(ctx, anchorTag, testB); err == nil {
+	if _, err := c.Latest(ctx, anchorTag, testB, false); err == nil {
 		t.Fatal(msgCrossRepositoryAssetAccepted)
 	}
 }
@@ -259,7 +315,7 @@ func TestBackgroundWaiterCanCancelWithoutStoppingForeground(t *testing.T) {
 	<-started
 	bg, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer cancel()
-	_, err := c.Latest(bg, testOwner, testName)
+	_, err := c.Latest(bg, testOwner, testName, false)
 	close(finish)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
@@ -312,7 +368,7 @@ func TestJoinedForegroundOnlyRetriesLocalBackgroundLimit(t *testing.T) {
 			})}
 			bg, front := make(chan error, 1), make(chan error, 1)
 			q := Query{Owner: anchorTag, Repo: testB}
-			go func() { _, err := c.Latest(t.Context(), q.Owner, q.Repo); bg <- err }()
+			go func() { _, err := c.Latest(t.Context(), q.Owner, q.Repo, false); bg <- err }()
 			<-started
 			go func() { _, err := c.Fetch(t.Context(), q); front <- err }()
 			waitForJoinedRelease(t, &c, q)
@@ -348,7 +404,7 @@ func TestStoppingManualBatchDoesNotAbortJoinedForeground(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	manual := make(chan error, 1)
-	go func() { _, err := c.Latest(ctx, anchorTag, testB); manual <- err }()
+	go func() { _, err := c.Latest(ctx, anchorTag, testB, false); manual <- err }()
 	<-started
 	q := Query{Owner: anchorTag, Repo: testB}
 	front := make(chan error, 1)

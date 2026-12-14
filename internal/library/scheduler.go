@@ -17,6 +17,7 @@ import (
 
 type Schedule struct {
 	Auto                     bool
+	IncludePrereleases       bool
 	CheckHours, MetadataDays int
 }
 type Progress struct {
@@ -76,7 +77,7 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 		defer func() { cancel(); l.mu.Lock(); l.stopAuto = nil; l.mu.Unlock() }()
 	}
 	ctx = network.Background(ctx)
-	cards, err := l.Cards(ctx)
+	cards, err := l.Cards(ctx, policy)
 	if err != nil {
 		return err
 	}
@@ -240,6 +241,22 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		return result, nil
 	}
 	period := time.Duration(policy.CheckHours) * time.Hour
+	// /releases/latest only redirects to stable releases. With previews
+	// enabled the conditional list request is also the full confirmation.
+	if policy.IncludePrereleases {
+		state := states[releaseListKind]
+		if due(now, state, c.Checked, period, manual) || c.Latest.Tag == emptyString && !now.Before(state.CooldownUntil) {
+			err := run(releaseListKind, period, func() error {
+				_, err := l.client.Latest(ctx, owner, name, true)
+				return err
+			})
+			return result, err
+		}
+		if manual && result.Reason == emptyString {
+			return deferred(releaseListKind), nil
+		}
+		return result, nil
+	}
 	full := 7 * 24 * time.Hour
 	pending := c.Candidate != emptyString
 	needFull := due(now, states[releaseKind], c.Latest.FetchedAt, full, false) || c.Latest.Tag == emptyString && !now.Before(states[releaseKind].CooldownUntil)
@@ -253,7 +270,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 				if !manual || ctx.Err() != nil || !tagTransportFailure(err) {
 					return err
 				}
-				release, fetchErr := l.client.Latest(ctx, owner, name)
+				release, fetchErr := l.client.Latest(ctx, owner, name, false)
 				if fetchErr != nil {
 					return fetchErr
 				}
@@ -270,7 +287,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 	}
 	if needFull || pending && !now.Before(states[releaseKind].CooldownUntil) {
 		if err := run(releaseKind, full, func() error {
-			_, err := l.client.Latest(ctx, owner, name)
+			_, err := l.client.Latest(ctx, owner, name, false)
 			return err
 		}); err != nil {
 			return result, err

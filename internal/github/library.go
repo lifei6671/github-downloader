@@ -15,6 +15,9 @@ import (
 )
 
 const ReleasesPageSize = 20
+
+// Limit background checks to one small page of complete releases.
+const trackingPageSize = 5
 const releaseTimeout = 8 * time.Second
 
 type Repository struct {
@@ -46,7 +49,7 @@ func validateRelease(r *Release, q Query) error {
 }
 
 func validateReleaseContent(r *Release, q Query, web bool) error {
-	if r.Tag == emptyString || (q.Tag != emptyString && q.Tag != r.Tag) || (q.Tag == emptyString && r.Prerelease) || r.Draft || len(r.Assets) > 1000 {
+	if r.Tag == emptyString || (q.Tag != emptyString && q.Tag != r.Tag) || (q.Tag == emptyString && r.Prerelease && !q.includePrereleases) || r.Draft || len(r.Assets) > 1000 {
 		return errors.New(errMsgInvalidReleaseResponse)
 	}
 	minSize := int64(0)
@@ -134,9 +137,9 @@ func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *rel
 	}
 }
 
-// Latest confirms the stable release against REST. It never silently returns
+// Latest confirms the tracked release against REST. It never silently returns
 // stale or HTML data to a background check.
-func (c *Client) Latest(ctx context.Context, owner, repo string) (Release, error) {
+func (c *Client) Latest(ctx context.Context, owner, repo string, includePrereleases bool) (Release, error) {
 	if !validRepo(owner, repo) {
 		return Release{}, errors.New(errMsgInvalidRepository)
 	}
@@ -144,11 +147,11 @@ func (c *Client) Latest(ctx context.Context, owner, repo string) (Release, error
 	if err != nil {
 		return Release{}, err
 	}
-	return c.requestRelease(network.Background(ctx), Query{Owner: owner, Repo: repo, cachePrefix: prefix})
+	return c.requestRelease(network.Background(ctx), Query{Owner: owner, Repo: repo, cachePrefix: prefix, includePrereleases: includePrereleases})
 }
 
-func (c *Client) CachedLatest(ctx context.Context, owner, repo string) (Release, bool) {
-	return c.CachedRelease(ctx, Query{Owner: owner, Repo: repo})
+func (c *Client) CachedLatest(ctx context.Context, owner, repo string, includePrereleases bool) (Release, bool) {
+	return c.CachedRelease(ctx, Query{Owner: owner, Repo: repo, includePrereleases: includePrereleases})
 }
 
 // CachedRelease reuses the newest matching API snapshot. An explicit tag

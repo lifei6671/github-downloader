@@ -158,6 +158,7 @@ const (
 	keyUnpinApp         = "unpin_app"
 	keyUpdateAvailable  = "update_available"
 	releaseKind         = "release"
+	releaseListKind     = "release_including_previews"
 	repositoryKind      = "repository"
 	keyNotDownloaded    = "not_downloaded"
 	tagKind             = "tag"

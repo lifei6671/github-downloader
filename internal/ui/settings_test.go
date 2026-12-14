@@ -210,6 +210,35 @@ func TestRelaySaveFailureKeepsEffectiveSwitch(t *testing.T) {
 	}
 }
 
+func TestReleaseTrackingChoices(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		tt, v := shellFixture(t)
+		tt.Resize(1180, 980)
+		tt.SetReduceMotion(true)
+		v.language.Set(lang)
+		p := v.prefs.Peek()
+		p.Language = lang
+		v.prefs.Set(p)
+		v.openSettings(keyDownloadPrefs)
+		tt.Frame()
+		stable, all := v.tr(keyStableOnly)(), v.tr(keyIncludePrereleases)()
+		if v.prefs.Peek().Library.IncludePrereleases || !tt.HasText(stable) {
+			t.Fatal(lang, "stable should be the default")
+		}
+		click(t, tt, stable)
+		click(t, tt, all)
+		if !v.prefs.Peek().Library.IncludePrereleases || !tt.HasText(all) {
+			t.Fatal(lang, tt.Texts())
+		}
+		click(t, tt, v.tr(keyAutoCheck)())
+		click(t, tt, all)
+		click(t, tt, stable)
+		if p := v.prefs.Peek().Library; p.IncludePrereleases || p.Auto || !tt.HasText(stable) {
+			t.Fatal(lang, p, tt.Texts())
+		}
+	}
+}
+
 func TestAutoCheckSaveFailureKeepsEffectiveSettings(t *testing.T) {
 	a, err := app.Open(t.Context(), t.TempDir(), true)
 	if err != nil {

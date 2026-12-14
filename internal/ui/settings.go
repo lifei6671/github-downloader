@@ -441,7 +441,14 @@ func (v *desktopShell) downloadSettings() {
 			number(keyVersionInterval, keyIntervalHours, []int{6, 12, 24}, func(p *app.Preferences) *int { return &p.Library.CheckHours })
 			number(keyMetadataInterval, keyIntervalDays, []int{3, 7, 14}, func(p *app.Preferences) *int { return &p.Library.MetadataDays })
 		})
-		v.preferenceRow(keyChannel, v.tr(keyStableHint), func() { ui.Text(v.tr(keyStableOnly)).Style(captionStyle) })
+		v.preferenceRow(keyChannel, v.tr(keyChannelHint), func() {
+			preferenceSelect(v, keyChannel, []bool{false, true}, func(include bool) string {
+				if include {
+					return v.tr(keyIncludePrereleases)()
+				}
+				return v.tr(keyStableOnly)()
+			}, func(p *app.Preferences) *bool { return &p.Library.IncludePrereleases })
+		})
 	})
 }
 

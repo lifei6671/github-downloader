@@ -15,7 +15,7 @@
 | [连接概览](design/overview/light.html)、[macOS](design/overview/macos-light.html)、[Windows](design/overview/windows-light.html) | 映射快照、连接观测、检测结果、回退偏好和任务快照 | 全部检测 D1，立即更新 H1。待补最近 30 分钟曲线、实际路由和最近任务摘要。平台差异仅涉及窗口控件 |
 | [版本查询](design/release-query/light.html) | Release 缓存、最近查询、设备系统与架构 | G1–G3、W1、F1。已接入历史版本、发布时间、更新日志、最近查询、附件筛选与本机推荐。校验清单及源码归档见 F2 |
 | [下载任务](design/downloads/light.html) | 任务及检查点、传输采样、目录和卷容量 | F1，满足条件才使用 R1。已接入队列、批量暂停和继续、失败重试、速度、剩余时间、校验进度及磁盘余量检查。待补回退详情 |
-| [我的应用](design/my-apps/grid-light.html)、[应用详情](design/my-apps/detail-light.html) | 按仓库汇总完成历史、仓库资料、稳定版、刷新进度和本地图标 | 优先缓存，W2 轻量检查，按需 G1、G2、G4。I1 低优先级补图。下载新版本回到版本查询选择附件。详情可收藏置顶、停止跟踪、改图标或移除 |
+| [我的应用](design/my-apps/grid-light.html)、[应用详情](design/my-apps/detail-light.html) | 按仓库汇总完成历史、仓库资料、跟踪范围内的版本、刷新进度和本地图标 | 优先缓存，稳定版通过 W2 轻量检查，包含预发布版时通过 G3 检查，按需 G1、G2、G4。I1 低优先级补图。下载新版本回到版本查询选择附件。详情可收藏置顶、停止跟踪、改图标或移除 |
 | [网络诊断](design/diagnostics/collapsed-light.html)、[展开详情](design/diagnostics/expanded-light.html) | 单次检测批次、阶段耗时、连接与证书信息 | D1、D2，显式检测通道使用 R2。已接入符合条件的双路径对照、分段耗时、复制报告与清空结果。阶段图待补 |
 | [常规设置](design/settings/general-light.html) | 主题、语言、启动与窗口选项。快捷入口读取同一份网络和下载偏好 | 无远程请求。启动和托盘操作依赖平台支持 |
 | [网络优化](design/settings/network-light.html) | IP 优选、回退、更新周期、超时与重试 | H1。与概览、IP 地址库、备用通道共享开关。已接入周期调度，超时与重试仍为固定策略 |
@@ -134,7 +134,7 @@
 | 自动检查新版本 `library.auto_check` | 布尔，设计建议开启 | 已接入。关闭时停止后台调度，仍允许手动检查。单仓库停止跟踪存条目自身 |
 | 版本检查周期 `library.check_hours` | 整数小时，6 / 12 / 24，建议 12 | 已接入。「仅手动」映射到关闭自动检查，保留上次周期，避免两个配置互相矛盾 |
 | 仓库信息周期 `library.metadata_days` | 整数天，3 / 7 / 14，建议 7 | 已接入。控制简介、Star、主要语言。完整稳定版核对按独立 7 天基线 |
-| 稳定版本 `library.release_channel` | 首期固定 stable | 预发行提示后置。版本查询可查看指定预发行标签，不改变自动跟踪范围 |
+| 版本跟踪范围 `Library.IncludePrereleases` | 布尔值，默认关闭 | 仅稳定版或稳定版和预发布版。手动与自动检查共用，关闭自动检查时仍可选择 |
 
 数据与日志页的清理、复制、打开目录、恢复默认，以及关于页的检查更新均为动作。日志轮转、容量上限、单文件大小、磁盘余量与请求预算属于工程策略。当前单文件写入上限为 20 GiB，目标卷按[下载设计](download-engine.md)预留 256 MiB。数据目录下的 `logs/desktop.log` 达到 1 MiB 后，在下一次写入时轮转并保留一份备份。
 

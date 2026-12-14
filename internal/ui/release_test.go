@@ -266,7 +266,7 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 	}
 	click(t, tt, v.tr(keyCancel)())
 	v.app = nil
-	added, err := a.Library.Cards(v.ctx)
+	added, err := a.Library.Cards(v.ctx, a.Preferences().Library)
 	if err != nil || len(added) != 1 {
 		t.Fatal(added, err)
 	}
@@ -287,7 +287,7 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 		t.Fatalf("reading the library went online: %s", req.URL)
 		return nil, nil
 	})
-	cards, err := a.Library.Cards(v.ctx)
+	cards, err := a.Library.Cards(v.ctx, a.Preferences().Library)
 	if err != nil || len(cards) != 1 || len(cards[0].History) != 0 || !cards[0].Latest.Cached {
 		t.Fatal(cards, err)
 	}

@@ -86,7 +86,7 @@ func TestOfficialDownloadResume(t *testing.T) {
 	if err = a.FinishDownload(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	cards, err := a.Library.Cards(ctx)
+	cards, err := a.Library.Cards(ctx, a.Preferences().Library)
 	if err != nil || len(cards) != 1 || !cards[0].Last().Verified || cards[0].Last().Tag != r.Tag {
 		t.Fatalf(msgHistoryAfterResume, cards, err)
 	}

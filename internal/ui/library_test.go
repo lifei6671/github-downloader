@@ -213,6 +213,15 @@ func TestLibraryVersionFollowsConfirmedSnapshot(t *testing.T) {
 	if !tt.HasText(v.tr(keyStableRelease)()+doubleSpace+testV300) || !tt.HasText(testWinX64Zip) || v.page.Peek() != pageLibrary {
 		t.Fatal(tt.Texts())
 	}
+	cards = sampleCards(2)
+	cards[1].Latest = github.Release{Tag: "v4.0.0-rc.1", Prerelease: true, Body: "Preview notes"}
+	cards[1].Checked = v.clock.Peek()
+	v.cards.Set(cards)
+	tt.Frame()
+	click(t, tt, v.tr(keyReleaseNotes)())
+	if !tt.HasText(v.tr(keyReleasePreview)()+doubleSpace+cards[1].Latest.Tag) || !tt.HasText("Preview notes") {
+		t.Fatal("expected the confirmed preview in the open dialog", tt.Texts())
+	}
 }
 
 func TestAppHeaderActions(t *testing.T) {
