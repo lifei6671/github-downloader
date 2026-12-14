@@ -254,7 +254,7 @@ const (
 	msgDetailsLostAt                   = "details lost at %v"
 	msgFirstGridRowMissing             = "first grid row missing"
 	msgFirstRowExtent                  = "%v first row extent %v"
-	msgFormWidth                       = "%v form width: %v"
+	msgFormWidth                       = "%v settings tab %s right edge: %v"
 	msgGridDidNotFill                  = "%v grid did not fill: %v %v"
 	msgGridLostAt                      = "grid lost %q at %v: %v"
 	msgGridNextRow                     = "%v grid next row %v %v"

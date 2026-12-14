@@ -107,12 +107,20 @@ func TestResponsiveLayout(t *testing.T) {
 		if (pref.Y > src.Y+30) != (i == 0) || i == 0 && pref.Y > src.Y+85 {
 			t.Fatalf(msgSettingsWidth, wh, src, pref)
 		}
-		v.openSettings(keyAbout)
-		tt.Frame()
-		tt.Frame()
-		action := locate(wantCheckSelf)
-		if action.X+action.W > w-margin || action.X+action.W > margin+v.layout.Get().sidebar+settingsGap+1120 {
-			t.Fatalf(msgFormWidth, wh, action)
+		// Each settings page should reach the right margin, allowing for
+		// the inset of its last control or label inside the card.
+		for _, item := range []struct{ tab, edge string }{
+			{keyAppearance, keyThemeDark}, {keyNetwork, keyNetworkScope},
+			{pageIPs, keyUpdateNow}, {pageChannels, keyCheckRelays},
+			{keyDownloadPrefs, keyTaskChangeDir}, {keyData, keyRetentionHint}, {keyAbout, keyCheckSelf},
+		} {
+			v.openSettings(item.tab)
+			tt.Frame()
+			tt.Frame()
+			action := locate(v.tr(item.edge)())
+			if gap := w - margin - action.X - action.W; gap < -1 || gap > 32 {
+				t.Errorf(msgFormWidth, wh, item.tab, action)
+			}
 		}
 	}
 }

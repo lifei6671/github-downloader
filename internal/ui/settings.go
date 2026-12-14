@@ -165,18 +165,9 @@ func (v *desktopShell) settings() {
 			}
 		})
 		hints := map[string]string{keyAppearance: keyGeneralHint, keyNetwork: keyNetworkHint, keyDownloadPrefs: keyDownloadPrefsHint, keyData: keyDataHint, keyAbout: keyAboutHint}
-		formWidth := s.Dynamic(func() s.Attr {
-			if tab.Get() == pageIPs || tab.Get() == pageChannels {
-				return s.Of()
-			}
-			if tab.Get() == keyDownloadPrefs || tab.Get() == keyAbout || tab.Get() == keyData {
-				return s.MaxWidth(890)
-			}
-			return s.MaxWidth(1120)
-		})
 		arrival := pageArrival(tab)
 		ui.Column().Style(flexible, s.Height(s.Fill), s.Gap(14)).Children(func() {
-			ui.Row().Style(rowStyle, formWidth).Children(func() {
+			line(func() {
 				ui.Column().Style(flexible, s.Gap(3), s.Padding(0, 4)).Children(func() {
 					ui.Text(func() string { return v.tr(tab.Get())() }).Style(pageTitleStyle)
 					ui.Show(func() bool { return hints[tab.Get()] != emptyString }, func() {
@@ -203,7 +194,7 @@ func (v *desktopShell) settings() {
 				{keyDownloadPrefs, v.downloadSettings}, {keyData, v.dataSettings}, {keyAbout, v.aboutSettings},
 			} {
 				ui.ScrollView().Hidden(func() bool { return tab.Get() != section.key }).Style(v.scrollArea(true), arrival).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 16), s.Gap(16), formWidth).Children(section.view)
+					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 16), s.Gap(16)).Children(section.view)
 				})
 			}
 		})
