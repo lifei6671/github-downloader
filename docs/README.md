@@ -4,7 +4,7 @@
 
 ## 核心决策
 
-- [桌面软件更新](software-updates.md)使用 GitHub Releases 平台清单、项目密钥验签和 MyGo 回滚机制。
+- [桌面软件更新](2026-12-13-software-updates.md)使用 GitHub Releases 平台清单、项目密钥验签和 MyGo 回滚机制。
 
 - Go 实现网络优化、应用服务和自研下载模块，MyGo 1.0 系列原生 UI（锁定 M0 验证通过的具体版本）。
 - 官方直连优先：以 https://raw.hellogithub.com/hosts.json（HelloGitHub / GitHub520）作为应用内域名映射首选数据源，系统 DNS 为补充；按域名验证 IP，保留原始 HTTPS 域名及证书校验，不改变系统 DNS 或 Hosts。
@@ -28,25 +28,39 @@
 
 全局开发约束见项目根目录 [AGENTS.md](../AGENTS.md)。
 
+| 创建日期 | 文档 | 用途 |
+| --- | --- | --- |
+| 2026-12-11 | [系统架构](2026-12-11-architecture.md) | 模块边界、依赖、数据与接口 |
+| 2026-12-11 | [Go 编码与工程规范](2026-12-11-coding-standards.md) | 模块边界、并发、错误处理、测试、版本与交付 |
+| 2026-12-11 | [研发与测试计划](2026-12-11-development-plan.md) | 原型顺序、网络实测、发布门禁 |
+| 2026-12-11 | [DevSidecar 通道融合](2026-12-11-devsidecar-proxies.md) | 四个内置附件入口、失败切换、限流、检测与真实样本 |
+| 2026-12-11 | [下载模块](2026-12-11-download-engine.md) | HTTP 传输、续传、状态、校验 |
+| 2026-12-11 | [M2 实施与能力核验](2026-12-11-m2-verification.md) | 附件回退服务、验证路径和适用边界 |
+| 2026-12-11 | [官方连接优化](2026-12-11-network-optimization.md) | 域名 IP 候选、探测、直连优先、故障转移 |
+| 2026-12-11 | [产品需求与范围](2026-12-11-product-requirements.md) | 交付范围、用户体验、优先级 |
+| 2026-12-11 | [第三方通道与元数据](2026-12-11-source-manager.md) | 公共资源通道、元数据降级、来源信任 |
+| 2026-12-12 | [我的应用](2026-12-12-application-library.md) | 下载历史聚合、版本跟踪、缓存、刷新预算及卡片交互 |
+| 2026-12-12 | [本机 DNS 与 IP 优选](2026-12-12-local-dns-selection.md) | 手动启动、可选 DoH 服务与双栈优选、多来源候选、本机验证、过期与退出机制 |
+| 2026-12-12 | [UI 数据表、设置与外部接口盘点](2026-12-12-ui-data-inventory.md) | 页面依赖、SQLite 现状、配置字典、接口及待补能力 |
+| 2026-12-13 | [构建与命令行指南](2026-12-13-build-and-cli.md) | 本地构建与打包、CLI 下载和续传、网络排查 |
+| 2026-12-13 | [实施与验收记录](2026-12-13-implementation-status.md) | 各阶段的实际实现、运行方式和验收证据，历史界面不作为设计依据 |
+| 2026-12-13 | [桌面软件更新](2026-12-13-software-updates.md) | 客户端更新、平台打包、自动发布与系统签名 |
+| 2026-12-13 | [UI 设计规范](2026-12-13-ui-design.md) | 将 Stitch 稿转换为 MyGo 原生布局、主题、交互和验收要求 |
+| 2026-12-14 | [GitHub 账号授权与 Star 收藏导入](2026-12-14-github-account-auth.md) | OAuth + PKCE 本地回调、凭据管理、认证网络隔离、API 额度与收藏批量导入（[分阶段验收记录](2026-12-15-github-account-auth-verification.md)） |
+| 2026-12-14 | [桌面交互专项审计](2026-12-14-interaction-audit.md) | 通用交互检查与业务路径审计 |
+| 2026-12-14 | [桌面交互改造复测记录](2026-12-14-interaction-implementation.md) | 首轮改造结果与待验证项 |
+| 2026-12-14 | [桌面交互优化实施计划](2026-12-14-interaction-improvement-plan.md) | 审计问题的优先级、实施顺序与验证安排 |
+| 2026-12-14 | [88 项交互优化与验证](2026-12-14-interaction-retest.md) | 后续优化与分项复测结果 |
+| 2026-12-15 | [GitHub 账号授权与收藏导入验收记录](2026-12-15-github-account-auth-verification.md) | 协议原型、账号服务、收藏导入及桌面交互的分阶段验收 |
+| 2026-12-15 | [47 项交互复核与 Windows 实测](2026-12-15-interaction-windows.md) | 部分完成和未验证条目的 Windows 实测结果 |
+| 2026-12-15 | [发行版订阅与自动下载](2026-12-15-release-subscription-auto-download.md) | 最新版订阅、全版本归档、附件匹配、历史批量、入队与恢复（专项设计） |
+
+### 设计入口
+
 | 文档 | 用途 |
 | --- | --- |
-| [构建与命令行指南](build-and-cli.md) | 本地构建与打包、CLI 下载和续传、网络排查 |
-| [产品需求与范围](product-requirements.md) | 交付范围、用户体验、优先级 |
-| [系统架构](architecture.md) | 模块边界、依赖、数据与接口 |
-| [官方连接优化](network-optimization.md) | 域名 IP 候选、探测、直连优先、故障转移 |
-| [本机 DNS 与 IP 优选](local-dns-selection.md) | 手动启动、可选 DoH 服务与双栈优选、多来源候选、本机验证、过期与退出机制 |
-| [第三方通道与元数据](source-manager.md) | 公共资源通道、元数据降级、来源信任 |
-| [下载模块](download-engine.md) | HTTP 传输、续传、状态、校验 |
-| [我的应用](application-library.md) | 下载历史聚合、版本跟踪、缓存、刷新预算及卡片交互 |
-| [GitHub 账号授权与 Star 收藏导入](github-account-auth.md) | OAuth + PKCE 本地回调、凭据管理、认证网络隔离、API 额度与收藏批量导入（[分阶段验收记录](github-account-auth-verification.md)） |
-| [研发与测试计划](development-plan.md) | 原型顺序、网络实测、发布门禁 |
 | [桌面设计基准](../DESIGN.md) | UI 开发入口，确定视觉来源和导航结构 |
 | [Stitch 界面索引](design/README.md) | 27 组视觉基准，按页面、主题、状态和平台选择 PNG 与对应 HTML |
-| [UI 设计规范](ui-design.md) | 将 Stitch 稿转换为 MyGo 原生布局、主题、交互和验收要求 |
-| [UI 数据表、设置与外部接口盘点](ui-data-inventory.md) | 页面依赖、SQLite 现状、配置字典、接口及待补能力 |
-| [Go 编码与工程规范](coding-standards.md) | 模块边界、并发、错误处理、测试、版本与交付 |
-| [DevSidecar 通道融合](devsidecar-proxies.md) | 四个内置附件入口、失败切换、限流、检测与真实样本 |
-| [实施与验收记录](implementation-status.md) | 各阶段的实际实现、运行方式和验收证据，历史界面不作为设计依据 |
 
 ## 设计状态
 

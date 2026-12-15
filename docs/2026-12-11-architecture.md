@@ -81,7 +81,7 @@ github-downloader/
 - Task：资源、状态、generation、保存路径、已提交字节、错误、校验结果。
 - Checkpoint：任务代次、committed_offset、prefix_sha256、验证器、来源身份；仅代表连续前缀 [0, committed_offset)。
 
-NetworkService 与 AddressProvider 契约见 [network-optimization.md](network-optimization.md)，元数据及第三方提供者见 [source-manager.md](source-manager.md)，下载生命周期与接口见 [download-engine.md](download-engine.md)。
+NetworkService 与 AddressProvider 契约见 [2026-12-11-network-optimization.md](2026-12-11-network-optimization.md)，元数据及第三方提供者见 [2026-12-11-source-manager.md](2026-12-11-source-manager.md)，下载生命周期与接口见 [2026-12-11-download-engine.md](2026-12-11-download-engine.md)。
 
 网络层不解析 Release、不写磁盘附件；元数据层编排提供者但不直接拨号或实现独立传输；下载器不自行扫描 IP，不依赖 MyGo。应用启动时组装共享网络服务、资源解析器与存储。提供者切换和重试共享查询预算，不各自重置截止时间或重复计算重试额度。响应流所有权由调用方负责关闭；任务暂停/取消等待工作协程终止。
 
@@ -109,19 +109,19 @@ SQLite 使用迁移版本、foreign_keys=ON、WAL、busy_timeout、事务与受�
 
 HelloGitHub 为固定默认映射数据源，由独立 HTTPS 客户端刷新；数据仅进入应用内部解析器。首版使用经验证的内置清单和简单本地配置，支持候选与第三方服务的启停、参数覆盖及离线导入；不做通用规则编辑器或远程配置分发。远程签名包作为后续能力单独实施，核心功能无自有服务依赖。
 
-后台任务合并为不可变状态快照，每 250 ms 推送主线程；具体 MyGo 派发 API 依据锁定版本；主题、公共组件及交互遵循 [UI 设计规范](ui-design.md)，实现与验证遵循 [编码规范](coding-standards.md)。UI 展示官方路径及第三方状态，不在组件内运行网络算法。日志默认本地，脱敏令牌、Cookie、临时签名查询及非必要路径。
+后台任务合并为不可变状态快照，每 250 ms 推送主线程；具体 MyGo 派发 API 依据锁定版本；主题、公共组件及交互遵循 [UI 设计规范](2026-12-13-ui-design.md)，实现与验证遵循 [编码规范](2026-12-11-coding-standards.md)。UI 展示官方路径及第三方状态，不在组件内运行网络算法。日志默认本地，脱敏令牌、Cookie、临时签名查询及非必要路径。
 
-官方、第三方客户端隔离，不共享认证头与连接池。仅访问明确支持的 HTTPS 公开资源，校验每跳重定向、DNS/IP 与证书。拒绝内网、本机及特殊地址。系统 DNS 对已准入主机返回的 `198.18.0.0/15` 只按[受限 TUN 路由](network-optimization.md)处理。如未来支持用户自有局域网镜像，须独立显式授权和隔离策略。
+官方、第三方客户端隔离，不共享认证头与连接池。仅访问明确支持的 HTTPS 公开资源，校验每跳重定向、DNS/IP 与证书。拒绝内网、本机及特殊地址。系统 DNS 对已准入主机返回的 `198.18.0.0/15` 只按[受限 TUN 路由](2026-12-11-network-optimization.md)处理。如未来支持用户自有局域网镜像，须独立显式授权和隔离策略。
 
 ## 7. 应用库扩展
 
-「我的应用」使用 App 组装的共享 Store、GitHub Client、NetworkService 和下载完成记录。新增仓库级历史视图与统一元数据刷新调度；以现有 settings/tasks JSON 存储为迁移基线，按实际查询需求新增表，不改变连续前缀检查点协议。仓库 ID 优先去重，未知字段允许为空。应用库后台刷新采用官方 latest 网页轻量检查、低频 REST 核对、缓存优先及共享请求预算，当前附件回退服务不承担元数据请求。生命周期、迁移、版本状态及接口见 [我的应用](application-library.md)。
+「我的应用」使用 App 组装的共享 Store、GitHub Client、NetworkService 和下载完成记录。新增仓库级历史视图与统一元数据刷新调度；以现有 settings/tasks JSON 存储为迁移基线，按实际查询需求新增表，不改变连续前缀检查点协议。仓库 ID 优先去重，未知字段允许为空。应用库后台刷新采用官方 latest 网页轻量检查、低频 REST 核对、缓存优先及共享请求预算，当前附件回退服务不承担元数据请求。生命周期、迁移、版本状态及接口见 [我的应用](2026-12-12-application-library.md)。
 
 ### 可选 GitHub 账号与收藏导入
 
 桌面入口在组装 App 后启用 [账号服务](../internal/auth/github/service.go)。CLI 保持匿名。服务持有一个活动账号和代次，负责回环授权、系统凭据及按需刷新。UI 只读取状态和配额快照。SQLite 保存非秘密账号指针、待清理标记及预算。断开仅结束本机授权，不移除应用库数据。
 
-官方认证 REST、令牌交换和普通请求共用 NetworkService 的准入与并发预算，使用隔离的连接。GitHub 客户端只向应用库提供已验证的公开数据。收藏经会话内预览和明确选择后按批写入。详见[账号专项方案](github-account-auth.md)。
+官方认证 REST、令牌交换和普通请求共用 NetworkService 的准入与并发预算，使用隔离的连接。GitHub 客户端只向应用库提供已验证的公开数据。收藏经会话内预览和明确选择后按批写入。详见[账号专项方案](2026-12-14-github-account-auth.md)。
 
 ## 8. 外部资料
 

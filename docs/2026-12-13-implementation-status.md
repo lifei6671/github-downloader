@@ -2,14 +2,14 @@
 
 按日期记录已完成的开发和验证范围。各阶段退出条件分别验收。
 
-> **界面基准已于 2026-12-12 更新。** 下文的全局侧栏、Bettbox 风格和底部查询框属于旧版实现。后续开发使用[设计基准](../DESIGN.md)、[Stitch 原稿](design/README.md)和 [MyGo 验收要求](ui-design.md#acceptance)。
+> **界面基准已于 2026-12-12 更新。** 下文的全局侧栏、Bettbox 风格和底部查询框属于旧版实现。后续开发使用[设计基准](../DESIGN.md)、[Stitch 原稿](design/README.md)和 [MyGo 验收要求](2026-12-13-ui-design.md#acceptance)。
 
 ## 2026-12-13 macOS 桌面与打包
 
 - Go 1.27.5、MyGo v1.0.0-beta.12，macOS 27.0.1 arm64。对照 [macOS 标题栏 PNG](design/overview/macos-light.png) 和 [HTML](design/overview/macos-light.html)，使用系统窗口按钮，保留项目品牌与居中六项导航。原生窗口截图保存在本次本地构建的 `build/macos-evidence/`，分别为跟随系统浅色简中 1180×840（`overview.png`）、深色英文 820×600（`dark-en.png`）、深色英文 1412×900（`wide.png`），均为 2× 显示。窄窗隐藏品牌文字。未完成其他缩放及全页面视觉验收。
 - 使用隔离用户目录验证了 `⌘,`、中英文切换、深色主题、目录选择器打开与取消、关窗隐藏及菜单栏恢复。由 DMG 复制出的 Universal 应用能启动，最小化后再次启动可恢复原来的查询页，`⌘Q` 正常退出。未更改系统登录项，未实测开机登录、活动下载中退出或真实 CDN 下载续传。
 - `go test ./...`、`go vet ./...`、`go test -race ./internal/...` 通过。Windows amd64 桌面、CLI、打包程序交叉编译通过，未运行 Windows 程序。DMG、CLI ZIP 的 SHA-256 与解包后临时签名通过验证，两个可执行文件均含 arm64 和 x86_64，Mach-O 最低版本为 13.0。Intel CLI 在本机启动返回 `Bad CPU type in executable`，Intel 和低版本系统运行未验证。
-- [打包与更新](software-updates.md)已用隔离副本和一次性密钥生成并复验 `update-darwin-universal.json` 和完整归档。此次无差分包。首次 arm64 开发构建查询线上更新返回 HTTP 404，尚未验证正式更新源、安装和回滚。macOS 制品检查脚本已在本地运行，双平台清单合并用 Windows 夹具验证。远程 Actions、Developer ID 签名、公证及正式发布未执行。
+- [打包与更新](2026-12-13-software-updates.md)已用隔离副本和一次性密钥生成并复验 `update-darwin-universal.json` 和完整归档。此次无差分包。首次 arm64 开发构建查询线上更新返回 HTTP 404，尚未验证正式更新源、安装和回滚。macOS 制品检查脚本已在本地运行，双平台清单合并用 Windows 夹具验证。远程 Actions、Developer ID 签名、公证及正式发布未执行。
 
 ## 2026-12-12 版本查询与下载目录
 
@@ -18,7 +18,7 @@
 
 ## 2026-12-12 本机优选与新版诊断
 
-- [本机 DNS 优选](local-dns-selection.md)已接入 IP 地址库和共享拨号。默认读取系统 DNS 和映射，记住 DoH 开关与服务商，仅在手动优选时使用。系统返回的 Fake-IP 仅作原域名 TUN 回退。
+- [本机 DNS 优选](2026-12-12-local-dns-selection.md)已接入 IP 地址库和共享拨号。默认读取系统 DNS 和映射，记住 DoH 开关与服务商，仅在手动优选时使用。系统返回的 Fake-IP 仅作原域名 TUN 回退。
 - [导航](../internal/ui/motion.go)改为共用滑块。诊断页采用四列整行操作、可展开耗时详情和独立备用通道状态。常规检测维持四个核心主机。源码归档单独按需检查。API 对照不重复请求，缺失样本保留空值。
 - Windows 临时数据库实测默认优选，一轮得到四个有效首选，另有一个系统 DNS 公网地址因 TTL 不明仅展示。测试样本 jq-1.8.2.tar.gz 中断后以 206 恢复，最终摘要匹配。另用隔离测试请求核对阿里 DoH 对 github.com 的应答。这些结果不能代表其他网络上的性能。
 
@@ -26,7 +26,7 @@
 
 - [系统 DNS 路由](../internal/network/network.go)现在会在公网候选之后尝试已准入主机本次解析得到的 `198.18.0.0/15`。映射和手动候选仍拒绝保留地址。官方路径和已启用的备用服务分别校验证书，下载切源仍需可信完整摘要。沿用已有通道顺序、冷却及配额限制。
 - [回归测试](../internal/network/network_test.go)使用注入解析、独立 TLS 测试服务和测试 CA 覆盖 TUN 官方成功、失败后备用成功、禁用与地址范围。Windows 临时测试库保留默认配置完成 jq-1.8.2.tar.gz 续传。另一次仅在测试进程中关闭映射，确认 github.com 经系统 TUN 连接，重定向至公网附件 CDN，131072 字节中断后 206 续传，1959950 字节完成且官方 SHA-256 匹配。未向真实备用服务发送测试附件请求。
-- [交互](../internal/ui/motion.go)覆盖按钮按压、导航切换、页面淡入和任务等待。页面滚动条移至窗口右侧。网络诊断按服务选择分段耗时、系统对照与证书详情，IP 地址库改为按需展开手动指定。[本机 DNS 优选](local-dns-selection.md)当时仅完成方案，后续实现见上。
+- [交互](../internal/ui/motion.go)覆盖按钮按压、导航切换、页面淡入和任务等待。页面滚动条移至窗口右侧。网络诊断按服务选择分段耗时、系统对照与证书详情，IP 地址库改为按需展开手动指定。[本机 DNS 优选](2026-12-12-local-dns-selection.md)当时仅完成方案，后续实现见上。
 
 ## 2026-12-12 操作提示、存储和系统设置
 
@@ -64,7 +64,7 @@ Windows amd64 已通过全量 Go 测试、受影响包 vet、UI、应用、存�
 
 ## 2026-12-12 应用库、设置和桌面接入
 
-本轮以现有 MyGo 原生外壳为基础，沿用侧栏，接入 [Stitch 设计清单](design/README.md)中的主要操作。[数据与接口盘点](ui-data-inventory.md)列出了实际键名、设置范围和后置项。后文保留 12 月 11 日的历史记录。
+本轮以现有 MyGo 原生外壳为基础，沿用侧栏，接入 [Stitch 设计清单](design/README.md)中的主要操作。[数据与接口盘点](2026-12-12-ui-data-inventory.md)列出了实际键名、设置范围和后置项。后文保留 12 月 11 日的历史记录。
 
 | 范围 | 已交付 | 仍需补齐或验证 |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ Windows amd64 已通过全量 Go 测试、受影响包 vet、UI、应用、存�
 | [元数据](../internal/github/library.go) 和 [调度](../internal/library/scheduler.go) | 官方稳定版缓存、同请求合并、条件请求、网页首跳探测、REST 核实。桌面同仓库最新版本结果可复用 15 分钟，显式刷新重新查询。自动检查默认 12 小时，仓库资料及完整核对各 7 天 | 网页和 Raw 无无限量保证。预算正常退出前写回，强制终止时最后的异步写入可能丢失 |
 | [图标](../internal/library/icon.go) | 可见项优先读取 Windows 下载历史中的 EXE、MSI 图标，再查默认分支 README、常用路径和 Tauri 或 Electron 配置。支持 PNG、JPEG、ICO 及静态 SVG，缓存最长边 128 像素的缩略图，支持手动覆盖 | 外部图片、不支持的矢量图、横幅及不确定候选使用首字母。没有为系统图标或安装状态扫描本机 |
 | [版本查询](../internal/ui/release.go) 和 [下载](../internal/downloader/engine.go) | 最近查询、分页、日志、系统架构和名称筛选、按文件名推荐。桌面并发 2 或 3，排队、批量操作、速度、剩余时间、校验进度和打开目录 | 全局限速、磁盘容量预检、完整回退原因、独立复验和源码归档未交付 |
-| [设置](../internal/ui/settings.go) 和 [网络](../internal/ui/network_controls.go) | 主题、语言、目录、映射周期、单域名临时 IP、通道顺序与启停、分段检测、符合条件的系统 DNS 对照、复制报告、任务及映射清理、[签名更新](software-updates.md) | Windows 已验证隔离环境更新包验签与安装。正式发行源、系统代码签名及 macOS 运行待验证 |
+| [设置](../internal/ui/settings.go) 和 [网络](../internal/ui/network_controls.go) | 主题、语言、目录、映射周期、单域名临时 IP、通道顺序与启停、分段检测、符合条件的系统 DNS 对照、复制报告、任务及映射清理、[签名更新](2026-12-13-software-updates.md) | Windows 已验证隔离环境更新包验签与安装。正式发行源、系统代码签名及 macOS 运行待验证 |
 
 ### TUN 环境下的访问
 
@@ -140,7 +140,7 @@ M0/M1 的 SQLite schema v1 只有 settings 和 tasks 两张表。映射、候选
 | M4 | 已补齐融合标题栏、可折叠和调宽侧栏、版本/下载/已完成导航及基础设置；诊断、通道管理、完整设置和高 DPI 验收仍待阶段实现 |
 | M5 | 未制作安装器、未签名、未发布；仅 Windows x64 本地验证 |
 
-运行说明见 [项目 README](../README.md)，研发阶段和退出条件仍以 [研发计划](development-plan.md) 为准。
+运行说明见 [项目 README](../README.md)，研发阶段和退出条件仍以 [研发计划](2026-12-11-development-plan.md) 为准。
 
 ## 桌面外壳重绘（2026-12-11）
 
@@ -158,8 +158,8 @@ M0/M1 的 SQLite schema v1 只有 settings 和 tasks 两张表。映射、候选
 
 ## M2 官方网页及附件回退（2026-12-11）
 
-已交付官方网页延迟附件解析、来源隔离缓存、API 条件请求、显式持久化附件回退开关、可信摘要跨源续传和传输来源显示。真实样本及边界见 [M2 能力核验](m2-verification.md)。当前没有第三方元数据或任意服务导入，也未改变上一轮侧栏和面板布局。
+已交付官方网页延迟附件解析、来源隔离缓存、API 条件请求、显式持久化附件回退开关、可信摘要跨源续传和传输来源显示。真实样本及边界见 [M2 能力核验](2026-12-11-m2-verification.md)。当前没有第三方元数据或任意服务导入，也未改变上一轮侧栏和面板布局。
 
 ## DevSidecar 第三方通道融合（2026-12-11）
 
-根据本地参考仓库锁定的 ds-core 配置、proxy/backup 和实际下载增强脚本，接入 GH-Proxy 主站、CDN、EdgeOne 及 GHProxy.net。默认关闭，固定顺序及完成传输后的入口优先复用，同运营方限流和并发共享，断流后携带失败来源避开原节点。UI/CLI 提供逐项分段检测和实际来源显示。四入口分别完成小文件中断/续传、完整摘要及 404 实测；详见 [融合记录](devsidecar-proxies.md)。
+根据本地参考仓库锁定的 ds-core 配置、proxy/backup 和实际下载增强脚本，接入 GH-Proxy 主站、CDN、EdgeOne 及 GHProxy.net。默认关闭，固定顺序及完成传输后的入口优先复用，同运营方限流和并发共享，断流后携带失败来源避开原节点。UI/CLI 提供逐项分段检测和实际来源显示。四入口分别完成小文件中断/续传、完整摘要及 404 实测；详见 [融合记录](2026-12-11-devsidecar-proxies.md)。

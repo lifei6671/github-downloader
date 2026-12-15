@@ -192,7 +192,7 @@ flowchart TD
 
 IP 优选结果与实际下载速度受运营商、地区、线路及目标服务器影响，不同网络的改善幅度可能不同。
 
-深入了解：[网络优化](docs/network-optimization.md) | [本机 IP 优选](docs/local-dns-selection.md) | [下载模块](docs/download-engine.md) | [备用通道](docs/source-manager.md)
+深入了解：[网络优化](docs/2026-12-11-network-optimization.md) | [本机 IP 优选](docs/2026-12-12-local-dns-selection.md) | [下载模块](docs/2026-12-11-download-engine.md) | [备用通道](docs/2026-12-11-source-manager.md)
 
 ## 常见问题
 
@@ -231,7 +231,7 @@ IP 优选结果与实际下载速度受运营商、地区、线路及目标服�
 
 「我的应用」跟踪的是下载记录和 GitHub 最新发行版，不扫描电脑上的已安装软件，也不自动安装其他软件。是否下载及安装新版由用户决定。
 
-GitHub Downloader 自身可在「应用设置 → 关于软件」检查更新。详见[应用更新说明](docs/software-updates.md)。
+GitHub Downloader 自身可在「应用设置 → 关于软件」检查更新。详见[应用更新说明](docs/2026-12-13-software-updates.md)。
 
 </details>
 
@@ -254,7 +254,7 @@ GitHub Downloader 自身可在「应用设置 → 关于软件」检查更新。
 
 Windows 使用 `github-downloader-cli.exe`。桌面端与 CLI 使用同一状态目录时，请先退出桌面端；也可通过 `--data-dir` 指定独立目录。
 
-更多命令及参数见[构建与命令行指南](docs/build-and-cli.md#cli)。
+更多命令及参数见[构建与命令行指南](docs/2026-12-13-build-and-cli.md#cli)。
 
 ## 从源码构建
 
@@ -280,7 +280,7 @@ macOS Universal 桌面版：
 go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -platform darwin/universal -skip-dmg
 ```
 
-完整构建、打包、测试及平台验证说明见[构建与命令行指南](docs/build-and-cli.md)和[实施与验收记录](docs/implementation-status.md)。
+完整构建、打包、测试及平台验证说明见[构建与命令行指南](docs/2026-12-13-build-and-cli.md)和[实施与验收记录](docs/2026-12-13-implementation-status.md)。
 
 ## 参与贡献
 

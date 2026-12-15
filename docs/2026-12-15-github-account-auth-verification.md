@@ -1,6 +1,6 @@
 # GitHub 账号授权与收藏导入验收记录
 
-2026-12-15，Windows amd64，基线 `1430a68`，Go 1.27.5，MyGo v1.0.0-beta.13。阶段划分见[专项方案](github-account-auth.md#13-实施阶段与验收)。
+2026-12-15，Windows amd64，基线 `1430a68`，Go 1.27.5，MyGo v1.0.0-beta.13。阶段划分见[专项方案](2026-12-14-github-account-auth.md#13-实施阶段与验收)。
 
 **阶段 A、B、C 已通过。阶段 D 已完成 Windows 构建、原生离屏交互和独立窗口启动检查。** 真实 OAuth 在 A 使用专用工具验证，D 未再次申请用户授权。macOS 和 Linux 尚未实测。
 

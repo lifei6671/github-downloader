@@ -1,6 +1,6 @@
 # GitHub Downloader 桌面交互专项审计
 
-基线为 2026-12-14 的 `master`，提交 `8bc249b`。Windows amd64，Go 1.27.5，[MyGo v1.0.0-beta.13](../go.mod)。本次限于审计、隔离测试与[实施计划](interaction-improvement-plan.md)，未修改产品逻辑。文末逐项结论按原始清单顺序编号，业务检查单列为 B。
+基线为 2026-12-14 的 `master`，提交 `8bc249b`。Windows amd64，Go 1.27.5，[MyGo v1.0.0-beta.13](../go.mod)。本次限于审计、隔离测试与[实施计划](2026-12-14-interaction-improvement-plan.md)，未修改产品逻辑。文末逐项结论按原始清单顺序编号，业务检查单列为 B。
 
 ## 先解决哪几件事
 
@@ -39,7 +39,7 @@
 
 ## 交互架构与操作地图
 
-阅读范围以[文档索引](README.md)、[产品需求](product-requirements.md)、[架构](architecture.md)、[应用库](application-library.md)、[传输](download-engine.md)、[网络](network-optimization.md)、[通道](source-manager.md)、[设计基准](../DESIGN.md)、[界面规范](ui-design.md)和[设计稿索引](design/README.md)为准。正文中 `ui/…`、`store/…` 等路径相对仓库的 `internal/`，`M/…` 相对 Go 模块缓存中锁定的 `github.com/egoist/mygo@v1.0.0-beta.13/`。数字为该基线文件行号，紧跟函数、测试或包级变量。
+阅读范围以[文档索引](README.md)、[产品需求](2026-12-11-product-requirements.md)、[架构](2026-12-11-architecture.md)、[应用库](2026-12-12-application-library.md)、[传输](2026-12-11-download-engine.md)、[网络](2026-12-11-network-optimization.md)、[通道](2026-12-11-source-manager.md)、[设计基准](../DESIGN.md)、[界面规范](2026-12-13-ui-design.md)和[设计稿索引](design/README.md)为准。正文中 `ui/…`、`store/…` 等路径相对仓库的 `internal/`，`M/…` 相对 Go 模块缓存中锁定的 `github.com/egoist/mygo@v1.0.0-beta.13/`。数字为该基线文件行号，紧跟函数、测试或包级变量。
 
 |界面及入口|真实操作链|边界与状态|
 |---|---|---|
@@ -56,7 +56,7 @@
 
 ### 组件、输入、状态和数据
 
-1. **输入与命中**　`M/ui/input.go:1053,1080` 分开处理释放与键盘激活，复核禁用状态。共享 `ui/shell.go:325 iconControl` 设置名称、提示与 32 DIP 命中区。局部覆盖可能缩小它。[UI 规范第 205 行](ui-design.md#L205)的图标按钮下限为 28×28 DIP。文字编辑交给 `M/ui/textedit_input.go:259,411,428`，组合、业务按键、系统编辑分层。
+1. **输入与命中**　`M/ui/input.go:1053,1080` 分开处理释放与键盘激活，复核禁用状态。共享 `ui/shell.go:325 iconControl` 设置名称、提示与 32 DIP 命中区。局部覆盖可能缩小它。[UI 规范第 205 行](2026-12-13-ui-design.md#L205)的图标按钮下限为 28×28 DIP。文字编辑交给 `M/ui/textedit_input.go:259,411,428`，组合、业务按键、系统编辑分层。
 2. **视觉与反馈**　`ui/theme.go:43,102` 定义双主题与交互色，`ui/font_windows.go:14` 注册 Raise Sans。滚动轨道宽 12、可见滑块宽 5、最小滑块长 30。动画由 `ui/motion.go:31,120,260,301` 管理折叠、导航、短反馈和等待，`ui/toast.go:28` 单设通知层。已知风险在控件覆盖与状态切换，本审计不重做配色。
 3. **事件到业务**　`ui/desktop.go:96–109` 通过后台工作和 `Post` 回主线程，退出检查上下文。观测每 250 ms 采样，速率和时钟按秒，网络变化检查另有间隔。页面信号、派生过滤、按 ID 存储与可见项渲染各有生命周期。`ui/library.go:40–61` 回填前核对发行通道和分类修订，主查询的输入身份缺同类核对。
 4. **持久化与恢复**　`store/categories.go:13,95,100,118` 用外键置空、事务排序及按旧分类匹配更新避免陈旧移动覆盖新值。`downloader/engine.go:765,916,1017` 分离检查点、最终发布与取消清理。窗口用 MyGo 的 `main` 状态键和用户数据目录下的 `window-state.json`，搜索、选项卡与草稿只存在于界面。下载历史只代表成功取得过文件。
@@ -132,7 +132,7 @@ go test -mod=readonly -count=1 -run '^Test(WindowState|MenuAimsAtSubmenu(OnTheLe
 
 ## 逐项审计
 
-同一节两张表以编号关联。第一张列现状和证据，第二张列预期与执行标准。静查指逐层跟踪实现，仓测指本轮运行过的仓库自动化，交互探针指上面的测试器操作或测量。验收列为后续复验方法，预期列为成功判据。每个待处理项有一个主责 T 编号，跨任务依赖在[计划](interaction-improvement-plan.md)说明。
+同一节两张表以编号关联。第一张列现状和证据，第二张列预期与执行标准。静查指逐层跟踪实现，仓测指本轮运行过的仓库自动化，交互探针指上面的测试器操作或测量。验收列为后续复验方法，预期列为成功判据。每个待处理项有一个主责 T 编号，跨任务依赖在[计划](2026-12-14-interaction-improvement-plan.md)说明。
 
 | 编号 | 领域 | 项数 | 明确失败或缺项 | 部分覆盖 | 待实测 |
 |---|---|---|---|---|---|

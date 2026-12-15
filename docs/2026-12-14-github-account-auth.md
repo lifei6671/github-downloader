@@ -1,7 +1,7 @@
 # GitHub 账号授权与 Star 收藏导入技术方案
 
 - 日期：2026-12-14
-- 实施状态见[分阶段验收记录](github-account-auth-verification.md)。第 3 节描述实施前基线，实际实现及平台验证范围以验收记录为准。
+- 实施状态见[分阶段验收记录](2026-12-15-github-account-auth-verification.md)。第 3 节描述实施前基线，实际实现及平台验证范围以验收记录为准。
 - 适用：GitHub Downloader（Go 1.27.5、MyGo v1.0.0-beta.13、SQLite；以当前工作区 go.mod 为准）。
 - OAuth 应用显示名称：Downloader for GitHub。
 
@@ -36,7 +36,7 @@
 | internal/ui/settings.go、library.go、categories.go | 设置二级导航、应用库分类 | 新增账号设置及导入入口，保留顶部六项全局导航 |
 | internal/ui/shell.go、window.go、storage.go | login/loginBusy 是开机启动相关状态 | 账号使用 githubAccount 等独立命名，避免复用开机启动状态 |
 
-遵守 [AGENTS.md](../AGENTS.md)、[系统架构](architecture.md)、[网络优化](network-optimization.md)、[通道与元数据](source-manager.md)、[应用库](application-library.md)、[UI 设计](ui-design.md) 与 [编码规范](coding-standards.md)。该文档描述经单独批准的可选认证扩展，不改变公开资源、纯客户端、不转发凭据的既有红线。
+遵守 [AGENTS.md](../AGENTS.md)、[系统架构](2026-12-11-architecture.md)、[网络优化](2026-12-11-network-optimization.md)、[通道与元数据](2026-12-11-source-manager.md)、[应用库](2026-12-12-application-library.md)、[UI 设计](2026-12-13-ui-design.md) 与 [编码规范](2026-12-11-coding-standards.md)。该文档描述经单独批准的可选认证扩展，不改变公开资源、纯客户端、不转发凭据的既有红线。
 
 ## 4. GitHub 应用注册与构建配置
 
@@ -172,7 +172,7 @@ client_id=...&client_secret=...&code=...&redirect_uri=...&code_verifier=...
 
 GET https://api.github.com/user，携带 Bearer。只解析 id（正整数）、login（合法账号名）。以 numeric id 作为稳定主体。每次新授权必须重新查询，不以浏览器现有用户名、回调参数、令牌前缀推断身份。若用户从已有账号重新登录且返回不同 ID，显示确认切换，旧会话和旧凭据在确认与新凭据成功保存前保持隔离。
 
-进入账号页时用已确认的数字 ID 构造固定头像地址，通过[独立匿名图片入口](network-optimization.md#账号请求与配额)加载。加载中或失败时显示首字母。头像仅在当前会话内存中复用，离开页面取消未完成的请求，切换或断开账号时清除旧图并丢弃过期结果。
+进入账号页时用已确认的数字 ID 构造固定头像地址，通过[独立匿名图片入口](2026-12-11-network-optimization.md#账号请求与配额)加载。加载中或失败时显示首字母。头像仅在当前会话内存中复用，离开页面取消未完成的请求，切换或断开账号时清除旧图并丢弃过期结果。
 
 ## 7. 令牌生命周期与持久化
 

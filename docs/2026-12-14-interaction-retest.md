@@ -1,8 +1,8 @@
 # 88 项交互优化与验证
 
-> 本文保留阶段性结果。31 项部分完成和 16 项未验证条目的最新状态见 [Windows 专项复测](interaction-windows.md)。
+> 本文保留阶段性结果。31 项部分完成和 16 项未验证条目的最新状态见 [Windows 专项复测](2026-12-15-interaction-windows.md)。
 
-2026-12-14，Windows 11 amd64，Go 1.27.5，MyGo v1.0.0-beta.13。只复核[首轮记录](interaction-implementation.md)中的 88 个 PARTIAL 编号。对应问题原文、影响、优先级和初始验收步骤见[专项审计](interaction-audit.md)，任务归并见[实施计划](interaction-improvement-plan.md)。
+2026-12-14，Windows 11 amd64，Go 1.27.5，MyGo v1.0.0-beta.13。只复核[首轮记录](2026-12-14-interaction-implementation.md)中的 88 个 PARTIAL 编号。对应问题原文、影响、优先级和初始验收步骤见[专项审计](2026-12-14-interaction-audit.md)，任务归并见[实施计划](2026-12-14-interaction-improvement-plan.md)。
 
 ## 结论
 

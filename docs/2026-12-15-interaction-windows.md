@@ -1,6 +1,6 @@
 # 47 项交互复核与 Windows 实测
 
-2026-12-14 至 2026-12-15，Windows 11 Pro 26200 amd64，Go 1.27.5，MyGo v1.0.0-beta.13。范围为[上轮复测](interaction-retest.md)的 31 项 PARTIAL 和[首轮实施](interaction-implementation.md)的 16 项 UNVERIFIED。按编号与[原始审计](interaction-audit.md)关联，沿用原优先级与验收目标。
+2026-12-14 至 2026-12-15，Windows 11 Pro 26200 amd64，Go 1.27.5，MyGo v1.0.0-beta.13。范围为[上轮复测](2026-12-14-interaction-retest.md)的 31 项 PARTIAL 和[首轮实施](2026-12-14-interaction-implementation.md)的 16 项 UNVERIFIED。按编号与[原始审计](2026-12-14-interaction-audit.md)关联，沿用原优先级与验收目标。
 
 **本轮 33 项 PASS，13 项 PARTIAL，1 项 BLOCKED。** 沿用未复评项，实施计划的 149 项目前为 134 项 PASS、13 项 PARTIAL、1 项 BLOCKED、1 项 MISSING。原有可选搜索相关性排序未纳入本轮。
 
@@ -9,7 +9,7 @@ PASS 限于表中所指路径和平台，PARTIAL 已取得部分证据但保留�
 ## 优先处理的改动
 
 - 修复预编辑误提交、连续取消收藏的菜单位移和屏幕阅读接口读数为零。导航统一支持方向键和 Tab 返回选中项。
-- 分类删除可撤销。SQLite 只恢复仍符合条件的关联，重名冲突可重试。下载持久化改记受控原因，诊断复制与详情使用同一安全映射。详见[分类设计](application-library.md)与[下载模块](download-engine.md)。
+- 分类删除可撤销。SQLite 只恢复仍符合条件的关联，重名冲突可重试。下载持久化改记受控原因，诊断复制与详情使用同一安全映射。详见[分类设计](2026-12-12-application-library.md)与[下载模块](2026-12-11-download-engine.md)。
 - 附件超过 64 个或发行说明超过 64 KiB 时在后台排名。索引失效后不回写，列表仍按当前搜索词筛选。修正自选图标色在亮暗背景的对比度，统一高对比偏好、数字排版和托盘计时器清理。
 
 ## 逐项结果

@@ -1,6 +1,6 @@
 # UI 数据表、设置与外部接口盘点
 
-盘点日期为 2026-12-12。范围包括 [Stitch 的 27 组界面](design/README.md)、当前 MyGo 桌面端和共用的 Go 服务。浅深主题、弹窗、折叠状态和平台标题栏共用业务数据。本版已接入 SQLite v2、桌面偏好、应用库、发行版本分页、图标发现与请求预算。真实联网验证及剩余缺口见[本轮实施记录](implementation-status.md#library-v2)。
+盘点日期为 2026-12-12。范围包括 [Stitch 的 27 组界面](design/README.md)、当前 MyGo 桌面端和共用的 Go 服务。浅深主题、弹窗、折叠状态和平台标题栏共用业务数据。本版已接入 SQLite v2、桌面偏好、应用库、发行版本分页、图标发现与请求预算。真实联网验证及剩余缺口见[本轮实施记录](2026-12-13-implementation-status.md#library-v2)。
 
 快速跳转：[页面对照](#pages) / [数据库](#storage) / [配置字典](#settings) / [接口清单](#interfaces) / [操作与验收](#checks)
 
@@ -8,7 +8,7 @@
 
 ## 1. 从页面查依赖
 
-页面链接指向代表性 HTML。接口编号对应第 4 节。「现有」指源码已有相应路径，「待补」指实现设计稿所缺的能力，「后置」指已超出当前交付范围。具体范围以[产品需求](product-requirements.md)和[研发计划](development-plan.md)为准。
+页面链接指向代表性 HTML。接口编号对应第 4 节。「现有」指源码已有相应路径，「待补」指实现设计稿所缺的能力，「后置」指已超出当前交付范围。具体范围以[产品需求](2026-12-11-product-requirements.md)和[研发计划](2026-12-11-development-plan.md)为准。
 
 | 页面 | 数据从哪里来 | 触发的接口与待补能力 |
 | --- | --- | --- |
@@ -57,7 +57,7 @@
 | 排序与历史 | `created_at`、`completed_at` | 入队记录创建时间，安全发布成功并持久化 Completed 时首次记完成时间。旧数据缺失显示未知 |
 | 失败与校验详情 | 稳定错误码、重试次数、最后回退原因。批量复验如需跨重启展示，另记复验时间和结果 | 状态变化时写入脱敏摘要。文件复验不改变当初的下载事实。实时速度、每次连接和校验已读字节留在内存 |
 
-现有 `Source` 为官方或实际备用入口 ID，不能单靠它判断官方优选 IP 或系统 DNS。需要在请求执行时把任务、代次和连接观测关联起来。文件 Sync 后才提交连续偏移和前缀摘要。遵循[下载恢复协议](download-engine.md)，不另建分块表、代次历史表或第二份检查点。
+现有 `Source` 为官方或实际备用入口 ID，不能单靠它判断官方优选 IP 或系统 DNS。需要在请求执行时把任务、代次和连接观测关联起来。文件 Sync 后才提交连续偏移和前缀摘要。遵循[下载恢复协议](2026-12-11-download-engine.md)，不另建分块表、代次历史表或第二份检查点。
 
 ### 2.2 应用库增量表
 
@@ -76,7 +76,7 @@
 | --- | --- |
 | `recent_queries` | 最近 6 个仓库标识，忽略大小写去重，按最近查询顺序排列。只保存成功的公开查询，不保存原始剪贴板、带参链接或签名地址 |
 | `repository_metadata/<entry_id>` | 名称、简介、Star、主要语言、默认分支、归档标志、更新时间及条件请求头。未知 Star 留空 |
-| `library_icon/<entry_id>` | 图标来源、仓库身份、ref、README 和图片路径、各自的缓存验证器、缩略图哈希、下次检查时间及缺图原因。缩略图存本地文件，用户指定的缩略图单独保存在 `library_icon_local/<entry_id>`。详见[识别规则及样本](application-library.md#logo) |
+| `library_icon/<entry_id>` | 图标来源、仓库身份、ref、README 和图片路径、各自的缓存验证器、缩略图哈希、下次检查时间及缺图原因。缩略图存本地文件，用户指定的缩略图单独保存在 `library_icon_local/<entry_id>`。详见[识别规则及样本](2026-12-12-application-library.md#logo) |
 | `candidate_tag/<entry_id>` | 网页候选标签，以 `refresh_state` 成功时间和 `release/…` 缓存时间判定是否待确认，不覆盖上一次确认结果 |
 | 现有 `release/…` 扩展 | 保存发行 ID、发布时间、正文、预发行和草稿标志。版本列表用 `release-page/<endpoint>` 分页缓存摘要 5 分钟，详情与附件复用现有查询 |
 
@@ -92,7 +92,7 @@
 | 交互状态 | 搜索、筛选、排序、已选版本、展开项、滚动位置、刷新批次进度和设置分类保留在会话。[本地识别](../internal/assetmatch/classify.go)按文件用途、平台、架构、同版附件和版本说明给出推荐。匹配结果与分组状态均不入库 |
 | 资源与日志 | 应用版本、许可证、内置通道定义来自随包资源或代码。[本地日志](../internal/app/diagnostics.go)只记录时间、级别、操作及结果分类。用户可打开日志目录或复制脱敏摘要，不自动上传 |
 
-[系统架构](architecture.md)中的 `hosts_snapshot`、`host_candidates`、`host_health`、`metadata_cache`、`task_checkpoints` 是目标职责。当前分别由上述 JSON、内存状态和任务快照承担。通道清单目前编译在 Go 代码中，尚无运行时 `resources/sources.json`，无需为每个页面重复建表。
+[系统架构](2026-12-11-architecture.md)中的 `hosts_snapshot`、`host_candidates`、`host_health`、`metadata_cache`、`task_checkpoints` 是目标职责。当前分别由上述 JSON、内存状态和任务快照承担。通道清单目前编译在 Go 代码中，尚无运行时 `resources/sources.json`，无需为每个页面重复建表。
 
 <a id="settings"></a>
 
@@ -138,7 +138,7 @@
 | 仓库信息周期 `library.metadata_days` | 整数天，3 / 7 / 14，建议 7 | 已接入。控制简介、Star、主要语言。完整稳定版核对按独立 7 天基线 |
 | 版本跟踪范围 `Library.IncludePrereleases` | 布尔值，默认关闭 | 仅稳定版或稳定版和预发布版。手动与自动检查共用，关闭自动检查时仍可选择 |
 
-数据与日志页的清理、复制、打开目录、恢复默认，以及关于页的检查更新均为动作。日志轮转、容量上限、单文件大小、磁盘余量与请求预算属于工程策略。当前单文件写入上限为 20 GiB，目标卷按[下载设计](download-engine.md)预留 256 MiB。数据目录下的 `logs/desktop.log` 达到 1 MiB 后，在下一次写入时轮转并保留一份备份。
+数据与日志页的清理、复制、打开目录、恢复默认，以及关于页的检查更新均为动作。日志轮转、容量上限、单文件大小、磁盘余量与请求预算属于工程策略。当前单文件写入上限为 20 GiB，目标卷按[下载设计](2026-12-11-download-engine.md)预留 256 MiB。数据目录下的 `logs/desktop.log` 达到 1 MiB 后，在下一次写入时轮转并保留一份备份。
 
 <a id="interfaces"></a>
 
@@ -156,7 +156,7 @@ GitHub 业务请求走共享 [network.Service](../internal/network/network.go)�
 | G2 现有 | `GET /releases/tags/{tag}` | 指定版本。附件读 id、name、size、browser_download_url、digest、updated_at。优先使用有效的官方 sha256 摘要。若需独立分页补齐附件，评估 `GET /releases/{release_id}/assets` |
 | G3 现有 | `GET /releases?per_page={n}&page={p}` | 用户打开版本下拉时按需取分页列表并缓存，区分正式和预发行，排除草稿。普通 Git tag 不代表 Release。更新日志取所选发行的 body |
 | G4 现有 | `GET` 仓库基址 | 首次收录或资料到期时取 id、full_name、description、stargazers_count、language、archived、default_branch。一次取回，不按字段单发请求 |
-| G5 已接入 | `lifei6671/github-downloader` 的平台更新清单及签名归档 | [桌面软件更新](software-updates.md)通过共享网络层直读发行附件，每 24 小时检查一次，用户可手动刷新。独立于 G1，不访问 GitHub API。用户确认后由 MyGo 验签并安装 |
+| G5 已接入 | `lifei6671/github-downloader` 的平台更新清单及签名归档 | [桌面软件更新](2026-12-13-software-updates.md)通过共享网络层直读发行附件，每 24 小时检查一次，用户可手动刷新。独立于 G1，不访问 GitHub API。用户确认后由 MyGo 验签并安装 |
 
 [现有客户端](../internal/github/github.go)前台查询总预算 24 秒，API 子预算 8 秒。可重试网络故障或允许的服务错误才降级至 W1，再按规则使用缓存。当前没有第三方元数据提供者。条件请求按资源和来源隔离，304 只可复用匹配缓存。权限拒绝、可信不存在和限流不能通过换源绕过。
 
@@ -168,7 +168,7 @@ GitHub 业务请求走共享 [network.Service](../internal/network/network.go)�
 | F1 现有 | `GET https://github.com/{owner}/{repo}/releases/download/{tag}/{file}`，跟随官方重定向 | 使用官方返回的原始附件 URL 或合法直链。实际下载可到 `release-assets.githubusercontent.com`、`objects.githubusercontent.com`。续传核对 Range、If-Range、206 和 Content-Range。签名地址只用于当前请求 |
 | F2 | GitHub 标签源码 ZIP 和 tar.gz、独立 checksums 文件 | 源码归档链接由仓库和标签生成，单独分组，只允许匹配的 `codeload.github.com` 官方跳转。校验清单可作为普通附件下载，首版不自动提取其内容作为可信摘要 |
 
-应用库先查本地，再按期用 W2 比较标签，变化、缺资料或完整核对到期才用 REST。前台查询与后台合并同资源请求。[应用库预算](application-library.md#budget)在已知 Remaining ≤ 15 时暂停后台 REST。后台 REST 和后台网页（含 Raw）各并发 1，均不设置本地小时次数上限。根据 X-RateLimit-* 和 Retry-After 按[官方建议](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)退避。以上为客户端上限，网页和 Raw 均无无限流量保证。
+应用库先查本地，再按期用 W2 比较标签，变化、缺资料或完整核对到期才用 REST。前台查询与后台合并同资源请求。[应用库预算](2026-12-12-application-library.md#budget)在已知 Remaining ≤ 15 时暂停后台 REST。后台 REST 和后台网页（含 Raw）各并发 1，均不设置本地小时次数上限。根据 X-RateLimit-* 和 Retry-After 按[官方建议](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)退避。以上为客户端上限，网页和 Raw 均无无限流量保证。
 
 ### 4.2 映射和诊断
 
@@ -182,7 +182,7 @@ GitHub 业务请求走共享 [network.Service](../internal/network/network.go)�
 
 ### 4.3 第三方附件服务
 
-[RelaySources](../internal/network/relay.go) 的固定清单如下。当前优先级还会受最近完整传输成功、并发槽位和冷却影响。服务政策和过往验证见[通道融合记录](devsidecar-proxies.md)。
+[RelaySources](../internal/network/relay.go) 的固定清单如下。当前优先级还会受最近完整传输成功、并发槽位和冷却影响。服务政策和过往验证见[通道融合记录](2026-12-11-devsidecar-proxies.md)。
 
 | 初始顺序 | 服务 ID | HTTPS 主机 | 运营方组 |
 | --- | --- | --- | --- |

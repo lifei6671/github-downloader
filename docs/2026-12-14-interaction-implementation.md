@@ -1,14 +1,14 @@
 # 桌面交互改造复测记录
 
-> 本文保留阶段性结果。31 项部分完成和 16 项未验证条目的最新状态见 [Windows 专项复测](interaction-windows.md)。
+> 本文保留阶段性结果。31 项部分完成和 16 项未验证条目的最新状态见 [Windows 专项复测](2026-12-15-interaction-windows.md)。
 
-2026-12-14，Windows 11 专业版 26200，Go 1.27.5，MyGo v1.0.0-beta.13。对照基线 `8bc249b`，仅记录当前工作区相对基线的行为变化。原始[审计报告](interaction-audit.md)和[实施计划](interaction-improvement-plan.md)保留为改造前证据。
+2026-12-14，Windows 11 专业版 26200，Go 1.27.5，MyGo v1.0.0-beta.13。对照基线 `8bc249b`，仅记录当前工作区相对基线的行为变化。原始[审计报告](2026-12-14-interaction-audit.md)和[实施计划](2026-12-14-interaction-improvement-plan.md)保留为改造前证据。
 
-第二轮逐项复测见 [88 项交互优化与验证](interaction-retest.md)。以下为第一轮历史结果。
+第二轮逐项复测见 [88 项交互优化与验证](2026-12-14-interaction-retest.md)。以下为第一轮历史结果。
 
 ## 验收摘要
 
-[实施计划](interaction-improvement-plan.md)的 18 个任务共关联 149 项。本次按原编号记录 44 项 PASS、88 项 PARTIAL、16 项 UNVERIFIED、1 项 MISSING。PASS 限于下述复测覆盖的操作。PARTIAL 仍有边界未覆盖或仅完成局部路径，UNVERIFIED 缺少实际环境，MISSING 为暂缓的可选相关性排序。未验证项继续沿用原计划优先级、测试步骤和验收要求。
+[实施计划](2026-12-14-interaction-improvement-plan.md)的 18 个任务共关联 149 项。本次按原编号记录 44 项 PASS、88 项 PARTIAL、16 项 UNVERIFIED、1 项 MISSING。PASS 限于下述复测覆盖的操作。PARTIAL 仍有边界未覆盖或仅完成局部路径，UNVERIFIED 缺少实际环境，MISSING 为暂缓的可选相关性排序。未验证项继续沿用原计划优先级、测试步骤和验收要求。
 
 - 运行 `go test -count=1 ./...` 和 `go vet ./...`。使用临时 `STITCH_PREVIEW` 目录启用可选截图测试，共输出 230 张。抽查下载、分类、附件和常规设置，覆盖最小英文窗口和中文常规窗口。图像生成数量不等于人工验收数量。
 - `go test -race -count=1` 覆盖 internal/downloader、internal/app、internal/library 和 internal/ui。交互测试集中在 [interaction_test.go](../internal/ui/interaction_test.go)，批次和取消场景见 [destination_test.go](../internal/downloader/destination_test.go)，偏好恢复见 [workflow_test.go](../internal/app/workflow_test.go)。

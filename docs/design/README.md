@@ -4,7 +4,7 @@
 
 共 27 组。每组 HTML 和 PNG 在同一目录下，只有扩展名不同。点击截图查看原图，点击 HTML 查看对应源码。表中「—」表示本次未提供该主题。
 
-浏览器预览可能依赖 Tailwind CDN 与 Google Fonts。MyGo 不加载这些在线资源。原生适配按 [UI 设计规范](../ui-design.md) 执行，[Stitch 设计说明](github_accelerator_glassmorphism_design_system.md)用于查阅视觉变量。功能范围和实际取数见[产品需求](../product-requirements.md)和[数据盘点](../ui-data-inventory.md)。
+浏览器预览可能依赖 Tailwind CDN 与 Google Fonts。MyGo 不加载这些在线资源。原生适配按 [UI 设计规范](../2026-12-13-ui-design.md) 执行，[Stitch 设计说明](github_accelerator_glassmorphism_design_system.md)用于查阅视觉变量。功能范围和实际取数见[产品需求](../2026-12-11-product-requirements.md)和[数据盘点](../2026-12-12-ui-data-inventory.md)。
 
 ## 主界面
 

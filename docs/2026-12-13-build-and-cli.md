@@ -2,11 +2,11 @@
 
 想直接使用桌面应用？请前往 [GitHub Releases](https://github.com/lifei6671/github-downloader/releases/latest) 下载安装包。首次在 Mac 上打开时，见 [安装说明](../README.md#安装与首次打开)。
 
-从源码开发时，请先阅读[设计基准](../DESIGN.md)、[界面规范](ui-design.md)和[技术文档索引](README.md)。界面参考 [Stitch 视觉稿](design/README.md)，各阶段的实测范围见[实施记录](implementation-status.md)。
+从源码开发时，请先阅读[设计基准](../DESIGN.md)、[界面规范](2026-12-13-ui-design.md)和[技术文档索引](README.md)。界面参考 [Stitch 视觉稿](design/README.md)，各阶段的实测范围见[实施记录](2026-12-13-implementation-status.md)。
 
 ## 开发与构建
 
-依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.13、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](implementation-status.md)。
+依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.13、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。
 
 ### macOS
 
@@ -43,7 +43,7 @@ go build -o build/github-downloader-cli.exe ./cmd/cli
 
 桌面程序每 24 小时检查一次自身更新，也可以在「应用设置 → 关于软件」手动检查。检查和下载直接使用 GitHub Releases 发行附件，不消耗 GitHub REST API 配额。看到「新」徽章时，在关于页选择「查看更新内容」阅读更新日志，或直接选择「下载更新」原地更新程序。下载任务完成或暂停后再重启。应用库与仓库查询仍采用各自的版本检查策略。
 
-更新优先下载与当前版本匹配的签名补丁，无法应用时自动改用完整更新包。下次启动使用新版，无需重新运行安装器。签名构建、GitHub Actions 草稿流程与验收见[桌面更新说明](software-updates.md)。
+更新优先下载与当前版本匹配的签名补丁，无法应用时自动改用完整更新包。下次启动使用新版，无需重新运行安装器。签名构建、GitHub Actions 草稿流程与验收见[桌面更新说明](2026-12-13-software-updates.md)。
 
 ## CLI
 
@@ -83,11 +83,11 @@ go test ./tests -run TestOfficialDownloadResume -v -count=1
 
 需要本地候选时，可通过 `GHD_LIVE_CANDIDATES` 提供测试专用的主机到 IP 数组 JSON；不会修改用户配置或系统网络。验收只读取官方公开元数据和附件，不执行下载文件。
 
-本轮进度、实际网络限制及未验证部分见 [实施与验收记录](implementation-status.md)，完整设计见 [技术文档](README.md)。M2 能力及边界见 [核验记录](m2-verification.md)。不同运营商和地区的表现可能不同。
+本轮进度、实际网络限制及未验证部分见 [实施与验收记录](2026-12-13-implementation-status.md)，完整设计见 [技术文档](README.md)。M2 能力及边界见 [核验记录](2026-12-11-m2-verification.md)。不同运营商和地区的表现可能不同。
 
 ## 附件回退
 
-第三方通道默认关闭。在「应用设置 → 网络优化」中开启后，可在「下载通道」调整顺序。内置通道和实测结果见 [DevSidecar 通道融合](devsidecar-proxies.md)。也可以通过 CLI 查看状态、启用、检测和关闭通道。
+第三方通道默认关闭。在「应用设置 → 网络优化」中开启后，可在「下载通道」调整顺序。内置通道和实测结果见 [DevSidecar 通道融合](2026-12-11-devsidecar-proxies.md)。也可以通过 CLI 查看状态、启用、检测和关闭通道。
 
 ```powershell
 build/github-downloader-cli.exe fallback

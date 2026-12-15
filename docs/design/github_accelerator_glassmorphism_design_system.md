@@ -3,7 +3,7 @@ name: "Cobalt Mist Glass"
 description: "Luminous frosted-glass desktop utility design system for GitHub network acceleration and release management."
 ---
 
-> **项目适配版 2026-12-12**。本文件保留 Stitch 的视觉变量，已按[页面原稿](README.md)修正导航、标签和面板规则。具体页面以对应 PNG 为准，深色映射、字体替代和窗口缩放见 [MyGo 规范](../ui-design.md#tokens)。
+> **项目适配版 2026-12-12**。本文件保留 Stitch 的视觉变量，已按[页面原稿](README.md)修正导航、标签和面板规则。具体页面以对应 PNG 为准，深色映射、字体替代和窗口缩放见 [MyGo 规范](../2026-12-13-ui-design.md#tokens)。
 
 ## Overview
 
