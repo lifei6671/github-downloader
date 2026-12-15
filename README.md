@@ -96,12 +96,12 @@ GitHub Downloader 是一款使用 Go 和 MyGo 原生界面框架开发的免费�
 
 | 平台 | 版本 | 下载 |
 | --- | --- | --- |
-| Windows x64 | EXE 安装版（推荐） | [下载 EXE](https://github.com/lifei6671/github-downloader/releases/download/v0.1.1/github-downloader-setup-0.1.1-amd64.exe) |
-| Windows x64 | ZIP 免安装版 | [下载 ZIP](https://github.com/lifei6671/github-downloader/releases/download/v0.1.1/github-downloader-0.1.1-windows-amd64.zip) |
-| macOS | Universal DMG（Apple Silicon / Intel） | [下载 DMG](https://github.com/lifei6671/github-downloader/releases/download/v0.1.1/github-downloader-0.1.1.dmg) |
+| Windows x64 | EXE 安装版（推荐） | [下载 EXE](https://github.com/lifei6671/github-downloader/releases/download/v0.2.1/github-downloader-setup-0.2.1-amd64.exe) |
+| Windows x64 | ZIP 免安装版 | [下载 ZIP](https://github.com/lifei6671/github-downloader/releases/download/v0.2.1/github-downloader-0.2.1-windows-amd64.zip) |
+| macOS | Universal DMG（Apple Silicon / Intel） | [下载 DMG](https://github.com/lifei6671/github-downloader/releases/download/v0.2.1/github-downloader-0.2.1.dmg) |
 | Windows / macOS | 独立命令行工具 | [查看 CLI 下载](https://github.com/lifei6671/github-downloader/releases/latest) |
 
-表中的直链对应 v0.1.1。其他版本及文件校验清单 `SHA256SUMS` 请在发行页面获取。macOS 构建目标为 13.0 及以上，已在 Apple Silicon 上运行验证，Intel 实机及较低版本系统的兼容性仍待验证。
+表中的直链对应 v0.2.1。其他版本及文件校验清单 `SHA256SUMS` 请在发行页面获取。macOS 构建目标为 13.0 及以上，已在 Apple Silicon 上运行验证，Intel 实机及较低版本系统的兼容性仍待验证。
 
 ## 安装与首次打开
 
