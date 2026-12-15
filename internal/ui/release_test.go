@@ -395,6 +395,10 @@ func TestReleasePickerFetchesOnlyOnDemand(t *testing.T) {
 	if !ok || !ok2 || !ok3 || current.Y >= stable.Y || stable.Y >= preview.Y {
 		t.Fatal(msgReleasePickerOrder, current, stable, preview)
 	}
+	tt.MoveTo(stable.Center())
+	tt.Frame()
+	trailingCheck(t, tt, ui.RoleButton, testV1)
+	menuPreview(t, tt, "release-options")
 	click(t, tt, testOlderRelease)
 	if query != urlGithubComORReleasesTagOlderRelease {
 		t.Fatalf(msgUnexpectedTagQuery, query)

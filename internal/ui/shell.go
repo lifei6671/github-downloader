@@ -40,7 +40,6 @@ type desktopShell struct {
 	find             map[string]func()
 	updates          softwareUpdates
 	categories       categoryUI
-	menuIcons        map[string]*mygo.MenuIcon
 	app              *app.App
 	ctx              context.Context
 	win              **mygo.Window

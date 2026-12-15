@@ -91,6 +91,7 @@ func TestCategoryEnterDuringNativeComposition(t *testing.T) {
 	click(t, tt, v.tr(keyNewCategory)())
 	tt.Type("Tool")
 	tt.Compose("xiang", 5)
+	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.KeyPress(0, ui.KeyEnter)
 	tt.KeyRelease(0, ui.KeyEnter)
 	tt.Frame()
@@ -234,8 +235,10 @@ func TestCardMenuAtWindowEdges(t *testing.T) {
 		a := &v.categories
 		a.v = v
 		a.organizing = ui.NewSignal(false)
+		a.sortBy = ui.NewSignal(keyByAdded)
 		a.list = ui.NewSignalFunc([]store.Category{{ID: 1, Name: long}, {ID: 2, Name: "tools"}}, nil)
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).PopoverMenu(func(m *ui.Menu) { a.cardMenu(m, sampleCards(1)[0]) })
+		target := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		libraryMenu(ui.ContextMenuBase(target, ui.NewSignal(false)), func(m *ui.MenuParts) { a.cardMenu(m, sampleCards(1)[0]) })
 	}, 820, 600)
 	defer tt.Close()
 	tt.SetReduceMotion(true)

@@ -16,6 +16,7 @@ import (
 const (
 	categoryRailWidth = 208
 	categoryRailGap   = 14
+	categoryMoreWidth = 30
 )
 
 func (a *categoryUI) narrow() bool { return a.v.layout.Get().width < 1000 }
@@ -29,7 +30,7 @@ func (a *categoryUI) compactNavigation() {
 	a.compactTrigger = trigger
 	trigger.Style(a.arrivalStyle(allCategories))
 	ui.Popover(trigger, a.popup, func(panel ui.Element) {
-		panel.Style(s.Width(248), s.Height(func() float32 { return min(490, a.v.layout.Get().height-156) }), hairline, s.Padding(10), s.Gap(0), s.Background(s.Palette.Surface), s.Radius(16))
+		glassMenuPanel(panel).Style(s.Width(248), s.Height(func() float32 { return min(490, a.v.layout.Get().height-156) }))
 		a.navigation()
 	})
 }
@@ -80,21 +81,24 @@ func (a *categoryUI) order(list []store.Category) {
 	a.write(func() error { return a.v.app.Library.OrderCategories(a.v.ctx, list) }, func() { a.list.Set(list) }, nil)
 }
 
-func (a *categoryUI) categoryMenu(m *ui.Menu, c store.Category, showAppearance func()) {
+func (a *categoryUI) categoryMenu(m *ui.MenuParts, c store.Category, showAppearance func()) {
 	v := a.v
 	list := a.list.Peek()
 	i := slices.IndexFunc(list, func(item store.Category) bool { return item.ID == c.ID })
 	if i < 0 {
+		m.Close()
 		return
 	}
-	rename := m.Item(v.tr(keyRenameCategory)()).Icon(v.menuIcon(iconEdit)).OnClick(func() { a.startEdit(c, nil) })
+	rename := menuAction(m, v.tr(keyRenameCategory)(), iconEdit).OnClick(func() { a.startEdit(c, nil) })
 	if runtime.GOOS != systemDarwin {
-		rename.Shortcut(0, ui.KeyF2)
+		rename.KeyShortcuts(0, ui.KeyF2).Children(func() {
+			ui.Text(ui.ShortcutText(0, ui.KeyF2)).Style(captionStyle)
+		})
 	}
-	m.Item(v.tr(keyCategoryAppearance)()).Icon(v.menuIcon(iconPalette)).OnClick(showAppearance)
-	m.Separator()
+	menuAction(m, v.tr(keyCategoryAppearance)(), iconPalette).OnClick(showAppearance)
+	menuDivider(m)
 	step := func(key, icon string, to int) {
-		m.Item(v.tr(key)()).Icon(v.menuIcon(icon)).Disabled(to < 0 || to >= len(list)).OnClick(func() {
+		menuAction(m, v.tr(key)(), icon).Disabled(to < 0 || to >= len(list)).OnClick(func() {
 			next := slices.Clone(list)
 			moveItem(next, i, to)
 			a.order(next)
@@ -102,8 +106,8 @@ func (a *categoryUI) categoryMenu(m *ui.Menu, c store.Category, showAppearance f
 	}
 	step(keyCategoryUp, iconArrowUp, i-1)
 	step(keyCategoryDown, iconArrowDown, i+1)
-	m.Separator()
-	m.Item(v.tr(keyDeleteCategory)()).Icon(v.menuIcon(iconDeleteBin)).IconColor(s.Palette.Danger).OnClick(func() {
+	menuDivider(m)
+	menuDelete(m, v.tr(keyDeleteCategory)()).OnClick(func() {
 		if a.count(c.ID) > 0 {
 			a.removing.Set(c)
 		} else {
@@ -113,26 +117,32 @@ func (a *categoryUI) categoryMenu(m *ui.Menu, c store.Category, showAppearance f
 }
 
 type appDrag struct {
-	cards   []library.Card
-	opacity *ui.Signal[float32]
+	sourceID int64
+	cards    []library.Card
+	visible  []library.Card
+	rows     []int
+	opacity  *ui.Signal[float32]
 }
 
-func (a *categoryUI) dragCards(c library.Card) []library.Card {
-	if !a.selected.PeekHas(c.ID) {
-		return []library.Card{c}
-	}
-	var cards []library.Card
-	for _, item := range a.filtered() {
-		if a.selected.PeekHas(item.ID) {
-			cards = append(cards, item)
+func (a *categoryUI) dragCards(c library.Card) appDrag {
+	d := appDrag{sourceID: c.ID, visible: a.filtered()}
+	group := a.selected.PeekHas(c.ID)
+	for i, item := range d.visible {
+		if item.ID == c.ID || group && a.selected.PeekHas(item.ID) {
+			d.cards = append(d.cards, item)
+			d.rows = append(d.rows, i)
 		}
 	}
-	return cards
+	return d
 }
 
 // MyGo keeps the grab point under the pointer. Fade the preview over the
 // rail without changing its position or the drop target.
 func (a *categoryUI) fadeDrag(d appDrag, at ui.Point) {
+	if a.narrow() {
+		d.opacity.Set(1)
+		return
+	}
 	edge := a.v.layout.Peek().margin + categoryRailWidth
 	t := min(1, max(0, (edge+categoryRailGap-at.X)/48))
 	d.opacity.Set(1 - .7*t)
@@ -151,20 +161,24 @@ func (a *categoryUI) bindCardDrag(cell, panel, frame ui.Element, c library.Card,
 		})
 	}
 	panel.DragFrom(func() any {
-		if a.narrow() || a.busy.Peek() {
+		if a.busy.Peek() || a.narrow() && len(a.filtered()) < 2 {
 			return nil
 		}
 		opacity.Set(1)
-		cards := a.dragCards(c)
+		d := a.dragCards(c)
+		if len(d.rows) == 0 {
+			return nil
+		}
+		d.opacity = opacity
 		source := c.CategoryID
-		for _, card := range cards {
+		for _, card := range d.cards {
 			if card.CategoryID != source {
 				source = allCategories
 				break
 			}
 		}
 		a.dragSource.Set(source)
-		return appDrag{cards: cards, opacity: opacity}
+		return d
 	}).OnDragging(func(active bool) { dragging.Set(active); a.dragging.Set(active) })
 	ui.OnCleanup(func() {
 		if dragging.Peek() {
@@ -197,6 +211,7 @@ func (a *categoryUI) bindCardDrag(cell, panel, frame ui.Element, c library.Card,
 }
 
 func (a *categoryUI) navItem(c store.Category) {
+	compact := a.narrow()
 	selected := func() bool { return a.active.Get() == c.ID }
 	hovered, focused, drop := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
 	menuOpen, appearanceOpen := ui.NewSignal(false), ui.NewSignal(false)
@@ -229,6 +244,10 @@ func (a *categoryUI) navItem(c store.Category) {
 			return s.Opacity(.55)
 		case drop.Get():
 			return s.Of(s.Background(navSelectionColor), hairline, s.BorderColor(accentText))
+		case compact && hovered.Get():
+			return menuHighlight
+		case compact:
+			return s.Of()
 		case selected():
 			return s.Background(navSelectionColor)
 		case hovered.Get():
@@ -236,9 +255,9 @@ func (a *categoryUI) navItem(c store.Category) {
 		}
 		return s.Of()
 	}))
-	menu := func(m *ui.Menu) { a.categoryMenu(m, current.Peek(), func() { appearanceOpen.Set(true) }) }
+	menu := func(m *ui.MenuParts) { a.categoryMenu(m, current.Peek(), func() { appearanceOpen.Set(true) }) }
 	if c.ID > 0 {
-		item.PopoverMenu(menu)
+		libraryMenu(ui.ContextMenuBase(item, ui.NewSignal(false)), menu)
 	}
 	if c.ID >= 0 {
 		a.categoryAnchors[c.ID] = item
@@ -253,12 +272,15 @@ func (a *categoryUI) navItem(c store.Category) {
 		}).OnDrop(func(d appDrag, _ ui.Point) { a.move(d.cards, c.ID, false) })
 	}
 	item.Children(func() {
-		left := float32(10)
+		left, right := float32(10), float32(8)
 		if c.ID > 0 {
 			ui.Box().Style(s.Width(32), s.Padding(0, 0, 0, 4), s.Shrink(0)).Children(func() { a.appearanceButton(appearanceOpen, current.Get, nil) })
 			left = 4
+		} else if !compact {
+			// Match the menu slot without taking space out of the click target.
+			right += categoryMoreWidth
 		}
-		button := ui.Button(emptyString).Label(label).AccessSelected(selected).Style(titleButtonStyle, flexible, s.Height(36), s.Padding(0, 8, 0, left), s.Gap(9), s.Radius(10), ink)
+		button := ui.Button(emptyString).Label(label).AccessSelected(selected).Style(titleButtonStyle, flexible, s.Height(36), s.Padding(0, right, 0, left), s.Gap(9), s.Radius(10), ink)
 		if c.ID != 0 {
 			ui.Watch(a.focusAfterRemove.Get, func(id, _ int64) {
 				if id == c.ID && a.v.page.Peek() == pageLibrary {
@@ -295,17 +317,26 @@ func (a *categoryUI) navItem(c store.Category) {
 				}
 				return s.Of()
 			}))
+			if compact {
+				// Keep counts and checks aligned while the more button appears between them.
+				ui.Box().Style(s.Width(categoryMoreWidth+14), s.Shrink(0), s.Align(s.End)).Children(func() { ui.Show(selected, menuCheck) })
+			}
 		})
 		if c.ID > 0 {
-			ui.Box().Style(s.Width(30), s.Height(28), s.Shrink(0)).Children(func() {
-				iconButton(iconMore, func() string { return fmt.Sprintf(a.v.tr(keyCategoryMore)(), current.Get().Name) }, nil).OnFocus(focused.Set).Style(
+			slot := ui.Box().Style(s.Width(categoryMoreWidth), s.Height(28), s.Shrink(0))
+			if compact {
+				slot.Style(s.Position(s.Absolute), s.Right(25), s.Top(4))
+			}
+			slot.Children(func() {
+				more := iconButton(iconMore, func() string { return fmt.Sprintf(a.v.tr(keyCategoryMore)(), current.Get().Name) }, nil).OnFocus(focused.Set).Style(
 					s.Width(28), s.Height(28), s.Padding(6), s.Dynamic(func() s.Attr {
 						if !showMore() {
 							return s.Opacity(0)
 						}
 						return s.Of()
 					}),
-				).Disabled(a.busy).PopoverMenuButton(menu, ui.PopoverMenuButtonOptions{Open: menuOpen, Placement: ui.Placement{Side: ui.SideBottom, Offset: 4}})
+				).Disabled(a.busy)
+				libraryMenu(more.MenuBase(menuOpen), menu, ui.Placement{Side: ui.SideBottom, Offset: 4})
 			})
 		}
 	})

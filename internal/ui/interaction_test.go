@@ -366,6 +366,43 @@ func TestStableCategoryGeometry(t *testing.T) {
 		t.Fatal(r, r2, b)
 	}
 }
+
+func TestCategoryCountAlignment(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	cards := sampleCards(14)
+	for i := range 10 {
+		cards[i].CategoryID = 1
+	}
+	v.cards.Set(cards)
+	tt.Frame()
+	click(t, tt, v.tr(keyUncategorized)())
+	right := func(count string) float32 {
+		t.Helper()
+		r, ok := tt.Find(count)
+		if !ok {
+			t.Fatal("missing count", count)
+		}
+		return r.X + r.W
+	}
+	for _, width := range []float32{1180, 820} {
+		tt.Resize(width, 840)
+		if v.categories.narrow() {
+			click(t, tt, v.tr(keyCategoryNav)())
+		}
+		end := right("10")
+		for _, label := range []string{v.tr(keyUncategorized)(), "Dev"} {
+			tt.MoveTo(categoryPoint(t, tt, label))
+			tt.Frame()
+			for _, count := range []string{"4", "10", "14"} {
+				if x := right(count); x < end-.5 || x > end+.5 {
+					t.Fatal("misaligned counts", width, label, count, x, end)
+				}
+			}
+		}
+		menuPreview(t, tt, fmt.Sprintf("category-counts-%.0f", width))
+	}
+}
+
 func TestLibraryViewOffset(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	cards := sampleCards(150)
@@ -473,8 +510,11 @@ func TestWorkspaceRestoration(t *testing.T) {
 		t.Fatal(w)
 	}
 	p.RestoreWorkspace = true
-	if w := restoreWorkspace(p, []store.Category{{ID: 18}}); w != p.Workspace {
-		t.Fatal(w)
+	for _, order := range []string{keyByName, keyByCustom} {
+		p.Workspace.Order = order
+		if w := restoreWorkspace(p, []store.Category{{ID: 18}}); w != p.Workspace {
+			t.Fatal(w)
+		}
 	}
 	p.Workspace.Page = pageIPs
 	p.Workspace.Order = "obsolete"

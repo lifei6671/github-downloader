@@ -43,6 +43,60 @@ func TestAddedOrderKeepsPinnedFirst(t *testing.T) {
 	}
 }
 
+func TestCustomAppOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "order.db")
+	ctx := t.Context()
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := New(db, nil, nil)
+	if ids, err := l.AppOrder(ctx); err != nil || len(ids) != 0 {
+		t.Fatal(ids, err)
+	}
+	if err := l.SaveAppOrder(ctx, []int64{3, 9, 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	ids, err := New(db, nil, nil).AppOrder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Removed IDs are ignored. Unplaced apps precede saved positions,
+	// newest first even when an older app is a favorite.
+	now := time.Now()
+	cards := []Card{
+		{Entry: store.Entry{ID: 1, Pinned: true, AddedAt: now.Add(-time.Hour)}},
+		{Entry: store.Entry{ID: 2, AddedAt: now}},
+		{Entry: store.Entry{ID: 3, AddedAt: now.Add(-2 * time.Hour)}},
+		{Entry: store.Entry{ID: 4, Pinned: true, AddedAt: now.Add(-3 * time.Hour)}},
+		{Entry: store.Entry{ID: 5, AddedAt: now}},
+	}
+	for _, tc := range []struct {
+		order, want []int64
+	}{
+		{nil, []int64{5, 2, 1, 3, 4}},
+		{ids, []int64{5, 2, 4, 3, 1}},
+	} {
+		got := (Filter{Order: keyByCustom, CustomOrder: tc.order}).Apply(cards)
+		for i, id := range tc.want {
+			if got[i].ID != id {
+				t.Errorf("order %v, position %d: got %d, want %d", tc.order, i, got[i].ID, id)
+			}
+		}
+	}
+	if got := (Filter{CustomOrder: ids}).Apply(cards); got[0].ID != 1 {
+		t.Fatal("automatic sorts still pin favorites")
+	}
+}
+
 func TestAddWithoutDownloadAndReuseHistory(t *testing.T) {
 	l, client := testLib(t)
 	client.id = 101

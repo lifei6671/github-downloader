@@ -84,11 +84,14 @@ func TestSettingsChoicesAndRouteSummary(t *testing.T) {
 		t.Fatal(msgThemeWasNotSaved)
 	}
 	click(t, tt, wantLanguageName)
+	trailingCheck(t, tt, ui.RoleListItem, wantLanguageName)
+	menuPreview(t, tt, "language-options")
 	click(t, tt, wantLanguageName2)
 	if v.language.Peek() != languageEnglish || v.prefs.Peek().Language != languageEnglish {
 		t.Fatal(msgLanguageWasNotSaved)
 	}
 	click(t, tt, wantLanguageName2)
+	trailingCheck(t, tt, ui.RoleListItem, wantLanguageName2)
 	click(t, tt, wantLanguageName)
 	v.fallback.Set(true)
 	v.moveRoute(network.ThirdParty, 0)
@@ -97,6 +100,12 @@ func TestSettingsChoicesAndRouteSummary(t *testing.T) {
 	if v.settingsTab.Peek() != keyNetwork || !tt.HasText(testIPDNS) {
 		t.Fatal(msgNetworkSummaryIgnoredTheConfiguredOrder)
 	}
+	period := v.periodText(v.prefs.Peek().RefreshMinutes)
+	click(t, tt, period)
+	trailingCheck(t, tt, ui.RoleListItem, period)
+	menuPreview(t, tt, "mapping-options")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	click(t, tt, wantFallbackToggle)
 	if v.fallback.Peek() || !tt.HasText(testIPDNS2) {
 		t.Fatal(msgDisabledRouteStillActive)

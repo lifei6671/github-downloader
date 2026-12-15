@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ func TestDownloadPreferences(t *testing.T) {
 		t.Fatal(msgEditorOpenBeforeChoosingCustomLimit)
 	}
 	click(t, tt, wantUnlimited)
+	trailingCheck(t, tt, ui.RoleListItem, wantUnlimited)
 	click(t, tt, wantSpeedCustom)
 	tt.Type(test12)
 	v.openSettings(keyData)
@@ -46,6 +48,12 @@ func TestDownloadPreferences(t *testing.T) {
 	edit := func(active string) {
 		t.Helper()
 		click(t, tt, active)
+		if active == test5MiBS {
+			trailingCheck(t, tt, ui.RoleListItem, active)
+		} else {
+			trailingCheck(t, tt, ui.RoleListItem, wantSpeedCustom)
+			menuPreview(t, tt, "speed-options")
+		}
 		click(t, tt, wantSpeedCustom)
 		tt.Frame()
 		if !tt.HasText(wantSpeedUnit) || !tt.HasText(wantCancel) {
@@ -88,6 +96,7 @@ func TestDownloadPreferences(t *testing.T) {
 		t.Fatal(msgLimitNotRemoved)
 	}
 	click(t, tt, test3)
+	trailingCheck(t, tt, ui.RoleListItem, test3)
 	click(t, tt, wantUnlimited)
 	if v.prefs.Peek().MaxActive != 0 {
 		t.Fatal(msgTaskCapNotRemoved, tt.Texts())
@@ -221,17 +230,29 @@ func TestReleaseTrackingChoices(t *testing.T) {
 		v.prefs.Set(p)
 		v.openSettings(keyDownloadPrefs)
 		tt.Frame()
+		for _, interval := range []string{
+			fmt.Sprintf(v.tr(keyIntervalHours)(), p.Library.CheckHours),
+			fmt.Sprintf(v.tr(keyIntervalDays)(), p.Library.MetadataDays),
+		} {
+			click(t, tt, interval)
+			trailingCheck(t, tt, ui.RoleListItem, interval)
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+		}
 		stable, all := v.tr(keyStableOnly)(), v.tr(keyIncludePrereleases)()
 		if v.prefs.Peek().Library.IncludePrereleases || !tt.HasText(stable) {
 			t.Fatal(lang, "stable should be the default")
 		}
 		click(t, tt, stable)
+		trailingCheck(t, tt, ui.RoleListItem, stable)
+		menuPreview(t, tt, "channel-options-"+lang)
 		click(t, tt, all)
 		if !v.prefs.Peek().Library.IncludePrereleases || !tt.HasText(all) {
 			t.Fatal(lang, tt.Texts())
 		}
 		click(t, tt, v.tr(keyAutoCheck)())
 		click(t, tt, all)
+		trailingCheck(t, tt, ui.RoleListItem, all)
 		click(t, tt, stable)
 		if p := v.prefs.Peek().Library; p.IncludePrereleases || p.Auto || !tt.HasText(stable) {
 			t.Fatal(lang, p, tt.Texts())

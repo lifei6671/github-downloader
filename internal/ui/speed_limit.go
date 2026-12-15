@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -83,7 +84,16 @@ func (v *desktopShell) speedLimitRow() {
 		v.savePreferences(p)
 	}
 	v.preferenceRow(keySpeedLimit, hint, func() {
-		picker := choiceSelect(v, selected, []int64{0, 2 << 20, 5 << 20, 10 << 20, custom}, keySpeedLimit, label).Style(s.Background(insetColor)).Hidden(editing).Disabled(v.saving)
+		presets := []int64{0, 2 << 20, 5 << 20, 10 << 20}
+		sel := choiceTrigger(v, selected, keySpeedLimit, label)
+		// Keep the actual rate in the trigger so choosing Custom again reopens the editor.
+		choicePopup(sel, append(presets, custom), label, func() int64 {
+			if n := limit(); slices.Contains(presets, n) {
+				return n
+			}
+			return custom
+		})
+		picker := sel.Trigger.Style(s.Background(insetColor)).Hidden(editing).Disabled(v.saving)
 		picker.OnChange(func() {
 			n := selected.Peek()
 			selected.Set(limit())

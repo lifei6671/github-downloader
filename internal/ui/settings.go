@@ -15,18 +15,6 @@ import (
 	"github.com/lifei6671/github-downloader/locales"
 )
 
-func choiceStyle(selected func() bool) s.Attr {
-	return s.Of(quietButtonStyle, s.Height(32), s.Padding(0, 10), s.Dynamic(func() s.Attr {
-		if selected() {
-			return s.Of(s.Background(navSelectionColor), s.TextColor(accentText), s.FontWeight(s.Medium))
-		}
-		return s.Background(s.Palette.SurfaceHover)
-	}))
-}
-func selectKey(v *desktopShell, selected *ui.Signal[string], keys []string, label string) {
-	choiceSelect(v, selected, keys, label, func(key string) string { return v.tr(key)() })
-}
-
 func preferenceSelect[T comparable](v *desktopShell, label string, options []T, text func(T) string, field func(*app.Preferences) *T) {
 	read := func() T { p := v.prefs.Get(); return *field(&p) }
 	selected := ui.NewSignal(read())
@@ -40,21 +28,6 @@ func preferenceSelect[T comparable](v *desktopShell, label string, options []T, 
 	})
 }
 
-func choiceSelect[T comparable](v *desktopShell, selected *ui.Signal[T], keys []T, label string, text func(T) string) ui.Element {
-	sel := ui.SelectBase(selected)
-	sel.Trigger.Label(v.tr(label)).Style(controlStyle, hairline, s.Background(panelColor), s.Height(36), s.Radius(10), s.Padding(0, 12), s.Gap(8), s.Shrink(0)).Children(func() {
-		ui.Text(func() string { return text(selected.Get()) }).Style(s.SingleLine(true), s.FontSize(12))
-		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-	})
-	sel.Popup(func(panel ui.Element) {
-		panel.Style(s.Background(panelColor), s.Radius(12), s.Padding(6), s.Gap(3), s.BorderWidth(float32(.5)), s.BorderColor(separatorColor))
-		for _, k := range keys {
-			item := func() string { return text(k) }
-			sel.Item(k).Label(item).Style(choiceStyle(func() bool { return selected.Get() == k }), s.Radius(6)).Children(func() { ui.Text(item).Style(s.FontSize(12)) })
-		}
-	})
-	return sel.Trigger
-}
 func (v *desktopShell) watchAppearance(c *ui.Context) {
 	type appearance struct {
 		theme    string

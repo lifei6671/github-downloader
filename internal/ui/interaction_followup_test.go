@@ -393,7 +393,7 @@ func TestSelectionAcrossFiltersAndPages(t *testing.T) {
 	click(t, tt, v.tr(keySearchApps)())
 	tt.Type(testMotrix)
 	tt.Frame()
-	if a.selected.PeekLen() != 1 || len(a.dragCards(a.filtered()[0])) != 1 {
+	if a.selected.PeekLen() != 1 || len(a.dragCards(a.filtered()[0]).cards) != 1 {
 		t.Fatal("hidden entry became actionable")
 	}
 	v.page.Set(pageDownloads)
@@ -463,6 +463,9 @@ func TestGridPageAndMoveShortcut(t *testing.T) {
 	tt.Advance(time.Second)
 	if menuItems() <= before {
 		t.Fatal("move menu missing")
+	}
+	if tt.HasExactText("✓") {
+		t.Fatal("batch move should not mark a single category")
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEscape)

@@ -31,7 +31,7 @@ func restoreWorkspace(p app.Preferences, categories []store.Category) app.Worksp
 		w.Page = saved.Page
 	}
 	switch saved.Order {
-	case keyByAdded, keyByRelease, keyByName, keyByStars:
+	case keyByAdded, keyByRelease, keyByName, keyByStars, keyByCustom:
 		w.Order = saved.Order
 	}
 	if saved.Category >= pinnedApps && saved.Category <= 0 {

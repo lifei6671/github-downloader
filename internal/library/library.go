@@ -189,8 +189,24 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 	return keyDifferentVersion
 }
 
+const appOrderKey = "library_app_order"
+
+func (l *Library) AppOrder(ctx context.Context) ([]int64, error) {
+	var ids []int64
+	err := l.db.Get(ctx, appOrderKey, &ids)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return ids, err
+}
+
+func (l *Library) SaveAppOrder(ctx context.Context, ids []int64) error {
+	return l.db.Put(ctx, appOrderKey, ids)
+}
+
 type Filter struct {
 	Search, Order   string
+	CustomOrder     []int64
 	Categories      map[int64]string
 	Updates, Pinned bool
 }
@@ -249,8 +265,21 @@ func (f Filter) Apply(cards []Card) []Card {
 		}
 		out = append(out, c)
 	}
+	var ranks map[int64]int
+	if f.Order == keyByCustom && len(f.CustomOrder) > 0 {
+		ranks = make(map[int64]int, len(f.CustomOrder))
+		for i, id := range f.CustomOrder {
+			ranks[id] = i + 1
+		}
+	}
 	slices.SortStableFunc(out, func(a, b Card) int {
-		if a.Pinned != b.Pinned {
+		// Rank zero puts new apps before the saved sequence. Among them,
+		// fall through to date added without promoting favorites.
+		if f.Order == keyByCustom {
+			if d := cmp.Compare(ranks[a.ID], ranks[b.ID]); d != 0 {
+				return d
+			}
+		} else if a.Pinned != b.Pinned {
 			if a.Pinned {
 				return -1
 			}

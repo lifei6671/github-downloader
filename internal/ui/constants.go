@@ -67,6 +67,7 @@ const (
 	iconArrowDownS     = "arrow-down-s"
 	iconArrowRightS    = "arrow-right-s"
 	iconBox3           = "box-3"
+	iconCheck          = "check"
 	iconCheckboxCircle = "checkbox-circle"
 	iconClipboard      = "clipboard"
 	iconClose          = "close"

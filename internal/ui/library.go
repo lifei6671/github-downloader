@@ -27,6 +27,12 @@ import (
 )
 
 func (v *desktopShell) observeLibrary() {
+	order, err := v.app.Library.AppOrder(v.ctx)
+	if err != nil {
+		v.report(err)
+	} else {
+		v.post(func() { v.categories.customOrder.Set(order) })
+	}
 	list, err := v.app.Library.Categories(v.ctx)
 	if err != nil {
 		v.report(err)
@@ -175,23 +181,6 @@ func (v *desktopShell) putArt(ctx context.Context, id int64, data []byte, source
 	})
 }
 
-// NewMenuIconSVG rasterizes the template. Reuse it across menus and
-// category rows, all of which are built on the window's UI thread.
-func (v *desktopShell) menuIcon(name string) *mygo.MenuIcon {
-	if icon := v.menuIcons[name]; icon != nil {
-		return icon
-	}
-	icon, err := mygo.NewMenuIconSVG(icons.Must(name), true)
-	if err != nil {
-		panic(err)
-	}
-	if v.menuIcons == nil {
-		v.menuIcons = make(map[string]*mygo.MenuIcon)
-	}
-	v.menuIcons[name] = icon
-	return icon
-}
-
 func (v *desktopShell) appIconMenu(c library.Card) {
 	art := iconControl(v.tr(keyManageIcon), nil).Style(titleButtonStyle, s.Width(42), s.Height(42),
 		s.Padding(0, 2, 2, 0), s.Margin(0, 6, 0, 0), s.Radius(10), s.Pressed(s.Shadow(s.BoxShadow{})))
@@ -204,14 +193,10 @@ func (v *desktopShell) appIconMenu(c library.Card) {
 			ui.Icon(icons.Must(iconMore)).Style(s.Width(14), s.Height(14))
 		})
 	})
-	art.PopoverMenuButton(func(menu *ui.Menu) {
-		menu.Item(v.tr(keyChangeIcon)()).Icon(v.menuIcon(iconFolder)).OnClick(func() { v.chooseArt(c, false) })
-		menu.Item(v.tr(keyAutoIcon)()).Icon(v.menuIcon(iconRestart)).OnClick(func() { v.chooseArt(c, true) })
-	}, ui.PopoverMenuButtonOptions{
-		Placement: ui.Placement{Side: ui.SideBottom, Offset: 5},
-		Panel:     s.Of(hairline, s.Background(pair(whiteHex, hex212733)), s.Radius(11), s.Padding(4)),
-		Item:      s.Of(s.Height(28), s.Radius(7), s.Padding(0, 9), s.FontSize(13)),
-	})
+	libraryMenu(art.MenuBase(ui.NewSignal(false)), func(m *ui.MenuParts) {
+		menuAction(m, v.tr(keyChangeIcon)(), iconFolder).OnClick(func() { v.chooseArt(c, false) })
+		menuAction(m, v.tr(keyAutoIcon)(), iconRestart).OnClick(func() { v.chooseArt(c, true) })
+	}, ui.Placement{Side: ui.SideBottom, Offset: 5})
 }
 
 func (v *desktopShell) chooseArt(c library.Card, reset bool) {
@@ -576,7 +561,7 @@ func (v *desktopShell) applicationGrid() {
 	v.details(anchors)
 	search := a.search
 	filter := a.status
-	order := ui.NewSignal(keyByAdded)
+	order := a.sortBy
 	if w := v.workspace; w != nil {
 		order.Set(w.Order)
 		a.active.Set(w.Category)
@@ -624,7 +609,15 @@ func (v *desktopShell) applicationGrid() {
 		if a.dragging.Get() {
 			return displayed
 		}
-		displayed = (library.Filter{Categories: categoryNames.Get(), Search: search.Get(), Order: order.Get(), Updates: a.active.Get() == updatedApps || filter.Get() == keyAvailable, Pinned: a.active.Get() == pinnedApps || filter.Get() == keyPinned}).Apply(scoped())
+		f := library.Filter{
+			Categories: categoryNames.Get(), Search: search.Get(), Order: order.Get(),
+			Updates: a.active.Get() == updatedApps || filter.Get() == keyAvailable,
+			Pinned:  a.active.Get() == pinnedApps || filter.Get() == keyPinned,
+		}
+		if f.Order == keyByCustom {
+			f.CustomOrder = a.customOrder.Get()
+		}
+		displayed = f.Apply(scoped())
 		return displayed
 	}, func(a, b []library.Card) bool { return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0]) }).Get
 	a.filtered = filtered
@@ -640,6 +633,7 @@ func (v *desktopShell) applicationGrid() {
 	}
 	lastView := currentView()
 	lastQuery := search.Peek()
+	keepDropPosition := false
 	ui.WatchFunc(filtered, func(cards, before []library.Card) {
 		next := currentView()
 		query := search.Peek()
@@ -650,6 +644,8 @@ func (v *desktopShell) applicationGrid() {
 		if index < len(before) {
 			pos.id = before[index].ID
 		}
+		dropped := keepDropPosition
+		keepDropPosition = false
 		if next != lastView || lastQuery != query {
 			if len(offsets) >= 128 {
 				clear(offsets)
@@ -660,6 +656,9 @@ func (v *desktopShell) applicationGrid() {
 			pos = offsets[next]
 			lastView, lastQuery = next, query
 		} else if y <= 0 || pos.id == 0 {
+			return
+		}
+		if dropped {
 			return
 		}
 		target := pos.y
@@ -830,7 +829,7 @@ func (v *desktopShell) applicationGrid() {
 		}).Style(captionStyle, s.SingleLine(true))
 	})
 
-	// Keep the preview opacity continuous between categories. Only a category row commits a drop.
+	// Keep the preview opacity continuous in the gaps between drop targets.
 	body := ui.Row().Style(pageFill, s.Gap(categoryRailGap))
 	body.OnDragMove(a.fadeDrag).OnDrop(func(appDrag, ui.Point) {})
 	body.Children(func() {
@@ -855,7 +854,7 @@ func (v *desktopShell) applicationGrid() {
 				ui.Show(func() bool { return a.active.Get() >= 0 }, func() {
 					selectKey(v, filter, []string{keyLibraryAll, keyAvailable, keyPinned}, keyCategoryFilter)
 				})
-				selectKey(v, order, []string{keyByAdded, keyByRelease, keyByStars, keyByName}, keySortOrder)
+				selectKey(v, order, []string{keyByAdded, keyByRelease, keyByStars, keyByName, keyByCustom}, keySortOrder)
 			})
 			ui.Show(func() bool { return len(filtered()) == 0 }, func() {
 				emptyStateWithAction(iconApps2, func() string {
@@ -891,12 +890,20 @@ func (v *desktopShell) applicationGrid() {
 					}
 				}, nil)
 				motion := a.organizeMotion()
+				preview := newCardOrderPreview()
+				items := func() []library.Card {
+					if projected := preview.items.Get(); projected != nil {
+						return projected
+					}
+					return filtered()
+				}
 				var press mygo.Point
-				grid := ui.GridView(filtered, func(c library.Card) int64 { return c.ID }, func(c library.Card, row ui.ListRow) {
-					row.Element().PopoverMenu(func(m *ui.Menu) { a.cardMenu(m, c) })
+				grid := ui.GridView(items, func(c library.Card) int64 { return c.ID }, func(c library.Card, row ui.ListRow) {
+					libraryMenu(ui.ContextMenuBase(row.Element(), ui.NewSignal(false)), func(m *ui.MenuParts) { a.cardMenu(m, c) })
 					// Inset the panel so empty and populated cells have equal flex bases.
 					// Override GridView's accent fill and inherited white text on selection.
-					row.Element().Style(s.Padding(0), s.Background(s.Transparent), s.TextColor(s.Palette.Text))
+					// Move the cell's clip with the card during a reorder.
+					row.Element().Style(s.Padding(0), s.Background(s.Transparent), s.TextColor(s.Palette.Text), preview.motion(c.ID))
 					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6)).Children(func() {
 						panel := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), a.sourceOpacity(c.ID))
 						panel.Children(func() {
@@ -931,6 +938,11 @@ func (v *desktopShell) applicationGrid() {
 					return l.edgeScroll(w, 0, 0)
 				}))
 				a.grid = grid.Element
+				a.bindCardOrder(preview, scroll, columns, func(ids []int64) {
+					keepDropPosition = true
+					a.customOrder.Set(ids)
+					order.Set(keyByCustom)
+				})
 				if v.win != nil && desktopCardDrag {
 					grid.OnPressInside(func() { press = mygo.Screen.CursorScreenPoint() })
 				}
@@ -1068,7 +1080,7 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 	gold := pair(hexA75A00, hexFFCA76)
 	star := func() { ui.Icon(icons.Must(iconStar)).Style(s.Width(14), s.Height(14), s.TextColor(gold), s.Shrink(0)) }
 	// Include the half-pixel border now painted by the separate frame.
-	panel := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(16.5)), s.Gap(10), shift)
+	panel := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(15.5), 16.5), s.Gap(10), shift)
 	panel.OnClick(func() {
 		if mods := v.window.Modifiers(); !v.categories.organizing.Peek() && mods&(ui.Cmd|ui.Shift) != 0 {
 			v.categories.selectCard(c.ID, mods)
@@ -1121,11 +1133,13 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 				})
 			})
 			ui.Show(func() bool { return !v.categories.organizing.Get() }, func() {
-				iconButton(iconMore, func() string { return fmt.Sprintf(v.tr(keyCategoryMore)(), c.Name()) }, nil).Style(s.Width(28), s.Height(28), s.Margin(-2, -5, 0, 0), s.Padding(6), s.TextColor(s.Palette.TextMuted)).PopoverMenuButton(func(m *ui.Menu) { v.categories.cardMenu(m, c) }, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4}})
+				more := iconButton(iconMore, func() string { return fmt.Sprintf(v.tr(keyCategoryMore)(), c.Name()) }, nil).Style(s.Width(28), s.Height(28), s.Margin(-2, -5, 0, 0), s.Padding(6), s.TextColor(s.Palette.TextMuted))
+				libraryMenu(more.MenuBase(ui.NewSignal(false)), func(m *ui.MenuParts) { v.categories.cardMenu(m, c) }, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4})
 			})
 		})
 		ui.Text(func() string { return v.cardDescription(c) }).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.LineHeight(16/bodyFontSize), s.Height(48), s.MaxLines(3)).TooltipTruncated()
-		meta := ui.Row().Style(rowStyle, s.Gap(4))
+		// The third line's descenders extend below the description's line box.
+		meta := ui.Row().Style(rowStyle, s.Gap(4), s.Margin(6, 0, 0, 0))
 		metaSize := meta.Size()
 		compact := func() bool { return metaSize.Get().Width < 320 }
 		meta.Children(func() {
@@ -1183,7 +1197,7 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 				return s.Of()
 			})).Tooltip(full)
 		})
-		ui.Row().Style(rowStyle, s.Radius(11), s.Height(60), s.Background(insetColor), s.Padding(0, 10), s.Shrink(0)).Children(func() {
+		ui.Row().Style(rowStyle, s.Radius(11), s.Height(56), s.Background(insetColor), s.Padding(0, 10), s.Shrink(0)).Children(func() {
 			ui.Column().Style(flexible, s.Gap(3)).Children(func() {
 				ui.Text(v.tr(keyLibraryDownloaded)).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 				ui.Text(orDash(c.Last().Tag)).Style(versionStyle).TooltipTruncated()
@@ -1432,20 +1446,7 @@ func (v *desktopShell) appOverview(c library.Card) {
 
 func (v *desktopShell) appControls(id int64, current func() *library.Card) {
 	confirm := ui.NewSignal(v.inspecting.Peek().remove)
-	line(func() {
-		ui.Text(v.tr(keyAppCategory)).Style(labelStyle)
-		space()
-		v.categories.picker(func() int64 {
-			if c := current(); c != nil {
-				return c.CategoryID
-			}
-			return 0
-		}, func(id int64) {
-			if c := current(); c != nil {
-				v.categories.move([]library.Card{*c}, id, false)
-			}
-		}, 208, v.categories.busy.Get, ui.NewSignal[*categoryEdit](nil))
-	})
+	draft := ui.NewSignal[*categoryEdit](nil)
 	ui.Row().Style(rowStyle, s.Shrink(0)).Children(func() {
 		ui.Show(confirm.Get, func() {
 			ui.Text(v.tr(keyRemoveAppHint)).Style(flexible, bodyStyle)
@@ -1455,18 +1456,19 @@ func (v *desktopShell) appControls(id int64, current func() *library.Card) {
 				v.ioButton(v.tr(keyConfirmRemove), func() { v.removeApp(id) }).Style(controlStyle, s.TextColor(s.Palette.Danger))
 			})
 		}, func() {
+			action := s.Of(s.Height(36), s.Shrink(0), s.Radius(10))
 			v.appToggle(id, func() (string, string) {
 				if c := current(); c != nil && c.Pinned {
 					return keyUnpinApp, keyAppUnpinned
 				}
 				return keyPinApp, keyAppPinned
-			}).Style(s.Width(96))
+			}).Style(action, s.Width(96))
 			v.appToggle(id, func() (string, string) {
 				if c := current(); c != nil && !c.Tracking {
 					return keyResumeTracking, keyChecksResumed
 				}
 				return keyStopTracking, keyChecksPaused
-			}).Style(s.Width(func() float32 {
+			}).Style(action, s.Width(func() float32 {
 				if v.language.Get() == languageEnglish {
 					return 192
 				}
@@ -1478,7 +1480,17 @@ func (v *desktopShell) appControls(id int64, current func() *library.Card) {
 				return emptyString
 			})
 			space()
-			ui.Button(v.tr(keyRemoveApp)).Style(controlStyle, s.TextColor(s.Palette.Danger)).Tooltip(v.tr(keyRemoveAppHint)).OnClick(func() { confirm.Set(true) })
+			v.categories.picker(func() int64 {
+				if c := current(); c != nil {
+					return c.CategoryID
+				}
+				return 0
+			}, func(id int64) {
+				if c := current(); c != nil {
+					v.categories.move([]library.Card{*c}, id, false)
+				}
+			}, 208, v.categories.busy.Get, draft)
+			ui.Button(v.tr(keyRemoveApp)).Style(controlStyle, action, s.TextColor(s.Palette.Danger)).Tooltip(v.tr(keyRemoveAppHint)).OnClick(func() { confirm.Set(true) })
 		})
 	})
 }
@@ -1556,7 +1568,7 @@ func (v *desktopShell) pinUndo(id int64, version uint64, key, name string) {
 func (v *desktopShell) appToggle(id int64, action func() (string, string)) ui.Element {
 	label := func() string {
 		key, _ := action()
-		return v.tr(key)()
+		return v.tr(v.categories.actionLabel(key))()
 	}
 	result, done := v.buttonResult()
 	slow := ui.NewSignal(false)
@@ -1592,7 +1604,7 @@ func (v *desktopShell) appToggle(id int64, action func() (string, string)) ui.El
 			pending.Set(false)
 			slow.Set(false)
 			if ok {
-				done(success)
+				done(v.categories.actionLabel(success))
 			}
 		})
 	})

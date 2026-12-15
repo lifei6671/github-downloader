@@ -286,7 +286,7 @@ func (v *desktopShell) releasePicker() {
 	})
 	ui.Watch(func() string { return v.page.Get() + singleSpace + releaseURL(v.release.Get()) }, func(_, _ string) { open.Set(false) })
 	ui.Popover(trigger, open, func(panel ui.Element) {
-		panel.Style(s.Width(300), s.Padding(8), s.Radius(16), s.BorderColor(separatorColor), s.BorderWidth(float32(.5)), s.Background(s.Palette.Surface))
+		glassMenuPanel(panel).Style(s.Width(300))
 		r := v.release.Peek()
 		page := ui.NewSignal(1)
 		loading := ui.NewSignal(true)
@@ -329,15 +329,18 @@ func (v *desktopShell) releasePicker() {
 			})
 		}, func() {
 			ui.Show(func() bool { return len(items.Get()) == 0 }, func() { ui.Text(v.tr(keyReleaseNoVersions)).Style(captionStyle, s.Padding(12)) }, func() {
-				ui.ScrollView().Style(s.Width(s.Fill), s.Height(float32(min(len(items.Peek()), 7)*34)), s.Padding(0, 12, 0, 0)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				count := len(items.Peek())
+				scroll := ui.ScrollView().Style(s.Width(s.Fill), s.Height(float32(min(count, 7)*34)))
+				if count > 7 {
+					scroll.Style(s.Padding(0, 12, 0, 0))
+				}
+				scroll.Children(func() {
+					ui.Column().Style(s.Width(s.Fill)).Children(func() {
 						ui.For(items, func(item github.Release) string { return item.Tag }, func(item github.Release) {
-							ui.Button(emptyString).Label(item.Tag).Style(quietButtonStyle, s.Width(s.Fill), s.Height(32), s.Padding(0, 8), s.Dynamic(func() s.Attr {
-								if item.Tag == r.Tag {
-									return s.Background(navSelectionColor)
-								}
-								return s.Of(s.Background(s.Transparent), s.Hover(s.Background(s.Palette.SurfaceHover)))
-							})).Disabled(func() bool { return v.querying.Get() || releaseURL(item) == emptyString }).OnClick(func() {
+							current := item.Tag == r.Tag
+							ui.Button(emptyString).Label(item.Tag).AccessSelected(func() bool { return current }).
+								Style(menuItemStyle, s.Width(s.Fill), s.Height(34), s.Background(s.Transparent), s.BorderWidth(0), s.Hover(menuHighlight)).
+								Disabled(func() bool { return v.querying.Get() || releaseURL(item) == emptyString }).OnClick(func() {
 								open.Set(false)
 								if link := releaseURL(item); link != emptyString && item.Tag != r.Tag {
 									v.queryRelease(link)
@@ -345,7 +348,10 @@ func (v *desktopShell) releasePicker() {
 							}).Children(func() {
 								ui.Text(item.Tag).Style(versionStyle, s.MinWidth(0), s.Grow(1)).TooltipTruncated()
 								if assetmatch.IsPreview(item) {
-									ui.Text(v.tr(keyReleasePreview)).Style(captionStyle)
+									ui.Text(v.tr(keyReleasePreview)).Style(captionStyle, s.Shrink(0))
+								}
+								if current {
+									menuCheck()
 								}
 							})
 						})

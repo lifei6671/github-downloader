@@ -141,6 +141,7 @@ const (
 const (
 	candidateTagKey     = "candidate_tag"
 	keyAssetChanged     = "asset_changed"
+	keyByCustom         = "by_custom"
 	keyByName           = "by_name"
 	keyByRelease        = "by_release"
 	keyByStars          = "by_stars"

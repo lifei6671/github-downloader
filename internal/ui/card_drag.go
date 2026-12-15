@@ -40,18 +40,11 @@ func (a *categoryUI) previewCardDrag(c library.Card, panel ui.Rect, press mygo.P
 	}
 	const alpha = .9
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Parent: parent, Hidden: true, Frameless: true, Transparent: true, CornerRadius: 20,
+		Parent: parent, Hidden: true, Frameless: true, Transparent: true,
 		DisableFocus: true, DisableResize: true, DisableShadow: true, IgnoreMouseEvents: true,
 		SkipTaskbar: true, AlwaysOnTop: true, Opacity: alpha,
 		Position: &mygo.Point{X: box.X, Y: box.Y}, Width: box.Width, Height: box.Height,
-		Content: ui.View(func() {
-			ui.Current().SetTheme(v.window.Theme())
-			ui.Current().SetZoom(zoom)
-			ui.Box().IgnoreInput(true).AccessHidden(true).Style(panelStyle, s.Height(s.Fill),
-				s.Background(navSelectionColor), s.BorderColor(accentText)).Children(func() {
-				v.cardContent(c, func() bool { return all }, s.Of(), &m)
-			})
-		}),
+		Content: ui.View(func() { v.drawDragCard(m, all, zoom) }),
 	})
 	// Leave MyGo's in-window copy in place until the first frame is ready.
 	w.OnReadyToShow(func() {
@@ -84,5 +77,18 @@ func (a *categoryUI) previewCardDrag(c library.Card, panel ui.Rect, press mygo.P
 			lastAlpha = next
 		}
 		return true
+	})
+}
+
+func (v *desktopShell) drawDragCard(m movingCard, all bool, zoom float32) {
+	ctx := ui.Current()
+	ctx.SetTheme(v.window.Theme())
+	ctx.SetZoom(zoom)
+	// Let the card alone define the outline. MyGo otherwise paints the theme
+	// background behind its rounded corners, even in a transparent window.
+	ctx.Root().Style(s.Background(s.Transparent))
+	ui.Box().IgnoreInput(true).AccessHidden(true).Style(panelStyle, s.Height(s.Fill), s.Shadow(s.BoxShadow{}),
+		s.Background(navSelectionColor), s.BorderColor(accentText)).Children(func() {
+		v.cardContent(m.card, func() bool { return all }, s.Of(), &m)
 	})
 }
