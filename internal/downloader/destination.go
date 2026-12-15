@@ -43,14 +43,25 @@ func (r Resource) SameAsset(other Resource) bool {
 	return r.URL != "" && r.URL == other.URL
 }
 
-// EnqueueSelection serializes duplicate checks and reservations across desktop
-// clicks. A failure for one name does not strand already queued siblings.
+type BatchResult struct {
+	Added   []Task
+	Failed  []Selection
+	Skipped int
+}
+
 func (e *Engine) EnqueueSelection(ctx context.Context, dir string, items []Selection) ([]Task, error) {
+	result, err := e.EnqueueBatch(ctx, dir, items)
+	return result.Added, err
+}
+
+// EnqueueBatch serializes duplicate checks and reservations across desktop
+// clicks. A failure for one name does not strand already queued siblings.
+func (e *Engine) EnqueueBatch(ctx context.Context, dir string, items []Selection) (BatchResult, error) {
 	if !filepath.IsAbs(dir) {
-		return nil, errors.New(errMsgInvalidDownloadDestination)
+		return BatchResult{Failed: items}, errors.New(errMsgInvalidDownloadDestination)
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, err
+		return BatchResult{Failed: items}, err
 	}
 	e.enqueueMu.Lock()
 	defer e.enqueueMu.Unlock()
@@ -60,7 +71,7 @@ func (e *Engine) EnqueueSelection(ctx context.Context, dir string, items []Selec
 next:
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return BatchResult{Failed: items}, err
 		}
 		for _, t := range tasks {
 			if t.State == StateCanceled || !item.Resource.SameAsset(t.Resource) {
@@ -84,35 +95,39 @@ next:
 		}
 		if n := item.Resource.Size; n > 0 {
 			if n > math.MaxInt64-bytes {
-				return nil, ErrDiskSpace
+				return BatchResult{Failed: items}, ErrDiskSpace
 			}
 			bytes += n
 		}
 		pending = append(pending, item)
 	}
+	result := BatchResult{Skipped: len(items) - len(pending)}
 	if len(pending) == 0 {
-		return nil, nil
+		return result, nil
 	}
 	if _, err := directoryBudget(dir, bytes); err != nil {
-		return nil, err
+		result.Failed = pending
+		return result, err
 	}
 	reserved := reservedPaths(tasks)
-	var added []Task
+
 	var failures []error
-	for _, item := range pending {
+	for i, item := range pending {
 		if err := ctx.Err(); err != nil {
+			result.Failed = append(result.Failed, pending[i:]...)
 			failures = append(failures, err)
 			break
 		}
 		t, err := e.enqueueIn(ctx, item.Resource, dir, item.Name, reserved)
 		if err != nil {
+			result.Failed = append(result.Failed, item)
 			failures = append(failures, fmt.Errorf("%s: %w", item.Name, err))
 			continue
 		}
-		added = append(added, t)
+		result.Added = append(result.Added, t)
 		reserved[strings.ToLower(t.Path)] = true
 	}
-	return added, errors.Join(failures...)
+	return result, errors.Join(failures...)
 }
 
 func reservedPaths(tasks []Task) map[string]bool {

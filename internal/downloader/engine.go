@@ -119,6 +119,12 @@ func New(ctx context.Context, db *store.Store, http HTTPDoer) (*Engine, error) {
 		if err := json.Unmarshal(data, &t); err != nil {
 			return nil, err
 		}
+		if t.State == StateCanceled && t.Error == codeTemporaryCleanupFailed && cleanupCanceledTemp(t) == nil {
+			t.Error = emptyString
+			if err := db.SaveTask(ctx, t.ID, t); err != nil {
+				return nil, err
+			}
+		}
 		if t.State == StateCompleted && t.Error == codeTemporaryCleanupFailed {
 			// An unavailable volume must not prevent other tasks from loading.
 			if err := cleanupPublishedTemp(ctx, t); err == nil {
@@ -445,13 +451,13 @@ func (e *Engine) run(ctx context.Context, t Task, worker *running, progress func
 	if err != nil {
 		t.ResumeOnStartup = queue && errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) && context.Cause(ctx) != errManualPause
 		if t.State == StateFinalizing || t.State == StateCompleted {
-			t.Error = err.Error()
+			t.Error = taskReason(err)
 		} else if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			t.State = StatePaused
 			t.Error = emptyString
 		} else {
 			t.State = StateFailed
-			t.Error = err.Error()
+			t.Error = taskReason(err)
 		}
 		saveErr := e.save(context.WithoutCancel(ctx), t)
 		return errors.Join(err, saveErr)
@@ -939,12 +945,15 @@ func (e *Engine) publish(ctx context.Context, t *Task) error {
 
 // A previous publication left a temporary link. The final file may since
 // have moved, or another file may have taken the temporary name.
+func ownedTemp(t Task) bool {
+	return t.ID != "" && filepath.Base(t.ID) == t.ID && t.Generation >= 1 && filepath.IsAbs(t.Path) && t.TempPath == tempPath(t) && !strings.EqualFold(t.Path, t.TempPath)
+}
+
 func cleanupPublishedTemp(ctx context.Context, t Task) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if t.ID == emptyString || filepath.Base(t.ID) != t.ID || t.Generation < 1 ||
-		!filepath.IsAbs(t.Path) || t.TempPath != tempPath(t) || strings.EqualFold(t.Path, t.TempPath) {
+	if !ownedTemp(t) {
 		return errors.New(errMsgUnconfirmedTemporaryFile)
 	}
 	tmp, err := os.Lstat(t.TempPath)
@@ -1015,7 +1024,34 @@ func matchesFile(ctx context.Context, t Task, path string) (matched bool, return
 
 // Cancel stops the task before removing its own current temporary file.
 func (e *Engine) Cancel(ctx context.Context, id string) error {
+	return e.cancelTask(ctx, id, nil)
+}
+
+// CancelSnapshot rejects a stale confirmation after a restart or phase change.
+func (e *Engine) CancelSnapshot(ctx context.Context, shown Task) error {
+	return e.cancelTask(ctx, shown.ID, &shown)
+}
+
+// RequiresCancelConfirmation is also true before the first progress event.
+func (t Task) RequiresCancelConfirmation() bool {
+	return max(t.Transferred, t.Committed) > 0 || t.State == StateDownloading || t.State == StateVerifying || t.State == StateFinalizing
+}
+
+var ErrCancelCleanup = errors.New("canceled task cleanup failed")
+
+func (e *Engine) cancelTask(ctx context.Context, id string, shown *Task) error {
 	e.mu.Lock()
+	if shown != nil {
+		current, ok := e.tasks[id]
+		if r := e.running[id]; r != nil && r.live != nil {
+			current = *r.live
+		}
+		if !ok || current.Generation != shown.Generation || current.State != shown.State || current.State == StateCanceled ||
+			(!shown.RequiresCancelConfirmation() && current.RequiresCancelConfirmation()) {
+			e.mu.Unlock()
+			return nil
+		}
+	}
 	if e.stopping[id] {
 		e.mu.Unlock()
 		return errors.New(errMsgTaskControllerIsStopping)
@@ -1035,13 +1071,38 @@ func (e *Engine) Cancel(ctx context.Context, id string) error {
 	if t.State == StateCompleted {
 		return errors.New(errMsgTaskIsCompleted)
 	}
+	if shown != nil && (t.Generation != shown.Generation || t.State == StateCanceled || (!shown.RequiresCancelConfirmation() && t.RequiresCancelConfirmation())) {
+		return nil
+	}
 	t.ResumeOnStartup = false
 	t.State = StateCanceled
+	t.Error = emptyString
 	if err := e.save(ctx, t); err != nil {
 		return err
 	}
-	if err := os.Remove(t.TempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if err := cleanupCanceledTemp(t); err != nil {
+		t.Error = codeTemporaryCleanupFailed
+		return errors.Join(ErrCancelCleanup, err, e.save(ctx, t))
 	}
 	return nil
+}
+
+func cleanupCanceledTemp(t Task) error {
+	if !ownedTemp(t) {
+		return errors.New(errMsgUnconfirmedTemporaryFile)
+	}
+	info, err := os.Lstat(t.TempPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New(errMsgUnconfirmedTemporaryFile)
+	}
+	if err = os.Remove(t.TempPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }

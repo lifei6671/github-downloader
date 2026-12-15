@@ -27,7 +27,14 @@ func TestSelectionReservationsAndIdentity(t *testing.T) {
 	if _, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, huge}); !errors.Is(err, ErrDiskSpace) || len(e.Tasks()) != 0 {
 		t.Fatal(err, e.Tasks())
 	}
-	added, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, bad, item, other})
+	result, err := e.EnqueueBatch(t.Context(), dir, []Selection{item, bad, item, other})
+	added := result.Added
+	if result.Skipped != 1 || len(result.Failed) != 1 || result.Failed[0].Resource.AssetID != 3 {
+		t.Fatal(result)
+	}
+	if retry, err := e.EnqueueBatch(t.Context(), dir, result.Failed); err == nil || len(retry.Added) != 0 || len(e.Tasks()) != 2 {
+		t.Fatal(retry, err)
+	}
 	if err == nil || len(added) != 2 || added[0].Path == added[1].Path || added[1].Resource.AssetID != 2 {
 		t.Fatal(added, err)
 	}
@@ -56,6 +63,57 @@ func TestSelectionReservationsAndIdentity(t *testing.T) {
 	item.Resource.UpdatedAt = "v2"
 	if got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item}); err != nil || len(got) != 1 {
 		t.Fatal(got, err)
+	}
+}
+
+func TestCancelSnapshot(t *testing.T) {
+	e, server, _ := fixture(t, http.NotFound)
+	item := Selection{Resource: Resource{URL: server.URL, AssetID: 1, Size: 4, UpdatedAt: "v1"}, Name: "app.zip"}
+	added, err := e.EnqueueSelection(t.Context(), t.TempDir(), []Selection{item})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := added[0]
+	stale := shown
+	stale.Generation++
+	if err := e.CancelSnapshot(t.Context(), stale); err != nil || e.Tasks()[0].State != shown.State {
+		t.Fatal(err, e.Tasks())
+	}
+	stale = shown
+	stale.State = StatePaused
+	if err := e.CancelSnapshot(t.Context(), stale); err != nil || e.Tasks()[0].State != shown.State {
+		t.Fatal(err, e.Tasks())
+	}
+	shown.State = StateDownloading
+	live := shown
+	live.Transferred = 1
+	if err := e.save(t.Context(), live); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(shown.TempPath, "occupied"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CancelSnapshot(t.Context(), shown); !errors.Is(err, ErrCancelCleanup) || e.Tasks()[0].State != StateCanceled {
+		t.Fatal(err, e.Tasks())
+	}
+	if err := e.CancelSnapshot(t.Context(), shown); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(shown.TempPath, "occupied")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(shown.TempPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shown.TempPath, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(t.Context(), e.db, e.http)
+	if err != nil || reopened.Tasks()[0].Error != "" {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(shown.TempPath); !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
@@ -62,6 +64,25 @@ func (c failedCloseClient) Do(*http.Request) (*http.Response, error) {
 	}, nil
 }
 
+func TestPersistedTaskReason(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&net.DNSError{Name: "private.test", Server: "192.0.2.1"}, ReasonDNS},
+		{&os.PathError{Op: "write", Path: "private", Err: os.ErrPermission}, ReasonFile},
+		{errors.New("https://example.test?token=private"), ReasonUnknown},
+		{ErrDiskSpace, ErrDiskSpace.Error()},
+		{network.ErrNoRange, network.ErrNoRange.Error()},
+		{&network.StatusError{Status: 429, RetryAfter: "private"}, "HTTP 429"},
+		{errors.New(errMsgSHA256Mismatch), errMsgSHA256Mismatch},
+	} {
+		if got := taskReason(tc.err); got != tc.want {
+			t.Errorf("got %q want %q", got, tc.want)
+		}
+	}
+}
+
 func TestResponseCloseFailureStopsPublication(t *testing.T) {
 	e, server, path := fixture(t, nil)
 	closeErr := errors.New(testResponseCloseFailed)
@@ -73,6 +94,9 @@ func TestResponseCloseFailureStopsPublication(t *testing.T) {
 	}
 	if err = e.Run(ctx, task.ID, nil); !errors.Is(err, closeErr) {
 		t.Fatalf(msgExpectedResponseCloseErrorGot, err)
+	}
+	if task := e.Tasks()[0]; task.Error != ReasonUnknown {
+		t.Fatal("persisted raw response error", task.Error)
 	}
 	if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf(msgUnexpectedPublicationAfterCloseFailure, err)
