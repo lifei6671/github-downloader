@@ -33,7 +33,7 @@
   <img src="docs/screenshots/library.png" width="100%" alt="我的应用按分类展示项目卡片，可对比最近下载版本和最新稳定版，或从顶部导入 GitHub 收藏">
 </picture>
 
-> [v0.2.1](https://github.com/lifei6671/github-downloader/releases/tag/v0.2.1) 已支持项目分类和批量整理。GitHub 登录、收藏导入和卡片拖动排序目前仅在开发版中提供。截图中的收藏、应用库和下载任务为示例数据。
+> [v0.3.0](https://github.com/lifei6671/github-downloader/releases/tag/v0.3.0) 新增 GitHub 登录、收藏导入和卡片拖动排序。导入时可直接为项目指定分类。截图中的收藏、应用库和下载任务为示例数据。
 
 ## 项目介绍
 
@@ -120,12 +120,12 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 
 | 平台 | 版本 | 下载 |
 | --- | --- | --- |
-| Windows x64 | EXE 安装版（推荐） | [下载 EXE](https://github.com/lifei6671/github-downloader/releases/download/v0.2.1/github-downloader-setup-0.2.1-amd64.exe) |
-| Windows x64 | ZIP 免安装版 | [下载 ZIP](https://github.com/lifei6671/github-downloader/releases/download/v0.2.1/github-downloader-0.2.1-windows-amd64.zip) |
-| macOS | Universal DMG（Apple Silicon / Intel） | [下载 DMG](https://github.com/lifei6671/github-downloader/releases/download/v0.2.1/github-downloader-0.2.1.dmg) |
+| Windows x64 | EXE 安装版（推荐） | [下载 EXE](https://github.com/lifei6671/github-downloader/releases/download/v0.3.0/github-downloader-setup-0.3.0-amd64.exe) |
+| Windows x64 | ZIP 免安装版 | [下载 ZIP](https://github.com/lifei6671/github-downloader/releases/download/v0.3.0/github-downloader-0.3.0-windows-amd64.zip) |
+| macOS | Universal DMG（Apple Silicon / Intel） | [下载 DMG](https://github.com/lifei6671/github-downloader/releases/download/v0.3.0/github-downloader-0.3.0.dmg) |
 | Windows / macOS | 独立命令行工具 | [查看 CLI 下载](https://github.com/lifei6671/github-downloader/releases/latest) |
 
-表中的直链对应 v0.2.1。其他版本及文件校验清单 `SHA256SUMS` 请在发行页面获取。macOS 构建目标为 13.0 及以上，已在 Apple Silicon 上运行验证，Intel 实机及较低版本系统的兼容性仍待验证。
+表中的直链对应 v0.3.0。其他版本及文件校验清单 `SHA256SUMS` 请在发行页面获取。macOS 构建目标为 13.0 及以上，已在 Apple Silicon 上运行验证，Intel 实机及较低版本系统的兼容性仍待验证。
 
 ## 安装与首次打开
 
@@ -195,9 +195,9 @@ IP 优选结果与实际下载速度受运营商、地区、线路及目标服�
 <details>
 <summary>需要 GitHub 账号吗？可以下载私有仓库吗？</summary>
 
-查询和下载公开发行版无需登录。支持收藏导入的版本也可以直接输入用户名，读取公开收藏。
+查询和下载公开发行版无需登录。导入公开收藏时，直接输入 GitHub 用户名或个人主页链接即可。
 
-启用账号功能的桌面版可在「应用设置 → GitHub 账号」中连接 GitHub，导入本人收藏并查看 API 剩余额度。登录后，版本检查使用当前账号的 API 配额。断开连接会保留已导入的项目、分类和下载记录。应用仅支持公开仓库。
+在桌面版的「应用设置 → GitHub 账号」中连接 GitHub，导入本人收藏并查看 API 剩余额度。登录后，版本检查使用当前账号的 API 配额。断开连接会保留已导入的项目、分类和下载记录。应用仅支持公开仓库。
 
 </details>
 
