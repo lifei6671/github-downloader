@@ -3,7 +3,9 @@ module github.com/lifei6671/github-downloader
 go 1.27.5
 
 require (
+	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/egoist/mygo v1.0.0-beta.13
+	github.com/mozillazg/go-pinyin v0.21.0
 	golang.org/x/image v0.49.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0

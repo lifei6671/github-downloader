@@ -54,7 +54,8 @@ func TestCategoriesMigrateAndPersist(t *testing.T) {
 	if got := entries(t, db, 2)[0]; got.CategoryID != a.ID {
 		t.Fatal("partial write", got)
 	}
-	requireOK(t, db.DeleteCategory(ctx, a.ID))
+	deleted, err := db.DeleteCategory(ctx, a.ID)
+	requireOK(t, err)
 	e := entries(t, db, 2)[0]
 	if e.CategoryID != 0 || len(e.History) != 1 || !e.Pinned || e.Tracking {
 		t.Fatal(e)
@@ -63,6 +64,27 @@ func TestCategoriesMigrateAndPersist(t *testing.T) {
 		t.Fatal("accepted deleted category")
 	}
 	entries(t, db, 2)
+	conflict, err := db.SaveCategory(ctx, Category{Name: a.Name})
+	requireOK(t, err)
+	if _, err = db.RestoreCategory(ctx, deleted); err == nil {
+		t.Fatal("restored duplicate name")
+	}
+	if entries(t, db, 2)[0].CategoryID != 0 {
+		t.Fatal("partial undo")
+	}
+	_, err = db.DeleteCategory(ctx, conflict.ID)
+	requireOK(t, err)
+	requireOK(t, db.MoveApps(ctx, []CategoryMove{{EntryID: 1, To: b.ID}}))
+	moves, err := db.RestoreCategory(ctx, deleted)
+	requireOK(t, err)
+	if len(moves) != 0 || entries(t, db, 2)[0].CategoryID != b.ID {
+		t.Fatal("undo overwrote a new category")
+	}
+	list, err = db.Categories(ctx)
+	requireOK(t, err)
+	if !slices.Equal(list, []Category{b, a}) {
+		t.Fatal(list)
+	}
 }
 
 func TestCategoryFollowsRepositoryIdentity(t *testing.T) {

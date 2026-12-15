@@ -191,14 +191,60 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 
 type Filter struct {
 	Search, Order   string
+	Categories      map[int64]string
 	Updates, Pinned bool
 }
 
+// Match short abbreviations only inside the repository name. A large gap
+// between letters otherwise turns unrelated descriptions into matches.
+func abbreviated(name, term string) bool {
+	if len(term) < 3 || len(term) > len(name) {
+		return false
+	}
+	for i := 0; i < len(term); i++ {
+		if term[i] < 'a' || term[i] > 'z' {
+			return false
+		}
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] != term[0] {
+			continue
+		}
+		next := i + 1
+		for j := 1; j < len(term); j++ {
+			gap := strings.IndexByte(name[next:min(len(name), next+5)], term[j])
+			if gap < 0 {
+				break
+			}
+			next += gap + 1
+			if j == len(term)-1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchesSearch(c Card, category string, terms []string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	repo := strings.ToLower(c.Repo)
+	_, name, _ := strings.Cut(repo, slash)
+	for _, term := range terms {
+		if strings.Contains(repo, term) || strings.Contains(strings.ToLower(c.Metadata.Language), term) || strings.Contains(strings.ToLower(category), term) || strings.Contains(strings.ToLower(c.Metadata.Description), term) || abbreviated(name, term) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (f Filter) Apply(cards []Card) []Card {
-	needle := strings.ToLower(strings.TrimSpace(f.Search))
+	needle := strings.Fields(strings.ToLower(f.Search))
 	out := make([]Card, 0, len(cards))
 	for _, c := range cards {
-		if f.Updates && c.State != keyUpdateAvailable || f.Pinned && !c.Pinned || !strings.Contains(strings.ToLower(c.Repo), needle) {
+		if f.Updates && c.State != keyUpdateAvailable || f.Pinned && !c.Pinned || !matchesSearch(c, f.Categories[c.CategoryID], needle) {
 			continue
 		}
 		out = append(out, c)

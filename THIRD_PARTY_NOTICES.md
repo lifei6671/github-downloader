@@ -2,6 +2,8 @@
 
 | Component | Version | License | Use |
 | --- | --- | --- | --- |
+| [go-pinyin](https://github.com/mozillazg/go-pinyin/tree/v0.21.0) | v0.21.0 | MIT | Offline category search, resources/licenses/go-pinyin-LICENSE |
+| [uax29](https://github.com/clipperhouse/uax29/tree/v2.7.0) | v2.7.0 | MIT | Grapheme segmentation, resources/licenses/uax29-LICENSE |
 | [MyGo](https://github.com/egoist/mygo/tree/v1.0.0-beta.13) | v1.0.0-beta.13 | MIT | Native UI and packaging |
 | [Raise Sans](https://github.com/21stware/bowel/tree/e2fd19b34ff5ab807b0ccceb0ba628f1127dbadb/resources/windows/fonts) | Bowel e2fd19b | SIL Open Font License 1.1 | Embedded Windows UI font, unmodified. Copyright 2026 上海念力向量科技有限公司. Full notices in resources/licenses/raise-sans-LICENSE |
 | [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite@v1.64.0) | v1.64.0 | BSD-3-Clause | SQLite driver; transitive notices remain in the module sources |

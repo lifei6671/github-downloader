@@ -92,9 +92,67 @@ func (s *Store) SaveCategory(ctx context.Context, c Category) (Category, error) 
 	return c, err
 }
 
-func (s *Store) DeleteCategory(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM library_categories WHERE id=?`, id)
-	return err
+// CategoryDeletion lives only while the UI offers Undo. Read the actual
+// membership in the same transaction as the delete, not from a UI snapshot.
+type CategoryDeletion struct {
+	Category Category
+	entries  []int64
+}
+
+func (s *Store) DeleteCategory(ctx context.Context, id int64) (deleted CategoryDeletion, returnErr error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return deleted, err
+	}
+	defer rollback(tx, &returnErr)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM library_entries WHERE category_id=? AND removed_at IS NULL`, id)
+	if err != nil {
+		return deleted, err
+	}
+	for rows.Next() {
+		var entry int64
+		if err = rows.Scan(&entry); err != nil {
+			rows.Close()
+			return deleted, err
+		}
+		deleted.entries = append(deleted.entries, entry)
+	}
+	if err = rows.Err(); err != nil {
+		return deleted, err
+	}
+	c := &deleted.Category
+	err = tx.QueryRowContext(ctx, `DELETE FROM library_categories WHERE id=? RETURNING id,name,icon,COALESCE(color,''),sort_order`, id).Scan(&c.ID, &c.Name, &c.Icon, &c.Color, &c.SortOrder)
+	if err != nil {
+		return deleted, err
+	}
+	return deleted, tx.Commit()
+}
+
+// Restore only still-unassigned entries. A later assignment or removal wins.
+func (s *Store) RestoreCategory(ctx context.Context, deleted CategoryDeletion) (moves []CategoryMove, returnErr error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer rollback(tx, &returnErr)
+	c := deleted.Category
+	if _, err = tx.ExecContext(ctx, `INSERT INTO library_categories(id,name,icon,color,sort_order) VALUES(?,?,?,NULLIF(?,''),?)`, c.ID, c.Name, c.Icon, c.Color, c.SortOrder); err != nil {
+		return nil, err
+	}
+	for _, id := range deleted.entries {
+		result, err := tx.ExecContext(ctx, `UPDATE library_entries SET category_id=? WHERE id=? AND category_id IS NULL AND removed_at IS NULL`, c.ID, id)
+		if err != nil {
+			return nil, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if n == 1 {
+			moves = append(moves, CategoryMove{EntryID: id, To: c.ID})
+		}
+	}
+	return moves, tx.Commit()
 }
 
 func (s *Store) OrderCategories(ctx context.Context, list []Category) (returnErr error) {

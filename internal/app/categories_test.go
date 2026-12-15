@@ -41,7 +41,8 @@ func TestCategoryDefaultsOnUpgrade(t *testing.T) {
 		t.Fatal(entries)
 	}
 	for _, c := range list {
-		must(a.Library.DeleteCategory(ctx, c.ID))
+		_, err := a.Library.DeleteCategory(ctx, c.ID)
+		must(err)
 	}
 	prefs.Language = languageChinese
 	must(a.Save(ctx, prefs))
