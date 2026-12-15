@@ -93,7 +93,7 @@ func (i *Icons) local(ctx context.Context, id int64, repo string) ([]byte, error
 func (i *Icons) SetLocal(ctx context.Context, id int64, repo string, data []byte) ([]byte, error) {
 	var err error
 	if data != nil {
-		data, err = thumbnail(data)
+		data, err = Thumbnail(data)
 		if err != nil {
 			return nil, err
 		}
@@ -407,7 +407,7 @@ func (i *Icons) fetchImage(ctx context.Context, rec *iconRecord, old []byte, ren
 			img, err = encodeIcon(src)
 		}
 	default:
-		img, err = thumbnail(data)
+		img, err = Thumbnail(data)
 	}
 	if err != nil {
 		rec.Reason = codeUnsupportedImage
@@ -466,7 +466,8 @@ func (i *Icons) fetch(ctx context.Context, rec *iconRecord, name string, cache *
 	}
 }
 
-func thumbnail(data []byte) ([]byte, error) {
+// Thumbnail validates and normalizes an untrusted PNG or JPEG for display.
+func Thumbnail(data []byte) ([]byte, error) {
 	if len(data) > maxIconBytes {
 		return nil, ErrInvalidIcon
 	}

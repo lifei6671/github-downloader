@@ -65,6 +65,7 @@ type desktopShell struct {
 	nextSelection *ui.Signal[time.Time]
 	stopSelection context.CancelFunc
 	settingsTab   *ui.Signal[string]
+	account       accountUI
 	viewport      ui.Reader[ui.Size]
 	layout        ui.Reader[pageLayout]
 
@@ -187,6 +188,7 @@ func (v *desktopShell) render() {
 		}
 	})
 	v.notifications()
+	v.initAccount()
 	v.initPlatform()
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvasColor), s.Align(s.Center), s.FontWeight(s.Regular)).Draw(drawCanvas).Children(func() {

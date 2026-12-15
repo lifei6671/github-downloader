@@ -20,6 +20,18 @@ type Schedule struct {
 	IncludePrereleases       bool
 	CheckHours, MetadataDays int
 }
+
+func (s Schedule) releaseKind() string {
+	if s.IncludePrereleases {
+		return releaseListKind
+	}
+	return releaseKind
+}
+
+// Each desktop maintenance pass processes a bounded, serial batch. An
+// authenticated release lookup also checks the parent repository's visibility.
+const initialReleaseBatch = 20
+
 type Progress struct {
 	Current                      int64
 	Done, Total, Failed, Waiting int
@@ -81,22 +93,45 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 	if err != nil {
 		return err
 	}
-	states, err := l.db.RefreshStates(ctx)
+	states, err := l.refreshStates(ctx)
 	if err != nil {
 		return err
 	}
 	cards = slices.DeleteFunc(cards, func(c Card) bool { return id != 0 && c.ID != id || id == 0 && !c.Tracking })
-	slices.SortStableFunc(cards, func(a, b Card) int { return a.Checked.Compare(b.Checked) })
+	kind := policy.releaseKind()
+	slices.SortStableFunc(cards, func(a, b Card) int {
+		if !manual && a.Checked.IsZero() && b.Checked.IsZero() {
+			// Fresh imports precede retries for repositories without releases.
+			return states[a.ID][kind].LastAttemptAt.Compare(states[b.ID][kind].LastAttemptAt)
+		}
+		return a.Checked.Compare(b.Checked)
+	})
+	remaining := initialReleaseBatch
 	p := Progress{Total: len(cards)}
 	for _, card := range cards {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		state := states[card.ID]
+		fallback := state["initial_release"].NextDueAt
+		if !manual && !fallback.IsZero() && card.Checked.IsZero() && card.Latest.Tag == "" && card.Problem != keyIdentityChanged {
+			release := state[kind]
+			now := time.Now()
+			// The persisted attempt survives restarts. An anonymous failure
+			// returns to the original staggered date, even after backoff ends.
+			attempted := release.LastError != keyCheckLimited && !release.LastAttemptAt.Before(card.AddedAt)
+			if remaining == 0 || now.Before(release.CooldownUntil) || now.Before(state[repositoryKind].CooldownUntil) ||
+				attempted && now.Before(fallback) && !l.client.Authenticated() {
+				p.Done++
+				continue
+			}
+			remaining--
+		}
 		p.Current = card.ID
 		if progress != nil {
 			progress(p)
 		}
-		issue, err := l.checkOne(ctx, card, states[card.ID], manual, policy)
+		issue, err := l.checkOne(ctx, card, state, manual, policy)
 		if err != nil {
 			return err
 		}
@@ -106,6 +141,7 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 		switch issue.Reason {
 		case keyCheckLimited:
 			p.Waiting++
+			remaining = 0
 		case keyRefreshFailed, keyIdentityChanged:
 			p.Failed++
 		}
@@ -116,6 +152,28 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 		progress(p)
 	}
 	return nil
+}
+
+// A saved REST limit describes the principal used at the time of the
+// failure. Re-evaluate it for the current session, including pre-login rows.
+// Keep LastError until the retry so even a recent manual failure is due.
+func (l *Library) refreshStates(ctx context.Context) (map[int64]map[string]store.RefreshState, error) {
+	states, err := l.db.RefreshStates(ctx)
+	if err != nil || l.client == nil {
+		return states, err
+	}
+	retry, ok := l.client.BackgroundAPIRetryAt()
+	if ok {
+		for _, row := range states {
+			for kind, state := range row {
+				if state.LastError == keyCheckLimited && (kind == repositoryKind || kind == releaseKind || kind == releaseListKind) {
+					state.CooldownUntil, state.NextDueAt = retry, retry
+					row[kind] = state
+				}
+			}
+		}
+	}
+	return states, nil
 }
 
 func due(now time.Time, state store.RefreshState, last time.Time, period time.Duration, force bool) bool {
@@ -163,6 +221,14 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		}
 		at := time.Now()
 		if err != nil {
+			// A local quota refusal sends no request. Stop the import batch
+			// without persisting a per-repository failure across principals.
+			var status *network.StatusError
+			if !manual && !states["initial_release"].NextDueAt.IsZero() && c.Checked.IsZero() &&
+				errors.Is(err, network.ErrBudget) && !errors.As(err, &status) {
+				result = CheckIssue{Repo: c.Repo, Kind: kind, Reason: keyCheckLimited, Cause: err, RetryAt: network.RetryAt(err)}
+				return nil
+			}
 			if state.LastError != keyIdentityChanged {
 				state.LastError = problem(err)
 			}
@@ -241,19 +307,20 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		return result, nil
 	}
 	period := time.Duration(policy.CheckHours) * time.Hour
-	// /releases/latest only redirects to stable releases. With previews
-	// enabled the conditional list request is also the full confirmation.
-	if policy.IncludePrereleases {
-		state := states[releaseListKind]
-		if due(now, state, c.Checked, period, manual) || c.Latest.Tag == emptyString && !now.Before(state.CooldownUntil) {
-			err := run(releaseListKind, period, func() error {
-				_, err := l.client.Latest(ctx, owner, name, true)
+	// A signed-in check confirms the release directly through REST. Only
+	// anonymous stable checks need the lightweight webpage probe below.
+	if policy.IncludePrereleases || l.client.Authenticated() {
+		kind := policy.releaseKind()
+		state := states[kind]
+		if due(now, state, c.Checked, period, manual) || (c.Latest.Tag == emptyString || c.Candidate != emptyString) && !now.Before(state.CooldownUntil) {
+			err := run(kind, period, func() error {
+				_, err := l.client.Latest(ctx, owner, name, policy.IncludePrereleases)
 				return err
 			})
 			return result, err
 		}
 		if manual && result.Reason == emptyString {
-			return deferred(releaseListKind), nil
+			return deferred(kind), nil
 		}
 		return result, nil
 	}

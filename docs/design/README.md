@@ -30,6 +30,23 @@
 | 数据与日志 | [![数据与日志，浅色](settings/data-light.png)](settings/data-light.png)<br>[HTML](settings/data-light.html)　[原图](settings/data-light.png) | — |
 | 关于软件 | [![关于软件，浅色](settings/about-light.png)](settings/about-light.png)<br>[HTML](settings/about-light.html)　[原图](settings/about-light.png) | — |
 
+## GitHub 账号与收藏
+
+新增状态没有对应的独立 Stitch 稿。以下是沿用设置与我的应用设计的 MyGo 原生离屏基准，数据为测试样本。可通过 [TestLibraryHeaderModes](../../internal/ui/layout_test.go)、[TestStarInlineSource 和 TestAccountAndStarScreens](../../internal/ui/account_test.go) 配合 STITCH_PREVIEW 输出。
+
+| 页面 | 浅色中文 | 深色英文 |
+| --- | --- | --- |
+| 设置中的 GitHub 账号 | [已连接](github-account/account-light.png) | [小窗口](github-account/account-dark.png) |
+| 我的应用导入入口 | [并排按钮](github-account/toolbar-light.png) | [小窗口](github-account/toolbar-dark.png) |
+| 行内输入用户名 | [公开收藏](github-account/source-light.png) | [小窗口](github-account/source-dark.png) |
+| 行内选择本人收藏 | [已登录](github-account/mine-light.png) | [小窗口](github-account/mine-dark.png) |
+| 账号设置行内导入 | [已登录](github-account/account-source-light.png) | [小窗口](github-account/account-source-dark.png) |
+| 收藏导入 | [预览](github-account/import-light.png) | [小窗口](github-account/import-dark.png) |
+| 收藏筛选 | [筛选图标与 Star 数量](github-account/filters-light.png) | [小窗口](github-account/filters-dark.png) |
+| 收藏语言多选 | [编程语言筛选](github-account/languages-light.png) | [小窗口](github-account/languages-dark.png) |
+| 收藏导入结果 | [底部通知](github-account/result-light.png) | [小窗口](github-account/result-dark.png) |
+| 读取收藏 | [停止按钮](github-account/loading-light.png) | [小窗口](github-account/loading-dark.png) |
+
 ## 连接概览的平台标题栏
 
 | macOS 浅色 / 左上角窗口按钮 | Windows 浅色 / 右上角窗口按钮 |

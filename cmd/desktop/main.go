@@ -26,6 +26,7 @@ func main() {
 		}
 		return
 	}
+	a.EnableAccount(context.Background())
 	err = ui.Run(a)
 	closeErr := a.Close()
 	if err != nil {

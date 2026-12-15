@@ -1,0 +1,198 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/lifei6671/github-downloader/internal/network"
+)
+
+type refreshCall struct {
+	done chan struct{}
+	err  error
+}
+
+// Bind cancels account-owned work when its generation ends. The caller
+// must also check generation before accepting results from a canceled job.
+func (s *Service) Bind(ctx context.Context, generation uint64) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	if s.closed || generation != s.generation || s.pair.Access == "" {
+		cancel()
+	}
+	stop := context.AfterFunc(s.life, cancel)
+	s.mu.Unlock()
+	return ctx, func() { stop(); cancel() }
+}
+
+func (s *Service) Get(ctx context.Context, generation uint64, endpoint string) (*http.Response, error) {
+	ctx, cancel := s.Bind(ctx, generation)
+	defer cancel()
+	var rejected string
+	for attempt := 0; attempt < 2; attempt++ {
+		p, err := s.usable(ctx, generation, rejected)
+		if err != nil {
+			return nil, err
+		}
+		res, err := s.net.API(ctx, p.AccountID, endpoint, p.Access)
+		if err != nil {
+			return nil, err
+		}
+		if ctx.Err() != nil || s.Snapshot().Generation != generation {
+			res.Body.Close()
+			return nil, ErrChanged
+		}
+		if res.StatusCode != http.StatusUnauthorized {
+			return res, nil
+		}
+		res.Body.Close()
+		rejected = p.Access
+	}
+	s.writer <- struct{}{}
+	defer func() { <-s.writer }()
+	s.mu.Lock()
+	if generation == s.generation && s.pair.Access == rejected {
+		s.ref.Invalid = true
+		ref := s.ref
+		s.invalidateLocked()
+		s.mu.Unlock()
+		if ref.Key != "" {
+			save, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			if s.db.Put(save, settingsKey, ref) != nil {
+				return nil, ErrStorage
+			}
+		}
+	} else {
+		s.mu.Unlock()
+	}
+	return nil, ErrReconnect
+}
+
+func (s *Service) invalidateLocked() {
+	if s.ref.ID == 0 {
+		s.ref = pointer{ID: s.pair.AccountID, Login: s.pair.Login, Invalid: true, Client: s.cfg.ID}
+	}
+	s.resetLocked()
+	s.status = ReauthRequired
+}
+
+func (s *Service) usable(ctx context.Context, gen uint64, rejected string) (Pair, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return Pair{}, err
+		}
+		s.mu.Lock()
+		p := s.pair
+		if gen != s.generation || s.closed || p.Access == "" {
+			s.mu.Unlock()
+			return Pair{}, ErrChanged
+		}
+		f := s.flight
+		if f == nil {
+			if p.Access != rejected && time.Until(p.ExpiresAt) > 2*time.Minute {
+				s.mu.Unlock()
+				return p, nil
+			}
+			if s.loginCancel != nil || s.candidate.Access != "" {
+				s.mu.Unlock()
+				return Pair{}, ErrActive
+			}
+			if time.Now().Before(s.cooldown) {
+				s.mu.Unlock()
+				return Pair{}, network.ErrNotSent
+			}
+			f = &refreshCall{done: make(chan struct{})}
+			s.flight = f
+			s.status = Refreshing
+			s.workers.Add(1)
+			go s.refresh(s.life, gen, p, s.ref, f)
+		}
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return Pair{}, ctx.Err()
+		case <-f.done:
+			if f.err != nil {
+				return Pair{}, f.err
+			}
+		}
+	}
+}
+
+func (s *Service) refresh(life context.Context, gen uint64, p Pair, ref pointer, f *refreshCall) {
+	defer s.workers.Done()
+	ctx, cancel := context.WithTimeout(life, 35*time.Second)
+	defer cancel()
+	next, updated, err := s.rotate(ctx, p, ref)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer close(f.done)
+	if gen != s.generation || s.closed {
+		f.err = ErrChanged
+		return
+	}
+	s.flight = nil
+	s.ref = updated
+	f.err = err
+	switch {
+	case err == nil:
+		s.pair = next
+		s.status = s.idle()
+	case errors.Is(err, ErrStorage):
+		if next.Access != "" {
+			// The previous pair is unusable. Only a user choice can resume.
+			s.resetLocked()
+			s.candidate = next
+		}
+		s.status = StorageError
+		s.cooldown = time.Now().Add(time.Minute)
+	case errors.Is(err, network.ErrNotSent), errors.Is(err, network.ErrBudget):
+		s.cooldown = time.Now().Add(time.Minute)
+		s.status = s.idle()
+	default:
+		s.invalidateLocked()
+		f.err = ErrReconnect
+	}
+}
+
+// Mark the old record unusable on disk before the irreversible remote
+// rotation. A crash or a lost response must not replay the old refresh.
+func (s *Service) rotate(ctx context.Context, p Pair, ref pointer) (Pair, pointer, error) {
+	held := ref
+	if ref.Key != "" {
+		held.Invalid = true
+		s.writer <- struct{}{}
+		deferUnlock := func() { <-s.writer }
+		if ctx.Err() != nil || s.db.Put(ctx, settingsKey, held) != nil {
+			deferUnlock()
+			return Pair{}, ref, ErrStorage
+		}
+		deferUnlock()
+	}
+	next, err := s.cfg.Rotate(ctx, s.net, p)
+	if ref.Key == "" {
+		return next, ref, err
+	}
+	s.writer <- struct{}{}
+	defer func() { <-s.writer }()
+	if ctx.Err() != nil {
+		return Pair{}, held, ErrReconnect
+	}
+	if err != nil {
+		if errors.Is(err, network.ErrBudget) || errors.Is(err, network.ErrNotSent) {
+			if s.db.Put(ctx, settingsKey, ref) != nil {
+				return Pair{}, held, ErrReconnect
+			}
+			return Pair{}, ref, err
+		}
+		return Pair{}, held, err
+	}
+	ref.Login = next.Login
+	if s.vault.save(ref.Key, next) != nil || s.db.Put(ctx, settingsKey, ref) != nil {
+		return next, held, ErrStorage
+	}
+	return next, ref, nil
+}

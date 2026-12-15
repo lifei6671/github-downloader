@@ -2,6 +2,9 @@
 
 | Component | Version | License | Use |
 | --- | --- | --- | --- |
+| [go-keyring](https://github.com/zalando/go-keyring/tree/v0.2.9) | v0.2.9 | MIT | Desktop OAuth credentials and protocol probe, resources/licenses/go-keyring-LICENSE |
+| [wincred](https://github.com/danieljoos/wincred/tree/v1.2.3) | v1.2.3 | MIT | Windows Credential Manager via go-keyring, resources/licenses/wincred-LICENSE |
+| [dbus](https://github.com/godbus/dbus/tree/v5.2.2) | v5.2.2 | BSD-2-Clause | Secret Service via go-keyring, resources/licenses/dbus-LICENSE |
 | [go-pinyin](https://github.com/mozillazg/go-pinyin/tree/v0.21.0) | v0.21.0 | MIT | Offline category search, resources/licenses/go-pinyin-LICENSE |
 | [uax29](https://github.com/clipperhouse/uax29/tree/v2.7.0) | v2.7.0 | MIT | Grapheme segmentation, resources/licenses/uax29-LICENSE |
 | [MyGo](https://github.com/egoist/mygo/tree/v1.0.0-beta.13) | v1.0.0-beta.13 | MIT | Native UI and packaging |

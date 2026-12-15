@@ -18,6 +18,47 @@ import (
 
 type pageOnlyClient struct{ service *network.Service }
 
+// Exercise the public path in an isolated profile. Never consult the desktop
+// credential store or modify the user's library, even in an oauthdev build.
+func TestLivePublicStarImport(t *testing.T) {
+	if os.Getenv("GHD_STARS_LIVE") != "1" {
+		t.Skip("set GHD_STARS_LIVE=1 to check the public GitHub Star API")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	a, err := app.Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	p, err := a.PreviewStars(ctx, "octocat", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, more, err := p.Next(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) == 0 {
+		t.Skip("public sample has no visible stars")
+	}
+	t.Logf("public page returned %d rows, more=%t", len(rows), more)
+	ids := []int64{rows[0].ID}
+	for round := 0; round < 2; round++ {
+		r, err := a.Library.ImportStars(ctx, p, ids, 0)
+		if err != nil || r.Added != 1-round || r.Skipped != round {
+			t.Fatal(r, err)
+		}
+	}
+	if len(a.Downloads.Tasks()) != 0 {
+		t.Fatal("unexpected download")
+	}
+}
+
 func (c pageOnlyClient) Do(req *http.Request) (*http.Response, error) {
 	if req.URL.Host == apiHost {
 		return nil, errors.New(testTestAPIConnectionFailure)

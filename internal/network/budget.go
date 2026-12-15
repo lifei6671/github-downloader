@@ -85,6 +85,7 @@ func (s *Service) DoIcon(req *http.Request) (*http.Response, error) {
 
 type requestBudget struct {
 	mu           sync.Mutex
+	primary      map[int64]Quota
 	reserveUntil time.Time
 	cooldown     map[string]time.Time
 	slots        [2]chan struct{}
@@ -144,6 +145,25 @@ func (b *requestBudget) take(ctx context.Context, host string, now time.Time) er
 	if until := b.cooldown[host]; now.Before(until) {
 		return &budgetError{until}
 	}
+	if host == apiHost {
+		id := principal(ctx)
+		q := b.primary[id]
+		if now.Before(q.Reset) {
+			if q.Remaining == 0 {
+				return &budgetError{q.Reset}
+			}
+			reserve := 15
+			if id != 0 && q.Limit > 0 {
+				reserve = min(q.Limit, max(15, (q.Limit+19)/20))
+			}
+			if IsBackground(ctx) && q.Remaining <= reserve {
+				return backgroundLimit(q.Reset)
+			}
+		}
+		if id != 0 {
+			return nil
+		}
+	}
 	// Reserve remaining REST calls for foreground work only when GitHub
 	// has reported a low balance. Host cooldowns above apply to everyone.
 	if host == apiHost && ctx.Value(backgroundKey{}) != nil && now.Before(b.reserveUntil) {
@@ -192,18 +212,31 @@ func limitUntil(res *http.Response, now time.Time) time.Time {
 }
 
 func (b *requestBudget) observe(host string, res *http.Response, now time.Time) {
+	b.observeFor(0, host, res, now)
+}
+
+func (b *requestBudget) observeFor(id int64, host string, res *http.Response, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	until := limitUntil(res, now)
 	if host == apiHost {
-		if remaining, err := strconv.Atoi(res.Header.Get(headerXRateLimitRemaining)); err == nil && remaining >= 0 && remaining <= 15 {
+		resource := res.Header.Get("X-RateLimit-Resource")
+		if remaining, err := strconv.Atoi(res.Header.Get(headerXRateLimitRemaining)); err == nil && remaining >= 0 && (resource == "" || resource == "core") {
 			reset := resetTime(res.Header, now)
-			if reset.After(b.reserveUntil) {
-				b.reserveUntil = reset
+			limit, _ := strconv.Atoi(res.Header.Get("X-RateLimit-Limit"))
+			used, _ := strconv.Atoi(res.Header.Get("X-RateLimit-Used"))
+			if b.primary == nil {
+				b.primary = make(map[int64]Quota)
+			}
+			if old := b.primary[id]; (id >= 0 || remaining == 0) && (!old.Reset.After(now) || reset.After(old.Reset) || reset.Equal(old.Reset) && remaining <= old.Remaining) {
+				b.primary[id] = Quota{limit, remaining, used, reset}
 				b.markChanged()
 			}
-			if remaining == 0 && reset.After(until) {
-				until = reset
+			// A primary reset belongs only to this principal. Retry-After
+			// still applies to all users of the service.
+			if remaining == 0 && (res.StatusCode == 403 || res.StatusCode == 429) {
+				service := &http.Response{StatusCode: 503, Header: res.Header}
+				until = limitUntil(service, now)
 			}
 		}
 	}
@@ -267,7 +300,7 @@ func (t budgetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		release()
 		return nil, errors.Join(&StatusError{Status: res.StatusCode}, &budgetError{until}, closeErr)
 	}
-	t.budget.observe(host, res, time.Now())
+	t.budget.observeFor(principal(ctx), host, res, time.Now())
 	if res.Body != nil {
 		res.Body = &cancelBody{ReadCloser: res.Body, cancel: sync.OnceFunc(release)}
 	} else {

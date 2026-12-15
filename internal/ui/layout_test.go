@@ -3,6 +3,8 @@ package ui
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -67,12 +69,27 @@ func TestLibraryHeaderModes(t *testing.T) {
 		for _, width := range []float32{820, 1040, 1200, 1440} {
 			tt.Resize(width, 800)
 			tt.Frame()
-			add, organize, check := box(keyAddApp), box(keyOrganizeApps), box(keyCheckUpdates)
+			tt.Frame()
+			importStars, add, organize, check := box("stars_import"), box(keyAddApp), box(keyOrganizeApps), box(keyCheckUpdates)
+			if dir := os.Getenv(testStitchPreview); dir != "" {
+				if lang == languageEnglish && width == 820 {
+					savePreview(t, filepath.Join(dir, "toolbar-dark.png"), tt.Image())
+				}
+				if lang == languageChinese && width == 1200 {
+					savePreview(t, filepath.Join(dir, "toolbar-light.png"), tt.Image())
+				}
+			}
+			if importStars.Y != add.Y || importStars.H != add.H || importStars.X+importStars.W >= add.X || check.X+check.W > width {
+				t.Fatal(lang, width, importStars, add, organize, check)
+			}
 			grid, _ := tt.Find(testMotrix)
 			if add.X+add.W >= organize.X || organize.X+organize.W >= check.X {
 				t.Fatal(lang, width, add, organize, check)
 			}
 			click(t, tt, v.tr(keyAddApp)())
+			if tt.HasText(v.tr("stars_import")()) {
+				t.Fatal("import action overlaps the add form")
+			}
 			repo, category, confirm := box(keyRepoInput), box(keyAppCategory), box(keyAddRepo)
 			if !tt.Focused(v.tr(keyRepoInput)()) || repo.Y != add.Y || repo.W < 150 ||
 				repo.X+repo.W > category.X || category.X >= confirm.X || confirm.Y != add.Y || box(keyCancel).X <= confirm.X {

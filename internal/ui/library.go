@@ -84,6 +84,8 @@ func (v *desktopShell) observeLibrary() {
 	}
 }
 
+const libraryQuotaEvent = "library-quota"
+
 func (v *desktopShell) batch(id int64) {
 	if v.running.Peek() || v.app == nil {
 		return
@@ -92,6 +94,7 @@ func (v *desktopShell) batch(id int64) {
 	v.stopBatch = cancel
 	v.progress.Set(library.Progress{})
 	v.running.Set(true)
+	start := v.app.Account.Snapshot()
 	v.work(func() {
 		defer cancel()
 		var final library.Progress
@@ -103,7 +106,15 @@ func (v *desktopShell) batch(id int64) {
 			v.running.Set(false)
 			v.progress.Set(library.Progress{})
 			if err == nil && final.Issue != nil {
-				v.toastError(libraryCheckEvent, checkMessage(v.language.Get(), final))
+				event := libraryCheckEvent
+				if final.Issue.Reason == keyCheckLimited {
+					now := v.app.Account.Snapshot()
+					if now.Active != start.Active || now.Generation != start.Generation || now.ID != start.ID {
+						return
+					}
+					event = libraryQuotaEvent
+				}
+				v.toastError(event, checkMessage(v.language.Get(), final))
 			}
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
@@ -418,8 +429,9 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 	// In compact windows the returning actions need part of the form's space.
 	// Clip the departing fields at that boundary without clipping active menus.
 	form := ui.Row().Style(flexible, s.Height(36), s.Gap(8), s.Align(s.Center),
-		s.When(func() bool { return !open.Get() && v.compactAddForm() }, s.Overflow(s.Clip)))
+		s.When(func() bool { return !open.Get() && !v.account.choosing(pageLibrary) && v.compactAddForm() }, s.Overflow(s.Clip)))
 	form.Children(func() {
+		v.starSourceForm(pageLibrary)
 		ui.Show(open.Get, func() {
 			if input.Peek() == "" && categoryDraft.Peek() == nil {
 				category.Set(max(int64(0), v.categories.active.Peek()))
@@ -673,8 +685,9 @@ func (v *desktopShell) applicationGrid() {
 			scroll.ScrollTo(0, max(0, target))
 		}
 	}, nil)
+	importing := func() bool { return v.account.choosing(pageLibrary) }
 	ui.Shortcut(ui.Cmd, ui.KeyA, func() {
-		if v.page.Peek() != pageLibrary || a.adding.Peek() || v.window.FocusTakesText() || len(filtered()) == 0 {
+		if v.page.Peek() != pageLibrary || a.adding.Peek() || importing() || v.window.FocusTakesText() || len(filtered()) == 0 {
 			return
 		}
 		a.organizing.Set(true)
@@ -731,8 +744,15 @@ func (v *desktopShell) applicationGrid() {
 			revealAdded.Set(id)
 		})
 		ui.Show(func() bool { return !adding.Get() }, func() {
-			add = v.ioAction(iconAdd, v.tr(keyAddApp), func() { adding.Set(true) }).Style(
+			compactActions := func() bool { return v.language.Get() == languageEnglish && v.layout.Get().width < 880 }
+			var importButton ui.Element
+			importButton = v.ioAction(iconStar, v.tr("stars_import"), func() { v.openStars(importButton) }).
+				Hidden(importing).
+				Style(controlStyle, s.Height(36), s.Radius(10), s.Gap(6), s.Shrink(0),
+					s.When(compactActions, s.Padding(0, 9))).Disabled(a.organizing)
+			add = v.ioAction(iconAdd, v.tr(keyAddApp), func() { adding.Set(true) }).Hidden(importing).Style(
 				controlStyle, v.addButtonStyle(),
+				s.When(compactActions, s.Width(104), s.Padding(0, 8)),
 				s.FontWeight(s.Medium), s.TextColor(accentText), s.Background(navSelectionColor),
 				s.Hover(s.Background(pair(hexCBDCFF, hex324678))),
 			).Disabled(a.organizing)
@@ -742,7 +762,7 @@ func (v *desktopShell) applicationGrid() {
 				}
 				return v.tr(keyOrganizeApps)()
 			}
-			ui.Button(emptyString).Label(organizeLabel).Style(controlStyle, s.Height(36), s.Radius(10), s.Gap(6), s.Shrink(0),
+			ui.Button(emptyString).Label(organizeLabel).Hidden(importing).Style(controlStyle, s.Height(36), s.Radius(10), s.Gap(6), s.Shrink(0),
 				s.Dynamic(func() s.Attr {
 					width := v.organizeButtonWidth()
 					if a.organizing.Get() {
@@ -780,7 +800,7 @@ func (v *desktopShell) applicationGrid() {
 			}
 			return v.tr(keyCheckUpdates)()
 		}
-		ui.Button(emptyString).Label(label).Tooltip(v.tr(keyAllCheckScope)).Hidden(func() bool { return adding.Get() && v.compactAddForm() }).Style(v.pageActionStyle()).Disabled(func() bool { return !v.running.Get() && len(v.cards.Get()) == 0 }).OnClick(func() {
+		ui.Button(emptyString).Label(label).Tooltip(v.tr(keyAllCheckScope)).Hidden(func() bool { return (adding.Get() || importing()) && v.compactAddForm() }).Style(v.pageActionStyle()).Disabled(func() bool { return !v.running.Get() && len(v.cards.Get()) == 0 }).OnClick(func() {
 			if v.running.Peek() {
 				v.stopBatch()
 			} else {

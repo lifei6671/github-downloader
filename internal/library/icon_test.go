@@ -64,7 +64,7 @@ func iconFixture(t *testing.T, w, h int) []byte {
 
 func TestIconThumbnail(t *testing.T) {
 	for _, data := range [][]byte{[]byte(fixtureIconThumbnail), make([]byte, maxIconBytes+1), iconFixture(t, 300, 87), iconFixture(t, 31, 31), iconFixture(t, 2049, 32), iconFixture(t, 64, 64)[:36]} {
-		if _, err := thumbnail(data); !errors.Is(err, ErrInvalidIcon) {
+		if _, err := Thumbnail(data); !errors.Is(err, ErrInvalidIcon) {
 			t.Fatalf(msgUnsupportedImageError, err)
 		}
 	}
@@ -73,7 +73,7 @@ func TestIconThumbnail(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, src := range [][]byte{jpegFile.Bytes(), iconFixture(t, 320, 256)} {
-		out, err := thumbnail(src)
+		out, err := Thumbnail(src)
 		if err != nil {
 			t.Fatal(err)
 		}

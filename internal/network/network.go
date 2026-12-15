@@ -222,7 +222,7 @@ func (s *Service) connect(ctx context.Context, network, address string, secure b
 // A TUN address is meaningful only as a system resolver answer for this host.
 // Never admit it through a mapping, override, URL or public IP validation.
 func (s *Service) allowTUN(host string) bool {
-	if officialHosts[strings.ToLower(host)] || host == iconHost {
+	if officialHosts[strings.ToLower(host)] || host == iconHost || host == avatarHost {
 		return true
 	}
 	s.mu.Lock()
@@ -241,7 +241,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		return nil, err
 	}
 	archive := secure && host == ArchiveHost
-	if (!archive && !officialHosts[strings.ToLower(host)] && !relayHost(host) && host != iconHost) || port != httpsPort {
+	if (!archive && !officialHosts[strings.ToLower(host)] && !relayHost(host) && host != iconHost && !(secure && host == avatarHost)) || port != httpsPort {
 		return nil, errors.New(errMsgUnsupportedDialTarget)
 	}
 	try := func(ip, route string) (net.Conn, error) {
@@ -453,6 +453,11 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 			}
 		}}
 		copy := req.Clone(httptrace.WithClientTrace(ctx, trace))
+		for name := range copy.Header {
+			if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, "Proxy-Authorization") {
+				delete(copy.Header, name)
+			}
+		}
 		copy.Header.Set(headerUserAgent, userAgent)
 		copy.Header.Set(headerAcceptEncoding, identityEncoding)
 		res, err := client.Do(copy)

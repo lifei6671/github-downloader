@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	auth "github.com/lifei6671/github-downloader/internal/auth/github"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
@@ -18,6 +19,7 @@ import (
 )
 
 type App struct {
+	Account   *auth.Service
 	dataDir   string
 	logMu     sync.Mutex
 	Library   *library.Library
@@ -28,6 +30,14 @@ type App struct {
 	Network   *network.Service
 	GitHub    *github.Client
 	Downloads *downloader.Engine
+}
+
+func (a *App) AccountAvatar(ctx context.Context, id int64) ([]byte, error) {
+	data, err := a.Network.Avatar(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return library.Thumbnail(data)
 }
 
 func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
@@ -82,7 +92,17 @@ func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
 	return a, nil
 }
 
-func (a *App) Close() error { a.Downloads.Shutdown(); a.Network.Close(); return a.Store.Close() }
+// EnableAccount is called only by the desktop before starting background work.
+func (a *App) EnableAccount(ctx context.Context) {
+	a.Account = auth.NewDesktop(ctx, a.Store, a.Network)
+	a.GitHub.Account = a.Account
+}
+func (a *App) Close() error {
+	a.Account.Close()
+	a.Downloads.Shutdown()
+	a.Network.Close()
+	return a.Store.Close()
+}
 
 // SetFallback stores the explicit opt-in for the reviewed attachment service.
 func (a *App) SetFallback(ctx context.Context, enabled bool) error {

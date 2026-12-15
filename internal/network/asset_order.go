@@ -113,9 +113,13 @@ func AssetResponseRoute(res *http.Response) AssetRoute {
 }
 
 func relayEligible(req *http.Request, digest string) bool {
+	for name := range req.Header {
+		if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, "Proxy-Authorization") {
+			return false
+		}
+	}
 	sum, err := hex.DecodeString(digest)
-	return err == nil && len(sum) == sha256.Size && validateOriginalAsset(req.URL) == nil &&
-		req.Header.Get(headerAuthorization) == emptyString && req.Header.Get(headerCookie) == emptyString
+	return err == nil && len(sum) == sha256.Size && validateOriginalAsset(req.URL) == nil
 }
 
 func (s *Service) hasEnabledRelay() bool {

@@ -51,7 +51,7 @@ func iconFrames(data []byte, resource func(uint16) []byte) []byte {
 			if binary.BigEndian.Uint32(frame[16:]) != uint32(size) || binary.BigEndian.Uint32(frame[20:]) != uint32(size) {
 				continue
 			}
-			png, err = thumbnail(frame)
+			png, err = Thumbnail(frame)
 		} else if le.Uint32(frame) == 40 && le.Uint32(frame[4:]) == uint32(size) &&
 			le.Uint32(frame[8:]) == uint32(2*size) && le.Uint16(frame[14:]) == 32 &&
 			le.Uint32(frame[16:]) == 0 && len(frame) >= 40+4*size*size {

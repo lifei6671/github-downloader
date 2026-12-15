@@ -192,6 +192,40 @@ type fakeAPI func(*http.Request) (*http.Response, error)
 
 func (f fakeAPI) Do(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestStarImportWakesMaintenance(t *testing.T) {
+	ctx := t.Context()
+	a, err := Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	calls := 0
+	a.GitHub.HTTP = fakeAPI(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != "/users/sample/starred" {
+			t.Errorf("unexpected synchronous request %s", r.URL.Path)
+		}
+		body := `[{"starred_at":"2026-12-10T00:00:00Z","repo":{"private":false,"id":1,"full_name":"owner/tool"}}]`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	p, err := a.PreviewStars(ctx, "sample", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r, err := a.ImportStars(ctx, p, []int64{1}, 0)
+	if err != nil || r.Added != 1 || len(a.wake) != 1 || calls != 1 {
+		t.Fatal("missing post-import wake", r, err, calls)
+	}
+	<-a.wake
+	r, err = a.ImportStars(ctx, p, []int64{1}, 0)
+	if err != nil || r.Skipped != 1 || len(a.wake) != 0 || calls != 1 {
+		t.Fatal("duplicate import scheduled extra work", r, err, calls)
+	}
+}
+
 func TestLegacyReleaseCacheRefetchedOnce(t *testing.T) {
 	ctx := t.Context()
 	a, err := Open(ctx, t.TempDir(), false)

@@ -158,7 +158,15 @@ func (s *Store) AddRepository(ctx context.Context, repo string, repositoryID, ca
 	}
 	defer rollback(tx, &returnErr)
 	now := time.Now()
-	id, err = downloadEntry(ctx, tx, repo, repositoryID, now)
+	id, err = addRepository(ctx, tx, repo, repositoryID, categoryID, data, now, now)
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+func addRepository(ctx context.Context, tx *sql.Tx, repo string, repositoryID, categoryID int64, data []byte, now, fetched time.Time) (int64, error) {
+	id, err := downloadEntry(ctx, tx, repo, repositoryID, now)
 	if err != nil {
 		return 0, err
 	}
@@ -177,10 +185,10 @@ func (s *Store) AddRepository(ctx context.Context, repo string, repositoryID, ca
 	if _, err = tx.ExecContext(ctx, sqlPutInsertSettings, RepositoryMetadataKey(id), data); err != nil {
 		return 0, err
 	}
-	if _, err = tx.ExecContext(ctx, sqlSaveRefreshInsertRefreshState, id, "repository", nil, timestamp(now), timestamp(now), nil, 0, ""); err != nil {
+	if _, err = tx.ExecContext(ctx, sqlSaveRefreshInsertRefreshState, id, "repository", nil, timestamp(fetched), timestamp(fetched), nil, 0, ""); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // Library uses one snapshot for the cards and their newest-first histories.

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	auth "github.com/lifei6671/github-downloader/internal/auth/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
@@ -136,6 +137,7 @@ type Release struct {
 }
 
 type Client struct {
+	Account Account
 	HTTP    HTTPDoer
 	Store   *store.Store
 	timeout time.Duration
@@ -272,7 +274,7 @@ func apiRequest(ctx context.Context, endpoint string) (*http.Request, error) {
 	return req, nil
 }
 
-func (c *Client) fetchAPI(ctx context.Context, q Query) (result Release, returnErr error) {
+func (c *Client) fetchFor(ctx context.Context, q Query, a auth.Snapshot) (result Release, returnErr error) {
 	endpoint := apiEndpoint(q)
 	req, err := apiRequest(ctx, endpoint)
 	if err != nil {
@@ -281,14 +283,14 @@ func (c *Client) fetchAPI(ctx context.Context, q Query) (result Release, returnE
 	previous, ok := c.readRelease(ctx, q, emptyString)
 	// Pre-library snapshots omitted the release ID, notes and publication date.
 	// A 304 cannot restore those fields, even when the old ETag is still valid.
-	conditional := ok && previous.ID > 0 && previous.Provider == sourceOfficialAPI &&
+	conditional := !a.Active && ok && previous.ID > 0 && previous.Provider == sourceOfficialAPI &&
 		(previous.ETag != emptyString || previous.LastModified != emptyString)
 	if conditional {
 		setValidators(req, previous.ETag, previous.LastModified)
 	}
-	res, err := c.HTTP.Do(req)
+	res, err := c.releaseREST(req, a, q.Owner, q.Repo)
 	if err != nil {
-		return Release{}, &metadataTransportError{err}
+		return Release{}, metadataFailure(a, err)
 	}
 	defer func() {
 		if closeErr := res.Body.Close(); closeErr != nil {

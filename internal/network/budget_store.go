@@ -13,9 +13,10 @@ import (
 
 const budgetKey = "network_request_budget"
 
-// Only public hostnames and timestamps are persisted. Do not record request
-// paths, IP addresses, repository identities, or headers.
+// Core quotas are keyed by numeric account ID (zero means anonymous).
+// Never persist tokens, paths, IP addresses or raw response headers.
 type budgetSnapshot struct {
+	Primary      map[int64]Quota      `json:"core,omitempty"`
 	ReserveUntil time.Time            `json:"reserve_until"`
 	Cooldown     map[string]time.Time `json:"cooldown"`
 }
@@ -36,12 +37,15 @@ func (s *Service) RestoreBudget(ctx context.Context) error {
 		return fmt.Errorf(errMsgRestoreRequestBudget, err)
 	}
 	b.reserveUntil, b.cooldown = snapshot.ReserveUntil, snapshot.Cooldown
+	b.primary = snapshot.Primary
+	maps.DeleteFunc(b.primary, func(_ int64, q Quota) bool { return !q.Reset.After(time.Now()) })
 	b.changed = make(chan struct{}, 1)
 	stop, done := make(chan struct{}), make(chan struct{})
 	b.flush = sync.OnceFunc(func() { close(stop); <-done })
 	save := func() {
 		b.mu.Lock()
 		state := budgetSnapshot{
+			Primary:      maps.Clone(b.primary),
 			ReserveUntil: b.reserveUntil, Cooldown: maps.Clone(b.cooldown),
 		}
 		b.mu.Unlock()

@@ -22,6 +22,8 @@ import (
 )
 
 type Client interface {
+	Authenticated() bool
+	BackgroundAPIRetryAt() (time.Time, bool)
 	RepositoryIfChanged(context.Context, string, string, github.Repository) (github.Repository, error)
 	CheckLatest(context.Context, string, string) (string, error)
 	Latest(context.Context, string, string, bool) (github.Release, error)
@@ -323,7 +325,7 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 	if err != nil {
 		return nil, err
 	}
-	states, err := l.db.RefreshStates(ctx)
+	states, err := l.refreshStates(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -341,10 +343,7 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 			confirmed[p] = e
 		}
 	}
-	kind := releaseKind
-	if policy.IncludePrereleases {
-		kind = releaseListKind
-	}
+	kind := policy.releaseKind()
 	cards := make([]Card, 0, len(entries))
 	for _, e := range entries {
 		c := Card{Entry: e}
@@ -377,6 +376,9 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 			}
 			state := status[k]
 			if k != repositoryKind && !state.LastAttemptAt.After(c.Latest.FetchedAt) {
+				continue
+			}
+			if state.LastError == keyCheckLimited && state.CooldownUntil.IsZero() {
 				continue
 			}
 			if state.LastError != emptyString {

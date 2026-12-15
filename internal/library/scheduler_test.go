@@ -15,6 +15,8 @@ import (
 )
 
 type testCatalog struct {
+	authenticated    bool
+	retryAt          *time.Time
 	id               int64
 	repo, head, full int
 	release          github.Release
@@ -149,6 +151,13 @@ func TestAddWithoutDownloadAndReuseHistory(t *testing.T) {
 	}
 }
 
+func (f *testCatalog) Authenticated() bool { return f.authenticated }
+func (f *testCatalog) BackgroundAPIRetryAt() (time.Time, bool) {
+	if f.retryAt == nil {
+		return time.Time{}, false
+	}
+	return *f.retryAt, true
+}
 func (f *testCatalog) CachedLatest(_ context.Context, _, _ string, include bool) (github.Release, bool) {
 	if include {
 		return f.preview, f.preview.Tag != ""
@@ -203,6 +212,75 @@ func testLib(t *testing.T) (*Library, *testCatalog) {
 }
 
 var schedule = Schedule{Auto: true, CheckHours: 12, MetadataDays: 7}
+
+func TestLoginReevaluatesSavedQuota(t *testing.T) {
+	for _, previews := range []bool{false, true} {
+		l, f := testLib(t)
+		ctx := t.Context()
+		policy := schedule
+		policy.IncludePrereleases = previews
+		now := time.Now()
+		old := now.Add(time.Hour)
+		for _, kind := range []string{repositoryKind, policy.releaseKind()} {
+			if err := l.db.SaveRefresh(ctx, 1, kind, store.RefreshState{
+				LastError: keyCheckLimited, LastAttemptAt: now, CooldownUntil: old, NextDueAt: old,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		shared := now.Add(time.Minute)
+		f.authenticated, f.retryAt = true, &shared
+		var result Progress
+		if err := l.Check(ctx, policy, true, 1, func(p Progress) { result = p }); err != nil ||
+			result.Waiting != 1 || result.Issue == nil || !result.Issue.RetryAt.Equal(shared) || f.full+f.repo != 0 {
+			t.Fatal("did not respect current cooldown", result, err)
+		}
+		f.retryAt = new(time.Time)
+		if cards, err := l.Cards(ctx, policy); err != nil || len(cards) != 1 || cards[0].Problem != "" {
+			t.Fatal("stale anonymous error on card", cards, err)
+		}
+		if err := l.Check(ctx, policy, previews, 1, func(p Progress) { result = p }); err != nil ||
+			result.Issue != nil || f.repo != 1 || f.full != 1 || f.head != 0 {
+			t.Fatal("login did not unblock REST refresh", result, f, err)
+		}
+	}
+}
+
+func TestSignedInStableRefresh(t *testing.T) {
+	l, f := testLib(t)
+	check := func(manual bool) Progress {
+		t.Helper()
+		var last Progress
+		if err := l.Check(t.Context(), schedule, manual, 0, func(p Progress) { last = p }); err != nil {
+			t.Fatal(err)
+		}
+		return last
+	}
+	f.authenticated = true
+	f.release.FetchedAt = time.Now().Add(-13 * time.Hour)
+	check(false)
+	check(false)
+	if f.full != 1 || f.head != 0 {
+		t.Fatal("expected one scheduled REST confirmation", f)
+	}
+	f.tag = "v2.0.0"
+	check(true)
+	if f.full != 2 || f.head != 0 || f.release.Tag != f.tag {
+		t.Fatal("manual refresh should confirm even a cached release", f)
+	}
+	f.authenticated = false
+	check(true)
+	if f.full != 2 || f.head != 1 {
+		t.Fatal("disconnect should restore the anonymous tag probe", f)
+	}
+	f.authenticated = true
+	f.err = network.ErrBudget
+	for range 2 {
+		if p := check(true); p.Waiting != 1 || f.full != 3 || f.head != 1 {
+			t.Fatal("limited REST checks should respect cooldown without a webpage fallback", p, f)
+		}
+	}
+}
 
 func TestPrereleaseChecksFollowSelectedChannel(t *testing.T) {
 	ctx := t.Context()

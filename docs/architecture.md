@@ -117,6 +117,12 @@ HelloGitHub 为固定默认映射数据源，由独立 HTTPS 客户端刷新；�
 
 「我的应用」使用 App 组装的共享 Store、GitHub Client、NetworkService 和下载完成记录。新增仓库级历史视图与统一元数据刷新调度；以现有 settings/tasks JSON 存储为迁移基线，按实际查询需求新增表，不改变连续前缀检查点协议。仓库 ID 优先去重，未知字段允许为空。应用库后台刷新采用官方 latest 网页轻量检查、低频 REST 核对、缓存优先及共享请求预算，当前附件回退服务不承担元数据请求。生命周期、迁移、版本状态及接口见 [我的应用](application-library.md)。
 
+### 可选 GitHub 账号与收藏导入
+
+桌面入口在组装 App 后启用 [账号服务](../internal/auth/github/service.go)。CLI 保持匿名。服务持有一个活动账号和代次，负责回环授权、系统凭据及按需刷新。UI 只读取状态和配额快照。SQLite 保存非秘密账号指针、待清理标记及预算。断开仅结束本机授权，不移除应用库数据。
+
+官方认证 REST、令牌交换和普通请求共用 NetworkService 的准入与并发预算，使用隔离的连接。GitHub 客户端只向应用库提供已验证的公开数据。收藏经会话内预览和明确选择后按批写入。详见[账号专项方案](github-account-auth.md)。
+
 ## 8. 外部资料
 
 - https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-githubs-ip-addresses

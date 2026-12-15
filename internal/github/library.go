@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	auth "github.com/lifei6671/github-downloader/internal/auth/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 )
 
@@ -86,6 +87,10 @@ func (c *Client) requestRelease(ctx context.Context, q Query) (Release, error) {
 		return Release{}, err
 	}
 	key := releaseKey(q)
+	a := c.account()
+	if a.Active {
+		key = fmt.Sprintf("%d:%d:%s", a.ID, a.Generation, key)
+	}
 	c.mu.Lock()
 	call := c.pending[key]
 	if call == nil {
@@ -95,7 +100,7 @@ func (c *Client) requestRelease(ctx context.Context, q Query) (Release, error) {
 		apiCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 		call = &releaseCall{done: make(chan struct{}), cancel: cancel}
 		c.pending[key] = call
-		go c.fetchShared(apiCtx, q, key, call)
+		go c.fetchShared(apiCtx, q, key, call, a)
 	}
 	call.waiters++
 	c.mu.Unlock()
@@ -118,7 +123,7 @@ func (c *Client) requestRelease(ctx context.Context, q Query) (Release, error) {
 	}
 }
 
-func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *releaseCall) {
+func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *releaseCall, a auth.Snapshot) {
 	defer call.cancel()
 	defer func() {
 		c.mu.Lock()
@@ -128,11 +133,19 @@ func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *rel
 		close(call.done)
 		c.mu.Unlock()
 	}()
-	call.result, call.err = c.fetchAPI(ctx, q)
+	if a.Active {
+		bound, stop := c.Account.Bind(ctx, a.Generation)
+		defer stop()
+		ctx = bound
+	}
+	call.result, call.err = c.fetchFor(ctx, q, a)
+	if a.Active && c.account().Generation != a.Generation && call.err == nil {
+		call.result, call.err = Release{}, auth.ErrChanged
+	}
 	if call.err == nil {
 		call.result.FetchedAt = time.Now()
 		if c.Store != nil {
-			call.err = c.Store.Put(ctx, key, call.result)
+			call.err = c.Store.Put(ctx, releaseKey(q), call.result)
 		}
 	}
 }
@@ -197,11 +210,12 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 	if err != nil {
 		return Repository{}, err
 	}
-	conditional := previous.ID > 0 && strings.EqualFold(full, previous.FullName) && (previous.ETag != emptyString || previous.LastModified != emptyString)
+	a := c.account()
+	conditional := !a.Active && previous.ID > 0 && strings.EqualFold(full, previous.FullName) && (previous.ETag != emptyString || previous.LastModified != emptyString)
 	if conditional {
 		setValidators(req, previous.ETag, previous.LastModified)
 	}
-	res, err := c.HTTP.Do(req)
+	res, err := c.rest(req, a)
 	if err != nil {
 		return Repository{}, err
 	}
@@ -214,10 +228,14 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 		previous.FetchedAt = time.Now()
 		return previous, nil
 	}
-	var r Repository
-	if err := decodeAPI(res, &r); err != nil {
+	var wire publicRepository
+	if err := decodeAPI(res, &wire); err != nil {
 		return Repository{}, err
 	}
+	if a.Active && (!wire.public() || c.account().Generation != a.Generation) {
+		return Repository{}, errors.New(errMsgInvalidRepositoryMetadata)
+	}
+	r := wire.Repository
 	o, n, found := strings.Cut(r.FullName, slash)
 	if !found || !validRepo(o, n) || r.ID <= 0 || (r.Stars != nil && *r.Stars < 0) {
 		return Repository{}, errors.New(errMsgInvalidRepositoryMetadata)
@@ -326,16 +344,24 @@ func (c *Client) ListReleases(ctx context.Context, owner, repo string, page int)
 		return nil, err
 	}
 	key := prefix + releasePageCachePrefix + endpoint
+	a := c.account()
+	if a.Active {
+		bound, stop := c.Account.Bind(ctx, a.Generation)
+		defer stop()
+		ctx = bound
+	}
 	var saved releasePage
 	if c.Store != nil && c.loadCache(ctx, key, &saved) {
 		if time.Since(saved.FetchedAt) < 5*time.Minute {
 			return saved.Items, nil
 		}
-		setValidators(req, saved.ETag, saved.LastModified)
+		if !a.Active {
+			setValidators(req, saved.ETag, saved.LastModified)
+		}
 	} else {
 		saved = releasePage{}
 	}
-	res, err := c.HTTP.Do(req)
+	res, err := c.releaseREST(req.WithContext(ctx), a, owner, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +370,7 @@ func (c *Client) ListReleases(ctx context.Context, owner, repo string, page int)
 			returnErr = errors.Join(returnErr, closeErr)
 		}
 	}()
-	if res.StatusCode == 304 && (saved.ETag != emptyString || saved.LastModified != emptyString) {
+	if !a.Active && res.StatusCode == 304 && (saved.ETag != emptyString || saved.LastModified != emptyString) {
 		saved.FetchedAt = time.Now()
 	} else {
 		var releases []Release

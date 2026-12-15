@@ -38,6 +38,10 @@ func TestBudgetRestoredOnRestart(t *testing.T) {
 	low := budgetResponse(nil, 200)
 	low.Header.Set(headerXRateLimitRemaining, test15)
 	s.budget.observe(apiHost, low, now)
+	account := budgetResponse(nil, 200)
+	account.Header.Set(headerXRateLimitRemaining, "129")
+	account.Header.Set("X-RateLimit-Limit", "5000")
+	s.budget.observeFor(77, apiHost, account, now)
 	res := budgetResponse(nil, 429)
 	res.Header.Set(headerRetryAfter, test120)
 	s.budget.observe(githubHost, res, now)
@@ -46,6 +50,9 @@ func TestBudgetRestoredOnRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, db := open()
+	if next.Quota(77).Remaining != 129 || next.Quota(0).Remaining != 15 {
+		t.Fatal("principal balances were not restored")
+	}
 	defer func() {
 		if err := db.Close(); err != nil {
 			t.Error(err)

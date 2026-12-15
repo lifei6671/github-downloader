@@ -121,11 +121,15 @@ func (v *desktopShell) settings() {
 	tab := v.settingsTab
 	ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Start), s.Gap(settingsGap)).Children(func() {
 		ui.Column().Role(ui.RoleTabList).FocusGroup(ui.Vertical).Style(surfaceStyle, s.Padding(12), s.Gap(5), s.Shrink(0), s.Dynamic(func() s.Attr {
-			return s.Width(v.layout.Get().sidebar)
+			l := v.layout.Get()
+			if l.height < 550 {
+				return s.Of(s.Width(l.sidebar), s.Gap(2), s.Padding(8))
+			}
+			return s.Width(l.sidebar)
 		})).Children(func() {
 			for _, item := range []struct{ group, key, icon string }{
 				{keyPreferences, keyAppearance, iconSettings3}, {keyNetworkConfig, keyNetwork, iconRouter}, {emptyString, pageIPs, iconServer}, {emptyString, pageChannels, iconNodeTree},
-				{keyLocal, keyDownloadPrefs, keyDownload}, {emptyString, keyData, iconFolder}, {keySoftware, keyAbout, iconInformation},
+				{keyLocal, keyDownloadPrefs, keyDownload}, {emptyString, accountTab, "github"}, {emptyString, keyData, iconFolder}, {keySoftware, keyAbout, iconInformation},
 			} {
 				if item.group != emptyString {
 					if item.key != keyAppearance {
@@ -178,7 +182,7 @@ func (v *desktopShell) settings() {
 				view func()
 			}{
 				{keyAppearance, v.generalSettings}, {keyNetwork, v.networkSettings}, {pageIPs, v.ipDatabase}, {pageChannels, v.channels},
-				{keyDownloadPrefs, v.downloadSettings}, {keyData, v.dataSettings}, {keyAbout, v.aboutSettings},
+				{keyDownloadPrefs, v.downloadSettings}, {keyData, v.dataSettings}, {accountTab, v.accountSettings}, {keyAbout, v.aboutSettings},
 			} {
 				ui.ScrollView().Hidden(func() bool { return tab.Get() != section.key }).Style(v.scrollArea(true), arrival).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 16), s.Gap(16)).Children(section.view)
