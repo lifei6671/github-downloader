@@ -254,9 +254,13 @@ func (v *desktopShell) checkRing() {
 			stroke(stats.passed, theme.Resolve(accentText))
 		}
 	})
+	ring.Role(ui.RoleImage).Label(func() string {
+		r := latest.Get()
+		return fmt.Sprintf(v.tr(keyRingSummary)(), r.passed, r.checked-r.passed, total-r.checked)
+	})
 	ring.Children(func() {
 		ui.Show(func() bool { return latest.Get().checked > 0 }, func() {
-			ui.Text(func() string { return fmt.Sprintf(countFormat, latest.Get().passed, total) }).Style(s.FontSize(24), s.FontWeight(s.Semibold))
+			ui.Text(func() string { return fmt.Sprintf(countFormat, latest.Get().passed, total) }).Style(s.Font(monospaceFont), s.FontSize(24), s.FontWeight(s.Semibold))
 			ui.Text(func() string {
 				if v.checking.Get() {
 					return v.tr(keyChecking)()

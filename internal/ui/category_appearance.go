@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -63,14 +64,43 @@ func categoryInk(name string) s.Color {
 	return s.Palette.TextMuted
 }
 
-// Keep very light or dark custom inks legible without changing the saved color.
-func (a *categoryUI) iconInk(ink s.Color) s.Attr {
-	lightness := (299*int(ink.R) + 587*int(ink.G) + 114*int(ink.B)) / 1000
-	dark := a.v.window.Theme().Dark
-	if dark && lightness < 90 || !dark && lightness > 190 {
-		return s.Of(s.TextColor(ink), s.Background(s.Palette.TextMuted))
+// The selected and pressed surfaces are the closest to the foreground.
+// Adjust the displayed glyph only, keeping the user's swatch and saved value.
+func categoryGlyph(t *ui.Theme, color s.Color) s.Color {
+	ink := t.Resolve(color)
+	alpha := float32(ink.A) / 255
+	ink.A = 255
+	if alpha < 1 {
+		ink = t.Surface.Mix(ink, alpha)
 	}
-	return s.TextColor(ink)
+	pressed, selected := categoryLuminance(t.SurfacePressed), categoryLuminance(t.Resolve(navSelectionColor))
+	base := min(pressed, selected) + .05
+	if t.Dark {
+		base = max(pressed, selected) + .05
+	}
+	for i := 0; i < 10; i++ {
+		candidate := ink.Mix(t.Text, float32(i)/10)
+		ratio := (categoryLuminance(candidate) + .05) / base
+		if ratio >= 3 || ratio <= 1.0/3 {
+			return candidate
+		}
+	}
+	return t.Text
+}
+
+func categoryLuminance(color s.Color) float64 {
+	linear := func(n uint8) float64 {
+		c := float64(n) / 255
+		if c <= .04045 {
+			return c / 12.92
+		}
+		return math.Pow((c+.055)/1.055, 2.4)
+	}
+	return .2126*linear(color.R) + .7152*linear(color.G) + .0722*linear(color.B)
+}
+
+func (a *categoryUI) iconInk(ink s.Color) s.Attr {
+	return s.TextColor(categoryGlyph(a.v.window.Theme(), ink))
 }
 
 // The icon is the anchor both in the navigation and in a name editor.
@@ -84,12 +114,7 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 		return fmt.Sprintf(v.tr(keyCategoryEditIcon)(), current().Name)
 	}
 	anchor := iconControl(label, func() { open.Set(!open.Peek()) }).Style(s.Width(28), s.Height(28), s.Radius(8), s.Padding(5), s.Dynamic(func() s.Attr {
-		name := current().Color
-		ink := categoryInk(name)
-		style := s.TextColor(ink)
-		if strings.HasPrefix(name, "#") {
-			style = a.iconInk(ink)
-		}
+		style := a.iconInk(categoryInk(current().Color))
 		if open.Get() {
 			return s.Of(s.Background(navSelectionColor), style)
 		}
@@ -139,11 +164,7 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 						if !active() {
 							return s.TextColor(s.Palette.TextMuted)
 						}
-						name := current().Color
-						if strings.HasPrefix(name, "#") {
-							return a.iconInk(categoryInk(name))
-						}
-						return s.TextColor(categoryInk(name))
+						return a.iconInk(categoryInk(current().Color))
 					})).Disabled(a.busy)
 				}
 			})
@@ -195,18 +216,21 @@ func (a *categoryUI) customColor(current func() store.Category, apply func(store
 		ui.ColorPicker(color)
 		line(func() {
 			space()
-			ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(func() { open.Set(false) })
-			ui.Button(v.tr(keyCategoryApplyColor)).Style(primaryStyle).Disabled(func() bool { return a.busy.Get() || color.Get().A == 0 }).OnClick(func() {
-				c := current()
-				ink := color.Peek()
-				c.Color = fmt.Sprintf("#%02X%02X%02X", ink.R, ink.G, ink.B)
-				if ink.A != 255 {
-					c.Color += fmt.Sprintf("%02X", ink.A)
-				}
-				open.Set(false)
-				if c.Color != current().Color {
-					apply(c)
-				}
+			dialogActions(func() {
+				ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(func() { open.Set(false) })
+			}, func() {
+				ui.Button(v.tr(keyCategoryApplyColor)).Style(primaryStyle).Disabled(func() bool { return a.busy.Get() || color.Get().A == 0 }).OnClick(func() {
+					c := current()
+					ink := color.Peek()
+					c.Color = fmt.Sprintf("#%02X%02X%02X", ink.R, ink.G, ink.B)
+					if ink.A != 255 {
+						c.Color += fmt.Sprintf("%02X", ink.A)
+					}
+					open.Set(false)
+					if c.Color != current().Color {
+						apply(c)
+					}
+				})
 			})
 		})
 	}, ui.Placement{Side: ui.SideRight, Align: s.Center, Offset: 20})

@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -53,19 +55,31 @@ func choiceSelect[T comparable](v *desktopShell, selected *ui.Signal[T], keys []
 	})
 	return sel.Trigger
 }
-func (v *desktopShell) applyTheme(theme string) {
-	c := ui.Current()
-	switch theme {
-	case keyThemeLight:
-		mygo.Theme.SetSource(mygo.ThemeLight)
-		c.SetTheme(v.light)
-	case keyThemeDark:
-		mygo.Theme.SetSource(mygo.ThemeDark)
-		c.SetTheme(v.dark)
-	default:
-		mygo.Theme.SetSource(mygo.ThemeSystem)
-		c.SetThemes(v.light, v.dark)
+func (v *desktopShell) watchAppearance(c *ui.Context) {
+	type appearance struct {
+		theme    string
+		contrast bool
+		scale    float32
 	}
+	ui.Watch(func() appearance {
+		p := c.Preferences()
+		return appearance{v.prefs.Get().Theme, p.HighContrast, p.TextScale}
+	}, func(next, _ appearance) {
+		// Keep the product accent and react to contrast and text size independently of the selected mode.
+		light, dark := v.light, v.dark
+		if next.contrast || next.scale > 0 && next.scale != 1 {
+			p := ui.Preferences{HighContrast: next.contrast, TextScale: next.scale}
+			light, dark = light.WithPreferences(p), dark.WithPreferences(p)
+		}
+		switch next.theme {
+		case keyThemeLight:
+			c.SetTheme(light)
+		case keyThemeDark:
+			c.SetTheme(dark)
+		default:
+			c.SetThemes(light, dark)
+		}
+	})
 }
 func (v *desktopShell) savePreferences(p app.Preferences) {
 	if v.saving.Peek() {
@@ -98,9 +112,7 @@ func (v *desktopShell) savePreferences(p app.Preferences) {
 			}
 			v.clearChecks(nil)
 		}
-		if p.Theme != old.Theme && v.app != nil {
-			v.applyTheme(p.Theme)
-		}
+
 	}
 	if v.app == nil {
 		apply()
@@ -135,7 +147,7 @@ func (v *desktopShell) settingRow(key string, contents func()) {
 func (v *desktopShell) settings() {
 	tab := v.settingsTab
 	ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Start), s.Gap(settingsGap)).Children(func() {
-		ui.Column().Style(surfaceStyle, s.Padding(12), s.Gap(5), s.Shrink(0), s.Dynamic(func() s.Attr {
+		ui.Column().Role(ui.RoleTabList).FocusGroup(ui.Vertical).Style(surfaceStyle, s.Padding(12), s.Gap(5), s.Shrink(0), s.Dynamic(func() s.Attr {
 			return s.Width(v.layout.Get().sidebar)
 		})).Children(func() {
 			for _, item := range []struct{ group, key, icon string }{
@@ -148,7 +160,7 @@ func (v *desktopShell) settings() {
 					}
 					ui.Text(v.tr(item.group)).Style(captionStyle, s.TextColor(pair(hex626779, hexB4BACB)), s.Padding(8, 8, 4))
 				}
-				ui.Button(emptyString).Label(v.tr(item.key)).Style(quietButtonStyle, s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Dynamic(func() s.Attr {
+				ui.Button(emptyString).Label(v.tr(item.key)).Role(ui.RoleTab).Checked(func() bool { return tab.Get() == item.key }).Style(quietButtonStyle, s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Dynamic(func() s.Attr {
 					if tab.Get() == item.key {
 						return s.Of(s.Background(navSelectionColor), s.TextColor(accentText), s.FontWeight(s.Medium), s.Hover(s.Background(navSelectionColor)))
 					}
@@ -180,7 +192,9 @@ func (v *desktopShell) settings() {
 					})
 				})
 				showSaving := func() bool { return tab.Get() != pageIPs && v.saving.Get() }
-				ui.Show(func() bool { return showSaving() || v.computingUsage.Get() || v.loginBusy.Get() || v.busy.Get() }, func() { ui.Spinner().Label(v.tr(keyWaitingIo)) })
+				ui.Show(func() bool {
+					return showSaving() || v.computingUsage.Get() || v.loginBusy.Get() || v.busy.Get() || v.fallbackBusy.Get()
+				}, func() { ui.Spinner().Label(v.tr(keyWaitingIo)) })
 				ui.Show(showSaving, func() { ui.Text(v.tr(keySaving)).Style(captionStyle) })
 				ui.Show(func() bool { return tab.Get() == pageChannels }, v.checkRelaysButton)
 				ui.Show(func() bool { return tab.Get() == pageIPs }, func() { v.feedbackButton(v.tr(keyUpdateNow), v.refresh).Style(v.pageActionStyle()).Disabled(v.busy) })
@@ -221,6 +235,16 @@ func preferenceContent(label, hint func() string, control func()) {
 }
 
 var preferenceStyle = s.Of(rowStyle, s.MinHeight(66), s.Padding(12, 16), s.Gap(16))
+
+// A single focusable switch owns the text, whitespace and decorative track.
+func (v *desktopShell) switchRow(key string, hint func() string, on *ui.Signal[bool]) ui.Element {
+	preferenceDivider()
+	return ui.SwitchBase(on).Label(v.tr(key)).FocusRingOffset(-4).Style(preferenceStyle, s.Cursor(s.CursorPointer), s.Radius(12), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+		preferenceContent(v.tr(key), hint, func() {
+			drawSwitch(ui.Box().IgnoreInput(true), on, pair(hex0E7951, hex18835E), pair(hexDFE2EC, hex51596E), white)
+		})
+	})
+}
 
 func (v *desktopShell) preferenceRow(key string, hint func() string, control func()) {
 	preferenceDivider()
@@ -327,12 +351,8 @@ func (v *desktopShell) networkSettings() {
 	})
 	ui.Column().Style(panelStyle).Children(func() {
 		v.settingsHeading(keyNetworkStrategy)
-		v.preferenceRow(keyNetworkUseIp, v.tr(keyNetworkIpHint), func() {
-			preferenceSwitch(v.mapping).Label(v.tr(keyNetworkUseIp)).Disabled(v.saving).OnChange(func() { v.setMapping(v.mapping.Peek()) })
-		})
-		v.preferenceRow(keyFallbackToggle, v.tr(keyNetworkRelayHint), func() {
-			preferenceSwitch(v.fallback).Label(v.tr(keyFallbackToggle)).Disabled(v.busy).OnChange(func() { v.setFallback(v.fallback.Peek()) })
-		})
+		v.switchRow(keyNetworkUseIp, v.tr(keyNetworkIpHint), v.mapping).Disabled(v.saving).OnChange(func() { v.setMapping(v.mapping.Peek()) })
+		v.switchRow(keyFallbackToggle, v.tr(keyNetworkRelayHint), v.fallback).Disabled(v.fallbackBusy).OnChange(func() { v.setFallback(v.fallback.Peek()) })
 		v.preferenceRow(keyMappingInterval, v.tr(keyNetworkPeriodHint), func() {
 			preferenceSelect(v, keyMappingInterval, []int{30, 60, 360, 0}, v.periodText, func(p *app.Preferences) *int { return &p.RefreshMinutes })
 		})
@@ -379,7 +399,7 @@ func (v *desktopShell) aboutSettings() {
 	ui.Column().Style(panelStyle, s.Padding(24)).Children(v.selfUpdate)
 	link := func(key, action, path string, hint func() string) {
 		v.preferenceRow(key, hint, func() {
-			v.ioAction(iconExternalLink, v.tr(action), func() { v.openPolicy(project + path) }).Style(quietButtonStyle, releaseAction, s.TextColor(accentText), s.Height(32), s.FontSize(13))
+			v.ioAction(iconExternalLink, v.tr(action), func() { v.openPolicy(project + path) }).Style(quietButtonStyle, releaseAction, s.Cursor(s.CursorPointer), s.TextColor(accentText), s.Height(32), s.FontSize(13))
 		})
 	}
 	ui.Column().Style(panelStyle).Children(func() {
@@ -428,14 +448,12 @@ func (v *desktopShell) downloadSettings() {
 		v.settingsHeading(keyLibraryOptions)
 		auto := ui.NewSignal(v.prefs.Peek().Library.Auto)
 		ui.Watch(func() bool { return v.prefs.Get().Library.Auto }, func(enabled, _ bool) { auto.Set(enabled) })
-		v.preferenceRow(keyAutoCheck, v.tr(keyAutoCheckHint), func() {
-			preferenceSwitch(auto).Label(v.tr(keyAutoCheck)).Disabled(v.saving).OnChange(func() {
-				p := v.prefs.Peek()
-				next := auto.Peek()
-				auto.Set(p.Library.Auto)
-				p.Library.Auto = next
-				v.savePreferences(p)
-			})
+		v.switchRow(keyAutoCheck, v.tr(keyAutoCheckHint), auto).Disabled(v.saving).OnChange(func() {
+			p := v.prefs.Peek()
+			next := auto.Peek()
+			auto.Set(p.Library.Auto)
+			p.Library.Auto = next
+			v.savePreferences(p)
 		})
 		disclosure(auto.Get, s.Gap(0), func() {
 			number(keyVersionInterval, keyIntervalHours, []int{6, 12, 24}, func(p *app.Preferences) *int { return &p.Library.CheckHours })
@@ -521,7 +539,9 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 	open := func() bool { return confirming.Get() == key }
 	running := ui.NewSignal(false)
 	result, done := v.buttonResult()
-	disabled := func() bool { return running.Get() || v.saving.Get() || v.loginBusy.Get() || v.busy.Get() }
+	disabled := func() bool {
+		return running.Get() || v.saving.Get() || v.loginBusy.Get() || v.busy.Get() || v.fallbackBusy.Get()
+	}
 	label, action := s.Of(), settingsAction
 	confirm := primaryStyle
 	if key == keyRestoreDefaults {
@@ -529,7 +549,9 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 		action = s.Of(settingsAction, label, s.Background(pair(hexFFDAD6, hex561A1E)))
 		confirm = s.Of(controlStyle, s.TextColor(white), s.Background(s.Hex(hexCE2C31)), s.Hover(s.Background(s.Hex(hexBB252B))), s.Pressed(s.Background(s.Hex(hex8C2025))))
 		// Reset also updates the login and fallback switches independently.
-		ui.Watch(func() bool { return running.Get() && !v.saving.Get() && !v.loginBusy.Get() && !v.busy.Get() }, func(finished, _ bool) {
+		ui.Watch(func() bool {
+			return running.Get() && !v.saving.Get() && !v.loginBusy.Get() && !v.busy.Get() && !v.fallbackBusy.Get()
+		}, func(finished, _ bool) {
 			if finished {
 				running.Set(false)
 				if v.prefs.Peek() == app.Defaults() && !v.login.Peek() && !v.fallback.Peek() {
@@ -631,10 +653,35 @@ func (v *desktopShell) selfUpdate() {
 	v.updateDialog()
 }
 
+func pickerDirectory(preferred string, downloads func() (string, error)) string {
+	valid := func(path string) bool {
+		if !filepath.IsAbs(path) {
+			return false
+		}
+		info, err := os.Stat(path)
+		return err == nil && info.IsDir()
+	}
+	if valid(preferred) {
+		return filepath.Clean(preferred)
+	}
+	base, err := downloads()
+	if err == nil && filepath.IsAbs(base) {
+		if dir := filepath.Join(base, downloadFolder); valid(dir) {
+			return dir
+		}
+		if valid(base) {
+			return base
+		}
+	}
+	return ""
+}
+
 func (v *desktopShell) chooseDirectory() {
 	title := v.tr(keyDirectory)()
+	preferred := v.prefs.Peek().Directory
 	v.work(func() {
-		dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Directory: true, CreateDirectories: true, Title: title, Parent: *v.win})
+		initial := pickerDirectory(preferred, systemDownloads)
+		dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{DefaultPath: initial, Directory: true, CreateDirectories: true, Title: title, Parent: *v.win})
 		if err != nil {
 			v.report(err)
 			return

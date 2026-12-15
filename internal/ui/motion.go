@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -9,14 +10,17 @@ import (
 )
 
 var (
-	foldMotion = s.Of(s.Shrink(0),
-		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 180 * time.Millisecond}),
-		s.Enter(s.Collapse(true)), s.Exit(s.Collapse(true)))
+	foldTransition   = ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 180 * time.Millisecond})
+	foldMotion       = s.Of(s.Shrink(0), foldTransition, s.Enter(s.Collapse(true)), s.Exit(s.Collapse(true)))
 	dialogEnter      = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
 	dialogExit       = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
 	dialogTransition = ui.Animate(&ui.Transition{Animation: dialogEnter, ExitDuration: dialogExit.Duration})
 	detailMotion     = s.Of(dialogTransition,
 		s.Enter(s.Opacity(0), s.Y(6), s.Scale(.985)), s.Exit(s.Opacity(0), s.Y(4), s.Scale(.99)))
+	// Reveal from the confirm button without scaling text or reflowing the grid.
+	addFormClip   = s.ClipInset(s.Inset{Left: 100, Percent: true})
+	addFormMotion = s.Of(foldTransition,
+		s.Enter(addFormClip, s.Opacity(0)), s.Exit(addFormClip, s.Opacity(0)))
 	buttonTiming = ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}
 	buttonMotion = s.Of(s.Pressed(s.Opacity(.94)), ui.Animate(&ui.Transition{
 		Animation: buttonTiming, Opacity: true, Pose: true, Colors: true,
@@ -25,6 +29,51 @@ var (
 	// them indistinguishable midway. Keep the press feedback only.
 	pressOnlyTransition = ui.Animate(&ui.Transition{Animation: buttonTiming, Opacity: true, Pose: true})
 )
+
+// The grid shares one frame clock. Watch disposes the loop on pause or unmount.
+func (a *categoryUI) organizeMotion() func(int64, ui.ListRow) (frame, content s.Attr) {
+	elapsed := ui.NewSignal(time.Duration(0))
+	active := a.v.window.WindowActive()
+	scale := a.v.window.Scale()
+	ui.Watch(func() bool {
+		return a.organizing.Get() && active.Get() && !a.v.window.Preferences().ReduceMotion &&
+			!a.dragging.Get() && !a.busy.Get() && a.flight.Get() == nil && a.selected.Len() < len(a.filtered())
+	}, func(run, _ bool) {
+		elapsed.Set(0)
+		if run {
+			ui.OnFrame(func(f ui.Frame) bool {
+				elapsed.Set(elapsed.Peek() + f.Delta)
+				return true
+			})
+		}
+	})
+	return func(id int64, row ui.ListRow) (s.Attr, s.Attr) {
+		wave := ui.NewMemo(func() float64 {
+			if a.selected.Has(id) {
+				return 0
+			}
+			t := elapsed.Get()
+			if t == 0 {
+				return 0
+			}
+			const period = 400 * time.Millisecond
+			// Ease into a small tilt, with neighboring cards out of phase.
+			amplitude := min(1, float64(t)/float64(120*time.Millisecond))
+			phase := 2*math.Pi*float64(t%period)/float64(period) + 2.4*float64(row.Index())
+			return amplitude * math.Sin(phase)
+		})
+		frame := ui.LivePose(func() s.Transform {
+			return s.Transform{Rotate: .65 * float32(wave.Get())}
+		})
+		// Rotating glyphs resamples their masks. Keep the content upright
+		// and shift it by at most one physical pixel, even at fractional DPI.
+		content := ui.LivePose(func() s.Transform {
+			pixelsPerDIP := scale.Get() * a.v.window.Zoom()
+			return s.Transform{Y: float32(math.Round(wave.Get())) / pixelsPerDIP}
+		})
+		return frame, content
+	}
+}
 
 // Collapse the natural layout, including its inner spacing. MyGo clips the
 // content, releases focus on exit and honors the system motion preference.
@@ -87,7 +136,7 @@ func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], comp
 	font := s.Of(s.FontSize(pt), s.FontWeight(s.Medium))
 	lift := tabLabelLift(keys)
 	for i, key := range keys {
-		tab := ui.Button(v.tr(key)).Style(downloadTabStyle, s.Height(h), s.Radius(radius), font, s.Dynamic(func() s.Attr {
+		tab := ui.Button(v.tr(key)).Role(ui.RoleTab).Checked(func() bool { return selected.Get() == key }).Style(downloadTabStyle, s.Height(h), s.Radius(radius), font, s.Dynamic(func() s.Attr {
 			left, right := float32(8), float32(8)
 			if selected == v.page {
 				left, right = v.navPadding(key, len(keys))
@@ -299,9 +348,15 @@ func (v *desktopShell) actionButton(icon string, label func() string, run func()
 
 // Dialogs can start work after the trigger's click handler has returned.
 func (v *desktopShell) progressButton(icon string, label func() string, waiting func() bool, result *ui.Signal[string]) ui.Element {
+	return v.renderProgress(icon, label, waiting, result, 120*time.Millisecond)
+}
+func (v *desktopShell) renderProgress(icon string, label func() string, waiting func() bool, result *ui.Signal[string], delay time.Duration) ui.Element {
 	return ui.Button(emptyString).Label(label).Busy(waiting).Children(func() {
+		// Busy and the accessibility label change immediately. Delay only
+		// the visual substitution, with the timer owned by this waiting scope.
+		slow := ui.NewSignal(false)
 		content := s.Dynamic(func() s.Attr {
-			if waiting() || result != nil && result.Get() != emptyString {
+			if slow.Get() || delay == 0 && waiting() || result != nil && result.Get() != emptyString {
 				return s.Opacity(0)
 			}
 			return s.Opacity(1)
@@ -320,7 +375,17 @@ func (v *desktopShell) progressButton(icon string, label func() string, waiting 
 			})
 		}
 		ui.Show(waiting, func() {
-			ui.Box().Style(s.Attach(s.AnchorCenter, s.AnchorCenter), s.Width(22), s.Height(22), s.Radius(11), s.Background(insetColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			if delay > 0 {
+				cancel := v.window.After(delay, func() { slow.Set(true) })
+				ui.OnCleanup(func() { cancel(); slow.Set(false) })
+			}
+			visible := s.Dynamic(func() s.Attr {
+				if delay == 0 || slow.Get() {
+					return s.Opacity(1)
+				}
+				return s.Opacity(0)
+			})
+			ui.Box().Style(visible, s.Attach(s.AnchorCenter, s.AnchorCenter), s.Width(22), s.Height(22), s.Radius(11), s.Background(insetColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Spinner().Style(s.Width(16), s.Height(16), s.TextColor(accentText)).Label(v.tr(keyWaitingIo))
 			})
 		})
@@ -328,6 +393,12 @@ func (v *desktopShell) progressButton(icon string, label func() string, waiting 
 }
 
 func pillSwitch(value *ui.Signal[bool], track, off, thumb s.Color) ui.Element {
+	toggle := ui.SwitchBase(value)
+	drawSwitch(toggle, value, track, off, thumb)
+	return toggle
+}
+
+func drawSwitch(toggle ui.Element, value *ui.Signal[bool], track, off, thumb s.Color) {
 	position := func(on bool) float32 {
 		if on {
 			return 16
@@ -337,7 +408,6 @@ func pillSwitch(value *ui.Signal[bool], track, off, thumb s.Color) ui.Element {
 	knob := ui.NewAnimated(position(value.Peek()), ui.Animation{Spring: ui.SpringOptions{Duration: 145 * time.Millisecond, Precision: .05}})
 	tint := ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 130 * time.Millisecond, Ease: ui.EaseOut}})
 	ui.Watch(value.Get, func(on, _ bool) { knob.Set(position(on)) })
-	toggle := ui.SwitchBase(value)
 	toggle.Style(s.Width(36), s.Height(20), s.Radius(10), s.Padding(2), s.Shadow(s.BoxShadow{Inset: true, Y: 1, Blur: 2, Color: s.Hex(hex00000026)}), tint, s.Dynamic(func() s.Attr {
 		if value.Get() {
 			return s.Background(track)
@@ -351,7 +421,6 @@ func pillSwitch(value *ui.Signal[bool], track, off, thumb s.Color) ui.Element {
 			return s.Background(white)
 		}))
 	})
-	return toggle
 }
 
 func preferenceSwitch(value *ui.Signal[bool]) ui.Element {

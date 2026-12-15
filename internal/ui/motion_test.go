@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -142,6 +143,197 @@ func TestAppDetailsFlight(t *testing.T) {
 		tt.Advance(time.Second)
 		if v.inspecting.Peek() != (appInspection{id: 2}) || !tt.HasText(wantHistory) {
 			t.Fatal("second card did not take over")
+		}
+	}
+}
+
+func TestAddFormReveal(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		tt, v := categoryFixture(t, false)
+		tt.SetReduceMotion(reduced)
+		tt.Advance(time.Second)
+		add, _ := tt.Find(v.tr(keyAddApp)())
+		cell, _ := tt.Find(testMotrix)
+		background := tt.Image()
+		click(t, tt, v.tr(keyAddApp)())
+		field, ok := tt.Find(v.tr(keyRepoInput)())
+		if !ok || !tt.Focused(v.tr(keyRepoInput)()) {
+			t.Fatal("address must take input from the first frame")
+		}
+		// Compare the painted area to the empty header. The controls have
+		// final layout bounds even while the clip still hides part of them.
+		visible := func() int {
+			t.Helper()
+			if r, _ := tt.Find(testMotrix); r != cell {
+				t.Fatal("form transition moved the cards", cell, r)
+			}
+			img := tt.Image()
+			n := 0
+			for y := int(field.Y); y < int(field.Y+field.H); y++ {
+				for x := int(field.X); x < int(add.X)-8; x++ {
+					if img.RGBAAt(x, y) != background.RGBAAt(x, y) {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		opening := visible()
+		tt.Advance(300 * time.Millisecond)
+		full := visible()
+		click(t, tt, v.tr(keyCancel)())
+		closing := visible()
+		tt.Advance(300 * time.Millisecond)
+		closed := visible()
+		// Leave room for the caret and the neighboring button's shadow.
+		margin := full / 20
+		partial := func(n int) bool { return n > margin && n < full-margin }
+		if full == 0 || closed > margin || (reduced && (opening < full-margin || closing > margin)) ||
+			(!reduced && (!partial(opening) || !partial(closing))) {
+			t.Fatal("unexpected reveal", reduced, opening, full, closing, closed)
+		}
+	}
+}
+
+func TestAddFormInterrupted(t *testing.T) {
+	tt, v := categoryFixture(t, true)
+	tt.Resize(820, 640)
+	tt.SetReduceMotion(false)
+	tt.Advance(time.Second)
+	click(t, tt, v.tr(keyAddApp)())
+	tt.Type("owner/")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	click(t, tt, v.tr(keyAddApp)())
+	tt.Type("repo")
+	tt.Resize(1280, 800)
+	tt.Advance(300 * time.Millisecond)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyC)
+	if !tt.Focused(v.tr(keyRepoInput)()) || tt.Clipboard() != "owner/repo" {
+		t.Fatal("interrupted transition lost focus or edits", tt.Clipboard())
+	}
+	tt.ClickAt(ui.Point{X: 8, Y: 400})
+	tt.Advance(300 * time.Millisecond)
+	if v.categories.adding.Peek() || tt.HasText(v.tr(keyRepoInput)()) {
+		t.Fatal("reopened form failed to dismiss")
+	}
+}
+
+func TestOrganizeMotion(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	click(t, tt, v.tr(keyOrganizeApps)())
+	box := func(index int) ui.Rect {
+		t.Helper()
+		repo := v.cards.Peek()[index].Repo
+		r, ok := tt.Find(repo)
+		if !ok {
+			t.Fatal(repo)
+		}
+		return r
+	}
+	// The fixture starts with reduced motion. Use the repository labels as
+	// the reference, without depending on a particular angle or frame rate.
+	still := box(0)
+	other := box(1)
+	check := func(firstMoves, secondMoves bool) {
+		t.Helper()
+		tt.Advance(300 * time.Millisecond)
+		first, second := box(0), box(1)
+		before := tt.Stats()
+		var moved, otherMoved bool
+		for range 14 {
+			tt.Frame()
+			moved = moved || first != box(0)
+			otherMoved = otherMoved || second != box(1)
+		}
+		if moved != firstMoves || otherMoved != secondMoves ||
+			!firstMoves && first != still || !secondMoves && second != other {
+			t.Fatalf("motion %t/%t, want %t/%t, bounds %v %v vs %v %v", moved, otherMoved, firstMoves, secondMoves, first, second, still, other)
+		}
+		if after := tt.Stats(); after.Made != before.Made || after.Arranged != before.Arranged {
+			t.Fatal("organizing should only repaint", before, after)
+		}
+	}
+	check(false, false)
+	tt.SetReduceMotion(false)
+	check(true, true)
+	to := categoryPoint(t, tt, "Tools")
+	tt.Press(categoryPoint(t, tt, testNeovim), 0)
+	tt.MoveTo(to)
+	tt.Frame()
+	if !v.categories.dragging.Peek() {
+		t.Fatal("could not start a drag on a moving card")
+	}
+	check(false, false)
+	tt.KeyPress(0, ui.KeyEscape)
+	tt.Release(to)
+	tt.Frame()
+	check(true, true)
+	pressCard(t, tt, testMotrix)
+	check(false, true)
+	tt.SetWindowActive(false)
+	check(false, false)
+	tt.SetWindowActive(true)
+	check(false, true)
+	tt.SetReduceMotion(true)
+	check(false, false)
+	tt.SetReduceMotion(false)
+	check(false, true)
+	click(t, tt, v.tr(keyFinishOrganizing)())
+	tt.Advance(time.Second)
+	before := tt.Stats()
+	tt.Frame()
+	if v.categories.organizing.Peek() || tt.Stats().Painted != before.Painted {
+		t.Fatal("card animation continued after finishing")
+	}
+}
+
+func TestOrganizeMotionKeepsTextOnPixelGrid(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	click(t, tt, v.tr(keyOrganizeApps)())
+	repo := v.cards.Peek()[0].Repo
+	bounds := func() ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(repo)
+		if !ok {
+			t.Fatal(repo)
+		}
+		return r
+	}
+	target := fmt.Sprintf(v.tr(keySelectApp)(), testMotrix)
+	hitArea := func() ui.Rect {
+		t.Helper()
+		// The moving caption and the fixed button share a label.
+		for _, n := range tt.Access().Nodes {
+			if n.Role == ui.RoleButton && n.Label == target {
+				r := n.Bounds
+				return ui.Rect{X: float32(r.X), Y: float32(r.Y), W: float32(r.W), H: float32(r.H)}
+			}
+		}
+		t.Fatal(target)
+		return ui.Rect{}
+	}
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		tt.SetReduceMotion(true)
+		tt.SetScale(scale)
+		tt.Frame()
+		rest, hit := bounds(), hitArea()
+		tt.SetReduceMotion(false)
+		tt.Advance(150 * time.Millisecond)
+		var up, down bool
+		for range 26 {
+			tt.Frame()
+			r := bounds()
+			dy := float64((r.Y - rest.Y) * scale)
+			if math.Abs(dy-math.Round(dy)) > .001 || math.Abs(dy) > 1.001 || r.X != rest.X ||
+				math.Abs(float64(r.W-rest.W)) > .001 || math.Abs(float64(r.H-rest.H)) > .001 || hitArea() != hit {
+				t.Fatalf("scale %g: text moved by %g px, %v -> %v, hit %v -> %v", scale, dy, rest, r, hit, hitArea())
+			}
+			up, down = up || dy < -.5, down || dy > .5
+		}
+		if !up || !down {
+			t.Fatalf("scale %g: missing vertical motion", scale)
 		}
 	}
 }

@@ -31,6 +31,13 @@ const (
 )
 
 type desktopShell struct {
+	fallbackBusy     *ui.Signal[bool]
+	artUsers         map[int64]*artLease
+	navigation       uint64
+	pinVersion       uint64
+	pinBusy          map[int64]bool
+	workspace        *app.Workspace
+	find             map[string]func()
 	updates          softwareUpdates
 	categories       categoryUI
 	menuIcons        map[string]*mygo.MenuIcon
@@ -51,16 +58,16 @@ type desktopShell struct {
 	progress         *ui.Signal[library.Progress]
 	running          *ui.Signal[bool]
 	stopBatch        context.CancelFunc
-	artwork          *ui.Signal[map[int64]*ui.Bitmap]
-	preferred        *ui.Signal[map[string]manualIP]
-	localIPs         *ui.Signal[map[string]network.LocalChoice]
-	localResults     *ui.Signal[map[string]network.LocalResult]
-	selecting        *ui.Signal[bool]
-	nextSelection    *ui.Signal[time.Time]
-	stopSelection    context.CancelFunc
-	settingsTab      *ui.Signal[string]
-	viewport         ui.Reader[ui.Size]
-	layout           ui.Reader[pageLayout]
+
+	preferred     *ui.Signal[map[string]manualIP]
+	localIPs      *ui.Signal[map[string]network.LocalChoice]
+	localResults  *ui.Signal[map[string]network.LocalResult]
+	selecting     *ui.Signal[bool]
+	nextSelection *ui.Signal[time.Time]
+	stopSelection context.CancelFunc
+	settingsTab   *ui.Signal[string]
+	viewport      ui.Reader[ui.Size]
+	layout        ui.Reader[pageLayout]
 
 	window                        *ui.Context
 	trayWindow                    *ui.Context
@@ -72,6 +79,7 @@ type desktopShell struct {
 	language, page, input, status *ui.Signal[string]
 	busy                          *ui.Signal[bool]
 	release                       *ui.Signal[github.Release]
+	resultInput                   *ui.Signal[string]
 	tasks                         *ui.Signal[[]downloader.Task]
 	rates                         map[string]transferRate
 	light, dark                   *ui.Theme
@@ -82,6 +90,8 @@ type desktopShell struct {
 	restartDownload               func(string)
 	showDownloads                 func()
 	resume, pause, cancel         func(string)
+	launching, stopping           *ui.Set[string]
+	querying, queryNotice         *ui.Signal[bool]
 	clock                         *ui.Signal[time.Time]
 	speedHistory                  *ui.Signal[[]sample]
 	hosts                         *ui.Signal[network.HostsSnapshot]
@@ -102,6 +112,22 @@ func (v *desktopShell) tr(key string) func() string {
 	return func() string { return locales.T(v.language.Get(), key) }
 }
 
+// MyGo skips OnTextKey during composition. OnSubmit can still receive
+// a raw Windows Enter before the IME commits the candidate.
+func formKeys(submit, cancel func()) func(ui.TextKey) bool {
+	return func(k ui.TextKey) bool {
+		switch {
+		case k.Key == ui.KeyEnter && k.Mods&^ui.Shift == 0:
+			submit()
+		case k.Key == ui.KeyEscape && cancel != nil:
+			cancel()
+		default:
+			return false
+		}
+		return true
+	}
+}
+
 func (v *desktopShell) render() {
 	v.updates = newSoftwareUpdates()
 	c := ui.Current()
@@ -113,8 +139,21 @@ func (v *desktopShell) render() {
 		v.prefs = ui.NewSignal(app.Defaults())
 	}
 	v.cards = ui.NewSignalFunc([]library.Card{}, nil)
+	ui.Watch(v.page.Get, func(_, _ string) { v.navigation++ })
+	v.resultInput = ui.NewSignal("")
+	v.launching, v.stopping = ui.NewSet[string](), ui.NewSet[string]()
+	v.querying, v.queryNotice = ui.NewSignal(false), ui.NewSignal(false)
+	v.fallbackBusy = ui.NewSignal(false)
+	v.find = map[string]func(){}
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if focus := v.find[v.page.Peek()]; focus != nil {
+			focus()
+		}
+	})
 	v.recent = ui.NewSignalFunc([]string{}, nil)
-	v.artwork = ui.NewSignalFunc(map[int64]*ui.Bitmap{}, nil)
+	v.artUsers = make(map[int64]*artLease)
+	v.pinBusy = make(map[int64]bool)
+
 	v.localIPs = ui.NewSignalFunc(map[string]network.LocalChoice{}, nil)
 	v.localResults = ui.NewSignalFunc(map[string]network.LocalResult{}, nil)
 	v.selecting = ui.NewSignal(false)
@@ -131,9 +170,12 @@ func (v *desktopShell) render() {
 	v.checkTarget = ui.NewSignal(emptyString)
 	v.settingsTab = ui.NewSignal(keyAppearance)
 	if v.app != nil {
-		v.applyTheme(v.prefs.Peek().Theme)
+		v.watchAppearance(c)
 	}
 	ui.Watch(v.page.Get, func(page, prev string) {
+		if v.workspace != nil {
+			v.workspace.Page = page
+		}
 		if prev == pageLibrary && page != pageLibrary {
 			v.inspecting.Set(appInspection{})
 		}
@@ -164,14 +206,16 @@ func (v *desktopShell) render() {
 			})
 			page(pageRelease, func() {
 				v.pageHeader(pageRelease, v.tr(keyReleaseHint), func() {
-					ui.Show(func() bool { return v.release.Get().Tag != emptyString && !v.busy.Get() && v.layout.Get().width >= 960 }, func() {
+					ui.Show(func() bool {
+						return v.release.Get().Tag != emptyString && !v.querying.Get() && v.layout.Get().width >= 960
+					}, func() {
 						ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleasePolicy)(), v.downloadPath()) }).Style(captionStyle, s.SingleLine(true))
 					})
 					v.ioAction(keyRefresh, v.tr(keyRefreshPage), func() {
 						v.requery()
 					}).Style(v.pageActionStyle(), controlStyle, s.Height(36), s.Radius(10)).Disabled(func() bool {
 						q, err := github.Parse(v.input.Get())
-						return v.busy.Get() || err != nil || q.AssetURL != emptyString
+						return v.querying.Get() || err != nil || q.AssetURL != emptyString
 					})
 				})
 				v.composer()
@@ -222,7 +266,7 @@ func (v *desktopShell) titleBar() {
 			}
 			ui.Show(func() bool { return v.viewport.Get().Width >= max(1100, 1020+2*bar.Get().Left) }, func() { ui.Text(v.tr(keyTitle)).Style(title) })
 		})
-		ui.Row().Style(surfaceStyle, s.Background(pair(hexFFFFFFF2, hex202333F2)), s.Padding(4), s.Radius(24), s.Gap(4), s.Align(s.Center), s.Shrink(0), s.Shadow(s.BoxShadow{Y: 2, Blur: 5, Color: s.Hex(hex0000000E)})).Children(v.slidingTabs)
+		ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(surfaceStyle, s.Background(pair(hexFFFFFFF2, hex202333F2)), s.Padding(4), s.Radius(24), s.Gap(4), s.Align(s.Center), s.Shrink(0), s.Shadow(s.BoxShadow{Y: 2, Blur: 5, Color: s.Hex(hex0000000E)})).Children(v.slidingTabs)
 		ui.Box().Style(flexible, s.Height(s.Fill), s.Dynamic(func() s.Attr { return s.MinWidth(bar.Get().Right + 8) }))
 	})
 }
@@ -261,12 +305,14 @@ func (v *desktopShell) pageHeader(key string, subtitle func() string, actions fu
 	ui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Gap(3)).Children(func() {
 		line(func() {
 			ui.Text(v.tr(key)).Style(flexible, pageTitleStyle, s.SingleLine(true))
-			ui.Show(func() bool { return v.busy.Get() && v.status.Get() != emptyString }, func() {
-				if key != pageRelease {
+			if key == pageRelease {
+				ui.Show(func() bool { return v.querying.Get() && v.queryNotice.Get() }, func() { ui.Text(v.tr(keyWorking)).Style(captionStyle) })
+			} else if key == pageSettings || key == pageDiagnostics || key == pageOverview {
+				ui.Show(func() bool { return v.busy.Get() && v.status.Get() != "" }, func() {
 					ui.Spinner().Label(v.tr(keyWaitingIo))
-				}
-				ui.Text(func() string { return v.tr(v.status.Get())() }).Style(captionStyle)
-			})
+					ui.Text(func() string { return v.tr(v.status.Get())() }).Style(captionStyle)
+				})
+			}
 			actions()
 		})
 		if subtitle != nil {
@@ -280,11 +326,11 @@ func (v *desktopShell) openSettings(key string) { v.settingsTab.Set(key); v.page
 func (v *desktopShell) downloadTabs(filter *ui.Signal[string]) {
 	keys := []string{keyAll, keyActive, keyWaiting, keyFailed, keyCompleted}
 	count := tabCounts(keys, func(k string) string { return fmt.Sprint(taskCount(v.tasks.Get(), k)) })
-	ui.Row().Style(downloadTabsStyle, s.Height(28), s.Radius(9), s.Padding(2)).Children(func() {
+	ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(downloadTabsStyle, s.Height(28), s.Radius(9), s.Padding(2)).Children(func() {
 		widths := make([]ui.Reader[ui.Size], len(keys))
 		font := s.Of(s.FontSize(12), s.FontWeight(s.Medium))
 		for i, key := range keys {
-			tab := ui.Button(emptyString).Label(v.tr(key)).Style(downloadTabStyle, font, s.Height(24), s.Radius(7), s.Dynamic(func() s.Attr {
+			tab := ui.Button(emptyString).Label(v.tr(key)).Role(ui.RoleTab).Checked(func() bool { return filter.Get() == key }).Style(downloadTabStyle, font, s.Height(24), s.Radius(7), s.Dynamic(func() s.Attr {
 				if v.layout.Get().width < 920 {
 					return s.Padding(0, 6)
 				}
@@ -292,7 +338,7 @@ func (v *desktopShell) downloadTabs(filter *ui.Signal[string]) {
 			})).OnClick(func() { filter.Set(key) }).Children(func() {
 				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 					ui.Text(v.tr(key)).Style(font, s.SingleLine(true))
-					ui.Text(func() string { return count(key) }).Style(font)
+					ui.Text(func() string { return count(key) }).Style(font, s.FontFeatures("tnum"))
 				})
 			})
 			widths[i] = tab.Size()
@@ -326,10 +372,16 @@ func iconControl(label func() string, onClick func()) ui.Element {
 	return ui.Button(emptyString).Label(label).Style(quietButtonStyle, s.Width(32), s.Height(32), s.Padding(8), s.Shrink(0), s.Pressed(s.Shadow(s.BoxShadow{Inset: true, Y: 1, Blur: 2, Color: s.Hex(hex0000000E)}))).OnClick(onClick).Tooltip(label)
 }
 
-func emptyState(icon string, text func() string) {
+func emptyState(icon string, text func() string) { emptyStateWithAction(icon, text, nil) }
+
+// Keep recovery actions beside the empty message, above transient bottom overlays.
+func emptyStateWithAction(icon string, text func() string, action func()) {
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(80), s.Justify(s.Center), s.Align(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 		ui.Box().Style(s.Width(44), s.Height(44), s.Radius(10), s.Background(s.Palette.SurfaceHover), s.Padding(12)).Children(func() { ui.Icon(icons.Must(icon)).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted)) })
 		ui.Text(text).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
+		if action != nil {
+			action()
+		}
 	})
 }
 

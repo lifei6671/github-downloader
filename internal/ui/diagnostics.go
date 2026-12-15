@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,30 @@ func baselineReason(c network.Check) string {
 	default:
 		return keyDiagNoBaseline
 	}
+}
+
+func (v *desktopShell) diagnosticSummaryText(c network.Check) string {
+	if !slices.Contains(diagnosticTargets(), c.Host) {
+		return ""
+	}
+	parts := []string{c.Host, checkLabel(v.language.Peek(), c), phase(c.Duration)}
+	if c.Error != "" {
+		parts = append(parts, v.failureReason(c.Error, keyNetworkFailed))
+	}
+	if c.Reused {
+		parts = append(parts, v.tr(keyReused)())
+	}
+	for _, p := range []struct {
+		label string
+		d     time.Duration
+	}{
+		{keyDiagnosticDns, c.DNS}, {keyDiagnosticTcp, c.TCP}, {keyDiagnosticTls, c.TLS}, {keyDiagnosticFirst, c.TTFB},
+	} {
+		if p.d > 0 {
+			parts = append(parts, v.tr(p.label)()+doubleSpace+phase(p.d))
+		}
+	}
+	return strings.Join(parts, lineBreak)
 }
 
 func (v *desktopShell) diagnostics() {
@@ -160,7 +185,7 @@ func (v *desktopShell) diagnostics() {
 						ui.Row().Style(rowStyle, s.Wrap(true)).Children(func() {
 							for _, host := range diagnosticTargets() {
 								ui.Show(func() bool { _, ok := latestCheck(v.checks.Get(), host); return ok }, func() {
-									ui.Button(host).Style(controlStyle, pressOnlyTransition, s.Height(28), s.Padding(0, 10), s.FontSize(12), s.Dynamic(func() s.Attr {
+									ui.Button(host).AccessSelected(func() bool { return current.Get().Host == host }).Style(controlStyle, pressOnlyTransition, s.Height(28), s.Padding(0, 10), s.FontSize(12), s.Dynamic(func() s.Attr {
 										if current.Get().Host == host {
 											return s.Of(s.Background(accentFill), s.TextColor(white), s.Hover(s.Background(accentFill)), s.Pressed(s.Background(accentFill)))
 										}
@@ -170,6 +195,14 @@ func (v *desktopShell) diagnostics() {
 							}
 						})
 						v.timingDetail(current.Get)
+						v.feedbackButton(v.tr(keyCopyDiagnosis), func(done func(string)) {
+							summary := v.diagnosticSummaryText(current.Peek())
+							if summary == "" {
+								return
+							}
+							v.window.WriteClipboard(summary)
+							done(keyCopied)
+						}).Style(controlStyle, s.AlignSelf(s.End))
 					}, func() {
 						ui.Text(func() string {
 							if v.checking.Get() {
@@ -628,7 +661,7 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 			case codeConnectionFailed:
 				return v.tr(keyCheckFailed)()
 			default:
-				return message
+				return v.failureReason(message, keyNetworkFailed)
 			}
 		}).Style(captionStyle).Selectable()
 	})

@@ -4,6 +4,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"path"
 	"sync"
@@ -16,7 +17,34 @@ import (
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/store"
 )
+
+func restoreWorkspace(p app.Preferences, categories []store.Category) app.Workspace {
+	w := app.Workspace{Page: pageOverview, Order: keyByAdded, Category: allCategories}
+	if !p.RestoreWorkspace {
+		return w
+	}
+	saved := p.Workspace
+	switch saved.Page {
+	case pageLibrary, pageDownloads, pageOverview, pageSettings, pageDiagnostics, pageRelease:
+		w.Page = saved.Page
+	}
+	switch saved.Order {
+	case keyByAdded, keyByRelease, keyByName, keyByStars:
+		w.Order = saved.Order
+	}
+	if saved.Category >= pinnedApps && saved.Category <= 0 {
+		w.Category = saved.Category
+	}
+	for _, c := range categories {
+		if c.ID == saved.Category {
+			w.Category = c.ID
+			break
+		}
+	}
+	return w
+}
 
 // Run owns the window and waits for background workers before returning.
 func Run(a *app.App) error {
@@ -42,6 +70,16 @@ func Run(a *app.App) error {
 	if loadErr != nil {
 		a.RecordEvent(eventLoadDiagnostics, loadErr)
 	}
+	prefs := a.Preferences()
+	var categories []store.Category
+	if prefs.RestoreWorkspace && prefs.Workspace.Category > 0 {
+		var err error
+		categories, err = a.Library.Categories(ctx)
+		if err != nil {
+			a.RecordEvent(keyCategoryFailed, err)
+		}
+	}
+	workspace := restoreWorkspace(prefs, categories)
 	mygo.App.WhenReady(func() {
 		p := a.Preferences()
 		mygo.App.SetLocale(p.Language)
@@ -53,7 +91,7 @@ func Run(a *app.App) error {
 		}
 		controls.applyTrayPreferences(p)
 		opts := mainWindowOptions(p.Language, mygo.App.WasOpenedAtLogin(), controls.canHideToTray())
-		opts.Content = ui.View(func() { view(ctx, a, &win, &workers, controls, initialChecks) })
+		opts.Content = ui.View(func() { view(ctx, a, &win, &workers, controls, initialChecks, &workspace) })
 		win = mygo.NewWindow(opts)
 		controls.bind(win, a.Downloads.HasWork)
 		win.OnReadyToShow(func() {
@@ -67,15 +105,31 @@ func Run(a *app.App) error {
 	err := mygo.App.Run()
 	cancel()
 	workers.Wait()
+	if p := a.Preferences(); err == nil && p.RestoreWorkspace && p.Workspace != workspace {
+		p.Workspace = workspace
+		saveCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		err = a.Save(saveCtx, p)
+		stop()
+	}
 	a.RecordEvent(eventShutdown, err)
 	return err
 }
 
-func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.WaitGroup, controls *windowControls, initialChecks []network.Check) {
+func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.WaitGroup, controls *windowControls, initialChecks []network.Check, workspace *app.Workspace) {
 	c := ui.Current()
 	light, dark := themes()
 	c.SetThemes(light, dark)
 	prefs := ui.NewSignal(a.Preferences())
+	ui.Watch(func() string { return prefs.Get().Theme }, func(mode, _ string) {
+		switch mode {
+		case keyThemeLight:
+			mygo.Theme.SetSource(mygo.ThemeLight)
+		case keyThemeDark:
+			mygo.Theme.SetSource(mygo.ThemeDark)
+		default:
+			mygo.Theme.SetSource(mygo.ThemeSystem)
+		}
+	})
 	language := ui.NewSignal(prefs.Peek().Language)
 	input := ui.NewSignal(emptyString)
 	busy := ui.NewSignal(false)
@@ -83,7 +137,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	var v desktopShell
 	release := ui.NewSignalFunc(github.Release{}, nil)
 	tasks := ui.NewSignalFunc(a.Downloads.Tasks(), nil)
-	page := ui.NewSignal(pageOverview)
+	page := ui.NewSignal(workspace.Page)
 	hosts := ui.NewSignalFunc(a.Hosts.Snapshot(), nil)
 	observations := ui.NewSignalFunc(a.Network.LatencyObservations(), nil)
 	checks := ui.NewSignalFunc(initialChecks, nil)
@@ -157,6 +211,9 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		})
 	}
 	launch := func(id string, restart bool) {
+		if !v.claimLaunch(id) {
+			return
+		}
 		prepare := a.Downloads.PrepareQueued
 		if restart {
 			prepare = a.Downloads.PrepareRestartQueued
@@ -164,6 +221,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		run := prepare(ctx, id, func(downloader.Task) { post(func() { v.refreshTasks(false) }) })
 		v.work(func() {
 			err := run()
+			post(func() { v.launching.Delete(id) })
 			a.RecordEvent(keyDownload, err)
 			if errors.Is(err, context.Canceled) {
 				err = nil
@@ -175,23 +233,38 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		})
 	}
 	startTask := func(id string) { launch(id, false) }
-	downloadBatch := func(items []downloader.Selection) {
+	var downloadBatch func([]downloader.Selection)
+	enqueue := func(items []downloader.Selection, origin uint64) {
 		v.work(func() {
 			dir, err := downloadDirectory(a.Preferences().Directory)
 			if err != nil {
 				report(err)
 				return
 			}
-			added, err := a.Downloads.EnqueueSelection(ctx, dir, items)
+			result, err := a.Downloads.EnqueueBatch(ctx, dir, items)
+			added := result.Added
 			post(func() {
 				v.refreshTasks(false)
-				if len(added) != 0 || err == nil {
-					v.showDownloads()
+				if len(added) > 0 || err == nil {
+					if v.navigation == origin {
+						v.showDownloads()
+					} else if len(added) > 0 && err == nil && result.Skipped == 0 {
+						v.window.AddToast(ui.Toast{Title: fmt.Sprintf(v.tr(keyAddedTasks)(), len(added)), Action: v.tr(keyViewTask)(), OnAction: v.showDownloads})
+					}
 				}
 				for _, task := range added {
 					startTask(task.ID)
 				}
-				if err != nil {
+				if len(items) > 1 && (err != nil || result.Skipped > 0) {
+					toast := ui.Toast{ID: keyQueueReport, Title: fmt.Sprintf(v.tr(keyQueueReport)(), len(added), result.Skipped, len(result.Failed)), Timeout: 10 * time.Second}
+					if err != nil {
+						toast.Title += "\n" + errorText(language.Get(), err, false)
+						toast.Type = fieldError
+						toast.Action = v.tr(keyRetryFailedItems)()
+						toast.OnAction = func() { downloadBatch(result.Failed) }
+					}
+					v.window.AddToast(toast)
+				} else if err != nil {
 					v.alert(errorText(language.Get(), err, false))
 				} else if len(added) < len(items) {
 					v.notice(keyAlreadyQueued)
@@ -199,6 +272,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 			})
 		})
 	}
+	downloadBatch = func(items []downloader.Selection) { enqueue(items, v.navigation) }
 	download := func(resource downloader.Resource, name string) {
 		downloadBatch([]downloader.Selection{{Resource: resource, Name: name}})
 	}
@@ -207,11 +281,11 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 			return
 		}
 		text := input.Peek()
+		origin := v.navigation
 		v.work(func() {
 			q, err := github.Parse(text)
 			if err != nil {
-				post(func() { busy.Set(false) })
-				report(err)
+				post(func() { v.querying.Set(false); v.alert(v.tr(keyInvalidRepo)()) })
 				return
 			}
 			if a.MappingDue() {
@@ -219,25 +293,34 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 			}
 			if q.AssetURL != emptyString {
 				post(func() {
-					busy.Set(false)
-					status.Set(keyReady)
+					v.querying.Set(false)
 					assetURL, err := url.Parse(q.AssetURL)
 					if err != nil {
 						report(err)
 						return
 					}
-					download(downloader.Resource{URL: q.AssetURL, Size: -1}, path.Base(assetURL.Path))
+					enqueue([]downloader.Selection{{Resource: downloader.Resource{URL: q.AssetURL, Size: -1}, Name: path.Base(assetURL.Path)}}, origin)
 				})
 				return
 			}
 			r, err := a.Query(ctx, q, force)
 			a.RecordEvent(eventReleaseQuery, err)
 			if err != nil {
-				post(func() { busy.Set(false) })
-				report(err)
+				post(func() {
+					v.querying.Set(false)
+					target := q.Owner + pathSlash + q.Repo
+					if q.Tag != "" {
+						target += "@" + q.Tag
+					}
+					v.alert(fmt.Sprintf(v.tr(keyQueryFailedFor)(), target, errorText(language.Get(), err, false)))
+				})
 				return
 			}
-			post(func() { release.Set(r); busy.Set(false); status.Set(keyReady); hosts.Set(a.Hosts.Snapshot()) })
+			post(func() {
+				v.publishRelease(text, r)
+				v.querying.Set(false)
+				hosts.Set(a.Hosts.Snapshot())
+			})
 		})
 	}
 	refresh := func(done func(string)) {
@@ -258,19 +341,18 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		})
 	}
 	v = desktopShell{controls: controls, app: a, ctx: ctx, win: win, post: post, background: background, report: report, prefs: prefs,
-		language: language, page: page, input: input, busy: busy, status: status,
+		workspace: workspace, language: language, page: page, input: input, busy: busy, status: status,
 		release: release, tasks: tasks, light: light, dark: dark,
 		query: func() { query(false) }, requery: func() { query(true) }, download: download, refresh: refresh, resume: startTask,
 		downloadBatch: downloadBatch, restartDownload: func(id string) { launch(id, true) },
 		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, check: v.runChecks,
 
 		fallback: fallback, setFallback: func(enabled bool) {
-			status.Set(keySaving)
-			busy.Set(true)
+			v.fallbackBusy.Set(true)
 			v.work(func() {
 				err := a.SetFallback(ctx, enabled)
 				post(func() {
-					busy.Set(false)
+					v.fallbackBusy.Set(false)
 					if err != nil {
 						fallback.Set(!enabled)
 					}
@@ -288,14 +370,23 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				report(err)
 			})
 		},
-		pause:  func(id string) { v.work(func() { report(a.Downloads.Stop(id)) }) },
-		cancel: func(id string) { v.work(func() { report(a.Downloads.Cancel(ctx, id)) }) },
+		pause: func(id string) { v.stopTask(id, func() error { return a.Downloads.Stop(id) }) },
+		cancel: func(id string) {
+
+			for _, t := range v.tasks.Peek() {
+				if t.ID != id {
+					continue
+				}
+				v.stopTask(id, func() error { return a.Downloads.CancelSnapshot(ctx, t) })
+				return
+			}
+		},
 	}
 	v.setMapping = func(enabled bool) { p := prefs.Peek(); p.Mapping = enabled; v.savePreferences(p) }
 	v.render()
 	if traySupported {
 		controls.panelView = func() { v.trayControls(controls.show, mygo.App.Quit) }
-		v.window.After(trayPollInterval, v.pollTray)
+		v.watchTray()
 	}
 	v.startSoftwareUpdates()
 	for _, task := range a.Downloads.StartupTasks() {

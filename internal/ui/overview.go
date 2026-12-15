@@ -537,7 +537,7 @@ func (v *desktopShell) channels() {
 					return fmt.Sprintf(v.tr(keyRelaySaved)(), n)
 				}).Style(badgeStyle(s.Palette.TextMuted, insetColor))
 			})
-			preferenceSwitch(v.fallback).Label(v.tr(keyFallbackToggle)).Disabled(v.busy).OnChange(func() { v.setFallback(v.fallback.Peek()) }).Tooltip(v.tr(keyFallbackToggle))
+			preferenceSwitch(v.fallback).Label(v.tr(keyFallbackToggle)).Disabled(v.fallbackBusy).OnChange(func() { v.setFallback(v.fallback.Peek()) }).Tooltip(v.tr(keyFallbackToggle))
 		})
 		ui.Text(v.tr(keyChannelsNote)).Style(captionStyle)
 	})

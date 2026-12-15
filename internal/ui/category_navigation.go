@@ -2,8 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/library"
@@ -24,6 +26,8 @@ func (a *categoryUI) compactNavigation() {
 		ui.Text(func() string { return a.name(a.active.Get()) }).Style(flexible, s.SingleLine(true)).TooltipTruncated()
 		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(15), s.Height(15))
 	}).OnClick(func() { a.popup.Set(!a.popup.Peek()) })
+	a.compactTrigger = trigger
+	trigger.Style(a.arrivalStyle(allCategories))
 	ui.Popover(trigger, a.popup, func(panel ui.Element) {
 		panel.Style(s.Width(248), s.Height(func() float32 { return min(490, a.v.layout.Get().height-156) }), hairline, s.Padding(10), s.Gap(0), s.Background(s.Palette.Surface), s.Radius(16))
 		a.navigation()
@@ -37,7 +41,7 @@ func (a *categoryUI) navigation() {
 			ui.Text(v.tr(key)).Style(captionStyle, s.FontWeight(s.Medium))
 			if add {
 				space()
-				iconButton(iconAdd, v.tr(keyNewCategory), func() { a.startEdit(store.Category{}, a.choose) }).Style(s.Height(26), s.Width(26), s.Padding(5), s.TextColor(accentText)).Disabled(a.busy)
+				iconButton(iconAdd, v.tr(keyNewCategory), func() { a.startEdit(store.Category{}, a.choose) }).Style(s.Height(28), s.Width(28), s.Padding(5), s.TextColor(accentText)).Disabled(a.busy)
 			}
 		})
 	}
@@ -58,11 +62,15 @@ func (a *categoryUI) navigation() {
 		}
 		return result
 	}
-	ui.List(ids, func(id int64) int64 { return id }, func(id int64, row ui.ListRow) {
+	rows := ui.List(ids, func(id int64) int64 { return id }, func(id int64, row ui.ListRow) {
 		ui.Show(func() bool { e := a.edit.Get(); return e != nil && e.item.Peek().ID == id }, func() { a.editor(a.edit) }, func() { a.navItem(store.Category{ID: id}) })
 	}).EstimatedRowHeight(38).RowStyle(s.Of(s.Padding(0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Reorder(func(rows []int, to int) {
 		a.order(ui.MoveItems(a.list.Peek(), rows, to))
 	}).Style(pageFill, s.Padding(0), s.Gap(0), s.Background(s.Transparent))
+	if !a.narrow() {
+		a.categoryRows = rows
+		ui.OnCleanup(func() { a.categoryRows = nil })
+	}
 }
 
 func (a *categoryUI) order(list []store.Category) {
@@ -79,7 +87,10 @@ func (a *categoryUI) categoryMenu(m *ui.Menu, c store.Category, showAppearance f
 	if i < 0 {
 		return
 	}
-	m.Item(v.tr(keyRenameCategory)()).Icon(v.menuIcon(iconEdit)).OnClick(func() { a.startEdit(c, nil) })
+	rename := m.Item(v.tr(keyRenameCategory)()).Icon(v.menuIcon(iconEdit)).OnClick(func() { a.startEdit(c, nil) })
+	if runtime.GOOS != systemDarwin {
+		rename.Shortcut(0, ui.KeyF2)
+	}
 	m.Item(v.tr(keyCategoryAppearance)()).Icon(v.menuIcon(iconPalette)).OnClick(showAppearance)
 	m.Separator()
 	step := func(key, icon string, to int) {
@@ -102,9 +113,8 @@ func (a *categoryUI) categoryMenu(m *ui.Menu, c store.Category, showAppearance f
 }
 
 type appDrag struct {
-	cards []library.Card
-	grabX float32
-	shift *ui.Signal[float32]
+	cards   []library.Card
+	opacity *ui.Signal[float32]
 }
 
 func (a *categoryUI) dragCards(c library.Card) []library.Card {
@@ -112,7 +122,7 @@ func (a *categoryUI) dragCards(c library.Card) []library.Card {
 		return []library.Card{c}
 	}
 	var cards []library.Card
-	for _, item := range a.v.cards.Peek() {
+	for _, item := range a.filtered() {
 		if a.selected.PeekHas(item.ID) {
 			cards = append(cards, item)
 		}
@@ -120,29 +130,47 @@ func (a *categoryUI) dragCards(c library.Card) []library.Card {
 	return cards
 }
 
-// Follow the grab point across the grid, then keep the preview beside
-// the rail so it never covers the category under the pointer.
-func (a *categoryUI) positionDrag(d appDrag, at ui.Point) {
-	left := a.v.layout.Peek().margin + categoryRailWidth + categoryRailGap
-	d.shift.Set(float32(max(0, int(left+d.grabX-at.X+0.5))))
+// MyGo keeps the grab point under the pointer. Fade the preview over the
+// rail without changing its position or the drop target.
+func (a *categoryUI) fadeDrag(d appDrag, at ui.Point) {
+	edge := a.v.layout.Peek().margin + categoryRailWidth
+	t := min(1, max(0, (edge+categoryRailGap-at.X)/48))
+	d.opacity.Set(1 - .7*t)
 }
 
-func (a *categoryUI) bindCardDrag(cell, panel ui.Element, c library.Card) {
+func (a *categoryUI) bindCardDrag(cell, panel, frame ui.Element, c library.Card, press *mygo.Point) {
 	dragging := ui.NewSignal(false)
-	shift := ui.NewSignal(float32(0))
-	grabX := float32(-1)
-	panel.OnPointerMove(func(x, _ float32) { grabX = x })
+	opacity := ui.NewSignal(float32(1))
+	var native *ui.Signal[bool]
+	if desktopCardDrag && a.v.win != nil {
+		native = ui.NewSignal(false)
+		ui.Watch(dragging.Get, func(active, _ bool) {
+			if active && *a.v.win != nil {
+				a.previewCardDrag(c, panel.LayoutBounds(), *press, opacity, native)
+			}
+		})
+	}
 	panel.DragFrom(func() any {
 		if a.narrow() || a.busy.Peek() {
 			return nil
 		}
-		x := grabX
-		if x < 0 {
-			x = panel.Bounds().W / 2
+		opacity.Set(1)
+		cards := a.dragCards(c)
+		source := c.CategoryID
+		for _, card := range cards {
+			if card.CategoryID != source {
+				source = allCategories
+				break
+			}
 		}
-		shift.Set(0)
-		return appDrag{cards: a.dragCards(c), grabX: x, shift: shift}
-	}).OnDragging(dragging.Set)
+		a.dragSource.Set(source)
+		return appDrag{cards: cards, opacity: opacity}
+	}).OnDragging(func(active bool) { dragging.Set(active); a.dragging.Set(active) })
+	ui.OnCleanup(func() {
+		if dragging.Peek() {
+			a.dragging.Set(false)
+		}
+	})
 
 	// MyGo copies the panel without its parent. Hide only the original.
 	cell.Style(s.Dynamic(func() s.Attr {
@@ -153,10 +181,14 @@ func (a *categoryUI) bindCardDrag(cell, panel ui.Element, c library.Card) {
 	}))
 	panel.Style(s.Dynamic(func() s.Attr {
 		if dragging.Get() {
-			return s.Of(s.X(shift.Get()), s.Background(navSelectionColor), s.BorderColor(accentText))
+			if native != nil && native.Get() {
+				return s.Opacity(0)
+			}
+			return s.Opacity(opacity.Get())
 		}
 		return s.Of()
-	})).Draw(func(p *ui.Painter, r ui.Rect) {
+	}))
+	frame.Style(s.When(dragging.Get, s.Background(navSelectionColor), s.BorderColor(accentText))).Draw(func(p *ui.Painter, r ui.Rect) {
 		// Reinforce the native translucent preview so text beneath it stays faint.
 		if dragging.Peek() {
 			p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, navSelectionColor, 19)
@@ -193,6 +225,8 @@ func (a *categoryUI) navItem(c store.Category) {
 	})
 	item := ui.Row().OnHover(hovered.Set).Style(rowStyle, s.Height(36), s.Shrink(0), s.Margin(1, 0), s.Gap(0), s.Radius(10), s.Dynamic(func() s.Attr {
 		switch {
+		case a.dragging.Get() && (c.ID < 0 || c.ID == a.dragSource.Get() || a.busy.Get()):
+			return s.Opacity(.55)
 		case drop.Get():
 			return s.Of(s.Background(navSelectionColor), hairline, s.BorderColor(accentText))
 		case selected():
@@ -207,9 +241,16 @@ func (a *categoryUI) navItem(c store.Category) {
 		item.PopoverMenu(menu)
 	}
 	if c.ID >= 0 {
-		item.OnDragMove(a.positionDrag).OnDragOver(func(d appDrag, over bool) {
-			drop.Set(over && !a.busy.Peek() && slices.ContainsFunc(d.cards, func(card library.Card) bool { return card.CategoryID != c.ID }))
-		}).OnDrop(func(d appDrag, _ ui.Point) { a.move(d.cards, c.ID) })
+		a.categoryAnchors[c.ID] = item
+		ui.OnCleanup(func() {
+			if a.categoryAnchors[c.ID] == item {
+				delete(a.categoryAnchors, c.ID)
+			}
+		})
+		item.Style(a.arrivalStyle(c.ID))
+		item.OnDragMove(a.fadeDrag).OnDragOver(func(d appDrag, over bool) {
+			drop.Set(over && !a.busy.Peek() && c.ID != a.dragSource.Peek())
+		}).OnDrop(func(d appDrag, _ ui.Point) { a.move(d.cards, c.ID, false) })
 	}
 	item.Children(func() {
 		left := float32(10)
@@ -217,7 +258,28 @@ func (a *categoryUI) navItem(c store.Category) {
 			ui.Box().Style(s.Width(32), s.Padding(0, 0, 0, 4), s.Shrink(0)).Children(func() { a.appearanceButton(appearanceOpen, current.Get, nil) })
 			left = 4
 		}
-		ui.Button(emptyString).Label(label).Style(titleButtonStyle, flexible, s.Height(36), s.Padding(0, 8, 0, left), s.Gap(9), s.Radius(10), ink).OnClick(func() { a.choose(c.ID) }).Children(func() {
+		button := ui.Button(emptyString).Label(label).AccessSelected(selected).Style(titleButtonStyle, flexible, s.Height(36), s.Padding(0, 8, 0, left), s.Gap(9), s.Radius(10), ink)
+		if c.ID != 0 {
+			ui.Watch(a.focusAfterRemove.Get, func(id, _ int64) {
+				if id == c.ID && a.v.page.Peek() == pageLibrary {
+					a.focusAfterRemove.Set(0)
+					button.Focus(ui.FocusOptions{PreventScroll: true})
+				}
+			})
+		}
+		if c.ID > 0 {
+			if runtime.GOOS != systemDarwin {
+				button.KeyShortcuts(0, ui.KeyF2)
+			}
+			button.OnKey(func(k ui.KeyEvent) bool {
+				if k.Mods == 0 && (k.Key == ui.KeyF2 || (runtime.GOOS == systemDarwin && k.Key == ui.KeyEnter && selected())) {
+					a.startEdit(current.Peek(), nil)
+					return true
+				}
+				return false
+			})
+		}
+		button.OnClick(func() { button.Focus(ui.FocusOptions{PreventScroll: true}); a.choose(c.ID) }).Children(func() {
 			if c.ID <= 0 {
 				ui.Icon(icons.Must(c.Icon)).Style(s.Width(17), s.Height(17), s.Shrink(0), s.Dynamic(func() s.Attr {
 					if selected() || drop.Get() {
@@ -227,7 +289,7 @@ func (a *categoryUI) navItem(c store.Category) {
 				}))
 			}
 			ui.Text(label).Style(flexible, labelStyle, s.SingleLine(true), ink).TooltipTruncated()
-			ui.Text(func() string { return fmt.Sprint(a.count(c.ID)) }).Style(captionStyle, s.Shrink(0), s.Dynamic(func() s.Attr {
+			ui.Text(func() string { return fmt.Sprint(a.count(c.ID)) }).Style(captionStyle, s.Font(monospaceFont), s.Shrink(0), s.Dynamic(func() s.Attr {
 				if selected() || drop.Get() {
 					return s.TextColor(accentText)
 				}
@@ -235,14 +297,16 @@ func (a *categoryUI) navItem(c store.Category) {
 			}))
 		})
 		if c.ID > 0 {
-			iconButton(iconMore, func() string { return fmt.Sprintf(a.v.tr(keyCategoryMore)(), current.Get().Name) }, nil).OnFocus(focused.Set).Style(
-				s.Dynamic(func() s.Attr {
-					if showMore() {
-						return s.Of(s.Width(25), s.Height(26), s.Padding(4), s.Margin(0, 4, 0, 0))
-					}
-					return s.Of(s.Width(0), s.Height(0), s.Padding(0), s.Opacity(0))
-				}),
-			).Disabled(a.busy).PopoverMenuButton(menu, ui.PopoverMenuButtonOptions{Open: menuOpen, Placement: ui.Placement{Side: ui.SideBottom, Offset: 4}})
+			ui.Box().Style(s.Width(30), s.Height(28), s.Shrink(0)).Children(func() {
+				iconButton(iconMore, func() string { return fmt.Sprintf(a.v.tr(keyCategoryMore)(), current.Get().Name) }, nil).OnFocus(focused.Set).Style(
+					s.Width(28), s.Height(28), s.Padding(6), s.Dynamic(func() s.Attr {
+						if !showMore() {
+							return s.Opacity(0)
+						}
+						return s.Of()
+					}),
+				).Disabled(a.busy).PopoverMenuButton(menu, ui.PopoverMenuButtonOptions{Open: menuOpen, Placement: ui.Placement{Side: ui.SideBottom, Offset: 4}})
+			})
 		}
 	})
 }

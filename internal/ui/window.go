@@ -104,11 +104,14 @@ func (v *desktopShell) quitDialog(c *windowControls, quit func()) {
 		ui.Text(v.tr(keyQuitResume)).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
 		line(func() {
 			space()
-			ui.Button(v.tr(keyQuitKeep)).Style(controlStyle).OnClick(func() { c.prompt.Set(false) })
-			ui.Button(v.tr(keyQuit)).Style(inverseStyle).OnClick(func() {
-				c.prompt.Set(false)
-				c.confirmed = true
-				quit()
+			dialogActions(func() {
+				ui.Button(v.tr(keyQuitKeep)).Style(controlStyle).OnClick(func() { c.prompt.Set(false) }).AutoFocus()
+			}, func() {
+				ui.Button(v.tr(keyQuit)).Style(inverseStyle).OnClick(func() {
+					c.prompt.Set(false)
+					c.confirmed = true
+					quit()
+				})
 			})
 		})
 	})
@@ -164,24 +167,71 @@ func (c *windowControls) ensureTray() error {
 	return nil
 }
 
+// Physical order and default focus are independent. Destructive actions
+// must leave the safe choice focused on every platform.
+func dialogActions(cancel, accept func()) {
+	if runtime.GOOS == systemWindows {
+		accept()
+		cancel()
+		return
+	}
+	cancel()
+	accept()
+}
+
+func resetBounds(area mygo.Rectangle, defaults mygo.WindowOptions) mygo.Rectangle {
+	w := max(defaults.MinWidth, min(area.Width, defaults.Width))
+	h := max(defaults.MinHeight, min(area.Height, defaults.Height))
+	return mygo.Rectangle{X: area.X + max(0, (area.Width-w)/2), Y: area.Y + max(0, (area.Height-h)/2), Width: w, Height: h}
+}
 func (v *desktopShell) windowSettings() {
 	ui.Column().Style(panelStyle).Children(func() {
 		v.settingsHeading(keyStartup)
-		v.preferenceRow(keyLogin, func() string {
+		restore := ui.NewSignal(v.prefs.Peek().RestoreWorkspace)
+		ui.Watch(v.saving.Get, func(busy, _ bool) {
+			if !busy {
+				restore.Set(v.prefs.Peek().RestoreWorkspace)
+			}
+		})
+		v.switchRow(keyRestoreWorkspace, v.tr(keyWorkspaceHint), restore).Disabled(v.saving).OnChange(func() {
+			p := v.prefs.Peek()
+			p.RestoreWorkspace = restore.Peek()
+			v.savePreferences(p)
+		})
+		preferenceDivider()
+		ui.Row().Style(preferenceStyle).Children(func() {
+			ui.Button(v.tr(keyResetWindow)).Style(settingsAction).OnClick(func() {
+				if v.win == nil || *v.win == nil {
+					return
+				}
+				w := *v.win
+				area := mygo.Screen.DisplayMatching(w.Bounds()).WorkArea
+				if w.IsFullScreen() {
+					w.SetFullScreen(false)
+				}
+				if w.IsMaximized() {
+					w.Unmaximize()
+				}
+				defaults := mainWindowOptions(v.language.Peek(), false, false)
+				if area.Width > 0 && area.Height > 0 {
+					w.SetBounds(resetBounds(area, defaults))
+				} else {
+					w.SetSize(defaults.Width, defaults.Height)
+					w.Center()
+				}
+			})
+		})
+		v.switchRow(keyLogin, func() string {
 			if v.trayOn.Get() {
 				return v.tr(keyLoginTrayHint)()
 			}
 			return v.tr(keyLoginHint)()
-		}, func() {
-			preferenceSwitch(v.login).Label(v.tr(keyLogin)).Disabled(func() bool { return v.loginBusy.Get() || v.saving.Get() }).OnChange(func() { v.setLogin(v.login.Peek()) })
-		})
+		}, v.login).Disabled(func() bool { return v.loginBusy.Get() || v.saving.Get() }).OnChange(func() { v.setLogin(v.login.Peek()) })
 		if traySupported {
-			v.preferenceRow(keyTray, v.tr(keyTrayHint), func() {
-				preferenceSwitch(v.trayOn).Label(v.tr(keyTray)).Disabled(v.saving).OnChange(func() {
-					p := v.prefs.Peek()
-					p.CloseToTray = v.trayOn.Peek()
-					v.savePreferences(p)
-				})
+			v.switchRow(keyTray, v.tr(keyTrayHint), v.trayOn).Disabled(v.saving).OnChange(func() {
+				p := v.prefs.Peek()
+				p.CloseToTray = v.trayOn.Peek()
+				v.savePreferences(p)
 			})
 		}
 	})

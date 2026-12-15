@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -55,7 +56,11 @@ func (v *desktopShell) toastViewport() {
 		if t.Action != emptyString {
 			t.ActionButton().Style(quietButtonStyle, labelStyle, s.TextColor(accentText), s.Padding(4, 8), s.Shrink(0)).Children(func() { ui.Text(t.Action) })
 		}
-		t.CloseButton().Label(v.tr(keyDismiss)).Style(quietButtonStyle, s.Width(28), s.Height(28), s.Radius(14), s.Padding(7), s.Shrink(0)).Children(func() {
+		closeKey := keyDismiss
+		if t.Action != "" {
+			closeKey = keyCloseNotice
+		}
+		t.CloseButton().Label(v.tr(closeKey)).Style(quietButtonStyle, s.Width(28), s.Height(28), s.Radius(14), s.Padding(7), s.Shrink(0)).Children(func() {
 			ui.Icon(icons.Must(iconClose)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
 		})
 	})
@@ -80,7 +85,11 @@ func errorText(lang string, err error, update bool) string {
 	var status *network.StatusError
 	var transport *url.Error
 	var path *os.PathError
+	var dns *net.DNSError
+	var certificate *tls.CertificateVerificationError
 	switch {
+	case errors.Is(err, downloader.ErrCancelCleanup):
+		return tr(keyCancelCleanupFailed)
 	case errors.Is(err, network.ErrSyntheticDNS):
 		return tr(keySyntheticDns)
 	case errors.Is(err, library.ErrInvalidIcon):
@@ -92,13 +101,31 @@ func errorText(lang string, err error, update bool) string {
 	case errors.Is(err, network.ErrNoRange):
 		return tr(keyNoRange)
 	case errors.As(err, &status):
+		if status.Status == http.StatusTooManyRequests {
+			return tr(keyCheckLimited)
+		}
 		if status.Status == http.StatusNotFound {
 			if update {
 				return tr(keyNoPublicRelease)
 			}
 			return tr(keyResourceMissing)
 		}
-		return fmt.Sprintf(httpErrorFormat, tr(fieldError), status.Status)
+		key := fieldError
+		switch {
+		case status.Status == http.StatusUnauthorized || status.Status == http.StatusForbidden:
+			key = keyPermissionDenied
+		case status.Status == http.StatusGone:
+			key = keyResourceChanged
+		case status.Status >= 500:
+			key = keyServiceUnavailable
+		}
+		return fmt.Sprintf(httpErrorFormat, tr(key), status.Status)
+	case errors.As(err, &dns):
+		return tr(keyCheckDns)
+	case errors.As(err, &certificate):
+		return tr(keyCheckCertificate)
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return tr(keyTransferInterrupted)
 	case errors.Is(err, context.DeadlineExceeded):
 		return tr(keyTimeout)
 	case errors.As(err, &transport):
@@ -106,7 +133,7 @@ func errorText(lang string, err error, update bool) string {
 	case errors.As(err, &path):
 		return tr(keyFileFailed)
 	default:
-		return err.Error()
+		return tr(keyErrorUnknown)
 	}
 }
 

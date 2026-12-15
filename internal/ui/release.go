@@ -63,22 +63,18 @@ func releaseURL(r github.Release) string {
 }
 
 func (v *desktopShell) beginQuery() bool {
-	if v.busy.Peek() {
+	if v.querying.Peek() {
 		return false
 	}
 	// Only Enter and the version picker need a header message. Buttons
 	// already show their own progress while their work is pending.
-	if v.actionPending == nil {
-		v.status.Set(keyWorking)
-	} else {
-		v.status.Set(emptyString)
-	}
-	v.busy.Set(true)
+	v.queryNotice.Set(v.actionPending == nil)
+	v.querying.Set(true)
 	return true
 }
 
 func (v *desktopShell) queryRelease(input string) {
-	if v.busy.Peek() {
+	if v.querying.Peek() {
 		return
 	}
 	v.input.Set(input)
@@ -107,14 +103,14 @@ func (v *desktopShell) composer() {
 		line(func() {
 			ui.Row().Style(flexible, recessed, s.Height(38), s.Radius(11), s.Padding(0, 10, 0, 16), s.Align(s.Center), s.Gap(4)).Children(func() {
 				ui.Icon(icons.Must(iconSearch)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
-				ui.TextInput(v.input).Placeholder(v.tr(keyPlaceholder)).OnSubmit(func() { v.queryRelease(v.input.Peek()) }).Style(flexible, s.Height(34), bodyStyle, s.BorderWidth(float32(0)), s.Background(s.Transparent), s.Padding(0, 4))
+				ui.TextInput(v.input).Placeholder(v.tr(keyPlaceholder)).OnTextKey(formKeys(func() { v.queryRelease(v.input.Peek()) }, nil)).Style(flexible, s.Height(34), bodyStyle, s.BorderWidth(float32(0)), s.Background(s.Transparent), s.Padding(0, 4))
 				ui.Show(func() bool { return hasResult() && len(v.recent.Get()) > 0 }, func() {
 					iconButton(iconTime, v.tr(keyReleaseRecent), func() { showRecent.Set(!showRecent.Peek()) }).Expanded(showRecent.Get)
 				})
 				iconButton(iconClipboard, v.tr(keyPaste), func() { v.input.Set(strings.TrimSpace(v.window.Clipboard().Text())) })
 				ui.Show(func() bool { return v.input.Get() != emptyString }, func() { iconButton(iconClose, v.tr(keyReleaseClear), func() { v.input.Set(emptyString) }) })
 			})
-			v.ioAction(iconSearch, v.tr(keyQuery), func() { v.queryRelease(v.input.Peek()) }).Style(primaryStyle, releaseAction, s.Height(38), s.Radius(11), s.Padding(0, 22)).Disabled(v.busy)
+			v.ioAction(iconSearch, v.tr(keyQuery), func() { v.queryRelease(v.input.Peek()) }).Style(primaryStyle, releaseAction, s.Height(38), s.Radius(11), s.Padding(0, 22)).Disabled(v.querying)
 		})
 		disclosure(func() bool { return len(v.recent.Get()) > 0 && (!hasResult() || showRecent.Get()) }, s.Gap(0), func() {
 			line(func() {
@@ -126,7 +122,7 @@ func (v *desktopShell) composer() {
 								return s.TextColor(accentText)
 							}
 							return s.TextColor(s.Palette.TextMuted)
-						})).Disabled(v.busy)
+						})).Disabled(v.querying)
 					})
 				})
 				ui.Show(func() bool { return !hasResult() && v.layout.Get().width >= 960 }, func() {
@@ -137,6 +133,23 @@ func (v *desktopShell) composer() {
 			})
 		})
 	})
+}
+
+func (v *desktopShell) publishRelease(input string, r github.Release) {
+	v.resultInput.Set(input)
+	v.release.Set(r)
+}
+func (v *desktopShell) resultMatchesInput() bool {
+	original := v.resultInput.Get()
+	if original == "" {
+		return true
+	}
+	a, err := github.Parse(original)
+	if err != nil {
+		return false
+	}
+	b, err := github.Parse(v.input.Get())
+	return err == nil && b.AssetURL == "" && strings.EqualFold(a.Owner, b.Owner) && strings.EqualFold(a.Repo, b.Repo) && a.Tag == b.Tag
 }
 
 func (v *desktopShell) releaseContent() {
@@ -195,7 +208,15 @@ func (v *desktopShell) releaseContent() {
 				}).Style(whiteButton, releaseAction)
 			})
 		})
-		ui.Column().Style(panelStyle, pageFill, s.Padding(16, 10, 12, 20), s.Gap(8)).Children(func() { v.releaseAssets(v.release.Get, true) })
+		ui.Column().Style(panelStyle, pageFill, s.Padding(16, 10, 12, 20), s.Gap(8)).Children(func() {
+			ui.Column().Hidden(func() bool { return !v.resultMatchesInput() }).Style(pageFill, s.Gap(8)).Children(func() { v.releaseAssets(v.release.Get, nil) })
+			ui.Show(func() bool { return !v.resultMatchesInput() }, func() {
+				ui.Button(func() string {
+					r := v.release.Get()
+					return fmt.Sprintf(v.tr(keyPreviousRelease)(), r.Owner+pathSlash+r.Repo)
+				}).Style(controlStyle, s.AlignSelf(s.Center)).OnClick(func() { v.input.Set(v.resultInput.Peek()) })
+			})
+		})
 	})
 }
 
@@ -253,7 +274,9 @@ func (v *desktopShell) releasePicker() {
 			return s.Width(136)
 		}
 		return s.Width(214)
-	})).Disabled(func() bool { return v.busy.Get() || v.app == nil || releaseURL(v.release.Get()) == emptyString }).OnClick(func() { open.Set(!open.Peek()) })
+	})).Disabled(func() bool {
+		return !v.resultMatchesInput() || v.querying.Get() || v.app == nil || releaseURL(v.release.Get()) == emptyString
+	}).OnClick(func() { open.Set(!open.Peek()) })
 	trigger.Children(func() {
 		ui.Text(func() string {
 			return v.release.Get().Tag
@@ -314,7 +337,7 @@ func (v *desktopShell) releasePicker() {
 									return s.Background(navSelectionColor)
 								}
 								return s.Of(s.Background(s.Transparent), s.Hover(s.Background(s.Palette.SurfaceHover)))
-							})).Disabled(func() bool { return v.busy.Get() || releaseURL(item) == emptyString }).OnClick(func() {
+							})).Disabled(func() bool { return v.querying.Get() || releaseURL(item) == emptyString }).OnClick(func() {
 								open.Set(false)
 								if link := releaseURL(item); link != emptyString && item.Tag != r.Tag {
 									v.queryRelease(link)

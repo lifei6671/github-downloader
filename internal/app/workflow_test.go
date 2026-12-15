@@ -80,6 +80,8 @@ func TestPreferencesReconcileAndClear(t *testing.T) {
 	p := Defaults()
 	p.Directory = dir
 	p.CloseToTray = true
+	p.RestoreWorkspace = true
+	p.Workspace = Workspace{Page: "my_apps", Order: "by_name", Category: 3}
 	p.Language = languageEnglish
 	p.Theme = themeDark
 	p.MaxActive = 2

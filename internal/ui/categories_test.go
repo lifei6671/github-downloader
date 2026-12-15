@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/library"
@@ -68,6 +69,30 @@ func TestCategoryFilterAndSelection(t *testing.T) {
 	tt.Frame()
 	if a.organizing.Peek() || a.selected.PeekLen() != 0 {
 		t.Fatal("organize mode did not exit")
+	}
+}
+
+func TestOrganizeClearSelection(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	a := &v.categories
+	click(t, tt, v.tr(keyOrganizeApps)())
+	click(t, tt, v.tr(keySelectVisible)())
+	click(t, tt, v.tr(keySearchApps)())
+	tt.Type(testMotrix)
+	tt.Frame()
+	if a.selected.PeekLen() != 1 || len(a.parked) != 5 {
+		t.Fatal("expected a filtered selection")
+	}
+	click(t, tt, v.tr(keyClearSelection)())
+	a.search.Set("")
+	tt.Frame()
+	if !a.organizing.Peek() || a.selected.PeekLen() != 0 || len(a.parked) != 0 || a.pivot != 0 {
+		t.Fatal("cancel should clear the batch without leaving organize mode")
+	}
+	pressCard(t, tt, testLocalSend)
+	click(t, tt, v.tr(keyFinishOrganizing)())
+	if a.organizing.Peek() || a.selected.PeekLen() != 0 || v.cards.Peek()[1].CategoryID != 2 {
+		t.Fatal("finish changed a category or left a pending selection")
 	}
 }
 
@@ -171,12 +196,12 @@ func TestCategoryScreens(t *testing.T) {
 		click(t, tt, v.tr(keyNewCategory)())
 		capture("picker")
 		if !tt.HasText(v.tr(keyCategoryName)()) || !tt.HasText(v.tr(keyRepoInput)()) {
-			t.Fatal("picker should edit inside parent dialog")
+			t.Fatal("picker should edit inside the add form")
 		}
 		tt.KeyPress(0, ui.KeyEscape)
 		tt.Frame()
 		if !tt.HasText(v.tr(keyRepoInput)()) {
-			t.Fatal("closed parent dialog")
+			t.Fatal("closed the add form")
 		}
 	}
 }
@@ -315,6 +340,12 @@ func TestCategoryManager(t *testing.T) {
 	if err != nil || len(a.list.Peek()) != 1 || entries[1].CategoryID != 0 {
 		t.Fatal(err, entries)
 	}
+	click(t, tt, v.tr(keyUndoMove)())
+	run()
+	entries, err = db.Library(t.Context())
+	if err != nil || len(a.list.Peek()) != 2 || a.list.Peek()[0].Name != "Tools2" || entries[1].CategoryID != a.list.Peek()[0].ID || v.cards.Peek()[1].CategoryID != entries[1].CategoryID {
+		t.Fatal(err, entries, a.list.Peek())
+	}
 }
 
 func TestCategoryMoveAndUndo(t *testing.T) {
@@ -330,7 +361,7 @@ func TestCategoryMoveAndUndo(t *testing.T) {
 		savePreview(t, filepath.Join(dir, "category-undo.png"), tt.Image())
 	}
 	entries, err := db.Library(ctx)
-	if err != nil || entries[0].CategoryID != 0 || entries[1].CategoryID != 0 || !v.categories.organizing.Peek() {
+	if err != nil || entries[0].CategoryID != 0 || entries[1].CategoryID != 0 || !v.categories.organizing.Peek() || v.categories.flight.Peek() != nil {
 		t.Fatal(err, entries)
 	}
 	click(t, tt, v.tr(keyUndoMove)())
@@ -341,6 +372,134 @@ func TestCategoryMoveAndUndo(t *testing.T) {
 	}
 }
 
+func TestCategoryFlightAfterCommit(t *testing.T) {
+	tt, v, db, run := categoryDBFixture(t)
+	a := &v.categories
+	tt.SetReduceMotion(false)
+	click(t, tt, "Dev")
+	click(t, tt, v.tr(keyOrganizeApps)())
+	pressCard(t, tt, testMotrix)
+	pressCard(t, tt, testNeovim)
+	first, _ := tt.Find(testMotrix)
+	click(t, tt, v.tr(keyMoveToCategory)())
+	click(t, tt, "Tools")
+	if a.flight.Peek() != nil || a.selected.PeekLen() != 2 {
+		t.Fatal("a pending write must leave the selection intact")
+	}
+	run()
+	f := a.flight.Peek()
+	if f == nil || len(f.cards) != 2 || f.to != 2 || f.cards[3].delay <= f.cards[1].delay {
+		t.Fatal("missing staggered flight", f)
+	}
+	if !tt.HasText(fmt.Sprintf(v.tr(keyCategoryBatchMoved)(), 2, "Tools")) {
+		t.Fatal("missing committed batch count")
+	}
+	if !a.categoryAnchors[2].Bounds().Contains(f.frame.Peek().target) || len(a.filtered()) != 1 {
+		t.Fatal("wrong destination or stale source category")
+	}
+	// The source rows have left the grid. Only their non-interactive copies
+	// can still render here, and they should be smaller and moving left.
+	moving, ok := tt.Find(testMotrix)
+	if !ok || moving.W >= first.W || moving.Center().X >= first.Center().X {
+		t.Fatal("expected a shrinking, moving card", first, moving)
+	}
+	for _, n := range tt.Access().Nodes {
+		if n.Label == testMotrix || n.Label == testOwner0Motrix {
+			t.Fatal("animation exposed a duplicate interactive card")
+		}
+	}
+	click(t, tt, v.tr(keyUndoMove)())
+	run()
+	entries, err := db.Library(t.Context())
+	if err != nil || a.flight.Peek() != nil || len(a.filtered()) != 3 || entries[0].CategoryID != 1 || entries[2].CategoryID != 1 {
+		t.Fatal("undo during flight", err, entries)
+	}
+}
+
+func TestCategoryFlightDestinations(t *testing.T) {
+	for _, narrow := range []bool{false, true} {
+		tt, v, _, run := categoryDBFixture(t)
+		a := &v.categories
+		tt.SetReduceMotion(false)
+		if narrow {
+			tt.Resize(820, 640)
+		} else {
+			list := a.list.Peek()
+			for i := range 36 {
+				list = append([]store.Category{{ID: int64(i + 3), Name: fmt.Sprint(i)}}, list...)
+			}
+			a.list.Set(list)
+		}
+		tt.Frame()
+		click(t, tt, v.tr(keyOrganizeApps)())
+		pressCard(t, tt, testMotrix)
+		pressCard(t, tt, testLocalSend)
+		a.move(a.dragCards(v.cards.Peek()[0]), 2, true)
+		run()
+		f := a.flight.Peek()
+		target := a.categoryAnchors[2]
+		if narrow {
+			target = a.compactTrigger
+		}
+		if f == nil || len(f.cards) != 1 || f.cards[1].card.ID != 1 || target.Shown().Empty() || !target.Bounds().Contains(f.frame.Peek().target) {
+			t.Fatal("missing destination or animated an unchanged entry", narrow, target.Bounds(), f)
+		}
+		tt.Advance(time.Second)
+		if a.flight.Peek() != nil || a.selected.PeekLen() != 0 || !tt.HasExactText(testMotrix) || !tt.HasText(v.tr(keyUndoMove)()) {
+			t.Fatal("animation did not settle back into the smart view")
+		}
+	}
+}
+
+func TestFailedCategoryMoveKeepsSelection(t *testing.T) {
+	tt, v, db, run := categoryDBFixture(t)
+	tt.SetReduceMotion(false)
+	click(t, tt, v.tr(keyOrganizeApps)())
+	pressCard(t, tt, testMotrix)
+	// Simulate an independently changed source. The store rejects the batch.
+	if err := db.MoveApps(t.Context(), []store.CategoryMove{{EntryID: 1, From: 1, To: 0}}); err != nil {
+		t.Fatal(err)
+	}
+	click(t, tt, v.tr(keyMoveToCategory)())
+	click(t, tt, "Tools")
+	run()
+	if v.categories.flight.Peek() != nil || !v.categories.selected.PeekHas(1) || !tt.HasText(v.tr(keyCategoryFailed)()) {
+		t.Fatal("failed write should leave the card selected with an error")
+	}
+}
+
+func TestCategoryFlightInterruption(t *testing.T) {
+	for _, action := range []string{"resize", "page", "reduce motion", "finish"} {
+		t.Run(action, func(t *testing.T) {
+			tt, v, db, run := categoryDBFixture(t)
+			tt.SetReduceMotion(false)
+			click(t, tt, v.tr(keyOrganizeApps)())
+			pressCard(t, tt, testMotrix)
+			click(t, tt, v.tr(keyMoveToCategory)())
+			click(t, tt, "Tools")
+			run()
+			if v.categories.flight.Peek() == nil {
+				t.Fatal("no flight to interrupt")
+			}
+			switch action {
+			case "resize":
+				tt.Resize(820, 640)
+			case "page":
+				v.page.Set(pageSettings)
+			case "reduce motion":
+				tt.SetReduceMotion(true)
+			case "finish":
+				click(t, tt, v.tr(keyFinishOrganizing)())
+			}
+			tt.Frame()
+			entries, err := db.Library(t.Context())
+			if err != nil || v.categories.flight.Peek() != nil || entries[0].CategoryID != 2 {
+				t.Fatal("interruption should stop only the animation", err, entries)
+			}
+		})
+	}
+}
+
 func categoryPoint(t *testing.T, tt *ui.Tester, name string) ui.Point {
 	t.Helper()
 	r, ok := tt.Find(name)
@@ -348,6 +507,85 @@ func categoryPoint(t *testing.T, tt *ui.Tester, name string) ui.Point {
 		t.Fatal(name, tt.Texts())
 	}
 	return r.Center()
+}
+
+func TestCardCategoryInCompactGrid(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	tt.Resize(940, 890)
+	tt.Frame()
+	a := &v.categories
+	// With the rail collapsed these labels must come from the cards.
+	if !a.narrow() || !tt.HasExactText("Dev") || !tt.HasExactText(v.tr(keyUncategorized)()) {
+		t.Fatal(tt.Texts())
+	}
+	long := "开发工具与实用程序测试分类"
+	a.list.Set([]store.Category{{ID: 1, Name: long, Icon: iconCodeSSlash, Color: "blue"}, {ID: 2, Name: "Tools"}})
+	tt.Frame()
+	label, ok := tt.Find(long)
+	if !ok || label.W == 0 || label.W > 88 || tt.HasExactText("Dev") {
+		t.Fatal(label, tt.Texts())
+	}
+	a.choose(1)
+	tt.Frame()
+	if strings.Count(strings.Join(tt.Texts(), "\n"), long) < 2 {
+		t.Fatal("category missing from its own cards", tt.Texts())
+	}
+}
+
+func TestCardCategorySharesMetadataRow(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	card := v.cards.Peek()[0]
+	card.Metadata.Language = "Rust"
+	v.cards.Set([]library.Card{card})
+	for _, width := range []int{940, 860} {
+		tt.Resize(float32(width), 850)
+		tt.Frame()
+		tt.Frame()
+		category, ok := tt.Find("Dev")
+		lang, found := tt.Find("Rust")
+		if !ok || !found || category.X < lang.X+lang.W || category.Center().Y < lang.Y || category.Center().Y > lang.Y+lang.H {
+			t.Fatalf("width %d: category %v should follow language %v", width, category, lang)
+		}
+	}
+}
+
+func TestCardDragBoundsAcrossWindow(t *testing.T) {
+	client := mygo.Rectangle{X: -1400, Y: 83, Width: 1180, Height: 800}
+	panel := ui.Rect{X: 240, Y: 200, W: 300, H: 274}
+	press := mygo.Point{X: -1023, Y: 351}
+	for _, pt := range []mygo.Point{{X: -1430, Y: 452}, {X: 125, Y: 57}, press} {
+		box := cardDragBounds(client, panel, 1.25, press, pt)
+		if box.X+77 != pt.X || box.Y+18 != pt.Y || box.Width != 375 || box.Height != 343 {
+			t.Fatalf("lost grab at %v: %v", pt, box)
+		}
+	}
+}
+
+func TestCardDragOutsideAndBack(t *testing.T) {
+	tt, v, _, run := categoryDBFixture(t)
+	from, to := categoryPoint(t, tt, testMotrix), categoryPoint(t, tt, "Tools")
+	outside := ui.Point{X: -40, Y: to.Y}
+	for _, back := range []bool{false, true} {
+		tt.Press(from, 0)
+		tt.MoveTo(to)
+		tt.MoveTo(outside)
+		if !v.categories.dragging.Peek() {
+			t.Fatal("drag stopped at window edge")
+		}
+		if !back {
+			tt.Release(outside)
+			if v.categories.dragging.Peek() || v.categories.busy.Peek() || v.categories.count(2) != 1 {
+				t.Fatal("release outside should cancel the drag")
+			}
+			continue
+		}
+		tt.MoveTo(to)
+		tt.Release(to)
+		run()
+		if v.categories.dragging.Peek() || v.categories.count(2) != 2 {
+			t.Fatal("drop after re-entry failed")
+		}
+	}
 }
 
 func TestCategoryDragPreview(t *testing.T) {
@@ -371,34 +609,58 @@ func TestCategoryDragPreview(t *testing.T) {
 		tt.MoveTo(ui.Point{X: from.X - 20, Y: from.Y})
 		tt.Frame()
 		assertTextContrast(t, tt, name, card)
-		tt.MoveTo(to)
-		tt.Frame()
-		if dir := os.Getenv(testStitchPreview); dir != "" {
-			savePreview(t, filepath.Join(dir, fmt.Sprintf("drag-dark-%t.png", dark)), tt.Image())
-		}
-		// The preview body to the right of the pointer should be mostly
-		// tinted, even over another card. Allow text and anti-aliasing.
-		img := tt.Image()
-		theme := v.light
-		if dark {
-			theme = v.dark
-		}
-		fill := theme.Resolve(navSelectionColor)
-		absDiff := func(a, b uint8) uint8 { return max(a, b) - min(a, b) }
-		matches, samples := 0, 0
-		left := v.layout.Peek().margin + categoryRailWidth + categoryRailGap
-		for y := int(to.Y - card.H/3); y < int(to.Y-card.H/12); y++ {
-			for x := int(left + card.W/4); x < int(left+card.W*2/3); x++ {
-				c := img.RGBAAt(x, y)
-				if absDiff(c.R, fill.R) < 16 && absDiff(c.G, fill.G) < 16 && absDiff(c.B, fill.B) < 16 {
-					matches++
+		// The preview should stay tinted over other cards in the grid.
+		gridPoint := ui.Point{X: from.X - card.W + 20, Y: to.Y}
+		checkGridPreview := func() {
+			tt.MoveTo(gridPoint)
+			tt.Frame()
+			img := tt.Image()
+			theme := v.light
+			if dark {
+				theme = v.dark
+			}
+			fill := theme.Resolve(navSelectionColor)
+			absDiff := func(a, b uint8) uint8 { return max(a, b) - min(a, b) }
+			matches, samples := 0, 0
+			left := gridPoint.X - (from.X - card.X)
+			for y := int(to.Y - card.H/3); y < int(to.Y-card.H/12); y++ {
+				for x := int(left + card.W/4); x < int(left+card.W*2/3); x++ {
+					c := img.RGBAAt(x, y)
+					if absDiff(c.R, fill.R) < 16 && absDiff(c.G, fill.G) < 16 && absDiff(c.B, fill.B) < 16 {
+						matches++
+					}
+					samples++
 				}
-				samples++
+			}
+			if matches*2 <= samples {
+				t.Errorf("dark=%t: drag background visible in %d/%d samples", dark, matches, samples)
 			}
 		}
-		if matches*2 <= samples {
-			t.Errorf("dark=%t: drag background visible in %d/%d samples", dark, matches, samples)
+		checkGridPreview()
+		// Move horizontally within one target. Its highlight doesn't change,
+		// so the moving pixels below the list must belong to the preview.
+		tt.MoveTo(ui.Point{X: to.X + 60, Y: to.Y})
+		tt.Frame()
+		before := tt.Image()
+		tt.MoveTo(to)
+		tt.Frame()
+		after := tt.Image()
+		if dir := os.Getenv(testStitchPreview); dir != "" {
+			savePreview(t, filepath.Join(dir, fmt.Sprintf("drag-dark-%t.png", dark)), after)
 		}
+		moved := 0
+		for y := int(to.Y + 32); y < int(to.Y+card.H/2); y++ {
+			for x := int(to.X) - 80; x < int(to.X)+80; x++ {
+				if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
+					moved++
+				}
+			}
+		}
+		if moved < 300 {
+			t.Errorf("dark=%t: preview stopped at the sidebar (%d changed pixels)", dark, moved)
+		}
+		checkGridPreview()
+		tt.MoveTo(to)
 		tt.KeyPress(0, ui.KeyEscape)
 		tt.Release(to)
 		tt.Frame()

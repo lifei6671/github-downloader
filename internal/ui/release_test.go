@@ -30,7 +30,7 @@ func TestReleaseProgressStaysOnTrigger(t *testing.T) {
 			if !v.beginQuery() {
 				t.Fatal("query unexpectedly blocked")
 			}
-			v.work(func() { v.busy.Set(false) })
+			v.work(func() { v.querying.Set(false) })
 		}
 		v.requery = v.query
 		for _, name := range []string{wantQuery, wantRefreshPage} {

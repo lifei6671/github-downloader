@@ -13,7 +13,14 @@ import (
 	"github.com/lifei6671/github-downloader/internal/network"
 )
 
+type Workspace struct {
+	Page, Order string
+	Category    int64
+}
+
 type Preferences struct {
+	RestoreWorkspace           bool
+	Workspace                  Workspace
 	Theme, Language, Directory string
 	Mapping, CloseToTray       bool
 	DoHProviders               network.DoHSelection
@@ -86,6 +93,9 @@ func (a *App) load(ctx context.Context) error {
 	return nil
 }
 func (a *App) Save(ctx context.Context, p Preferences) error {
+	if !p.RestoreWorkspace {
+		p.Workspace = Workspace{}
+	}
 	if !p.valid() {
 		return errors.New(errMsgInvalidPreferences)
 	}

@@ -109,6 +109,86 @@ func TestFavoriteStampOnlyInAllApps(t *testing.T) {
 	checkStamp(false)
 }
 
+func TestGridKeyboardCursorOutline(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		tt, v := categoryFixture(t, dark)
+		click(t, tt, v.tr(keyOrganizeApps)())
+		tt.Advance(time.Second)
+		first := v.categories.filtered()[0]
+		cell, ok := tt.Find(first.Name())
+		if !ok {
+			t.Fatal("missing first cell")
+		}
+		edge := func() int {
+			im := tt.Image()
+			sum := 0
+			for x := int(cell.X); x < int(cell.X)+12; x++ {
+				sum += int(im.RGBAAt(x, int(cell.Center().Y)).R)
+			}
+			return sum
+		}
+		tt.Key(0, ui.KeyHome)
+		tt.Frame()
+		focused := edge()
+		tt.Key(0, ui.KeyRight)
+		tt.Frame()
+		if d := edge() - focused; d > -25 && d < 25 {
+			t.Errorf("dark=%t: cursor outline did not follow keyboard navigation (%d)", dark, d)
+		}
+		if v.categories.selected.PeekLen() != 0 {
+			t.Fatal("moving focus changed selection")
+		}
+	}
+}
+
+func TestCardSelectionKeepsVersionContrast(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		tt, v := categoryFixture(t, dark)
+		v.cards.Set(sampleCards(1))
+		tt.Advance(time.Second)
+		cell, ok := tt.Find(testMotrix)
+		if !ok {
+			t.Fatal("missing card")
+		}
+		edge := func() int { return int(tt.Image().RGBAAt(int(cell.X+3), int(cell.Center().Y)).G) }
+		idle := edge()
+		check := func(state string) {
+			t.Helper()
+			tt.Advance(time.Second)
+			if diff := edge() - idle; diff < -15 || diff > 15 {
+				t.Errorf("%s dark=%v: grid painted the card gutter (delta %d)", state, dark, diff)
+			}
+			for _, label := range []string{testV120, testV200} {
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatal("missing version", label)
+				}
+				assertTextContrast(t, tt, label, r)
+			}
+		}
+		// Closing details leaves the cursor on the card. Clicking its body
+		// gives the grid focus without selecting anything for batch actions.
+		click(t, tt, v.cards.Peek()[0].Repo)
+		if v.inspecting.Peek().id != 1 {
+			t.Fatal("details did not open")
+		}
+		tt.Key(0, ui.KeyEscape)
+		check("after details")
+		tt.ClickAt(cell.Center())
+		check("grid focused")
+		tt.ClickAt(ui.Point{X: cell.X + 3, Y: cell.Center().Y})
+		check("card edge")
+		if !v.categories.grid.Focused() || v.categories.selected.PeekLen() != 0 {
+			t.Fatal("unexpected focus or batch selection")
+		}
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if v.inspecting.Peek().id != 1 {
+			t.Fatal("keyboard activation lost")
+		}
+	}
+}
+
 func TestCardTitleHoverKeepsContrast(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)

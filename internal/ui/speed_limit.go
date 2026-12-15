@@ -109,7 +109,7 @@ func (v *desktopShell) speedLimitRow() {
 					}
 					return s.BorderColor(accentText)
 				})).Children(func() {
-					field := ui.TextInput(input).Placeholder(v.tr(keySpeedPlaceholder)).OnSubmit(save)
+					field := ui.TextInput(input).Placeholder(v.tr(keySpeedPlaceholder)).OnTextKey(formKeys(save, nil))
 					field.SetTextSelection(0, len(input.Peek())).Label(v.tr(keySpeedCustom)).Disabled(v.saving).Style(flexible, s.FontSize(12), s.Height(28), s.Padding(0), s.Background(s.Transparent), s.BorderWidth(float32(0))).AutoFocus()
 					ui.Text(v.tr(keySpeedUnit)).Style(captionStyle)
 				})

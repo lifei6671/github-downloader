@@ -14,12 +14,14 @@ import (
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
 )
 
 type assetStatus struct {
 	id, state, path string
 	bytes           int64
 	completedAt     time.Time
+	restart         bool
 }
 
 type assetMatches []assetStatus
@@ -67,7 +69,7 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 				continue
 			}
 			if match(a, downloader.Resource{Tag: h.Tag, AssetID: h.AssetID, ReleaseID: h.ReleaseID, UpdatedAt: h.UpdatedAt, SHA256: h.FinalSHA256, Size: h.Size}) {
-				out[a] = append(out[a], assetStatus{h.TaskID, downloader.StateCompleted, h.Path, h.Size, h.CompletedAt})
+				out[a] = append(out[a], assetStatus{h.TaskID, downloader.StateCompleted, h.Path, h.Size, h.CompletedAt, false})
 				indexed[h.TaskID] = true
 			}
 		}
@@ -88,7 +90,7 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 				continue
 			}
 		}
-		out[a] = append(out[a], assetStatus{t.ID, t.State, t.Path, t.Resource.Size, t.CompletedAt})
+		out[a] = append(out[a], assetStatus{t.ID, t.State, t.Path, t.Resource.Size, t.CompletedAt, t.Error == network.ErrNoRange.Error()})
 	}
 	return out
 }
@@ -189,6 +191,16 @@ func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, che
 			}
 			return fmt.Sprintf(v.tr(key)(), len(picked.Get()), size(total))
 		}).Style(captionStyle, s.FontWeight(s.Medium), s.MinWidth(0), s.Shrink(1), s.SingleLine(true)).TooltipTruncated()
+		hidden := func() int {
+			n := len(picked.Get())
+			for _, a := range visible() {
+				if checks()[a].Get() {
+					n--
+				}
+			}
+			return n
+		}
+		ui.Text(func() string { return fmt.Sprintf(v.tr(keyHiddenPicked)(), hidden()) }).Hidden(func() bool { return hidden() <= 0 }).Style(captionStyle, s.TextColor(accentText), s.SingleLine(true), s.Shrink(1)).TooltipTruncated()
 		space()
 		ui.Text(func() string { return fmt.Sprintf(v.tr(keyTaskFree)(), size(int64(v.volume.Get().Available))) }).Hidden(func() bool { return v.volume.Get().Total == 0 }).Style(captionStyle, s.SingleLine(true), s.Shrink(0))
 		v.ioAction(keyDownload, v.tr(keyDownloadSelected), func() { submit(picked.Get()) }).Disabled(func() bool { return len(picked.Get()) == 0 }).Style(primaryStyle, assetActionStyle)
@@ -225,8 +237,18 @@ func (v *desktopShell) assetAction(status func() assetStatus, download func(), b
 			label := keyResume
 			if st.state == downloader.StateFailed {
 				label = keyAssetRetry
+				if st.restart {
+					label = keyRestartDownload
+				}
 			}
-			v.ioButton(v.tr(label), func() { v.showDownloads(); v.resume(st.id) }).Style(assetSecondary, assetActionStyle)
+			v.ioButton(v.tr(label), func() {
+				v.showDownloads()
+				if label == keyRestartDownload {
+					v.restartDownload(st.id)
+				} else {
+					v.resume(st.id)
+				}
+			}).Style(assetSecondary, assetActionStyle)
 		case "", keyAssetMissing:
 			v.ioAction(keyDownload, v.tr(keyDownload), download).Style(button, assetActionStyle)
 		default:

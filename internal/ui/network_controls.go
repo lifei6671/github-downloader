@@ -353,7 +353,7 @@ func (v *desktopShell) relayList() {
 						return s.Of()
 					})).Children(func() {
 						v.ioButton(v.tr(keyCheck), func() { v.probeRelay(r.ID) }).Label(func() string { return v.tr(keyCheck)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Height(30), s.Padding(0, 6), s.FontSize(13), s.TextColor(accentText)).Disabled(func() bool { return v.probing.Get() != emptyString })
-						v.ioButton(v.tr(keyServicePolicy), func() { v.openPolicy(source.PolicyURL) }).Label(func() string { return v.tr(keyServicePolicy)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Height(30), s.Padding(0, 6), s.FontSize(13), s.TextColor(accentText))
+						v.ioButton(v.tr(keyServicePolicy), func() { v.openPolicy(source.PolicyURL) }).Label(func() string { return v.tr(keyServicePolicy)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Cursor(s.CursorPointer), s.Height(30), s.Padding(0, 6), s.FontSize(13), s.TextColor(accentText))
 					})
 				})
 			})

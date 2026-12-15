@@ -12,5 +12,6 @@ const (
 
 // main.go
 const (
-	fieldError = "error"
+	fieldError       = "error"
+	keyStartupFailed = "startup_failed"
 )

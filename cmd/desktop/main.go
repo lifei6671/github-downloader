@@ -17,18 +17,21 @@ func main() {
 	}
 	a, err := app.Open(context.Background(), emptyString, false)
 	if err != nil {
-		mygo.App.WhenReady(func() { mygo.Dialog.Error(locales.T(languageChinese, fieldError), err.Error()); mygo.App.Quit() })
+		mygo.App.WhenReady(func() {
+			mygo.Dialog.Error(locales.T(languageChinese, fieldError), locales.T(languageChinese, keyStartupFailed))
+			mygo.App.Quit()
+		})
 		if runErr := mygo.App.Run(); runErr != nil {
-			log.Print(runErr)
+			log.Printf("startup: %T", runErr)
 		}
 		return
 	}
 	err = ui.Run(a)
 	closeErr := a.Close()
 	if err != nil {
-		log.Print(err)
+		log.Printf("desktop: %T", err)
 	}
 	if closeErr != nil {
-		log.Print(closeErr)
+		log.Printf("shutdown: %T", closeErr)
 	}
 }

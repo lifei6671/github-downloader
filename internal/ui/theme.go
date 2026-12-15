@@ -34,13 +34,13 @@ var (
 	inverse           = pair(inverseLightHex, inverseDarkHex)
 	onInverse         = pair(onInverseLightHex, inverseLightHex)
 	separatorColor    = pair(separatorColorLightHex, separatorColorDarkHex)
-	captionStyle      = s.Of(s.FontSize(12), s.FontWeight(s.Regular), s.TextColor(s.Palette.TextMuted))
+	captionStyle      = s.Of(s.FontFeatures("tnum"), s.FontSize(12), s.FontWeight(s.Regular), s.TextColor(s.Palette.TextMuted))
 	headingStyle      = s.Of(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
-	metricStyle       = s.Of(s.FontSize(36), s.FontWeight(s.Semibold), s.TextColor(white), s.SingleLine(true))
+	metricStyle       = s.Of(s.FontFeatures("tnum"), s.FontSize(36), s.FontWeight(s.Semibold), s.TextColor(white), s.SingleLine(true))
 	hairline          = s.Of(s.BorderWidth(float32(.5)), s.BorderColor(separatorColor))
 	// MyGo interpolates an unset foreground through transparent on hover
 	// exit and deselection. Use the theme's explicit text color as the starting point.
-	quietButtonStyle = s.Of(buttonMotion, s.TextColor(s.Palette.Text), s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Radius(8), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	quietButtonStyle = s.Of(buttonMotion, s.FocusVisible(s.Shadow(s.BoxShadow{Inset: true, Spread: 1, Color: s.Palette.Focus})), s.TextColor(s.Palette.Text), s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Radius(8), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
 	titleButtonStyle = s.Of(quietButtonStyle, s.Hover(s.Background(s.Transparent), s.TextColor(accentText)), s.Pressed(s.Background(s.Transparent), s.TextColor(accentText)))
 	// The small contact shadow defines the edge. The broader shadow falls
 	// away on press, leaving a recessed top edge without moving the label.
@@ -75,7 +75,7 @@ var (
 )
 
 func badgeStyle(ink, fill s.Color) s.Attr {
-	return s.Of(s.FontSize(12), s.SingleLine(true), s.Shrink(0), s.Padding(2, 7), s.Radius(6), hairline, s.BorderColor(pair(hex12244517, hexFFFFFF21)), s.FontWeight(s.Medium), s.TextColor(ink), s.Background(fill))
+	return s.Of(s.FontFeatures("tnum"), s.FontSize(12), s.SingleLine(true), s.Shrink(0), s.Padding(2, 7), s.Radius(6), hairline, s.BorderColor(pair(hex12244517, hexFFFFFF21)), s.FontWeight(s.Medium), s.TextColor(ink), s.Background(fill))
 }
 
 func selectedPill(active func() bool) s.Attr {

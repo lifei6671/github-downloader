@@ -289,13 +289,14 @@ func (v *desktopShell) updateDialog() {
 		})
 		line(func() {
 			space()
-			ui.Button(func() string {
-				if u.installing.Get() {
-					return v.tr(keyUpdateBackground)()
-				}
-				return v.tr(keyUpdateLater)()
-			}).Style(controlStyle).OnClick(closeDialog)
-			v.updateAction()
+			dialogActions(func() {
+				ui.Button(func() string {
+					if u.installing.Get() {
+						return v.tr(keyUpdateBackground)()
+					}
+					return v.tr(keyUpdateLater)()
+				}).Style(controlStyle).OnClick(closeDialog).AutoFocus()
+			}, v.updateAction)
 		})
 	})
 }

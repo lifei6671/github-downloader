@@ -40,6 +40,9 @@ func TestBatchAssetsAcrossFilters(t *testing.T) {
 	click(t, tt, check)
 	click(t, tt, v.tr(keyReleaseLinux)())
 	click(t, tt, v.tr(keySelectVisible)())
+	if !tt.HasText(fmt.Sprintf(v.tr(keyHiddenPicked)(), 1)) {
+		t.Fatal("missing hidden selection count", tt.Texts())
+	}
 	if !tt.HasText(fmt.Sprintf(v.tr(keySelectionSize)(), 2, size(5<<20))) {
 		t.Fatal(tt.Texts())
 	}

@@ -48,6 +48,52 @@ func TestPageActionStaysInPlace(t *testing.T) {
 	}
 }
 
+func TestLibraryHeaderModes(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		tt, v := categoryFixture(t, lang == languageEnglish)
+		v.language.Set(lang)
+		box := func(key string) ui.Rect {
+			t.Helper()
+			r, ok := tt.Find(v.tr(key)())
+			if !ok {
+				t.Fatal(lang, key)
+			}
+			return r
+		}
+		for _, width := range []float32{820, 1040, 1200, 1440} {
+			tt.Resize(width, 800)
+			tt.Frame()
+			add, organize, check := box(keyAddApp), box(keyOrganizeApps), box(keyCheckUpdates)
+			grid, _ := tt.Find(testMotrix)
+			if add.X+add.W >= organize.X || organize.X+organize.W >= check.X {
+				t.Fatal(lang, width, add, organize, check)
+			}
+			click(t, tt, v.tr(keyAddApp)())
+			repo, category, confirm := box(keyRepoInput), box(keyAppCategory), box(keyAddRepo)
+			if !tt.Focused(v.tr(keyRepoInput)()) || repo.Y != add.Y || repo.W < 150 ||
+				repo.X+repo.W > category.X || category.X >= confirm.X || confirm.Y != add.Y || box(keyCancel).X <= confirm.X {
+				t.Fatal(lang, width, repo, category, confirm)
+			}
+			if width >= 1200 && (confirm != add || box(keyCheckUpdates) != check) {
+				t.Fatal("confirm should replace add in place", lang, width, add, confirm)
+			}
+			if r, ok := tt.Find(testMotrix); !ok || r != grid {
+				t.Fatal("opening the form shifted the grid", grid, r)
+			}
+			click(t, tt, v.tr(keyCancel)())
+			tt.Frame()
+			if !tt.Focused(v.tr(keyAddApp)()) {
+				t.Fatal("cancel did not return focus to add")
+			}
+			click(t, tt, v.tr(keyOrganizeApps)())
+			if box(keyFinishOrganizing) != organize || box(keyMoveToCategory).Y >= grid.Y || box(keyClearSelection).Y >= grid.Y {
+				t.Fatal("organize controls moved or missing above cards", lang, width)
+			}
+			click(t, tt, v.tr(keyFinishOrganizing)())
+		}
+	}
+}
+
 func TestResponsiveLayout(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateLayout(v)
@@ -229,7 +275,7 @@ func TestToolbarsAndSettingsReflow(t *testing.T) {
 
 func TestRightEdgeScrollbarDrag(t *testing.T) {
 	for _, page := range []string{pageLibrary, pageDownloads, pageRelease, pageDiagnostics, pageOverview, pageSettings} {
-		for _, scale := range []float32{1, 1.5, 2} {
+		for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2} {
 			t.Run(fmt.Sprintf("%s/%g", page, scale), func(t *testing.T) {
 				tt, v := shellFixture(t)
 				tt.SetReduceMotion(true)

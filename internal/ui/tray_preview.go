@@ -16,6 +16,7 @@ import (
 const (
 	trayPollInterval = 100 * time.Millisecond
 	trayHoverDelay   = 300 * time.Millisecond
+	trayLeaveDelay   = 140 * time.Millisecond
 	trayPreviewWidth = 250 // 375 physical pixels at 150% scaling.
 )
 
@@ -23,6 +24,7 @@ type trayPreview struct {
 	panel      *mygo.Window
 	entered    time.Time
 	last       mygo.Point
+	left       time.Time
 	suppressed bool
 }
 
@@ -30,6 +32,7 @@ type trayPreview struct {
 func (p *trayPreview) dismiss() {
 	p.suppressed = true
 	p.entered = time.Time{}
+	p.left = time.Time{}
 	p.closePanel()
 }
 
@@ -56,29 +59,33 @@ func (p *trayPreview) hover(now time.Time, pt mygo.Point, icon mygo.Rectangle) b
 	return now.Sub(p.entered) >= trayHoverDelay
 }
 
-// MyGo does not expose enter/leave for tray icons. Sample on the main
-// window's timer, which also runs when hidden and stops on detach.
-func (v *desktopShell) pollTray() {
+// A prevented quit must resume hover detection. Own the outstanding timer
+// for precisely the lifetime of the main view, including while hidden.
+func (v *desktopShell) watchTray() {
 	c := v.controls
-	p := &c.preview
-	if c.tray != nil && !c.quitting && c.panel == nil {
-		v.updateTrayHover(mygo.Screen.CursorScreenPoint())
+	var stop, poll func()
+	poll = func() {
+		if !c.quitting && c.tray != nil && c.panel == nil {
+			v.updateTrayHover(mygo.Screen.CursorScreenPoint())
+		}
+		interval := trayPollInterval
+		if !c.preview.entered.IsZero() || !c.preview.left.IsZero() {
+			interval = 50 * time.Millisecond
+		}
+		stop = v.window.After(interval, poll)
 	}
-	interval := trayPollInterval
-	if !p.entered.IsZero() {
-		interval = 50 * time.Millisecond
-	}
-	v.window.After(interval, v.pollTray)
+	stop = v.window.After(trayPollInterval, poll)
+	ui.OnCleanup(func() { stop(); c.panelView = nil })
 }
 
 func (v *desktopShell) updateTrayHover(pt mygo.Point) {
 	c := v.controls
 	p := &c.preview
 	// Avoid a round trip to the shell for a stationary pointer away from the tray.
-	if pt == p.last && p.entered.IsZero() && !p.suppressed {
+	if pt == p.last && p.entered.IsZero() && !p.suppressed && p.panel == nil {
 		return
 	}
-	if !p.hover(time.Now(), pt, c.tray.Bounds()) {
+	if !p.previewVisible(time.Now(), pt, c.tray.Bounds()) {
 		p.closePanel()
 		return
 	}
@@ -90,6 +97,30 @@ func (v *desktopShell) updateTrayHover(pt mygo.Point) {
 			Shadow: true, CornerRadius: 12, Content: ui.View(v.trayPanel),
 		})
 	}
+}
+
+// Keep an open preview through brief pointer jitter at the icon boundary.
+func (p *trayPreview) previewVisible(now time.Time, pt mygo.Point, icon mygo.Rectangle) bool {
+	if p.hover(now, pt, icon) {
+		p.left = time.Time{}
+		return true
+	}
+	if p.panel == nil || icon.Width <= 0 || icon.Height <= 0 || p.suppressed {
+		p.left = time.Time{}
+		return false
+	}
+	if !p.entered.IsZero() {
+		p.left = time.Time{}
+		return true
+	}
+	if p.left.IsZero() {
+		p.left = now
+	}
+	if now.Sub(p.left) < trayLeaveDelay {
+		return true
+	}
+	p.left = time.Time{}
+	return false
 }
 
 type trayDownloads struct {
