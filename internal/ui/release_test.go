@@ -405,6 +405,159 @@ func TestReleasePickerFetchesOnlyOnDemand(t *testing.T) {
 	}
 }
 
+func TestAppReleasePicker(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		t.Run(lang, func(t *testing.T) {
+			tt, v := shellWithTheme(t, lang == languageEnglish)
+			tt.SetReduceMotion(true)
+			v.language.Set(lang)
+			if lang == languageEnglish {
+				tt.Resize(820, 600)
+				tt.SetScale(1.5)
+			}
+			v.ctx = t.Context()
+			db, err := store.Open(filepath.Join(t.TempDir(), "app.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var calls []string
+			client := &github.Client{Store: db, HTTP: releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+				calls = append(calls, req.URL.Path)
+				body := fixtureReleasePickerFetchesOnlyOnDemand
+				switch req.URL.Path {
+				case "/repos/o/r/releases":
+				case "/repos/o/r/releases/tags/older/release":
+					body = `{"tag_name":"older/release","id":2,"prerelease":true,"published_at":"2024-12-01T12:00:00Z","body":"## Changes\n- Fixed export","assets":[{"id":7,"name":"win-x64.zip","size":123,"browser_download_url":"https://github.com/o/r/releases/download/older%2Frelease/win-x64.zip"}]}`
+				case "/repos/o/r/releases/tags/v2":
+					body = `{"tag_name":"v2","id":4}`
+				default:
+					return &http.Response{StatusCode: 404, Header: make(http.Header), Body: http.NoBody}, nil
+				}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			v.post = func(f func()) { f() }
+			var reported error
+			v.report = func(err error) { reported = err }
+			var link string
+			v.openPolicy = func(url string) { link = url }
+			var got downloader.Resource
+			v.download = func(res downloader.Resource, _ string) { got = res }
+			cards := sampleCards(1)
+			cards[0].Repo, cards[0].RepositoryID = "o/r", 42
+			cards[0].State, cards[0].History[0].Tag = keyDownloadedLatest, testV1
+			cards[0].Latest = github.Release{Owner: "o", Repo: "r", ID: 1, Tag: "v1", Body: "Current notes"}
+			cards[0].Checked = v.clock.Peek()
+			// Keep icon discovery out of the queue of user requests.
+			v.artUsers[1] = &artLease{users: 1, image: ui.NewSignal[*ui.Bitmap](nil)}
+			var jobs []func()
+			v.background = func(f func()) { jobs = append(jobs, f) }
+			run := func() {
+				t.Helper()
+				if len(jobs) != 1 {
+					t.Fatalf("expected one request, got %d: %v", len(jobs), tt.Texts())
+				}
+				job := jobs[0]
+				jobs = nil
+				job()
+				tt.Frame()
+			}
+			v.cards.Set(cards)
+			v.release.Set(github.Release{ID: 123})
+			v.page.Set(pageLibrary)
+			tt.Frame()
+			v.app = &app.App{Store: db, GitHub: client}
+			clickKey := func(key string) { t.Helper(); click(t, tt, v.tr(key)()) }
+			clickKey(keyAppDetails)
+			clickKey(keyReleaseNotes)
+			clickKey(keyAppDetails)
+			if len(jobs) != 0 {
+				t.Fatal("opening details or changing tabs queried releases")
+			}
+			open := func() {
+				t.Helper()
+				clickKey(keyReleaseVersions)
+				run()
+			}
+			open()
+			trailingCheck(t, tt, ui.RoleButton, "v1")
+			menuPreview(t, tt, "app-versions-"+lang)
+			click(t, tt, testOlderRelease)
+			tt.Advance(250 * time.Millisecond)
+			run()
+			if reported != nil || !tt.HasText("Fixed export") || !tt.HasText(v.tr(keyReleasePreview)()+doubleSpace+testOlderRelease) || !tt.HasText("2024") {
+				t.Fatal(reported, calls, tt.Texts())
+			}
+			menuPreview(t, tt, "app-changes-"+lang)
+			updated := append([]library.Card(nil), cards...)
+			updated[0].Latest.Body = "Refreshed notes"
+			v.cards.Set(updated)
+			tt.Frame()
+			if !tt.HasText("Fixed export") {
+				t.Fatal("background refresh replaced the chosen version", tt.Texts())
+			}
+			clickKey(keyReleaseGithub)
+			if link != urlGithubComORReleasesTagOlderRelease {
+				t.Fatal(link)
+			}
+			open()
+			trailingCheck(t, tt, ui.RoleButton, testOlderRelease)
+			click(t, tt, testV3Beta1)
+			run()
+			if reported == nil || !tt.HasText("Fixed export") {
+				t.Fatal("failed switch lost displayed release", reported, tt.Texts())
+			}
+			reported = nil
+			clickKey(keyReleaseAssets)
+			clickKey(keyDownload)
+			if got.AssetID != 7 || got.ReleaseID != 2 || got.RepositoryID != 42 || got.Tag != testOlderRelease || !got.Prerelease {
+				t.Fatal(got)
+			}
+			open()
+			click(t, tt, testV1)
+			clickKey(keyReleaseNotes)
+			if !tt.HasText("Refreshed notes") || len(jobs) != 0 {
+				t.Fatal("did not return to the tracked snapshot", tt.Texts())
+			}
+			open()
+			click(t, tt, testV2)
+			run()
+			if !tt.HasText(v.tr(keyReleaseStable)()+doubleSpace+testV2) || tt.HasText(v.tr(keyReleaseNotes)()) || !tt.HasText(v.tr(keyReleaseSources)()) {
+				t.Fatal("release without notes should show its assets", tt.Texts())
+			}
+			open()
+			click(t, tt, testOlderRelease)
+			var late func()
+			v.post = func(f func()) { late = f }
+			run()
+			v.post = func(f func()) { f() }
+			clickKey(keyDismiss)
+			clickKey(keySeeVersions)
+			late()
+			tt.Frame()
+			if reported != nil || !tt.HasText("Refreshed notes") || v.cards.Peek()[0].Latest.ID != 1 || v.page.Peek() != pageLibrary || v.input.Peek() != testJqlangJq || v.release.Peek().ID != 123 {
+				t.Fatal("closed dialog changed the new view or query", reported, tt.Texts())
+			}
+			open()
+			click(t, tt, testOlderRelease)
+			run()
+			if !tt.HasText("Fixed export") || !tt.HasText(v.tr(keyCached)()) || len(calls) != 4 {
+				t.Fatal("expected a cached tag lookup", calls, tt.Texts())
+			}
+			changed := append([]library.Card(nil), updated...)
+			changed[0].Problem = keyIdentityChanged
+			v.cards.Set(changed)
+			tt.Frame()
+			if tt.HasText("Fixed export") || tt.HasText(v.tr(keyReleaseVersions)()) || tt.HasText(v.tr(keyReleaseGithub)()) {
+				t.Fatal("release actions survived repository identity change", tt.Texts())
+			}
+			if recent, err := v.app.Recent(v.ctx); err != nil || len(recent) != 0 {
+				t.Fatal("viewing an app changed recent searches", recent, err)
+			}
+		})
+	}
+}
+
 func TestNativeFiltersWithUnmarkedWindowsInstaller(t *testing.T) {
 	r := github.Release{Repo: testArke, Tag: testV0123, Assets: []github.Asset{
 		{Name: testArke0123Arm64SetupExe},

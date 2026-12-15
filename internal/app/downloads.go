@@ -44,19 +44,21 @@ func (a *App) Recent(ctx context.Context) ([]string, error) {
 	return list, err
 }
 
-func (a *App) Query(ctx context.Context, q github.Query, refresh bool) (github.Release, error) {
-	var r github.Release
+// LookupRelease shares the query cache without recording a search or refreshing
+// the library when a user browses a specific tag in the app dialog.
+func (a *App) LookupRelease(ctx context.Context, q github.Query, refresh bool) (github.Release, error) {
 	if !refresh {
 		cached, ok := a.GitHub.CachedRelease(ctx, q)
 		age := time.Since(cached.FetchedAt)
 		if ok && cached.ID > 0 && age >= 0 && age < 15*time.Minute {
-			r = cached
+			return cached, nil
 		}
 	}
-	var err error
-	if r.Tag == emptyString {
-		r, err = a.GitHub.Fetch(ctx, q)
-	}
+	return a.GitHub.Fetch(ctx, q)
+}
+
+func (a *App) Query(ctx context.Context, q github.Query, refresh bool) (github.Release, error) {
+	r, err := a.LookupRelease(ctx, q, refresh)
 	if err != nil {
 		return github.Release{}, err
 	}

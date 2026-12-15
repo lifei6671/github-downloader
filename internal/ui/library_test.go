@@ -318,8 +318,10 @@ func TestAppHeaderActions(t *testing.T) {
 	v.openPolicy = func(url string) { opened = url }
 	link, ok := tt.Find(v.tr(keyOpenRepo)())
 	closeButton, closeOK := tt.Find(wantDismiss)
-	if !ok || !closeOK || link.X+link.W > closeButton.X || link.Center().Y != closeButton.Center().Y {
-		t.Fatal("header actions overlap or are misaligned", link, closeButton)
+	picker, pickerOK := tt.Find(v.tr(keyReleaseVersions)())
+	if !ok || !closeOK || !pickerOK || link.X+link.W > picker.X || picker.X+picker.W > closeButton.X ||
+		link.Center().Y != closeButton.Center().Y || picker.Center().Y != closeButton.Center().Y {
+		t.Fatal("header actions overlap or are misaligned", link, picker, closeButton)
 	}
 	click(t, tt, v.tr(keyOpenRepo)())
 	if opened != githubBaseURL+cards[0].Repo || tt.HasText(v.tr(keyChangeIcon)()) || tt.HasText(v.tr(keyAutoIcon)()) {

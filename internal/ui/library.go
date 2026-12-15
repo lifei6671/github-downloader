@@ -1351,46 +1351,135 @@ func (v *desktopShell) details(anchors map[int64]ui.Element) {
 			}
 			return nil
 		}, func(a, b *library.Card) bool { return a == b || reflect.DeepEqual(a, b) }).Get
-		// Metadata refreshes update the header and history independently of the reading surface.
-		ui.DynamicOn(current, func(card *library.Card) {
-			if card == nil {
-				return
+		// Keep a selection across routine card updates, never across repository changes.
+		type repository struct {
+			path string
+			id   int64
+		}
+		ui.DynamicOn(func() repository {
+			if c := current(); c != nil && c.Problem != keyIdentityChanged {
+				return repository{c.Repo, c.RepositoryID}
 			}
-			c := *card
-			ui.Row().Style(rowStyle, s.Gap(4), s.Shrink(0)).Children(func() {
-				v.appIconMenu(c)
-				ui.Text(c.Repo).Style(s.MinWidth(0), s.Shrink(1), s.SingleLine(true), dialogTitleStyle).TooltipTruncated()
-				iconButton(iconExternalLink, v.tr(keyOpenRepo), func() { v.openPolicy(githubBaseURL + c.Repo) }).Disabled(c.Problem == keyIdentityChanged)
-				space()
-				iconButton(iconClose, v.tr(keyDismiss), func() { v.inspecting.Set(appInspection{}) })
-			})
-			v.appHeader(c)
+			return repository{}
+		}, func(repo repository) {
+			v.appInspector(id, repo.path, current, tab)
 		})
-		v.appTabs(current, tab)
-		ui.Show(func() bool {
-			c := current()
-			return c != nil && (tab.Get() == keyAppDetails || c.Latest.Tag == emptyString || c.Problem == keyIdentityChanged)
-		}, func() { v.appControls(id, current) })
 	})
 }
 
-// All entry points read the same persisted, confirmed release. Opening
-// the dialog or switching tabs never initiates a metadata request.
-func (v *desktopShell) appHeader(c library.Card) {
+func (v *desktopShell) appInspector(id int64, repo string, current func() *library.Card, tab *ui.Signal[string]) {
+	selected := ui.NewSignal[*github.Release](nil)
+	release := func() github.Release {
+		if r := selected.Get(); r != nil {
+			return *r
+		}
+		if c := current(); c != nil && c.Problem != keyIdentityChanged {
+			return c.Latest
+		}
+		return github.Release{}
+	}
+	ui.Row().Style(rowStyle, s.Gap(4), s.Shrink(0)).Children(func() {
+		ui.DynamicOn(current, func(c *library.Card) {
+			if c != nil {
+				v.appIconMenu(*c)
+				ui.Text(c.Repo).Style(s.MinWidth(0), s.Shrink(1), s.SingleLine(true), dialogTitleStyle).TooltipTruncated()
+				iconButton(iconExternalLink, v.tr(keyOpenRepo), func() { v.openPolicy(githubBaseURL + c.Repo) }).Disabled(c.Problem == keyIdentityChanged)
+			}
+		})
+		space()
+		if repo != "" {
+			v.appReleasePicker(repo, current, release, selected, tab)
+		}
+		iconButton(iconClose, v.tr(keyDismiss), func() { v.inspecting.Set(appInspection{}) })
+	})
+	ui.DynamicOn(current, func(c *library.Card) {
+		if c != nil {
+			ui.DynamicOn(selected.Get, func(r *github.Release) { v.appHeader(*c, r) })
+		}
+	})
+	v.appTabs(current, tab, release)
+	ui.Show(func() bool {
+		return current() != nil && (tab.Get() == keyAppDetails || release().Tag == "")
+	}, func() { v.appControls(id, current) })
+}
+
+func (v *desktopShell) appReleasePicker(repo string, current func() *library.Card, release func() github.Release, selected *ui.Signal[*github.Release], tab *ui.Signal[string]) {
+	owner, name, _ := strings.Cut(repo, pathSlash)
+	request := ui.NewSignal("")
+	loading := func() bool { return request.Get() != "" }
+	trigger := v.progressButton(iconArrowDownS, v.tr(keyReleaseVersions), loading, nil).Style(controlStyle, s.Direction(s.Horizontal), s.Gap(4), s.Shrink(0))
+	show := func(r *github.Release) {
+		selected.Set(r)
+		if strings.TrimSpace(release().Body) == "" {
+			tab.Set(keyReleaseAssets)
+		} else if tab.Peek() == keyAppDetails {
+			tab.Set(keyReleaseNotes)
+		}
+	}
+	v.releaseMenu(trigger, func() github.Release {
+		return github.Release{Owner: owner, Repo: name, Tag: release().Tag}
+	}, loading, func(item github.Release) {
+		if c := current(); c != nil && c.Latest.Tag == item.Tag {
+			show(nil)
+			return
+		}
+		request.Set(item.Tag)
+	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 5})
+	ui.Watch(request.Get, func(tag, _ string) {
+		if tag == "" {
+			return
+		}
+		ctx, cancel := context.WithCancel(v.ctx)
+		ui.OnCleanup(cancel)
+		v.work(func() {
+			r, err := v.app.LookupRelease(ctx, github.Query{Owner: owner, Repo: name, Tag: tag}, false)
+			v.post(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				request.Set("")
+				if err != nil {
+					v.report(err)
+					return
+				}
+				show(&r)
+			})
+		})
+	})
+}
+
+func (v *desktopShell) appHeader(c library.Card, selected *github.Release) {
 	r := c.Latest
+	if selected != nil {
+		r = *selected
+	}
 	available := r.Tag != emptyString && c.Problem != keyIdentityChanged
 	checking := func() bool { return v.progress.Get().Current == c.ID }
 	ui.Row().Style(rowStyle, s.Shrink(0)).Children(func() {
 		ui.Column().Style(flexible, s.Gap(4)).Children(func() {
 			if available {
-				ui.Text(func() string { return v.versionLabel(c) + doubleSpace + r.Tag }).Selectable().Style(headingStyle, s.SingleLine(true)).TooltipTruncated()
-				if !r.PublishedAt.IsZero() {
-					ui.Text(func() string { return v.tr(keyReleaseDate)() + singleSpace + date(r.PublishedAt) }).Style(captionStyle)
+				ui.Text(func() string {
+					if selected != nil {
+						return v.releaseKind(r) + doubleSpace + r.Tag
+					}
+					return v.versionLabel(c) + doubleSpace + r.Tag
+				}).Selectable().Style(headingStyle, s.SingleLine(true)).TooltipTruncated()
+				if !r.PublishedAt.IsZero() || selected != nil {
+					ui.Text(func() string {
+						var parts []string
+						if !r.PublishedAt.IsZero() {
+							parts = append(parts, v.tr(keyReleaseDate)()+singleSpace+date(r.PublishedAt))
+						}
+						if selected != nil {
+							parts = append(parts, v.releaseSource(r))
+						}
+						return strings.Join(parts, spacedSlash)
+					}).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 				}
 			} else {
 				ui.Text(v.tr(keyUnknownVersion)).Style(headingStyle)
 			}
-			if c.Problem != emptyString || c.Candidate != emptyString {
+			if selected == nil && (c.Problem != emptyString || c.Candidate != emptyString) {
 				key := c.Problem
 				if key == emptyString {
 					key = keyPendingVersion
@@ -1403,15 +1492,9 @@ func (v *desktopShell) appHeader(c library.Card) {
 		}
 		v.progressButton(emptyString, v.tr(keyRecheck), checking, nil).Style(controlStyle).Disabled(v.running).OnClick(func() { v.batch(c.ID) })
 	})
-
 }
-func (v *desktopShell) appTabs(current func() *library.Card, tab *ui.Signal[string]) {
-	release := func() github.Release {
-		if c := current(); c != nil && c.Problem != keyIdentityChanged {
-			return c.Latest
-		}
-		return github.Release{}
-	}
+
+func (v *desktopShell) appTabs(current func() *library.Card, tab *ui.Signal[string], release func() github.Release) {
 	available := func() bool { return release().Tag != "" }
 	body := ui.NewMemo(func() string { return release().Body }).Get
 	hasNotes := func() bool { return strings.TrimSpace(body()) != "" }
@@ -1435,7 +1518,9 @@ func (v *desktopShell) appTabs(current func() *library.Card, tab *ui.Signal[stri
 		})
 	})
 	ui.Show(func() bool { return available() && hasNotes() }, func() {
-		ui.ScrollView().Hidden(func() bool { return tab.Get() != keyReleaseNotes }).Style(pageFill, s.Padding(0, 12, 0, 0)).Children(func() {
+		scroll := ui.ScrollView().Hidden(func() bool { return tab.Get() != keyReleaseNotes }).Style(pageFill, s.Padding(0, 12, 0, 0))
+		ui.Watch(func() string { return release().Tag }, func(_, _ string) { scroll.ScrollTo(0, 0) })
+		scroll.Children(func() {
 			v.markdownNotes(body)
 		})
 	})

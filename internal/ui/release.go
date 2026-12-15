@@ -84,8 +84,17 @@ func (v *desktopShell) queryRelease(input string) {
 
 var releaseAction = s.Of(s.Direction(s.Horizontal), s.Gap(6), s.Shrink(0), s.Padding(0, 14), s.FontWeight(s.Medium))
 
-func (v *desktopShell) releaseSource() string {
-	r := v.release.Get()
+func (v *desktopShell) releaseKind(r github.Release) string {
+	if r.Provider != sourceOfficialAPI {
+		return v.tr(keyTaskVersion)()
+	}
+	if assetmatch.IsPreview(r) {
+		return v.tr(keyReleasePreview)()
+	}
+	return v.tr(keyReleaseStable)()
+}
+
+func (v *desktopShell) releaseSource(r github.Release) string {
 	key := sourceOfficial
 	switch r.Provider {
 	case sourceOfficialWeb:
@@ -93,7 +102,14 @@ func (v *desktopShell) releaseSource() string {
 	case sourceOfficialAPI:
 		key = keyReleaseApi
 	}
-	return v.tr(key)()
+	label := v.tr(key)()
+	if r.Cached {
+		label += spacedSlash + v.tr(keyCached)()
+		if !r.FetchedAt.IsZero() {
+			label += spacedSlash + r.FetchedAt.Local().Format(monthTimeLayout)
+		}
+	}
+	return label
 }
 
 func (v *desktopShell) composer() {
@@ -170,12 +186,7 @@ func (v *desktopShell) releaseContent() {
 					ui.Show(func() bool {
 						return !v.release.Get().Draft && v.release.Get().Provider == sourceOfficialAPI && v.layout.Get().width > 870
 					}, func() {
-						ui.Text(func() string {
-							if assetmatch.IsPreview(v.release.Get()) {
-								return v.tr(keyReleasePreview)()
-							}
-							return v.tr(keyReleaseStable)()
-						}).Style(badgeStyle(s.Hex(hex005236), s.Hex(hexD7F6E6)))
+						ui.Text(func() string { return v.releaseKind(v.release.Get()) }).Style(badgeStyle(s.Hex(hex005236), s.Hex(hexD7F6E6)))
 					})
 				})
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -184,17 +195,7 @@ func (v *desktopShell) releaseContent() {
 							return v.tr(keyReleaseDate)() + singleSpace + v.release.Get().PublishedAt.Local().Format(dateLayout)
 						}).Style(captionStyle, s.TextColor(white), s.SingleLine(true))
 					})
-					ui.Text(func() string {
-						r := v.release.Get()
-						label := v.releaseSource()
-						if r.Cached {
-							label += spacedSlash + v.tr(keyCached)()
-							if !r.FetchedAt.IsZero() {
-								label += spacedSlash + r.FetchedAt.Local().Format(monthTimeLayout)
-							}
-						}
-						return label
-					}).Style(captionStyle, s.TextColor(white), s.Shrink(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+					ui.Text(func() string { return v.releaseSource(v.release.Get()) }).Style(captionStyle, s.TextColor(white), s.Shrink(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
 				})
 			})
 			v.releasePicker()
@@ -268,15 +269,12 @@ func (v *desktopShell) releaseNotes() {
 }
 
 func (v *desktopShell) releasePicker() {
-	open := ui.NewSignal(false)
 	trigger := ui.Button(emptyString).Label(v.tr(keyReleaseVersions)).Style(quietButtonStyle, s.Height(32), s.Background(s.Hex(hex00379499)), s.TextColor(white), s.Hover(s.Background(accentFill)), s.Pressed(s.Background(s.Hex(hex003794))), hairline, s.MinWidth(90), s.MaxWidth(230), s.Shrink(1), s.Padding(0, 14), s.Gap(8), s.Dynamic(func() s.Attr {
 		if v.layout.Get().width < 960 {
 			return s.Width(136)
 		}
 		return s.Width(214)
-	})).Disabled(func() bool {
-		return !v.resultMatchesInput() || v.querying.Get() || v.app == nil || releaseURL(v.release.Get()) == emptyString
-	}).OnClick(func() { open.Set(!open.Peek()) })
+	}))
 	trigger.Children(func() {
 		ui.Text(func() string {
 			return v.release.Get().Tag
@@ -284,10 +282,18 @@ func (v *desktopShell) releasePicker() {
 		space()
 		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(16), s.Height(16), s.TextColor(white))
 	})
-	ui.Watch(func() string { return v.page.Get() + singleSpace + releaseURL(v.release.Get()) }, func(_, _ string) { open.Set(false) })
+	v.releaseMenu(trigger, v.release.Get, func() bool {
+		return !v.resultMatchesInput() || v.querying.Get() || releaseURL(v.release.Get()) == emptyString
+	}, func(item github.Release) { v.queryRelease(releaseURL(item)) })
+}
+
+func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Release, disabled func() bool, choose func(github.Release), placement ...ui.Placement) {
+	open := ui.NewSignal(false)
+	trigger.Disabled(func() bool { return v.app == nil || disabled() }).OnClick(func() { open.Set(!open.Peek()) })
+	ui.Watch(func() string { return v.page.Get() + singleSpace + releaseURL(current()) }, func(_, _ string) { open.Set(false) })
 	ui.Popover(trigger, open, func(panel ui.Element) {
 		glassMenuPanel(panel).Style(s.Width(300))
-		r := v.release.Peek()
+		r := current()
 		page := ui.NewSignal(1)
 		loading := ui.NewSignal(true)
 		items := ui.NewSignalFunc([]github.Release{}, nil)
@@ -340,10 +346,10 @@ func (v *desktopShell) releasePicker() {
 							current := item.Tag == r.Tag
 							ui.Button(emptyString).Label(item.Tag).AccessSelected(func() bool { return current }).
 								Style(menuItemStyle, s.Width(s.Fill), s.Height(34), s.Background(s.Transparent), s.BorderWidth(0), s.Hover(menuHighlight)).
-								Disabled(func() bool { return v.querying.Get() || releaseURL(item) == emptyString }).OnClick(func() {
+								Disabled(func() bool { return disabled() || releaseURL(item) == emptyString }).OnClick(func() {
 								open.Set(false)
-								if link := releaseURL(item); link != emptyString && item.Tag != r.Tag {
-									v.queryRelease(link)
+								if item.Tag != r.Tag {
+									choose(item)
 								}
 							}).Children(func() {
 								ui.Text(item.Tag).Style(versionStyle, s.MinWidth(0), s.Grow(1)).TooltipTruncated()
@@ -366,5 +372,5 @@ func (v *desktopShell) releasePicker() {
 				})
 			})
 		})
-	})
+	}, placement...)
 }
