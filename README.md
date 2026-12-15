@@ -5,11 +5,11 @@
 <h1 align="center">GitHub Downloader</h1>
 
 <p align="center">
-  <strong>专为 GitHub Releases 打造的开源下载与版本管理工具</strong>
+  <strong>下载 GitHub 发行版，按分类管理开源项目，跟踪版本更新</strong>
 </p>
 
 <p align="center">
-  智能 IP 优选 · 下载故障转移 · 断点续传 · 安装包推荐 · 版本更新追踪
+  从 GitHub 收藏批量导入常用工具，在「我的应用」里查看哪些项目有新版本。
 </p>
 
 <p align="center">
@@ -21,28 +21,57 @@
 
 <p align="center">
   <a href="https://github.com/lifei6671/github-downloader/releases/latest"><strong>下载安装</strong></a> |
-  <a href="#核心功能">核心功能</a> |
+  <a href="#导入-github-收藏">导入 GitHub 收藏</a> |
+  <a href="#项目分类与批量整理">项目分类</a> |
   <a href="#快速开始">快速开始</a> |
   <a href="#常见问题">常见问题</a> |
   <a href="docs/README.md">技术文档</a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/release-dark.png">
-  <img src="docs/screenshots/release-light.png" width="100%" alt="GitHub Downloader 版本查询界面">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library-dark.png">
+  <img src="docs/screenshots/library.png" width="100%" alt="我的应用按分类展示项目卡片，可对比最近下载版本和最新稳定版，或从顶部导入 GitHub 收藏">
 </picture>
+
+> [v0.2.1](https://github.com/lifei6671/github-downloader/releases/tag/v0.2.1) 已支持项目分类和批量整理。GitHub 登录、收藏导入和卡片拖动排序目前仅在开发版中提供。截图中的收藏、应用库和下载任务为示例数据。
 
 ## 项目介绍
 
-经常在 GitHub 上下载开源软件，可能会遇到这样的情况：仓库页面能正常打开，安装包却迟迟下载不下来；好不容易找到下载地址，又分不清应该选择 x64 还是 ARM64 版本；过了一段时间，想更新以前下载的软件，还得逐个打开仓库查看。
+GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应用。粘贴 GitHub 仓库地址，即可查询发行版、阅读更新日志，并按系统和 CPU 架构找到合适的安装包。
 
-GitHub Downloader 是一款使用 Go 和 MyGo 原生界面框架开发的免费开源桌面应用，支持 Windows 和 macOS，专注于解决 GitHub 公开发行版的查询、下载与版本管理问题，尤其适合国内网络环境下经常使用开源软件的用户。
+下载成功后，仓库会自动加入「我的应用」。只想跟踪更新时，点击「添加应用」粘贴仓库链接，或从 GitHub 收藏中挑选项目，直接放进指定分类。
 
-只需粘贴 GitHub 仓库地址，即可查看发行版本、阅读更新日志、筛选适合自己的安装包并开始下载。下载成功后，项目会自动加入「我的应用」，方便以后查看新版本。
-
-无需注册账号，无需手动寻找镜像站，也不需要修改系统 Hosts、DNS、代理或安装根证书。
+查询和下载公开发行版无需登录。应用支持官方 IP 优选、下载故障转移和断点续传，无需修改系统 Hosts、DNS、代理或安装根证书。
 
 ## 核心功能
+
+### 导入 GitHub 收藏
+
+1. 在「我的应用」点击「导入 GitHub 收藏」，输入 GitHub 用户名或个人主页链接。已连接 GitHub 账号时，默认选择「本人收藏」。
+2. 点击「预览收藏」，按仓库名或描述搜索。可以同时筛选多种编程语言，只看「未收录」的仓库，或按 Star 数量排序。
+3. 点击仓库所在行即可勾选或取消。筛选时会保留已有勾选，若只想导入匹配的仓库，点击「仅选筛选结果」。
+4. 在「应用分类」中选择目标分类，核对已选数量后点击「导入所选」。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/stars-dark.png">
+  <img src="docs/screenshots/stars.png" width="100%" alt="GitHub 收藏预览中筛选 Go 和 Rust 仓库，按 Star 从高到低排序，勾选 7 个项目导入开发工具分类">
+</picture>
+
+导入会跳过已收录的仓库，只更新本地应用库，不会自动下载文件、修改 GitHub 上的 Star 或持续同步收藏。开启自动检查后，应用会在后台分批查询新增项目的版本。
+
+### 项目分类与批量整理
+
+要把 LocalSend 和 RustDesk 一起归到「网络工具」，点击「整理应用」，选中两张卡片，再点「移动到分类 → 网络工具」。移动后 5 秒内可以撤销。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/categories-dark.png">
+  <img src="docs/screenshots/categories.png" width="100%" alt="整理应用时选中两个未分类项目，展开移动到分类菜单并指向网络工具">
+</picture>
+
+- **新建分类**　点击「我的分类」旁的加号。点击分类图标可换图标和颜色，右键分类可改名或调整顺序。
+- **拖动整理**　将单张卡片拖到左侧分类即可归类。在卡片之间拖动可以自定义排列顺序，也可以通过卡片菜单移动项目。
+- **快速查找**　可按项目名、仓库路径或中文分类名的全拼、首字母搜索。窄窗口可从搜索框左侧切换分类。
+- **跟踪更新**　选择「有新版本」对比最近下载版本和最新发行版。可将常用项目收藏置顶，或暂停单个项目的检查。默认跟踪稳定版，可在「应用设置 → 下载与应用」中加入预发布版。
 
 ### 网络连接优化
 
@@ -59,6 +88,11 @@ GitHub Downloader 是一款使用 Go 和 MyGo 原生界面框架开发的免费�
 - 根据当前操作系统和 CPU 架构推荐附件，支持手动切换 Windows、macOS、Linux 等目标平台，为其他设备下载文件。
 - 使用本地缓存减少重复查询，并展示元数据来源。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/release-dark.png">
+  <img src="docs/screenshots/release-light.png" width="100%" alt="查询 GitHub Downloader 发行版，筛选 Windows x64 附件并推荐 EXE 安装包">
+</picture>
+
 ### 下载任务管理
 
 - 自研 HTTP 下载模块，支持下载队列、并发任务、暂停、继续、取消及失败重试。
@@ -66,20 +100,10 @@ GitHub Downloader 是一款使用 Go 和 MyGo 原生界面框架开发的免费�
 - 自动核对可取得的官方 SHA-256 摘要，展示下载来源和校验结果，校验失败的文件不会作为正常文件交付。
 - 支持自定义下载目录、任务筛选、文件名搜索和批量操作。
 
-![下载任务：进度、速度、来源和文件校验结果](docs/screenshots/downloads.png)
-
-### 我的应用
-
-把常用的 GitHub 开源软件集中管理起来：
-
-- 下载成功后自动收录对应仓库。也可点击「添加应用」，粘贴仓库地址或 Issues 等子页面链接，选择分类后确认添加。
-- 以卡片展示仓库信息、Star 数、最近下载版本及最新发行版。默认仅跟踪稳定版，可在「应用设置 → 下载与应用」中选择同时跟踪预发布版。
-- 预置开发工具、网络工具、效率工具、系统工具、影音娱乐和图形设计。在「我的分类」旁点击加号即可新建。点击分类图标可更换图标和颜色，右键分类可改名或调整顺序。搜索支持中文分类名的全拼和首字母。
-- 将卡片拖到分类，或通过卡片右上角菜单移动应用。点击「整理应用」可多选并批量移动，移动后 5 秒内可撤销。点击「完成整理」或按 Esc 退出。窄窗口可从搜索框左侧切换视图。
-- 支持检查更新、查看历史下载、收藏置顶及暂停单个项目的版本检查。
-- 通过本地缓存与低频后台检查，减少对 GitHub API 的重复请求。
-
-![我的应用：集中管理下载过的开源软件及其版本](docs/screenshots/library.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/downloads-dark.png">
+  <img src="docs/screenshots/downloads.png" width="100%" alt="下载任务显示实时速度、下载进度、文件来源和 SHA-256 校验结果">
+</picture>
 
 ### 桌面体验
 
@@ -171,7 +195,9 @@ IP 优选结果与实际下载速度受运营商、地区、线路及目标服�
 <details>
 <summary>需要 GitHub 账号吗？可以下载私有仓库吗？</summary>
 
-无需登录。当前版本面向公开 GitHub 仓库及其 Release 资源，不支持私有仓库。查询受到 GitHub 匿名 API 配额及服务端限制，应用通过缓存和请求调度减少重复查询。
+查询和下载公开发行版无需登录。支持收藏导入的版本也可以直接输入用户名，读取公开收藏。
+
+启用账号功能的桌面版可在「应用设置 → GitHub 账号」中连接 GitHub，导入本人收藏并查看 API 剩余额度。登录后，版本检查使用当前账号的 API 配额。断开连接会保留已导入的项目、分类和下载记录。应用仅支持公开仓库。
 
 </details>
 
