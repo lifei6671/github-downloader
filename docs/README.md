@@ -38,6 +38,7 @@
 | [第三方通道与元数据](source-manager.md) | 公共资源通道、元数据降级、来源信任 |
 | [下载模块](download-engine.md) | HTTP 传输、续传、状态、校验 |
 | [我的应用](application-library.md) | 下载历史聚合、版本跟踪、缓存、刷新预算及卡片交互 |
+| [GitHub 账号授权与 Star 收藏导入](github-account-auth.md) | OAuth + PKCE 本地回调、凭据管理、认证网络隔离、API 额度与收藏批量导入（拟实施） |
 | [研发与测试计划](development-plan.md) | 原型顺序、网络实测、发布门禁 |
 | [桌面设计基准](../DESIGN.md) | UI 开发入口，确定视觉来源和导航结构 |
 | [Stitch 界面索引](design/README.md) | 27 组视觉基准，按页面、主题、状态和平台选择 PNG 与对应 HTML |
