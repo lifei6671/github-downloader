@@ -87,16 +87,25 @@ func TestNotesKeepPositionWhenChecked(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Scroll(ui.Point{X: 520, Y: 410}, 0, 920)
 	tt.Advance(time.Second)
-	before, found := tt.Find("Heading012")
-	if !found || before.Y < 220 || before.Y > 640 {
-		t.Fatal(before)
+	// Platform font metrics change which heading is visible after scrolling.
+	var anchor string
+	var before ui.Rect
+	for i := 10; i < 100; i++ {
+		title := fmt.Sprintf("Heading%03d", i)
+		if r, ok := tt.Find(title); ok && r.Y >= 220 && r.Y+r.H <= 640 {
+			anchor, before = title, r
+			break
+		}
+	}
+	if anchor == "" {
+		t.Fatal("notes did not scroll to a visible heading", anchor, before)
 	}
 	cards = append([]library.Card{}, cards...)
 	cards[0].Checked = time.Now()
 	v.cards.Set(cards)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if r, ok := tt.Find("Heading012"); !ok || r.Y != before.Y {
+	if r, ok := tt.Find(anchor); !ok || r.Y != before.Y {
 		t.Fatal("reading position lost", r)
 	}
 }

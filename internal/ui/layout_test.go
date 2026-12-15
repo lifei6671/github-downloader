@@ -49,6 +49,10 @@ func TestPageActionStaysInPlace(t *testing.T) {
 }
 
 func TestLibraryHeaderModes(t *testing.T) {
+	// Fractional advances can leave a subpixel rounding error after flex layout.
+	sameSlot := func(a, b ui.Rect) bool {
+		return math.Abs(float64(a.X-b.X)) < .001 && a.Y == b.Y && a.W == b.W && a.H == b.H
+	}
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		tt, v := categoryFixture(t, lang == languageEnglish)
 		v.language.Set(lang)
@@ -74,7 +78,7 @@ func TestLibraryHeaderModes(t *testing.T) {
 				repo.X+repo.W > category.X || category.X >= confirm.X || confirm.Y != add.Y || box(keyCancel).X <= confirm.X {
 				t.Fatal(lang, width, repo, category, confirm)
 			}
-			if width >= 1200 && (confirm != add || box(keyCheckUpdates) != check) {
+			if width >= 1200 && (!sameSlot(confirm, add) || !sameSlot(box(keyCheckUpdates), check)) {
 				t.Fatal("confirm should replace add in place", lang, width, add, confirm)
 			}
 			if r, ok := tt.Find(testMotrix); !ok || r != grid {
@@ -86,7 +90,7 @@ func TestLibraryHeaderModes(t *testing.T) {
 				t.Fatal("cancel did not return focus to add")
 			}
 			click(t, tt, v.tr(keyOrganizeApps)())
-			if box(keyFinishOrganizing) != organize || box(keyMoveToCategory).Y >= grid.Y || box(keyClearSelection).Y >= grid.Y {
+			if !sameSlot(box(keyFinishOrganizing), organize) || box(keyMoveToCategory).Y >= grid.Y || box(keyClearSelection).Y >= grid.Y {
 				t.Fatal("organize controls moved or missing above cards", lang, width)
 			}
 			click(t, tt, v.tr(keyFinishOrganizing)())

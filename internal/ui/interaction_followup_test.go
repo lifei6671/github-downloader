@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -425,7 +426,19 @@ func TestGridPageAndMoveShortcut(t *testing.T) {
 	tt.Frame()
 	click(t, tt, v.tr(keyOrganizeApps)())
 	tt.Key(0, ui.KeyHome)
+	first := a.filtered()[0].ID
+	if a.cardAnchors[first].Shown().Empty() {
+		t.Fatal("Home did not reveal the first card")
+	}
 	tt.Key(0, ui.KeyPageDown)
+	if runtime.GOOS == systemDarwin {
+		// On macOS Page Down scrolls the viewport without moving the cursor.
+		tt.Advance(time.Second)
+		if !a.cardAnchors[first].Shown().Empty() || a.selected.PeekLen() != 0 {
+			t.Fatal("Page Down did not scroll the grid independently")
+		}
+		tt.Key(0, ui.KeyDown)
+	}
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
 	if a.selected.PeekLen() != 1 || a.selected.PeekHas(a.filtered()[0].ID) {
