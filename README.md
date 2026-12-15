@@ -13,10 +13,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/lifei6671/github-downloader/releases/latest"><img src="https://img.shields.io/github/v/release/lifei6671/github-downloader?style=flat-square&label=Release" alt="最新版本"></a>
-  <a href="https://github.com/lifei6671/github-downloader/releases"><img src="https://img.shields.io/github/downloads/lifei6671/github-downloader/total?style=flat-square" alt="下载次数"></a>
-  <a href="https://github.com/lifei6671/github-downloader/stargazers"><img src="https://img.shields.io/github/stars/lifei6671/github-downloader?style=flat-square" alt="GitHub Stars"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square&amp;labelColor=1f1f22" alt="MIT License"></a>
+  <a href="https://github.com/lifei6671/github-downloader/releases/latest"><img src="https://img.shields.io/github/v/release/lifei6671/github-downloader?style=flat-square&amp;labelColor=1f1f22&amp;label=Release" alt="最新正式版"></a>
+  <a href="https://github.com/lifei6671/github-downloader/releases/latest"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-6b7280?style=flat-square&amp;labelColor=1f1f22" alt="支持 Windows 和 macOS"></a>
+  <br>
+  <a href="https://github.com/lifei6671/github-downloader/releases"><img src="https://img.shields.io/github/downloads/lifei6671/github-downloader/total?style=flat-square&amp;labelColor=1f1f22&amp;label=Downloads&amp;color=168750" alt="累计下载次数"></a>
+  <a href="https://github.com/lifei6671/github-downloader"><img src="https://img.shields.io/github/stars/lifei6671/github-downloader?style=flat-square&amp;labelColor=1f1f22&amp;logo=github&amp;logoColor=white&amp;label=Stars&amp;color=e9a008" alt="GitHub Stars"></a>
+  <a href="https://github.com/lifei6671/github-downloader/issues"><img src="https://img.shields.io/github/issues/lifei6671/github-downloader?style=flat-square&amp;labelColor=1f1f22&amp;label=Issues&amp;color=5865f2" alt="未关闭的 GitHub Issues"></a>
+  <a href="https://linux.do/"><img src="https://img.shields.io/badge/LINUX%20DO-Community-1C7ED6?style=flat-square&amp;labelColor=1f1f22" alt="LINUX DO 社区"></a>
 </p>
 
 <p align="center">
