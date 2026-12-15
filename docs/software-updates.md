@@ -28,6 +28,7 @@ MyGo 构建时读取已发布的清单与历史归档，为最近三个可用正
 
 - [发布工作流](../.github/workflows/release.yml)复用 [CI](../.github/workflows/ci.yml)。手动运行只生成预览制品，不读取签名私钥，也不创建 Release。Windows 运行器静默安装后核对安装目录与 ZIP 中的程序及资源。macOS 运行器只读挂载 DMG，检查应用资源、应用和 CLI 的签名及双架构，再以隔离数据目录执行 CLI。
 - 准备正式版时，将已有更新私钥配置为仓库 Actions Secret `MYGO_UPDATER_PRIVATE_KEY`。限制版本标签的创建权限。仅推送与配置匹配的 `vX.Y.Z` 标签才会进入签名打包并创建草稿。缺少密钥、版本不一致、验签失败或构建失败均不创建草稿。
+- 标签打包使用 `release` 环境中的变量 `OAUTH_CLIENT_ID` 和密钥 `OAUTH_CLIENT_SECRET`，通过 `MYGO_LDFLAGS` 仅注入桌面版。构建后检查两项是否已写入、是否误用开发配置读取器。配置缺失或校验失败会停止发布。桌面客户端中的 OAuth 应用凭据可被提取，开发测试应使用独立 OAuth App。手动预览使用 `preview` 环境，不注入正式凭据。
 - 仅草稿任务有仓库写权限。它分别复验两个平台的 `SHA256SUMS`，合并制品和校验清单并再次校验，使用 Windows 清单中的版本说明创建 GitHub Release 草稿。工作流在草稿正文末尾追加 macOS 首次安装和「仍要打开」操作说明，保留客户端更新日志原文。草稿不会触发已安装客户端的更新。
 - 发布前在隔离目录验证升级、损坏补丁回退、损坏全量包拒绝、重启和回滚。检查同一草稿内的安装器、DMG、ZIP、`update-windows-amd64.json`、`update-darwin-universal.json`、对应的 `.tar.gz`、全部清单引用的 `.delta` 与 `SHA256SUMS`。经确认后再手动公开为 Latest。
 

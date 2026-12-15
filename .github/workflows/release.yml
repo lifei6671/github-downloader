@@ -14,6 +14,7 @@ jobs:
 
   package:
     needs: verify
+    environment: ${{ github.event_name == 'push' && 'release' || 'preview' }}
     strategy:
       matrix:
         include:
@@ -37,6 +38,8 @@ jobs:
         if: github.event_name == 'push'
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          OAUTH_CLIENT_ID: ${{ vars.OAUTH_CLIENT_ID }}
+          OAUTH_CLIENT_SECRET: ${{ secrets.OAUTH_CLIENT_SECRET }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |

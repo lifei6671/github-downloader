@@ -3,6 +3,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,19 @@ func build(out string, signed bool, tag string) error {
 	if signed && strings.TrimSpace(key) == "" {
 		return errors.New("signed build requires MYGO_UPDATER_PRIVATE_KEY")
 	}
+	id, oauthSecret := os.Getenv("OAUTH_CLIENT_ID"), os.Getenv("OAUTH_CLIENT_SECRET")
+	for _, name := range []string{"OAUTH_CLIENT_ID", "OAUTH_CLIENT_SECRET", "MYGO_LDFLAGS"} {
+		if err := os.Unsetenv(name); err != nil {
+			return err
+		}
+	}
+	var flags string
+	if tag != "" {
+		flags, err = oauthFlags(id, oauthSecret)
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("choose a new output directory: %s", out)
 	}
@@ -93,11 +107,27 @@ func build(out string, signed bool, tag string) error {
 	if signed {
 		cmd.Env = append(os.Environ(), secret+"="+strings.TrimSpace(key))
 	}
+	if flags != "" {
+		cmd.Env = append(cmd.Env, "MYGO_LDFLAGS="+flags)
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return err
 	}
 	dir := filepath.Join(work, target)
+	if flags != "" {
+		exe := filepath.Join(dir, c.Name+".exe")
+		if target == macTarget {
+			exe = filepath.Join(dir, c.Name+".app", "Contents", "MacOS", c.Name)
+		}
+		binary, err := os.ReadFile(exe)
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(binary, []byte(id)) || !bytes.Contains(binary, []byte(oauthSecret)) || bytes.Contains(binary, []byte(".github-oauth.local.json")) {
+			return errors.New("desktop OAuth configuration verification failed")
+		}
+	}
 	setup := c.Slug + "-setup-" + c.Version + "-amd64.exe"
 	if target == macTarget {
 		setup = c.Slug + "-" + c.Version + ".dmg"
@@ -137,6 +167,17 @@ func build(out string, signed bool, tag string) error {
 		return err
 	}
 	return os.Rename(dest, out)
+}
+
+// MyGo passes these values to the Go linker. Reject delimiters before
+// constructing flags and never include either input in diagnostics.
+func oauthFlags(id, secret string) (string, error) {
+	value := regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+	if !value.MatchString(id) || !value.MatchString(secret) {
+		return "", errors.New("tagged release requires valid OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET")
+	}
+	const pkg = "github.com/lifei6671/github-downloader/internal/auth/github."
+	return "-X " + pkg + "clientID=" + id + " -X " + pkg + "clientSecret=" + secret, nil
 }
 
 func (c config) packWindowsDesktop(dir, work, dest string) (string, error) {
