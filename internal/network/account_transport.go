@@ -17,6 +17,7 @@ import (
 
 // AccountTransport never shares connections with anonymous or relay requests.
 type AccountTransport struct {
+	registryOnly  bool
 	service       *Service
 	transport     *http.Transport
 	OnDialFailure func(token bool, stage DialStage)
@@ -189,7 +190,7 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	if method == http.MethodGet && res.StatusCode == http.StatusOK && res.Header.Get(headerSelectedVersion) != githubAPIVersion {
 		return nil, res.StatusCode, errors.New(errMsgAPIVersion)
 	}
-	if scope := res.Header.Get(headerScopes); scope != emptyString && scope != offlineScope {
+	if scope := res.Header.Get(headerScopes); !p.registryOnly && scope != emptyString && scope != offlineScope {
 		return nil, res.StatusCode, errors.New(errMsgScopes)
 	}
 	if out != nil {

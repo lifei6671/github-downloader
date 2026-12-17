@@ -1,0 +1,232 @@
+// Command registry validates metadata and prepares offline catalog snapshots.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime"
+	"time"
+
+	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/network"
+)
+
+type command string
+
+const (
+	version  command = "version"
+	validate command = "validate"
+	resolve  command = "resolve"
+	build    command = "build"
+	diff     command = "diff"
+	online           = "--online"
+	initial          = "--init"
+	tokenKey         = "GITHUB_TOKEN"
+	empty            = ""
+	dash             = "-"
+	dev              = "dev"
+	unknown          = "unknown"
+	failure          = 1
+	first            = 0
+	one              = 1
+	two              = 2
+	three            = 3
+	four             = 4
+	five             = 5
+	fileMode         = 0600
+	usage            = "version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
+)
+
+var (
+	toolVersion = dev
+	commit      = unknown
+	platform    = runtime.GOOS + dash + runtime.GOARCH
+	errArgs     = errors.New(usage)
+)
+
+type identity struct {
+	Version  string `json:"version"`
+	Commit   string `json:"commit"`
+	Platform string `json:"platform"`
+	Schema   int    `json:"schema_version"`
+	Match    int    `json:"match_version"`
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	v, err := run(ctx, os.Args[one:])
+	stop()
+	if err == nil {
+		err = json.NewEncoder(os.Stdout).Encode(v)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(failure)
+	}
+}
+func readFile[T any](path string, parse func(io.Reader) (T, error)) (T, error) {
+	var zero T
+	f, e := os.Open(path)
+	if e != nil {
+		return zero, e
+	}
+	defer f.Close()
+	return parse(f)
+}
+func previous(path string) (catalog.Catalog, error) {
+	if path == initial {
+		return catalog.Catalog{}, nil
+	}
+	return readFile(path, catalog.Read)
+}
+
+// Never truncate the last good snapshot or an input on a failed run.
+func save(path string, b []byte) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileMode)
+	if e != nil {
+		return e
+	}
+	_, e = f.Write(b)
+	if err := errors.Join(e, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(path))
+	}
+	return nil
+}
+func saveJSON(path string, v any) error {
+	b, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	return save(path, append(b, lineFeed))
+}
+
+const lineFeed = '\n'
+
+func inspect(path string) (any, error) {
+	info, e := os.Stat(path)
+	if e != nil {
+		return nil, e
+	}
+	if info.IsDir() {
+		t, e := catalog.ReadTree(path)
+		if e != nil {
+			return nil, e
+		}
+		n, e := t.CheckSize()
+		return (catalog.Catalog{Source: t.Source, Packages: t.Packages}).DefinitionReport(n), e
+	}
+	return catalog.InspectFile(path)
+}
+func run(ctx context.Context, args []string) (any, error) {
+	if len(args) == first {
+		return nil, errArgs
+	}
+	cmd, params := command(args[first]), args[one:]
+	switch cmd {
+	case version:
+		if len(params) != first {
+			return nil, errArgs
+		}
+		return identity{toolVersion, commit, platform, catalog.SchemaVersion, catalog.MatchVersion}, nil
+	case validate:
+		if len(params) != one {
+			return nil, errArgs
+		}
+		return inspect(params[first])
+	case diff:
+		if len(params) != two {
+			return nil, errArgs
+		}
+		old, e := previous(params[first])
+		if e != nil {
+			return nil, e
+		}
+		next, e := readFile(params[one], catalog.Read)
+		if e != nil {
+			return nil, e
+		}
+		return catalog.Diff(old, next)
+	case resolve, build:
+		if len(params) != five && !(cmd == resolve && len(params) == four) {
+			return nil, errArgs
+		}
+		tree, e := catalog.ReadTree(params[first])
+		if e != nil {
+			return nil, e
+		}
+		old, e := previous(params[one])
+		if e != nil {
+			return nil, e
+		}
+		if cmd == resolve {
+			return resolveTree(ctx, tree, old, params[two:])
+		}
+		rows, e := readFile(params[two], catalog.ReadResolution)
+		if e != nil {
+			return nil, e
+		}
+		next, b, e := tree.Build(rows, old, params[three])
+		if e != nil {
+			return nil, e
+		}
+		return next.Report(b), save(params[four], b)
+	}
+	return nil, errArgs
+}
+
+type summary struct {
+	Packages int      `json:"packages"`
+	Retry    []string `json:"retry"`
+	Changed  []string `json:"identity_changed"`
+}
+
+func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args []string) (any, error) {
+	var facts catalog.Facts
+	var err error
+	live := args[first] == online
+	if live {
+		if len(args) != three {
+			return nil, errArgs
+		}
+		svc := network.New(&network.Hosts{}, true)
+		defer svc.Close()
+		c := &github.Client{HTTP: svc}
+		if token := os.Getenv(tokenKey); token != empty {
+			c.HTTP = svc.NewRegistryReader(token)
+		}
+		facts, err = t.Collect(ctx, c, old, time.Now)
+	} else {
+		if len(args) != two {
+			return nil, errArgs
+		}
+		facts, err = readFile(args[first], catalog.ReadFacts)
+	}
+	if err != nil {
+		return nil, err
+	}
+	result, err := t.Resolve(facts, old)
+	if err != nil {
+		return nil, err
+	}
+	if live {
+		if err = saveJSON(args[one], facts); err != nil {
+			return nil, err
+		}
+	}
+	s := summary{Packages: len(result.Rows), Retry: []string{}, Changed: []string{}}
+	for _, r := range result.Rows {
+		switch r.Issue {
+		case catalog.Retry:
+			s.Retry = append(s.Retry, r.Display.ID)
+		case catalog.Changed:
+			s.Changed = append(s.Changed, r.Display.ID)
+		}
+	}
+	return s, saveJSON(args[len(args)-one], result)
+}

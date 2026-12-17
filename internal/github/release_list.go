@@ -143,13 +143,7 @@ func (c *Client) trackedRelease(ctx context.Context, q Query, a auth.Snapshot) (
 			}
 			return previous, nil
 		}
-		var selected Release
-		for _, r := range list.Items {
-			if r.ID > previewUnknownID && !r.PublishedAt.IsZero() {
-				selected = r
-				break
-			}
-		}
+		selected := FirstPublished(list.Items)
 		list.summarize()
 		list.reduced = size < ReleasesPageSize
 		c.rememberPickerPage(preview, list)

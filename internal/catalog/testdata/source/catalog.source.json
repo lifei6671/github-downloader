@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "match_version": 1,
+  "min_client_version": "0.4.0",
+  "catalog_id": "8f50d71a-d267-4c9c-bb70-126b9730ef63",
+  "name": "开源工具精选",
+  "description": "个人整理的公开 GitHub 软件包",
+  "publisher": "示例发布者",
+  "categories": [
+    {
+      "id": "network",
+      "name": "网络工具"
+    },
+    {
+      "id": "development",
+      "name": "开发工具"
+    }
+  ]
+}

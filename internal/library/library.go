@@ -167,7 +167,7 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 	if last < firstIndex || history[last].Tag == emptyString {
 		return keyUnknownVersion
 	}
-	normalize := func(v string) string { return versionPrefix + strings.TrimPrefix(v, versionPrefix) }
+	normalize := github.ComparableTag
 	current := normalize(latest.Tag)
 	if !semver.IsValid(current) || !s.IncludePrereleases && semver.Prerelease(current) != emptyString || !semver.IsValid(normalize(history[last].Tag)) {
 		return keyDifferentVersion
