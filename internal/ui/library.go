@@ -698,7 +698,7 @@ func (v *desktopShell) applicationGrid() {
 	}, nil)
 	importing := func() bool { return v.account.choosing(pageLibrary) }
 	ui.Shortcut(ui.Cmd, ui.KeyA, func() {
-		if v.page.Peek() != pageLibrary || a.adding.Peek() || importing() || v.window.FocusTakesText() || len(filtered()) == emptyCount {
+		if v.page.Peek() != pageLibrary || v.catalog.open.Peek() || a.adding.Peek() || importing() || v.window.FocusTakesText() || len(filtered()) == emptyCount {
 			return
 		}
 		a.organizing.Set(true)
@@ -878,6 +878,7 @@ func (v *desktopShell) applicationGrid() {
 			tabs := func() { v.platformTabs(a.system, a.arch, toolbarTabs) }
 			ui.Row().Style(rowStyle, s.Shrink(dip0), s.Padding(dip0, dip4)).Children(func() {
 				ui.Show(a.narrow, a.compactNavigation)
+				ui.Button(v.tr(catTitle)).Style(controlStyle, s.Height(dip36), s.Shrink(dip0)).Hidden(func() bool { return adding.Get() || importing() || a.organizing.Get() }).OnClick(v.catalog.enter)
 				ui.Row().Style(searchStyle, flexible, s.Height(dip36), s.Shrink(flexUnit), s.MinWidth(percentScale), s.Align(s.Center), s.Gap(dip4), s.Background(panelColor),
 					s.FocusWithin(s.BorderColor(s.Palette.Focus), s.Shadow(s.BoxShadow{Inset: true, Spread: dip1, Color: s.Palette.Focus}))).Children(func() {
 					ui.Icon(icons.Must(iconSearch)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(s.Palette.TextMuted))
@@ -1818,6 +1819,11 @@ func (v *desktopShell) historyRow(h store.History) {
 	ui.Row().Style(listRowStyle, s.Align(s.Center), s.Gap(dip8)).Children(func() {
 		ui.Column().Style(s.Grow(flexUnit), s.MinWidth(dip0), s.Gap(dip4)).Children(func() {
 			ui.Text(orDash(h.Tag)+tripleSpace+filepath.Base(h.Path)).Selectable().Style(bodyStyle, s.SingleLine(true)).Tooltip(h.Path)
+			if h.CatalogOrigin != emptyString {
+				ui.Text(func() string {
+					return v.catalogLabel(h.CatalogOrigin, h.ExpectedSHA256 != emptyString && strings.EqualFold(h.ExpectedSHA256, h.FinalSHA256))
+				}).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+			}
 			ui.Text(func() string {
 				key := keyUnverified
 				if h.Verified {

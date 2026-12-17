@@ -39,6 +39,8 @@ type Check struct {
 type endpointProbe struct {
 	pin         string
 	direct      bool
+	tlsConfig   *tls.Config
+	stage       DialStage
 	mu          sync.Mutex
 	measurement Check
 	written     time.Time

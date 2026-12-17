@@ -3,15 +3,21 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/lifei6671/github-downloader/internal/network"
 )
 
+// ErrRefreshNotSent means the proactive refresh failed before sending
+// credentials. A response rejecting an API request never qualifies.
+var ErrRefreshNotSent = fmt.Errorf(errMsgRefreshNotSent, network.ErrNotSent)
+
 type refreshCall struct {
-	done chan struct{}
-	err  error
+	done              chan struct{}
+	err               error
+	afterUnauthorized bool
 }
 
 // Bind cancels account-owned work when its generation ends. The caller
@@ -34,6 +40,9 @@ func (s *Service) Get(ctx context.Context, generation uint64, endpoint string) (
 	for attempt := firstIndex; attempt < maxRefreshAttempts; attempt++ {
 		p, err := s.usable(ctx, generation, rejected)
 		if err != nil {
+			if rejected != emptyString && errors.Is(err, ErrRefreshNotSent) {
+				return nil, network.ErrNotSent
+			}
 			return nil, err
 		}
 		res, err := s.net.API(ctx, p.AccountID, endpoint, p.Access)
@@ -101,10 +110,11 @@ func (s *Service) usable(ctx context.Context, gen uint64, rejected string) (Pair
 				return Pair{}, ErrActive
 			}
 			if time.Now().Before(s.cooldown) {
+				err := s.cooldownCause
 				s.mu.Unlock()
-				return Pair{}, network.ErrNotSent
+				return Pair{}, err
 			}
-			f = &refreshCall{done: make(chan struct{})}
+			f = &refreshCall{done: make(chan struct{}), afterUnauthorized: rejected != emptyString}
 			s.flight = f
 			s.status = Refreshing
 			s.workers.Add(singleWorker)
@@ -141,6 +151,7 @@ func (s *Service) refresh(life context.Context, gen uint64, p Pair, ref pointer,
 	case err == nil:
 		s.pair = next
 		s.status = s.idle()
+		return
 	case errors.Is(err, ErrStorage):
 		if next.Access != emptyString {
 			// The previous pair is unusable. Only a user choice can resume.
@@ -148,14 +159,18 @@ func (s *Service) refresh(life context.Context, gen uint64, p Pair, ref pointer,
 			s.candidate = next
 		}
 		s.status = StorageError
-		s.cooldown = time.Now().Add(time.Minute)
 	case errors.Is(err, network.ErrNotSent), errors.Is(err, network.ErrBudget):
-		s.cooldown = time.Now().Add(time.Minute)
+		if !f.afterUnauthorized && errors.Is(err, network.ErrNotSent) {
+			f.err = ErrRefreshNotSent
+		}
 		s.status = s.idle()
 	default:
 		s.invalidateLocked()
 		f.err = ErrReconnect
+		return
 	}
+	s.cooldown = time.Now().Add(time.Minute)
+	s.cooldownCause = f.err
 }
 
 // Mark the old record unusable on disk before the irreversible remote
@@ -198,8 +213,9 @@ func (s *Service) rotate(ctx context.Context, p Pair, ref pointer) (Pair, pointe
 }
 
 const (
-	maxRefreshAttempts  = 2
-	refreshAheadMinutes = 2
-	refreshSeconds      = 35
-	saveSeconds         = 5
+	errMsgRefreshNotSent = "proactive refresh: %w"
+	maxRefreshAttempts   = 2
+	refreshAheadMinutes  = 2
+	refreshSeconds       = 35
+	saveSeconds          = 5
 )

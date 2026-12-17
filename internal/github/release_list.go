@@ -143,13 +143,7 @@ func (c *Client) trackedRelease(ctx context.Context, q Query, a auth.Snapshot) (
 			}
 			return previous, nil
 		}
-		var selected Release
-		for _, r := range list.Items {
-			if r.ID > previewUnknownID && !r.PublishedAt.IsZero() {
-				selected = r
-				break
-			}
-		}
+		selected := FirstPublished(list.Items)
 		list.summarize()
 		list.reduced = size < ReleasesPageSize
 		c.rememberPickerPage(preview, list)
@@ -204,6 +198,7 @@ func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, siz
 		ctx = WithReleaseCheck(ctx)
 	}
 	requestedSize := size
+	q := Query{Owner: owner, Repo: repo}
 	for {
 		if cached, ok := c.previewPage(p, page, pickerPageTTL); ok && ctx.Err() == nil && (cached.size == size || page == previewFirstPage && cached.reduced && cached.size < size) {
 			return ReleaseListPage{Items: cached.rows, Number: page, Size: cached.size, More: cached.more, FetchedAt: cached.at}, nil
@@ -217,7 +212,11 @@ func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, siz
 		} else {
 			saved = ReleaseListPage{}
 		}
-		list, err := c.readList(ctx, Query{Owner: owner, Repo: repo}, a, page, size, saved.ETag, saved.LastModified)
+		list, err := c.readList(ctx, q, a, page, size, saved.ETag, saved.LastModified)
+		publicFallback := canReadPublicRelease(ctx, err)
+		if publicFallback {
+			list, err = c.readList(ctx, q, auth.Snapshot{}, page, size, emptyString, emptyString)
+		}
 		if smaller, retry := smallerListSize(size, err); retry {
 			page = (page-previewFirstPage)*size/smaller + previewFirstPage
 			size = smaller
@@ -235,7 +234,10 @@ func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, siz
 		} else {
 			list.summarize()
 			list.reduced = size < requestedSize
-			c.rememberPickerPage(p, list)
+			// Keep anonymous rows out of the account's subscription preview.
+			if !publicFallback {
+				c.rememberPickerPage(p, list)
+			}
 		}
 		if c.Store != nil {
 			if err = c.Store.Put(ctx, key, list); err != nil {

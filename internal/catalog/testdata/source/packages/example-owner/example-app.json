@@ -1,0 +1,61 @@
+{
+  "id": "github:123456",
+  "repository": {
+    "id": "123456",
+    "owner": "example-owner",
+    "name": "example-app"
+  },
+  "name": "Example App",
+  "description": "示例跨平台软件",
+  "category_id": "network",
+  "tags": [
+    "网络",
+    "效率"
+  ],
+  "release": {
+    "mode": "latest",
+    "channel": "stable"
+  },
+  "profiles": [
+    {
+      "id": "win-x64",
+      "name": "Windows x64",
+      "os": "windows",
+      "arch": "amd64",
+      "rules": [
+        {
+          "rule_id": "win-zip",
+          "enabled": true,
+          "extension": "zip",
+          "include_keywords": [
+            "windows",
+            "x64"
+          ],
+          "exclude_keywords": [
+            "debug",
+            "symbols"
+          ],
+          "match_policy": "all"
+        }
+      ]
+    },
+    {
+      "id": "mac-arm64",
+      "name": "macOS Apple 芯片",
+      "os": "darwin",
+      "arch": "arm64",
+      "rules": [
+        {
+          "rule_id": "mac-dmg",
+          "enabled": true,
+          "extension": "dmg",
+          "include_keywords": [
+            "aarch64"
+          ],
+          "exclude_keywords": [],
+          "match_policy": "unique"
+        }
+      ]
+    }
+  ]
+}

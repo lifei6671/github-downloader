@@ -17,27 +17,95 @@ import (
 
 // AccountTransport never shares connections with anonymous or relay requests.
 type AccountTransport struct {
-	service   *Service
-	transport *http.Transport
+	registryOnly  bool
+	service       *Service
+	transport     *http.Transport
+	OnDialFailure func(token bool, stage DialStage)
 }
 
+type DialStage string
+
+const (
+	DialDNS       DialStage = "dns_failed"
+	DialTCP       DialStage = "tcp_failed"
+	DialTLS       DialStage = "tls_failed"
+	DialMappedTCP DialStage = "mapping_tcp_failed"
+	DialMappedTLS DialStage = "mapping_tls_failed"
+)
+
+type accountRequestKey struct{}
+
 func (s *Service) NewAccountTransport() *AccountTransport {
-	// Force a new HTTP/1.1 connection even for a refresh. A lost response
-	// cannot be disambiguated from a completed rotation. Use the transport's
-	// own TLS handshake so the advertised ALPN matches its enabled protocols.
+	// A refresh with a lost response must never be replayed on another IP.
 	t := &http.Transport{
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return s.connectProbe(ctx, network, address, false, &endpointProbe{direct: true})
-		},
 		DisableKeepAlives:      true,
 		Protocols:              new(http.Protocols),
-		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout:    handshakeSeconds * time.Second,
+		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{accountHTTP1}},
 		ResponseHeaderTimeout:  responseHeaderSeconds * time.Second,
 		MaxResponseHeaderBytes: headerLimitKiB << kibShift,
 	}
 	t.Protocols.SetHTTP1(true)
-	return &AccountTransport{s, t}
+	p := &AccountTransport{service: s, transport: t}
+	t.DialTLSContext = p.dialTLS
+	return p
+}
+
+// Complete TLS before handing a connection to net/http. Only dial attempts
+// can fail over. The form or bearer header is written by a single RoundTrip.
+func (p *AccountTransport) dialTLS(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || port != httpsPort || (host != githubHost && host != apiHost) {
+		return nil, ErrAccountEndpoint
+	}
+	// net/http detaches dials for connection reuse. Account connections are
+	// single-use, so keep the original request's cancellation and deadline.
+	if request, ok := ctx.Value(accountRequestKey{}).(context.Context); ok {
+		ctx = request
+	}
+	s := p.service
+	direct := &endpointProbe{direct: true, tlsConfig: p.transport.TLSClientConfig, stage: DialDNS}
+	primary := ctx
+	if s.accountMapping(host) != emptyString {
+		var cancel context.CancelFunc
+		primary, cancel = context.WithTimeout(ctx, dialSeconds*time.Second)
+		defer cancel()
+	}
+	conn, err := s.connectProbe(primary, network, address, true, direct)
+	if err == nil || ctx.Err() != nil {
+		return conn, err
+	}
+	if p.OnDialFailure != nil {
+		p.OnDialFailure(host == githubHost, direct.stage)
+	}
+	fallback := s.accountMapping(host)
+	if fallback == emptyString || ctx.Err() != nil {
+		return nil, err
+	}
+	mapped := &endpointProbe{pin: fallback, tlsConfig: p.transport.TLSClientConfig}
+	conn, err = s.connectProbe(ctx, network, address, true, mapped)
+	if err != nil && ctx.Err() == nil && p.OnDialFailure != nil {
+		stage := DialMappedTCP
+		if mapped.stage == DialTLS {
+			stage = DialMappedTLS
+		}
+		p.OnDialFailure(host == githubHost, stage)
+	}
+	return conn, err
+}
+
+// Only the fresh official-host mapping is eligible. Do not use manual
+// overrides or locally selected addresses for an account connection.
+func (s *Service) accountMapping(host string) string {
+	if s.Hosts == nil || !s.MappingEnabled() {
+		return emptyString
+	}
+	h := s.Hosts
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if ips := h.snapshot.Entries[host]; h.snapshot.fresh() && len(ips) > emptyCount {
+		return ips[firstIndex]
+	}
+	return emptyString
 }
 
 var ErrOAuthTransport = errors.New(errMsgOAuthRequest)
@@ -73,7 +141,7 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	} else if token == emptyString {
 		return nil, noHTTPStatus, ErrOAuthTransport
 	}
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	req, err := http.NewRequestWithContext(context.WithValue(ctx, accountRequestKey{}, ctx), method, endpoint, body)
 	if err != nil {
 		return nil, noHTTPStatus, ErrOAuthTransport
 	}
@@ -85,10 +153,16 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	} else {
 		req.Header.Set(headerAuthorization, bearerPrefix+token)
 		req.Header.Set(headerAPIVersion, githubAPIVersion)
+		if p.registryOnly {
+			validators, _ := ctx.Value(registryValidators{}).(http.Header)
+			for k, v := range validators {
+				req.Header[k] = v
+			}
+		}
 	}
 	var connected atomic.Bool
 	if form != nil {
-		req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}))
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}))
 	}
 	res, err := (budgetTransport{&p.service.budget, p.transport}).RoundTrip(req)
 	if err != nil {
@@ -116,16 +190,23 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 		}
 		return nil, res.StatusCode, ErrOAuthTransport
 	}
-	if res.StatusCode/statusClassDivisor == redirectClass {
+	if res.StatusCode/statusClassDivisor == redirectClass && !(p.registryOnly && res.StatusCode == http.StatusNotModified) {
 		return nil, res.StatusCode, ErrAccountEndpoint
 	}
 	if method == http.MethodGet && res.StatusCode == http.StatusOK && res.Header.Get(headerSelectedVersion) != githubAPIVersion {
 		return nil, res.StatusCode, errors.New(errMsgAPIVersion)
 	}
-	if scope := res.Header.Get(headerScopes); scope != emptyString && scope != offlineScope {
+	if scope := res.Header.Get(headerScopes); !p.registryOnly && scope != emptyString && scope != offlineScope {
 		return nil, res.StatusCode, errors.New(errMsgScopes)
 	}
 	if out != nil {
+		if p.registryOnly {
+			for _, k := range []string{headerETag, headerLastModified, registryPollHeader} {
+				if v := res.Header.Get(k); v != emptyString {
+					out.Set(k, v)
+				}
+			}
+		}
 		for _, k := range []string{headerLink, headerRetryAfter, headerXRateLimitRemaining, headerXRateLimitLimit, headerXRateLimitUsed, headerXRateLimitReset, headerXRateLimitResource} {
 			if v := res.Header.Values(k); len(v) > emptyCount {
 				out[http.CanonicalHeaderKey(k)] = v
@@ -136,6 +217,7 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 }
 
 const (
+	accountHTTP1          = "http/1.1"
 	accountLimitKiB       = 64
 	accountTimeoutSeconds = 15
 	bearerPrefix          = "Bearer "

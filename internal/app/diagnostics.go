@@ -17,6 +17,19 @@ import (
 
 const logLimit = 1 << 20
 
+const (
+	eventOAuthConnect      = "oauth_connect"
+	eventAccountAPIConnect = "account_api_connect"
+)
+
+func (a *App) recordAccountDialFailure(token bool, stage network.DialStage) {
+	operation := eventAccountAPIConnect
+	if token {
+		operation = eventOAuthConnect
+	}
+	a.logEvent(operation, slog.LevelWarn, string(stage))
+}
+
 // LogDirectory contains only the desktop application's diagnostic events.
 func (a *App) LogDirectory() string { return filepath.Join(a.dataDir, logsDirectory) }
 
@@ -46,6 +59,10 @@ func (a *App) RecordEvent(operation string, cause error) {
 	if cause != nil {
 		level = slog.LevelWarn
 	}
+	a.logEvent(operation, level, code)
+}
+
+func (a *App) logEvent(operation string, level slog.Level, code string) {
 	if err := a.writeEvent(operation, level, code); err != nil {
 		slog.Warn(textDesktopLogUnavailable, fieldErrorType, fmt.Sprintf(typeFormat, err))
 	}

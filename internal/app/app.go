@@ -20,6 +20,7 @@ import (
 )
 
 type App struct {
+	catalog     catalogSync
 	Account     *auth.Service
 	dataDir     string
 	scanSession string
@@ -96,10 +97,13 @@ func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
 
 // EnableAccount is called only by the desktop before starting background work.
 func (a *App) EnableAccount(ctx context.Context) {
-	a.Account = auth.NewDesktop(ctx, a.Store, a.Network)
+	transport := a.Network.NewAccountTransport()
+	transport.OnDialFailure = a.recordAccountDialFailure
+	a.Account = auth.NewDesktop(ctx, a.Store, transport)
 	a.GitHub.Account = a.Account
 }
 func (a *App) Close() error {
+	a.closeCatalog()
 	a.Account.Close()
 	a.Downloads.Shutdown()
 	a.Network.Close()

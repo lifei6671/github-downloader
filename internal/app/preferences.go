@@ -178,6 +178,11 @@ func (a *App) RunMaintenance(ctx context.Context, report func(error), runner Sub
 			return
 		}
 		wg.Go(func() {
+			if err := a.RefreshCatalog(ctx, false); err != nil && !errors.Is(err, context.Canceled) {
+				report(err)
+			}
+		})
+		wg.Go(func() {
 			if err := a.Library.CheckWithSubscriptions(ctx, a.Preferences().Library, false, allEntries, nil, func(ctx context.Context) error {
 				now := time.Now().UTC()
 				if err := a.RunHistoryJobs(ctx, runner, now); err != nil {

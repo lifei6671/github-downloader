@@ -55,7 +55,8 @@
 | 2026-12-15 | [47 项交互复核与 Windows 实测](2026-12-15-interaction-windows.md) | 部分完成和未验证条目的 Windows 实测结果 |
 | 2026-12-15 | [发行版订阅与自动下载执行计划](2026-12-15-release-subscription-auto-download-plan.md) | S1 至 S5 任务清单、阶段验收标准与验证记录 |
 | 2026-12-15 | [发行版订阅与自动下载](2026-12-15-release-subscription-auto-download.md) | 最新版订阅、全版本归档、附件匹配、历史批量、入队与恢复（专项设计） |
-| 2026-12-15 | [个人软件源与软件包分发](2026-12-15-package-distribution.md) | 公开 GitHub 软件源协议、清单导出、订阅同步、附件选择及官方下载（专项设计） |
+| 2026-12-15 | [个人软件源与软件包分发](2026-12-15-package-distribution.md) | 客户端与 [registry](https://github.com/lifei6671/github-downloader-registry) 分工、共享解析、版本和附件快照、离线展示、官方下载、自动投稿与五阶段计划（专项设计） |
+| 2026-12-17 | [软件包分发 D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md) | 两仓任务清单、共享解析与真实样本、增量发布、离线展示、官方下载和联合验收 |
 
 ### 设计入口
 

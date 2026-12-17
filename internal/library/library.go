@@ -84,6 +84,7 @@ func (l *Library) Record(ctx context.Context, t downloader.Task) error {
 		return fmt.Errorf(taskErrorFormat, errDownloadRepositoryMismatch, t.ID)
 	}
 	h := store.History{
+		CatalogOrigin: t.CatalogOrigin, ExpectedSHA256: t.ExpectedSHA256,
 		TaskID: t.ID, Path: t.Path, Tag: r.Tag, Source: t.Source, ReleaseID: r.ReleaseID,
 		Prerelease: r.Prerelease, AssetID: r.AssetID, UpdatedAt: r.UpdatedAt, Size: r.Size,
 		CompletedAt: t.CompletedAt, SHA256: r.SHA256, FinalSHA256: t.FinalSHA256, DigestSource: r.DigestSource,
@@ -167,7 +168,7 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 	if last < firstIndex || history[last].Tag == emptyString {
 		return keyUnknownVersion
 	}
-	normalize := func(v string) string { return versionPrefix + strings.TrimPrefix(v, versionPrefix) }
+	normalize := github.ComparableTag
 	current := normalize(latest.Tag)
 	if !semver.IsValid(current) || !s.IncludePrereleases && semver.Prerelease(current) != emptyString || !semver.IsValid(normalize(history[last].Tag)) {
 		return keyDifferentVersion

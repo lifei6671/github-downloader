@@ -15,6 +15,7 @@ var migrations = [...]string{
 	sqlCategoryAppearance,
 	sqlSubscriptions,
 	sqlMigrateV7,
+	sqlCatalog,
 }
 
 func initialize(db *sql.DB) (returnErr error) {

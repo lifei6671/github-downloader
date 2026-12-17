@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "match_version": 1,
+  "min_client_version": "0.4.0",
+  "catalog_id": "8f50d71a-d267-4c9c-bb70-126b9730ef63",
+  "revision": 1,
+  "name": "开源工具精选",
+  "description": "个人整理的公开 GitHub 软件包",
+  "publisher": "示例发布者",
+  "updated_at": "2026-12-15T12:00:00Z",
+  "categories": [
+    {
+      "id": "network",
+      "name": "网络工具"
+    },
+    {
+      "id": "development",
+      "name": "开发工具"
+    }
+  ],
+  "packages": [
+    {
+      "id": "github:123456",
+      "repository": {
+        "id": "123456",
+        "owner": "example-owner",
+        "name": "example-app"
+      },
+      "name": "Example App",
+      "description": "示例跨平台软件",
+      "category_id": "network",
+      "tags": [
+        "网络",
+        "效率"
+      ],
+      "release": {
+        "mode": "latest",
+        "channel": "stable"
+      },
+      "profiles": [
+        {
+          "id": "win-x64",
+          "name": "Windows x64",
+          "os": "windows",
+          "arch": "amd64",
+          "rules": [
+            {
+              "rule_id": "win-zip",
+              "enabled": true,
+              "extension": "zip",
+              "include_keywords": [
+                "windows",
+                "x64"
+              ],
+              "exclude_keywords": [
+                "debug",
+                "symbols"
+              ],
+              "match_policy": "all"
+            }
+          ]
+        },
+        {
+          "id": "mac-arm64",
+          "name": "macOS Apple 芯片",
+          "os": "darwin",
+          "arch": "arm64",
+          "rules": [
+            {
+              "rule_id": "mac-dmg",
+              "enabled": true,
+              "extension": "dmg",
+              "include_keywords": [
+                "aarch64"
+              ],
+              "exclude_keywords": [],
+              "match_policy": "unique"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "display": [
+    {
+      "package_id": "github:123456",
+      "status": "ready",
+      "observed_at": "2026-12-15T11:55:00Z",
+      "release": {
+        "release_id": "234567",
+        "tag": "v1.2.3",
+        "prerelease": false,
+        "published_at": "2026-12-14T10:00:00Z"
+      },
+      "profiles": [
+        {
+          "profile_id": "win-x64",
+          "group_id": "default",
+          "status": "matched",
+          "count": 1,
+          "assets": [
+            {
+              "asset_id": "345678",
+              "name": "example-app-v1.2.3-windows-x64.zip",
+              "size": 1048576,
+              "format": "zip"
+            }
+          ]
+        },
+        {
+          "profile_id": "mac-arm64",
+          "group_id": "default",
+          "status": "no_match",
+          "count": 0,
+          "assets": []
+        }
+      ]
+    }
+  ]
+}

@@ -40,6 +40,7 @@ func (s *Store) ReleaseCacheID(ctx context.Context, repo string) (int64, error) 
 // History is the immutable result of a published download. Missing identifiers
 // and completion times from old task snapshots remain zero in memory.
 type History struct {
+	CatalogOrigin, ExpectedSHA256                string
 	TaskID, Path, Tag, Source                    string
 	AssetID, ReleaseID, Size                     int64
 	CompletedAt                                  time.Time
@@ -82,7 +83,7 @@ func (s *Store) RecordDownload(ctx context.Context, repo string, repositoryID in
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, sqlRecordDownloadInsertDownloadHistory, h.TaskID, id, timestamp(h.CompletedAt), h.Path, h.Tag, h.ReleaseID, h.AssetID, h.Size, h.Source, h.Verified, h.UpdatedAt, h.SHA256, h.DigestSource, h.FinalSHA256, h.Prerelease)
+	_, err = tx.ExecContext(ctx, sqlRecordDownloadInsertDownloadHistory, h.TaskID, id, timestamp(h.CompletedAt), h.Path, h.Tag, h.ReleaseID, h.AssetID, h.Size, h.Source, h.Verified, h.UpdatedAt, h.SHA256, h.DigestSource, h.FinalSHA256, h.Prerelease, h.CatalogOrigin, h.ExpectedSHA256)
 	if err != nil {
 		return err
 	}
@@ -247,7 +248,7 @@ func attachLibraryHistory(ctx context.Context, tx *sql.Tx, entries []Entry) erro
 		var h History
 		var id, completed int64
 		if err = rows.Scan(&id, &h.TaskID, &h.Path, &h.Tag, &h.Source, &h.AssetID, &h.ReleaseID,
-			&h.Size, &completed, &h.Verified, &h.UpdatedAt, &h.SHA256, &h.DigestSource, &h.FinalSHA256, &h.Prerelease); err != nil {
+			&h.Size, &completed, &h.Verified, &h.UpdatedAt, &h.SHA256, &h.DigestSource, &h.FinalSHA256, &h.Prerelease, &h.CatalogOrigin, &h.ExpectedSHA256); err != nil {
 			return err
 		}
 		for entries[i].ID < id {

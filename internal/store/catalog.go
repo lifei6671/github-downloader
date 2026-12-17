@@ -1,0 +1,178 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+const (
+	sqlCatalog = `CREATE TABLE catalog_sources (
+ id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+ singleton INTEGER NOT NULL UNIQUE DEFAULT 1 CHECK(singleton=1),
+ generation INTEGER NOT NULL DEFAULT 1, repo_id INTEGER UNIQUE NOT NULL, owner_id INTEGER NOT NULL,
+ canonical TEXT NOT NULL, commit_sha TEXT NOT NULL, representation TEXT NOT NULL, etag TEXT NOT NULL, modified TEXT NOT NULL,
+ catalog_id TEXT NOT NULL, revision INTEGER NOT NULL, schema_version INTEGER NOT NULL, match_version INTEGER NOT NULL,
+ snapshot_hash TEXT NOT NULL, snapshot BLOB NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+ success INTEGER NOT NULL, due INTEGER NOT NULL, retry INTEGER NOT NULL, reason TEXT NOT NULL
+ );
+ CREATE TABLE catalog_packages (
+ source_id INTEGER NOT NULL REFERENCES catalog_sources(id) ON DELETE CASCADE,
+ package_id TEXT NOT NULL, definition BLOB NOT NULL, display BLOB NOT NULL,
+ package_hash TEXT NOT NULL, display_hash TEXT NOT NULL, verified_repo INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(source_id,package_id)
+ ) WITHOUT ROWID;
+ ALTER TABLE download_history ADD COLUMN catalog_origin TEXT NOT NULL DEFAULT '';
+ ALTER TABLE download_history ADD COLUMN expected_sha256 TEXT NOT NULL DEFAULT '';`
+	sqlCurrentCatalog = `SELECT id,generation,repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,snapshot,enabled,success,due,retry,reason FROM catalog_sources`
+	sqlInsertSource   = `INSERT INTO catalog_sources(repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,snapshot,success,due,retry,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	sqlUpdateSource   = `UPDATE catalog_sources SET generation=generation+1,canonical=?,commit_sha=?,representation=?,etag=?,modified=?,revision=?,schema_version=?,match_version=?,snapshot_hash=?,snapshot=?,success=?,due=?,retry=?,reason=? WHERE id=? AND generation=? AND repo_id=? AND owner_id=? AND catalog_id=? AND (revision<? OR (revision=? AND snapshot_hash=?))`
+	sqlUpdateCheck    = `UPDATE catalog_sources SET success=?,due=?,retry=?,reason=?,etag=?,modified=?,enabled=?,generation=generation+1 WHERE id=? AND generation=?`
+	sqlRemoveSource   = `DELETE FROM catalog_sources WHERE id=? AND generation=?`
+	sqlIndexIDs       = `SELECT package_id FROM catalog_packages WHERE source_id=?`
+	sqlDropIndexEntry = `DELETE FROM catalog_packages WHERE source_id=? AND package_id=?`
+	sqlIndexPackage   = `INSERT INTO catalog_packages(source_id,package_id,definition,display,package_hash,display_hash) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(source_id,package_id) DO UPDATE SET definition=excluded.definition,display=excluded.display,
+ verified_repo=CASE WHEN package_hash=excluded.package_hash THEN verified_repo ELSE 0 END,
+ package_hash=excluded.package_hash,display_hash=excluded.display_hash`
+	sqlReadIndex     = `SELECT package_id,definition,display,package_hash,display_hash,verified_repo FROM catalog_packages WHERE source_id=?`
+	sqlReadPage      = sqlReadIndex + ` AND package_id>? ORDER BY package_id LIMIT ?`
+	sqlReadItem      = sqlReadIndex + ` AND package_id=?`
+	sqlVerifyPackage = `UPDATE catalog_packages SET verified_repo=? WHERE source_id=? AND package_id=? AND package_hash=?`
+	errCatalogStale  = "catalog subscription changed"
+	newSource        = 0
+	singleRow        = 1
+)
+
+var ErrCatalogStale = errors.New(errCatalogStale)
+
+type CatalogSource struct {
+	ID, Generation, RepoID, OwnerID                    int64
+	Name, Commit, Representation, ETag, Modified, UUID string
+	Revision                                           int32
+	Schema, Match                                      int
+	Hash                                               string
+	Snapshot                                           []byte
+	Enabled                                            bool
+	Success, Due, Retry                                time.Time
+	Reason                                             string
+}
+type CatalogPackage struct {
+	ID                  string
+	Definition, Display []byte
+	Hash, DisplayHash   string
+	VerifiedRepo        int64
+}
+
+func (s *Store) CatalogSource(ctx context.Context) (CatalogSource, error) {
+	var c CatalogSource
+	var success, due, retry int64
+	e := s.db.QueryRowContext(ctx, sqlCurrentCatalog).Scan(&c.ID, &c.Generation, &c.RepoID, &c.OwnerID, &c.Name, &c.Commit, &c.Representation, &c.ETag, &c.Modified, &c.UUID, &c.Revision, &c.Schema, &c.Match, &c.Hash, &c.Snapshot, &c.Enabled, &success, &due, &retry, &c.Reason)
+	if e != nil {
+		return CatalogSource{}, e
+	}
+	c.Success, c.Due, c.Retry = instant(success), instant(due), instant(retry)
+	return c, nil
+}
+func catalogChanged(res sql.Result, e error) error {
+	if e != nil {
+		return e
+	}
+	n, e := res.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n != singleRow {
+		return ErrCatalogStale
+	}
+	return nil
+}
+func (s *Store) CheckCatalog(ctx context.Context, c CatalogSource) error {
+	return catalogChanged(s.db.ExecContext(ctx, sqlUpdateCheck, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason, c.ETag, c.Modified, c.Enabled, c.ID, c.Generation))
+}
+func (s *Store) RemoveCatalog(ctx context.Context, c CatalogSource) error {
+	return catalogChanged(s.db.ExecContext(ctx, sqlRemoveSource, c.ID, c.Generation))
+}
+
+// ReplaceCatalog commits the raw snapshot and its complete ID index together.
+// The caller has already parsed and serialized every package outside the transaction.
+func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage) (err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx, &err)
+	if c.ID == newSource {
+		r, e := tx.ExecContext(ctx, sqlInsertSource, c.RepoID, c.OwnerID, c.Name, c.Commit, c.Representation, c.ETag, c.Modified, c.UUID, c.Revision, c.Schema, c.Match, c.Hash, c.Snapshot, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason)
+		if e != nil {
+			return e
+		}
+		c.ID, err = r.LastInsertId()
+		if err != nil {
+			return err
+		}
+	} else {
+		err = catalogChanged(tx.ExecContext(ctx, sqlUpdateSource, c.Name, c.Commit, c.Representation, c.ETag, c.Modified, c.Revision, c.Schema, c.Match, c.Hash, c.Snapshot, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason, c.ID, c.Generation, c.RepoID, c.OwnerID, c.UUID, c.Revision, c.Revision, c.Hash))
+		if err != nil {
+			return err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, sqlIndexIDs, c.ID)
+	if err != nil {
+		return err
+	}
+	stale := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		stale[id] = true
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, sqlIndexPackage)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, p := range items {
+		if _, err = stmt.ExecContext(ctx, c.ID, p.ID, p.Definition, p.Display, p.Hash, p.DisplayHash); err != nil {
+			return err
+		}
+		delete(stale, p.ID)
+	}
+	for id := range stale {
+		if _, err = tx.ExecContext(ctx, sqlDropIndexEntry, c.ID, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+func (s *Store) CatalogPage(ctx context.Context, id int64, after string, limit int) ([]CatalogPackage, error) {
+	rows, e := s.db.QueryContext(ctx, sqlReadPage, id, after, limit)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var items []CatalogPackage
+	for rows.Next() {
+		var p CatalogPackage
+		if e = rows.Scan(&p.ID, &p.Definition, &p.Display, &p.Hash, &p.DisplayHash, &p.VerifiedRepo); e != nil {
+			return nil, e
+		}
+		items = append(items, p)
+	}
+	return items, rows.Err()
+}
+func (s *Store) CatalogItem(ctx context.Context, id int64, key string) (CatalogPackage, error) {
+	var p CatalogPackage
+	e := s.db.QueryRowContext(ctx, sqlReadItem, id, key).Scan(&p.ID, &p.Definition, &p.Display, &p.Hash, &p.DisplayHash, &p.VerifiedRepo)
+	return p, e
+}
+func (s *Store) VerifyCatalogItem(ctx context.Context, id int64, p CatalogPackage, repo int64) error {
+	return catalogChanged(s.db.ExecContext(ctx, sqlVerifyPackage, repo, id, p.ID, p.Hash))
+}

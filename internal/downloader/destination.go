@@ -2,6 +2,8 @@ package downloader
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -21,8 +23,10 @@ func (e *Engine) EnqueueIn(ctx context.Context, r Resource, dir, name string) (T
 
 // Selection binds the suggested filename to the exact release asset.
 type Selection struct {
-	Resource Resource
-	Name     string
+	CatalogOrigin  string
+	ExpectedSHA256 string
+	Resource       Resource
+	Name           string
 }
 
 func (r Resource) officialDigest() bool {
@@ -77,16 +81,30 @@ func (e *Engine) EnqueueBatch(ctx context.Context, dir string, items []Selection
 	var pending []Selection
 	var bytes int64
 	tasks := e.Tasks()
+	var rejected []Selection
+	var failures []error
 next:
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
 			return BatchResult{Failed: items}, err
+		}
+		if item.ExpectedSHA256 != emptyString {
+			sum, err := hex.DecodeString(item.ExpectedSHA256)
+			if err != nil || len(sum) != sha256.Size || item.CatalogOrigin == emptyString || item.Resource.SHA256 != emptyString && !strings.EqualFold(item.Resource.SHA256, item.ExpectedSHA256) {
+				rejected = append(rejected, item)
+				failures = append(failures, errors.New(errMsgInvalidSHA256))
+				continue
+			}
 		}
 		for _, t := range tasks {
 			if t.State == StateCanceled || !item.Resource.SameAsset(t.Resource) {
 				continue
 			}
 			if t.State != StateCompleted {
+				if item.ExpectedSHA256 != emptyString && !strings.EqualFold(item.ExpectedSHA256, t.ExpectedSHA256) {
+					rejected = append(rejected, item)
+					failures = append(failures, ErrAssetChanged)
+				}
 				continue next
 			}
 			if item.Resource.SHA256 != emptyString && !strings.EqualFold(item.Resource.SHA256, t.FinalSHA256) {
@@ -94,11 +112,32 @@ next:
 			}
 			info, err := os.Stat(t.Path)
 			if err == nil && info.Mode().IsRegular() && info.Size() == t.Committed {
+				if item.ExpectedSHA256 != emptyString {
+					t.FinalSHA256 = strings.ToLower(item.ExpectedSHA256)
+					ok, err := matchesFile(ctx, t, t.Path)
+					if err != nil {
+						rejected = append(rejected, item)
+						failures = append(failures, err)
+						continue next
+					}
+					if !ok {
+						if filepath.Clean(dir) == filepath.Dir(t.Path) {
+							rejected = append(rejected, item)
+							failures = append(failures, errors.New(errMsgSHA256Mismatch))
+							continue next
+						}
+						continue
+					}
+				}
 				continue next
 			}
 		}
 		for _, prev := range pending {
 			if prev.Resource.SameAsset(item.Resource) {
+				if !strings.EqualFold(prev.ExpectedSHA256, item.ExpectedSHA256) {
+					rejected = append(rejected, item)
+					failures = append(failures, ErrAssetChanged)
+				}
 				continue next
 			}
 		}
@@ -110,24 +149,23 @@ next:
 		}
 		pending = append(pending, item)
 	}
-	result := BatchResult{Skipped: len(items) - len(pending)}
+	result := BatchResult{Skipped: len(items) - len(pending) - len(rejected), Failed: rejected}
 	if len(pending) == emptyCount {
-		return result, nil
+		return result, errors.Join(failures...)
 	}
 	if _, err := directoryBudget(dir, bytes); err != nil {
-		result.Failed = pending
-		return result, err
+		result.Failed = append(result.Failed, pending...)
+		return result, errors.Join(err, errors.Join(failures...))
 	}
 	reserved := reservedPaths(tasks)
 
-	var failures []error
 	for i, item := range pending {
 		if err := ctx.Err(); err != nil {
 			result.Failed = append(result.Failed, pending[i:]...)
 			failures = append(failures, err)
 			break
 		}
-		t, err := e.enqueueIn(ctx, item.Resource, dir, item.Name, reserved)
+		t, err := e.enqueueItem(ctx, item, dir, reserved)
 		if err != nil {
 			result.Failed = append(result.Failed, item)
 			failures = append(failures, fmt.Errorf(destinationErrorFormat, item.Name, err))
@@ -150,11 +188,19 @@ func reservedPaths(tasks []Task) map[string]bool {
 }
 
 func (e *Engine) enqueueIn(ctx context.Context, r Resource, dir, name string, reserved map[string]bool) (Task, error) {
-	dest, err := destinationPath(ctx, dir, name, reserved)
+	return e.enqueueItem(ctx, Selection{Resource: r, Name: name}, dir, reserved)
+}
+func (e *Engine) enqueueItem(ctx context.Context, item Selection, dir string, reserved map[string]bool) (Task, error) {
+	dest, err := destinationPath(ctx, dir, item.Name, reserved)
 	if err != nil {
 		return Task{}, err
 	}
-	return e.enqueue(ctx, r, dest, true)
+	t, err := prepareTask(item.Resource, dest, true)
+	if err != nil {
+		return Task{}, err
+	}
+	t.CatalogOrigin, t.ExpectedSHA256 = item.CatalogOrigin, item.ExpectedSHA256
+	return t, e.save(ctx, t)
 }
 
 func destinationPath(ctx context.Context, dir, name string, reserved map[string]bool) (string, error) {

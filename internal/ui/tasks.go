@@ -595,6 +595,9 @@ func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 				done(keyCopied)
 			}).Style(quietButtonStyle, s.Height(dip26), s.Padding(dip0, dip10), s.FontSize(fontSize12), s.TextColor(accentText), s.Background(s.Palette.Surface), s.Shrink(dip0))
 		}
+		if t.CatalogOrigin != emptyString {
+			ui.Text(func() string { return v.catalogLabel(t.CatalogOrigin, item.Get().CatalogVerified()) }).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+		}
 		field(keyTaskPath, func() {
 			v.ioAction(iconFolder, func() string { return item.Get().Path }, func() {
 				t := item.Peek()

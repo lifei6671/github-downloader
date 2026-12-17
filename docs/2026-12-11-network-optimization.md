@@ -144,7 +144,7 @@ Response 包含响应流、路由类型、逻辑主机、连接指标、来源�
 
 ### 账号请求与配额
 
-[账号传输](../internal/network/account_transport.go)经系统 DNS 和现有地址检查，保留官方域名 TLS 校验。令牌 POST 只到固定端点，每次仅发送一次。Bearer 只用于 api.github.com 白名单 GET。两类请求拒绝重定向，禁止使用第三方通道。网页、Raw、附件、CDN 和通用请求均不得携带凭据。公共用户名收藏走匿名 API。
+[账号传输](../internal/network/account_transport.go)优先通过系统 DNS 建立原域名 HTTPS 连接。开启 IP 优选并有新鲜映射时，系统路径连接失败可在发送请求前尝试一次同域名映射地址。沿用公网地址、受限 TUN、Host、SNI 和证书校验规则。令牌 POST 只到固定端点，每次最多发送一次。Bearer 只用于 api.github.com 白名单 GET。两类请求拒绝重定向，禁止使用第三方通道。网页、Raw、附件、CDN 和通用请求均不得携带凭据。公共用户名收藏走匿名 API。
 
 账号头像仅通过匿名 GET 访问 `https://avatars.githubusercontent.com/u/{id}?s=96&v=4`。仅接受正整数 ID，复用官方地址和 TLS 检查、后台并发与主机冷却，不扩大通用请求、下载或认证白名单。禁止重定向，限时 8 秒、响应体最多 512 KiB，仅解码尺寸受限的 PNG 或 JPEG。
 

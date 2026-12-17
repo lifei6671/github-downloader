@@ -30,6 +30,12 @@ func (c *Client) account() auth.Snapshot {
 // Authenticated reports whether release checks can use the account REST path.
 func (c *Client) Authenticated() bool { return c.account().Active }
 
+// A proactive refresh can fail before the first API request. Only public,
+// interactive reads can use the anonymous budget in that case.
+func canReadPublicRelease(ctx context.Context, err error) bool {
+	return errors.Is(err, auth.ErrRefreshNotSent) && ctx.Err() == nil && !network.IsBackground(ctx)
+}
+
 func (c *Client) BackgroundAPIRetryAt() (time.Time, bool) {
 	budget, ok := c.HTTP.(interface{ BackgroundAPIRetryAt(int64) time.Time })
 	if !ok {

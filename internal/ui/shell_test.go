@@ -162,38 +162,40 @@ func TestTaskSearchAndExpandedDetailsSurviveUpdates(t *testing.T) {
 func shellWithTheme(t *testing.T, night bool) (*ui.Tester, *desktopShell) {
 	t.Helper()
 	var v *desktopShell
-	tt := ui.NewTester(func() {
-		light, dark := themes()
-		if night {
-			ui.Current().SetTheme(dark)
-		} else {
-			ui.Current().SetTheme(light)
-		}
-		v = &desktopShell{
-			language: ui.NewSignal(languageChinese), page: ui.NewSignal(pageRelease), input: ui.NewSignal(testJqlangJq),
-			status: ui.NewSignal(keyReady), busy: ui.NewSignal(false),
-			release: ui.NewSignalFunc(github.Release{}, nil), tasks: ui.NewSignalFunc([]downloader.Task{}, nil),
-			light: light, dark: dark, query: func() {}, requery: func() {}, refresh: func(func(string)) {}, download: func(downloader.Resource, string) {},
-			resume: func(string) {}, pause: func(string) {}, cancel: func(string) {},
-		}
-		v.clock = ui.NewSignal(time.Now())
-		v.hosts = ui.NewSignalFunc(network.HostsSnapshot{}, nil)
-		v.observations = ui.NewSignalFunc([]network.Observation{}, nil)
-		v.checks = ui.NewSignalFunc([]network.Check{}, nil)
-		v.checking = ui.NewSignal(false)
-		v.mapping = ui.NewSignal(true)
-		v.fallback = ui.NewSignal(false)
-		v.setFallback = func(bool) {}
-		v.openPolicy = func(string) {}
-		v.relays = ui.NewSignalFunc([]network.RelayStatus{}, nil)
-		v.probing = ui.NewSignal(emptyString)
-		v.probeRelay = func(string) {}
-		v.check = func(string) {}
-		v.setMapping = func(bool) {}
-		v.render()
-	}, testDIP1180, testDIP840)
+	tt := ui.NewTester(func() { v = renderFixture(night) }, testDIP1180, testDIP840)
 	t.Cleanup(tt.Close)
 	return tt, v
+}
+func renderFixture(night bool) *desktopShell {
+	light, dark := themes()
+	if night {
+		ui.Current().SetTheme(dark)
+	} else {
+		ui.Current().SetTheme(light)
+	}
+	v := &desktopShell{
+		language: ui.NewSignal(languageChinese), page: ui.NewSignal(pageRelease), input: ui.NewSignal(testJqlangJq),
+		status: ui.NewSignal(keyReady), busy: ui.NewSignal(false),
+		release: ui.NewSignalFunc(github.Release{}, nil), tasks: ui.NewSignalFunc([]downloader.Task{}, nil),
+		light: light, dark: dark, query: func() {}, requery: func() {}, refresh: func(func(string)) {}, download: func(downloader.Resource, string) {},
+		resume: func(string) {}, pause: func(string) {}, cancel: func(string) {},
+	}
+	v.clock = ui.NewSignal(time.Now())
+	v.hosts = ui.NewSignalFunc(network.HostsSnapshot{}, nil)
+	v.observations = ui.NewSignalFunc([]network.Observation{}, nil)
+	v.checks = ui.NewSignalFunc([]network.Check{}, nil)
+	v.checking = ui.NewSignal(false)
+	v.mapping = ui.NewSignal(true)
+	v.fallback = ui.NewSignal(false)
+	v.setFallback = func(bool) {}
+	v.openPolicy = func(string) {}
+	v.relays = ui.NewSignalFunc([]network.RelayStatus{}, nil)
+	v.probing = ui.NewSignal(emptyString)
+	v.probeRelay = func(string) {}
+	v.check = func(string) {}
+	v.setMapping = func(bool) {}
+	v.render()
+	return v
 }
 
 func click(t *testing.T, tt *ui.Tester, label string) {

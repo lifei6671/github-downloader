@@ -60,7 +60,6 @@ const (
 	tabSeparator       = "\t"
 	tildeFence         = "~~~"
 	unsafeHostChars    = ":%"
-	versionPrefix      = "v"
 )
 
 // icon.go
