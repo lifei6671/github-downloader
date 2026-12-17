@@ -57,3 +57,10 @@ const (
 	optionOn               = "on"
 	sha256Prefix           = "sha256:"
 )
+
+// Shared values
+const (
+	emptyCount  = 0
+	secondIndex = 1
+	singleItem  = 1
+)

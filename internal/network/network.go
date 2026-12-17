@@ -65,33 +65,33 @@ func New(hosts *Hosts, systemDNS bool) *Service {
 	s.budget.doh = make(chan struct{}, maxDoHRequests)
 	s.budget.byHost = make(map[string]chan struct{})
 	for i := range s.budget.slots {
-		s.budget.slots[i] = make(chan struct{}, 1)
+		s.budget.slots[i] = make(chan struct{}, signalBuffer)
 	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
 	t.DialContext = s.dial
 	t.DialTLSContext = s.dialTLS
-	s.dialSocket = (&net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	s.dialSocket = (&net.Dialer{Timeout: dialSeconds * time.Second, KeepAlive: keepAliveSeconds * time.Second}).DialContext
 	s.lookup = net.DefaultResolver.LookupNetIP
 	t.DisableCompression = true
 	t.ForceAttemptHTTP2 = true
-	t.TLSHandshakeTimeout = 5 * time.Second
-	t.ResponseHeaderTimeout = 10 * time.Second
+	t.TLSHandshakeTimeout = handshakeSeconds * time.Second
+	t.ResponseHeaderTimeout = responseHeaderSeconds * time.Second
 	t.MaxConnsPerHost = maxHostRequests
-	t.MaxIdleConns = 8
-	t.MaxResponseHeaderBytes = 64 << 10
+	t.MaxIdleConns = idleConnections
+	t.MaxResponseHeaderBytes = headerLimitKiB << kibShift
 	s.transport = t
 	s.client = &http.Client{Transport: t, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
+		if len(via) >= maxRedirects {
 			return errors.New(errMsgTooManyRedirects)
 		}
-		if via[len(via)-1].URL.Hostname() == ArchiveHost {
+		if via[len(via)-lastIndexOffset].URL.Hostname() == ArchiveHost {
 			return errors.New(errMsgUnexpectedSourceArchiveRedirect)
 		}
-		if err := ValidateURL(req.URL); err != nil && !(len(via) == 1 && archiveRedirect(via[0].URL, req.URL)) {
+		if err := ValidateURL(req.URL); err != nil && !(len(via) == singleItem && archiveRedirect(via[firstIndex].URL, req.URL)) {
 			return err
 		}
-		s.record(Observation{Host: via[len(via)-1].URL.Hostname(), Route: sourceOfficialRedirect, Status: req.Response.StatusCode})
+		s.record(Observation{Host: via[len(via)-lastIndexOffset].URL.Hostname(), Route: sourceOfficialRedirect, Status: req.Response.StatusCode})
 		return nil
 	}}
 	s.initRelay()
@@ -112,13 +112,13 @@ func SourceArchive(u *url.URL) (repo, tag, format string) {
 	if u.Scheme != httpsScheme || u.Host != githubHost || u.User != nil || u.RawQuery != emptyString || u.Fragment != emptyString || strings.ContainsAny(u.Path, invalidPathChars) {
 		return emptyString, emptyString, emptyString
 	}
-	parts := strings.SplitN(u.Path, slash, 7)
-	if len(parts) != 7 || parts[3] != archiveSegment || parts[4] != refsSegment || parts[5] != tagsSegment {
+	parts := strings.SplitN(u.Path, slash, archivePathParts)
+	if len(parts) != archivePathParts || parts[archiveIndex] != archiveSegment || parts[refsIndex] != refsSegment || parts[tagsIndex] != tagsSegment {
 		return emptyString, emptyString, emptyString
 	}
 	for _, format := range []string{zipSegment, pathTarGz} {
-		if tag, ok := strings.CutSuffix(parts[6], dot+format); ok {
-			repo := parts[1] + slash + parts[2]
+		if tag, ok := strings.CutSuffix(parts[archiveTagIndex], dot+format); ok {
+			repo := parts[secondIndex] + slash + parts[archiveRepoIndex]
 			for _, part := range strings.Split(repo+slash+tag, slash) {
 				if part == emptyString || part == dot || part == parentDir {
 					return emptyString, emptyString, emptyString
@@ -161,12 +161,12 @@ func (s *Service) LatencyObservations() []Observation {
 }
 
 func (s *Service) expireLatencyLocked(now time.Time) {
-	cutoff := now.Add(-30 * time.Minute)
-	for len(s.latency) > 0 && s.latency[0].At.Before(cutoff) {
-		s.latency[0] = Observation{}
-		s.latency = s.latency[1:]
+	cutoff := now.Add(-observationWindowMinutes * time.Minute)
+	for len(s.latency) > emptyCount && s.latency[firstIndex].At.Before(cutoff) {
+		s.latency[firstIndex] = Observation{}
+		s.latency = s.latency[secondIndex:]
 	}
-	if len(s.latency) == 0 {
+	if len(s.latency) == emptyCount {
 		s.latency = nil
 	}
 }
@@ -180,8 +180,8 @@ func (s *Service) record(o Observation) {
 		s.latency = append(s.latency, o)
 	}
 	s.recent = append(s.recent, o)
-	if len(s.recent) > 100 {
-		s.recent = append([]Observation(nil), s.recent[len(s.recent)-100:]...)
+	if len(s.recent) > observationLimit {
+		s.recent = append([]Observation(nil), s.recent[len(s.recent)-observationLimit:]...)
 	}
 }
 
@@ -271,7 +271,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			}
 			config.ServerName = host
 			conn := tls.Client(c, config)
-			handshakeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			handshakeCtx, cancel := context.WithTimeout(ctx, handshakeSeconds*time.Second)
 			if probe != nil {
 				start = time.Now()
 			}
@@ -406,10 +406,10 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	ctx, cancel := context.WithCancel(req.Context())
 	setup, _ := req.Context().Value(setupKey{}).(*assetSetup)
 	if setup == nil {
-		timer := time.AfterFunc(12*time.Second, cancel)
+		timer := time.AfterFunc(requestSeconds*time.Second, cancel)
 		defer timer.Stop()
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := firstIndex; attempt < requestAttempts; attempt++ {
 		start := time.Now()
 		o := Observation{Diagnostic: probe != nil, Host: req.URL.Hostname(), Route: sourceSystemDNS}
 		var observationMu sync.Mutex
@@ -442,7 +442,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 			if info.Err == nil {
 				observationMu.Lock()
 				written = time.Now()
-				o.FirstByte = 0
+				o.FirstByte = noLatency
 				observationMu.Unlock()
 			}
 		}, GotFirstResponseByte: func() {
@@ -454,7 +454,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 		}}
 		copy := req.Clone(httptrace.WithClientTrace(ctx, trace))
 		for name := range copy.Header {
-			if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, "Proxy-Authorization") {
+			if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, headerProxyAuthorization) {
 				delete(copy.Header, name)
 			}
 		}
@@ -482,18 +482,18 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 		observationMu.Unlock()
 		// Surface a service cooldown before a metadata deadline can turn it into a transport error.
 		cooling := res.StatusCode == http.StatusServiceUnavailable && !limitUntil(res, time.Now()).IsZero()
-		if attempt == 0 && !cooling && (&StatusError{Status: res.StatusCode}).Retryable() && (setup == nil || !setup.retried && res.Header.Get(headerRetryAfter) == emptyString) {
+		if attempt == firstIndex && !cooling && (&StatusError{Status: res.StatusCode}).Retryable() && (setup == nil || !setup.retried && res.Header.Get(headerRetryAfter) == emptyString) {
 			if setup != nil {
 				setup.retried = true
 			}
-			delay := 250 * time.Millisecond
+			delay := retryDelayMillis * time.Millisecond
 			if value := res.Header.Get(headerRetryAfter); value != emptyString {
-				if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
+				if seconds, err := strconv.Atoi(value); err == nil && seconds >= noDelay {
 					delay = time.Duration(seconds) * time.Second
 				} else if date, err := http.ParseTime(value); err == nil {
 					delay = time.Until(date)
-					if delay < 0 {
-						delay = 0
+					if delay < noDelay {
+						delay = noDelay
 					}
 				}
 			}
@@ -534,11 +534,11 @@ type StatusError struct {
 
 func (e *StatusError) Error() string { return fmt.Sprintf(httpStatusFormat, e.Status) }
 func (e *StatusError) Retryable() bool {
-	return e.Status == 500 || e.Status == 502 || e.Status == 503 || e.Status == 504
+	return e.Status == http.StatusInternalServerError || e.Status == http.StatusBadGateway || e.Status == http.StatusServiceUnavailable || e.Status == http.StatusGatewayTimeout
 }
 
 func CheckStatus(res *http.Response) error {
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
 		status := &StatusError{Status: res.StatusCode, RetryAfter: res.Header.Get(headerRetryAfter)}
 		if until := limitUntil(res, time.Now()); !until.IsZero() {
 			return errors.Join(status, &budgetError{until})
@@ -547,3 +547,22 @@ func CheckStatus(res *http.Response) error {
 	}
 	return nil
 }
+
+const (
+	archiveIndex             = 3
+	archivePathParts         = 7
+	archiveRepoIndex         = 2
+	archiveTagIndex          = 6
+	dialSeconds              = 3
+	idleConnections          = 8
+	keepAliveSeconds         = 30
+	maxRedirects             = 5
+	noDelay                  = 0
+	observationLimit         = 100
+	observationWindowMinutes = 30
+	refsIndex                = 4
+	requestAttempts          = 2
+
+	retryDelayMillis = 250
+	tagsIndex        = 5
+)

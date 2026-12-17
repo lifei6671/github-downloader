@@ -19,6 +19,7 @@ type Workspace struct {
 }
 
 type Preferences struct {
+	PauseSubscriptions         bool
 	RestoreWorkspace           bool
 	Workspace                  Workspace
 	Theme, Language, Directory string
@@ -27,12 +28,12 @@ type Preferences struct {
 	RefreshMinutes, MaxActive  int
 	MaxBytesPerSecond          int64
 	Library                    library.Schedule
-	Relays                     [4]network.RelayChoice
+	Relays                     [network.RelayCount]network.RelayChoice
 	AssetOrder                 network.AssetOrder
 }
 
 func Defaults() Preferences {
-	return Preferences{Theme: themeSystem, Language: languageChinese, Mapping: true, RefreshMinutes: 30, MaxActive: 3, Library: library.Schedule{Auto: true, CheckHours: 12, MetadataDays: 7}, Relays: network.DefaultRelays(), AssetOrder: network.DefaultAssetOrder()}
+	return Preferences{Theme: themeSystem, Language: languageChinese, Mapping: true, RefreshMinutes: DefaultRefreshMinutes, MaxActive: DefaultMaxActive, Library: library.Schedule{Auto: true, CheckHours: DefaultCheckHours, MetadataDays: DefaultMetadataDays}, Relays: network.DefaultRelays(), AssetOrder: network.DefaultAssetOrder()}
 }
 func (p Preferences) valid() bool {
 	if !p.AssetOrder.Valid() {
@@ -48,27 +49,46 @@ func (p Preferences) valid() bool {
 		}
 		delete(remaining, v.ID)
 	}
-	return slices.Contains([]string{themeSystem, themeLight, themeDark}, p.Theme) && (p.Language == languageChinese || p.Language == languageEnglish) && (p.Directory == emptyString || filepath.IsAbs(p.Directory)) && slices.Contains([]int{0, 30, 60, 360}, p.RefreshMinutes) && slices.Contains([]int{0, 2, 3}, p.MaxActive) && (p.MaxBytesPerSecond == 0 || p.MaxBytesPerSecond >= 1024) && slices.Contains([]int{6, 12, 24}, p.Library.CheckHours) && slices.Contains([]int{3, 7, 14}, p.Library.MetadataDays)
+	return slices.Contains([]string{themeSystem, themeLight, themeDark}, p.Theme) &&
+		(p.Language == languageChinese || p.Language == languageEnglish) &&
+		(p.Directory == emptyString || filepath.IsAbs(p.Directory)) &&
+		slices.Contains([]int{ManualRefresh, DefaultRefreshMinutes, HourlyRefreshMinutes, SlowRefreshMinutes}, p.RefreshMinutes) &&
+		slices.Contains([]int{UnlimitedActive, MinActive, DefaultMaxActive}, p.MaxActive) &&
+		(p.MaxBytesPerSecond == UnlimitedBandwidth || p.MaxBytesPerSecond >= MinBandwidth) &&
+		slices.Contains([]int{FastCheckHours, DefaultCheckHours, SlowCheckHours}, p.Library.CheckHours) &&
+		slices.Contains([]int{FastMetadataDays, DefaultMetadataDays, SlowMetadataDays}, p.Library.MetadataDays)
 }
 
 type preferences struct {
 	mu       sync.RWMutex
-	value    Preferences
+	value    storedPreferences
 	baseline bool
 }
 
+// Keep the channel boundary in the same write as the preference. UI drafts
+// only own Preferences and cannot roll this timestamp back on a later save.
+type storedPreferences struct {
+	Preferences
+	PreviewEnabledAt time.Time `json:",omitzero"`
+}
+
 func (a *App) Preferences() Preferences {
+	return a.subscriptionPreferences().Preferences
+}
+
+func (a *App) subscriptionPreferences() storedPreferences {
 	a.prefs.mu.RLock()
 	defer a.prefs.mu.RUnlock()
 	return a.prefs.value
 }
+
 func (a *App) load(ctx context.Context) error {
 	saved := struct {
-		Preferences
+		storedPreferences
 		UseAliDoH    *bool
 		DoHProvider  string
 		DoHProviders *network.DoHSelection
-	}{Preferences: Defaults()}
+	}{storedPreferences: storedPreferences{Preferences: Defaults()}}
 	if err := a.Store.Get(ctx, preferencesKey, &saved); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -78,20 +98,22 @@ func (a *App) load(ctx context.Context) error {
 		switch {
 		case saved.DoHProviders != nil:
 			p.DoHProviders = *saved.DoHProviders
-		case saved.DoHProvider != "":
+		case saved.DoHProvider != emptyString:
 			for i, name := range network.DoHProviders() {
 				p.DoHProviders[i] = name == saved.DoHProvider
 			}
 		case saved.UseAliDoH != nil:
-			p.DoHProviders[0] = true
+			p.DoHProviders[firstIndex] = true
 		}
 	}
 	if !p.valid() {
 		return errors.New(errMsgInvalidSavedPreferences)
 	}
-	a.apply(p)
+	saved.Preferences = p
+	a.apply(saved.storedPreferences)
 	return nil
 }
+
 func (a *App) Save(ctx context.Context, p Preferences) error {
 	if !p.RestoreWorkspace {
 		p.Workspace = Workspace{}
@@ -101,13 +123,18 @@ func (a *App) Save(ctx context.Context, p Preferences) error {
 	}
 	a.prefs.mu.Lock()
 	defer a.prefs.mu.Unlock()
-	if err := a.Store.Put(ctx, preferencesKey, p); err != nil {
+	saved := storedPreferences{Preferences: p, PreviewEnabledAt: a.prefs.value.PreviewEnabledAt}
+	if p.Library.IncludePrereleases && !a.prefs.value.Library.IncludePrereleases {
+		saved.PreviewEnabledAt = time.Now().UTC()
+	}
+	if err := a.Store.Put(ctx, preferencesKey, saved); err != nil {
 		return err
 	}
-	a.apply(p)
+	a.apply(saved)
 	return nil
 }
-func (a *App) apply(p Preferences) {
+
+func (a *App) apply(p storedPreferences) {
 	old := a.prefs.value
 	if a.Network.MappingEnabled() != (p.Mapping && !a.prefs.baseline) {
 		a.Network.SetMappingEnabled(p.Mapping && !a.prefs.baseline)
@@ -130,12 +157,12 @@ func (a *App) apply(p Preferences) {
 
 func (a *App) MappingDue() bool {
 	p := a.Preferences()
-	return p.Mapping && !a.prefs.baseline && p.RefreshMinutes > 0 && time.Since(a.Hosts.Snapshot().ConfirmedAt) > time.Duration(p.RefreshMinutes)*time.Minute
+	return p.Mapping && !a.prefs.baseline && p.RefreshMinutes > ManualRefresh && time.Since(a.Hosts.Snapshot().ConfirmedAt) > time.Duration(p.RefreshMinutes)*time.Minute
 }
 
 // RunMaintenance is scoped to the desktop lifetime. Manual actions use their
 // own contexts. A stalled repository must not delay the next mapping update.
-func (a *App) RunMaintenance(ctx context.Context, report func(error)) {
+func (a *App) RunMaintenance(ctx context.Context, report func(error), runner SubscriptionRunner) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	ticker := time.NewTicker(time.Minute)
@@ -144,14 +171,20 @@ func (a *App) RunMaintenance(ctx context.Context, report func(error)) {
 	for {
 		if a.MappingDue() && time.Now().After(retry) {
 			if err := a.Hosts.Refresh(ctx); err != nil {
-				retry = time.Now().Add(5 * time.Minute)
+				retry = time.Now().Add(refreshRetryMinutes * time.Minute)
 			}
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		wg.Go(func() {
-			if err := a.Library.Check(ctx, a.Preferences().Library, false, 0, nil); err != nil && !errors.Is(err, context.Canceled) {
+			if err := a.Library.CheckWithSubscriptions(ctx, a.Preferences().Library, false, allEntries, nil, func(ctx context.Context) error {
+				now := time.Now().UTC()
+				if err := a.RunHistoryJobs(ctx, runner, now); err != nil {
+					return err
+				}
+				return a.CheckSubscriptions(ctx, allEntries, false, runner, now)
+			}); err != nil && !errors.Is(err, context.Canceled) {
 				report(err)
 			}
 		})
@@ -169,3 +202,23 @@ func (a *App) Wake() {
 	default:
 	}
 }
+
+const (
+	DefaultCheckHours     = 12
+	DefaultMaxActive      = 3
+	DefaultMetadataDays   = 7
+	DefaultRefreshMinutes = 30
+	FastCheckHours        = 6
+	FastMetadataDays      = 3
+	HourlyRefreshMinutes  = 60
+	ManualRefresh         = 0
+	MinActive             = 2
+	MinBandwidth          = 1024
+	SlowCheckHours        = 24
+	SlowMetadataDays      = 14
+	SlowRefreshMinutes    = 360
+	UnlimitedActive       = 0
+	UnlimitedBandwidth    = 0
+	allEntries            = 0
+	refreshRetryMinutes   = 5
+)

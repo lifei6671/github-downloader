@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -21,7 +23,7 @@ type Store struct {
 
 // Open opens or creates the application's database.
 func Open(path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), privateDirMode); err != nil {
 		return nil, err
 	}
 	lock, err := lockData(path + extLock)
@@ -32,7 +34,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(err, lock.Close())
 	}
-	db.SetMaxOpenConns(1)
+	db.SetMaxOpenConns(maxOpenConnections)
 	if err = initialize(db); err != nil {
 		return nil, errors.Join(fmt.Errorf(errMsgInitializeDatabase, err), db.Close(), lock.Close())
 	}
@@ -78,11 +80,18 @@ func (s *Store) SaveTask(ctx context.Context, id string, task any) error {
 	return err
 }
 
-// ClearIndexedTasks removes only tasks with a durable published history.
+// PublishedTask identifies the file a completed task actually published.
+type PublishedTask struct {
+	ID, Path, FinalSHA256            string
+	RepositoryID, ReleaseID, AssetID int64
+	CompletedAt                      time.Time
+}
+
+// ClearIndexedTasks removes only tasks with a matching published history.
 // A download completed between the caller's reconciliation and this request
 // must survive until the next reconciliation.
-func (s *Store) ClearIndexedTasks(ctx context.Context, ids []string) (resultIDs []string, returnErr error) {
-	if len(ids) == 0 {
+func (s *Store) ClearIndexedTasks(ctx context.Context, tasks []PublishedTask) (resultIDs []string, returnErr error) {
+	if len(tasks) == emptyCount {
 		return nil, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -100,8 +109,9 @@ func (s *Store) ClearIndexedTasks(ctx context.Context, ids []string) (resultIDs 
 		}
 	}()
 	var removed []string
-	for _, id := range ids {
-		res, err := stmt.ExecContext(ctx, id)
+	for _, task := range tasks {
+		res, err := stmt.ExecContext(ctx, task.ID, task.Path, task.RepositoryID, task.ReleaseID,
+			task.AssetID, timestamp(task.CompletedAt), task.FinalSHA256)
 		if err != nil {
 			return nil, err
 		}
@@ -109,15 +119,20 @@ func (s *Store) ClearIndexedTasks(ctx context.Context, ids []string) (resultIDs 
 		if err != nil {
 			return nil, err
 		}
-		if n > 0 {
-			removed = append(removed, id)
+		if n > firstIndex {
+			removed = append(removed, task.ID)
 		}
 	}
 	return removed, tx.Commit()
 }
 
-// Tasks returns the complete durable task snapshots.
-func (s *Store) Tasks(ctx context.Context) (snapshots [][]byte, returnErr error) {
+type TaskSnapshot struct {
+	ID      string
+	Payload []byte
+}
+
+// Tasks retains the storage key so recovery can verify the decoded task owner.
+func (s *Store) Tasks(ctx context.Context) (snapshots []TaskSnapshot, returnErr error) {
 	rows, err := s.db.QueryContext(ctx, sqlTasksSelectTasks)
 	if err != nil {
 		return nil, err
@@ -127,13 +142,19 @@ func (s *Store) Tasks(ctx context.Context) (snapshots [][]byte, returnErr error)
 			returnErr = errors.Join(returnErr, closeErr)
 		}
 	}()
-	var result [][]byte
+	var result []TaskSnapshot
 	for rows.Next() {
+		var id string
 		var data []byte
-		if err := rows.Scan(&data); err != nil {
+		if err := rows.Scan(&id, &data); err != nil {
 			return nil, err
 		}
-		result = append(result, data)
+		// The engine indexes snapshots by their embedded ID. An unresolved
+		// legacy row must not shadow another task or resume its partial file.
+		if strings.HasPrefix(id, string(legacyTaskPrefix)) && snapshotID(data) != id {
+			continue
+		}
+		result = append(result, TaskSnapshot{ID: id, Payload: data})
 	}
 	return result, rows.Err()
 }
@@ -144,3 +165,7 @@ func (s *Store) MappingBytes(ctx context.Context) (int64, error) {
 	err := s.db.QueryRowContext(ctx, sqlMappingBytesSelectSettings).Scan(&n)
 	return n, err
 }
+
+const (
+	maxOpenConnections = 1
+)

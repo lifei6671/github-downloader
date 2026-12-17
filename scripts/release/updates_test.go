@@ -22,19 +22,19 @@ func checkSignedUpdates(t *testing.T, target string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := config{Slug: "app", Version: "1.2.3", Identifier: "test.app"}
+	c := config{Slug: sampleApp, Version: sample123, Identifier: sampleTestApp}
 	c.Updates.PublicKey = base64.StdEncoding.EncodeToString(pub)
-	c.Updates.GitHub = "owner/repo"
-	c.Updates.Deltas = 3
-	archive := "app-1.2.3-" + target + ".tar.gz"
-	delta := "app-1.2.2-to-1.2.3-" + target + ".delta"
-	manifest := "update-" + target + ".json"
-	for _, mode := range []string{"first", "incremental", "changed-file", "wrong-platform", "wrong-kind", "wrong-repo", "missing-delta"} {
+	c.Updates.GitHub = sampleOwnerRepo
+	c.Updates.Deltas = sampleCount3
+	archive := sampleApp123 + target + archiveSuffix
+	delta := sampleApp122To12 + target + deltaSuffix
+	manifest := updatePrefix + target + jsonSuffix
+	for _, mode := range []string{sampleFirst, sampleIncremental, sampleChangedFile, sampleWrongPlatform, sampleWrongKind, sampleWrongRepo, sampleMissingDelta} {
 		t.Run(mode, func(t *testing.T) {
 			dir, dest := t.TempDir(), t.TempDir()
 			write := func(name string, b []byte) {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(dir, name), b, 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), b, privateFileMode); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -42,48 +42,48 @@ func checkSignedUpdates(t *testing.T, target string) {
 				write(name, []byte(data))
 				digest := sha256.Sum256([]byte(data))
 				signedTarget := target
-				if mode == "wrong-platform" {
-					signedTarget = "darwin-arm64"
+				if mode == sampleWrongPlatform {
+					signedTarget = darwinARM64
 				}
-				statement := fmt.Sprintf("mygo-update-file-2\napp test.app\nkind %s\ntarget %s\nversion 1.2.3\nfrom %s\nsha256 %x\n", kind, signedTarget, from, digest)
+				statement := fmt.Sprintf(formatMygoUpdateFile2NappTest, kind, signedTarget, from, digest)
 				return updateFile{
 					From: from, Size: int64(len(data)),
-					URL:        "https://github.com/owner/repo/releases/download/v1.2.3/" + name,
+					URL:        urlGithubComOwnerRepoReleasesDownload + name,
 					Signature:  base64.StdEncoding.EncodeToString(ed25519.Sign(key, digest[:])),
 					Signature2: base64.StdEncoding.EncodeToString(ed25519.Sign(key, []byte(statement))),
 				}
 			}
-			full := sign(archive, "archive", "", "full archive")
-			patch := sign(delta, "delta", "1.2.2", "patch")
+			full := sign(archive, archiveKind, emptyString, sampleFullArchive)
+			patch := sign(delta, deltaKind, sample122, samplePatch)
 			switch mode {
-			case "changed-file":
-				write(delta, []byte("other"))
-			case "wrong-kind":
-				patch = sign(delta, "archive", "1.2.2", "patch")
-			case "wrong-repo":
-				full.URL = "https://github.com/other/repo/releases/download/v1.2.3/" + archive
-			case "missing-delta":
+			case sampleChangedFile:
+				write(delta, []byte(sampleOther))
+			case sampleWrongKind:
+				patch = sign(delta, archiveKind, sample122, samplePatch)
+			case sampleWrongRepo:
+				full.URL = urlGithubComOtherRepoReleasesDownload + archive
+			case sampleMissingDelta:
 				if err := os.Remove(filepath.Join(dir, delta)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			var patches []updateFile
-			if mode != "first" {
+			if mode != sampleFirst {
 				patches = append(patches, patch)
 			}
 			b, err := json.Marshal(struct {
 				updateFile
 				Version, Notes string
 				Deltas         []updateFile
-			}{full, c.Version, "Release notes", patches})
+			}{full, c.Version, sampleReleaseNotes, patches})
 			if err != nil {
 				t.Fatal(err)
 			}
 			write(manifest, b)
 			err = c.collectUpdates(dir, dest, target)
-			if mode != "first" && mode != "incremental" {
+			if mode != sampleFirst && mode != sampleIncremental {
 				if err == nil {
-					t.Fatal("accepted invalid update")
+					t.Fatal(msgAcceptedInvalidUpdate)
 				}
 				return
 			}
@@ -91,9 +91,34 @@ func checkSignedUpdates(t *testing.T, target string) {
 				t.Fatal(err)
 			}
 			files, err := os.ReadDir(dest)
-			if err != nil || len(files) != 2+len(patches) {
+			if err != nil || len(files) != wantCount2+len(patches) {
 				t.Fatal(files, err)
 			}
 		})
 	}
 }
+
+const (
+	formatMygoUpdateFile2NappTest         = "mygo-update-file-2\napp test.app\nkind %s\ntarget %s\nversion 1.2.3\nfrom %s\nsha256 %x\n"
+	msgAcceptedInvalidUpdate              = "accepted invalid update"
+	sample122                             = "1.2.2"
+	sample123                             = "1.2.3"
+	sampleApp                             = "app"
+	sampleApp122To12                      = "app-1.2.2-to-1.2.3-"
+	sampleApp123                          = "app-1.2.3-"
+	sampleChangedFile                     = "changed-file"
+	sampleFirst                           = "first"
+	sampleFullArchive                     = "full archive"
+	sampleIncremental                     = "incremental"
+	sampleMissingDelta                    = "missing-delta"
+	sampleOther                           = "other"
+	sampleOwnerRepo                       = "owner/repo"
+	samplePatch                           = "patch"
+	sampleReleaseNotes                    = "Release notes"
+	sampleTestApp                         = "test.app"
+	sampleWrongKind                       = "wrong-kind"
+	sampleWrongPlatform                   = "wrong-platform"
+	sampleWrongRepo                       = "wrong-repo"
+	urlGithubComOtherRepoReleasesDownload = "https://github.com/other/repo/releases/download/v1.2.3/"
+	urlGithubComOwnerRepoReleasesDownload = "https://github.com/owner/repo/releases/download/v1.2.3/"
+)

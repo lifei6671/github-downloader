@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -20,31 +21,31 @@ type latencyComparison struct {
 
 func comparison(items []network.Check) latencyComparison {
 	var old, current time.Duration
-	pairs := 0
+	pairs := emptyCount
 	for _, c := range items {
 		b := c.Baseline
-		if b == nil || c.SyntheticDNS || b.SyntheticDNS || !passed(c) || !passed(*b) || b.Duration <= 0 || c.Duration <= 0 {
+		if b == nil || c.SyntheticDNS || b.SyntheticDNS || !passed(c) || !passed(*b) || b.Duration <= noLatency || c.Duration <= noLatency {
 			continue
 		}
 		pairs++
 		old += b.Duration
 		current += c.Duration
 	}
-	if old == 0 {
-		return latencyComparison{keyImprovement, emDash, 0}
+	if old == noLatency {
+		return latencyComparison{keyImprovement, emDash, noChange}
 	}
-	delta := math.Round(100 * float64(old-current) / float64(old))
-	if delta < 0 {
+	delta := math.Round(percentScale * float64(old-current) / float64(old))
+	if delta < noChange {
 		return latencyComparison{keyLatencyIncrease, fmt.Sprintf(percentFormat, -delta), pairs}
 	}
-	if delta == 0 {
+	if delta == noChange {
 		return latencyComparison{keyLatencyChange, zeroPercent, pairs}
 	}
 	return latencyComparison{keyImprovement, fmt.Sprintf(percentFormat, delta), pairs}
 }
 
 func cdnRootResponse(c network.Check) bool {
-	return c.Status == 404 && (c.Host == releaseAssetsHost || c.Host == objectsHost || c.Host == network.ArchiveHost)
+	return c.Status == http.StatusNotFound && (c.Host == releaseAssetsHost || c.Host == objectsHost || c.Host == network.ArchiveHost)
 }
 
 // Only an independent system-DNS sample belongs in the comparison.
@@ -63,10 +64,10 @@ func baselineReason(c network.Check) string {
 
 func (v *desktopShell) diagnosticSummaryText(c network.Check) string {
 	if !slices.Contains(diagnosticTargets(), c.Host) {
-		return ""
+		return emptyString
 	}
 	parts := []string{c.Host, checkLabel(v.language.Peek(), c), phase(c.Duration)}
-	if c.Error != "" {
+	if c.Error != emptyString {
 		parts = append(parts, v.failureReason(c.Error, keyNetworkFailed))
 	}
 	if c.Reused {
@@ -78,7 +79,7 @@ func (v *desktopShell) diagnosticSummaryText(c network.Check) string {
 	}{
 		{keyDiagnosticDns, c.DNS}, {keyDiagnosticTcp, c.TCP}, {keyDiagnosticTls, c.TLS}, {keyDiagnosticFirst, c.TTFB},
 	} {
-		if p.d > 0 {
+		if p.d > noLatency {
 			parts = append(parts, v.tr(p.label)()+doubleSpace+phase(p.d))
 		}
 	}
@@ -96,12 +97,12 @@ func (v *desktopShell) diagnostics() {
 		if selected.Get() != emptyString && v.checkTarget.Get() == selected.Get() {
 			return network.Check{}
 		}
-		if len(items) > 0 {
-			return items[0]
+		if len(items) > emptyCount {
+			return items[firstIndex]
 		}
 		return network.Check{}
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Padding(2, 2, 6), s.Gap(16)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(dip2, dip2, dip6), s.Gap(dip16)).Children(func() {
 		v.diagnosticSummary()
 		var details ui.Element
 		show := func(host string) {
@@ -110,7 +111,7 @@ func (v *desktopShell) diagnostics() {
 				expanded.Set(true)
 				return
 			}
-			details.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start, Animation: &ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}})
+			details.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start, Animation: &ui.Animation{Duration: motionMillis180 * time.Millisecond, Ease: ui.EaseOut}})
 		}
 		v.serviceTable(func() string {
 			if expanded.Get() {
@@ -118,7 +119,7 @@ func (v *desktopShell) diagnostics() {
 			}
 			return emptyString
 		}, show)
-		ui.Row().Style(panelStyle, s.Padding(8, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(panelStyle, s.Padding(dip8, dip16), s.Gap(dip12), s.Align(s.Center)).Children(func() {
 			ui.Text(v.tr(keyDiagRelays)).Style(headingStyle)
 			ui.Text(func() string {
 				if v.fallback.Get() {
@@ -136,13 +137,13 @@ func (v *desktopShell) diagnostics() {
 					return v.tr(keyDiagnosticFallback)()
 				}
 				return v.tr(keyDiagnosticDirect)()
-			}).Style(captionStyle, flexible, s.MaxLines(3)).TooltipTruncated()
-			ui.Button(v.tr(keyDiagManage)).Style(controlStyle, s.Height(30), s.FontSize(12), hairline, s.TextColor(accentText)).OnClick(func() { v.openSettings(pageChannels) })
+			}).Style(captionStyle, flexible, s.MaxLines(dip3)).TooltipTruncated()
+			ui.Button(v.tr(keyDiagManage)).Style(controlStyle, s.Height(dip30), s.FontSize(fontSize12), hairline, s.TextColor(accentText)).OnClick(func() { v.openSettings(pageChannels) })
 		})
-		details = ui.Column().Style(panelStyle, s.Padding(16, 16), s.Gap(0))
+		details = ui.Column().Style(panelStyle, s.Padding(dip16, dip16), s.Gap(dip0))
 		details.Children(func() {
 			line(func() {
-				ui.Column().Style(flexible, s.Gap(4)).Children(func() {
+				ui.Column().Style(flexible, s.Gap(dip4)).Children(func() {
 					ui.Text(v.tr(keyAdvanced)).Style(headingStyle)
 					ui.Text(v.tr(keyDiagnosticDetailHint)).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 				})
@@ -153,7 +154,7 @@ func (v *desktopShell) diagnostics() {
 					}
 					return v.tr(keyExpand)()
 				}
-				ui.Button(label).Expanded(expanded).Style(controlStyle, s.Height(36), s.Padding(0, 18), s.MinWidth(102), s.Dynamic(func() s.Attr {
+				ui.Button(label).Expanded(expanded).Style(controlStyle, s.Height(dip36), s.Padding(dip0, dip18), s.MinWidth(dip102), s.Dynamic(func() s.Attr {
 					if expanded.Get() {
 						return inverseStyle
 					}
@@ -169,14 +170,14 @@ func (v *desktopShell) diagnostics() {
 			ui.Show(expanded, func() {
 				// The scroll range grows with the disclosure. Follow only its
 				// opening frames, leaving later manual scrolls and resizes alone.
-				body := ui.Column().Style(foldMotion, s.Width(s.Fill), s.Gap(14), s.Padding(14, 0, 0))
+				body := ui.Column().Style(foldMotion, s.Width(s.Fill), s.Gap(dip14), s.Padding(dip14, dip0, dip0))
 				moving := body.Transitioning()
 				size := details.Size()
 				settled := false
 				ui.Watch(size.Get, func(now, prev ui.Size) {
 					if !settled && now.Height > prev.Height && v.page.Peek() == pageDiagnostics {
 						details.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
-						settled = !moving.Get() && prev.Height > 0
+						settled = !moving.Get() && prev.Height > dip0
 					}
 				})
 				body.Children(func() {
@@ -185,7 +186,7 @@ func (v *desktopShell) diagnostics() {
 						ui.Row().Style(rowStyle, s.Wrap(true)).Children(func() {
 							for _, host := range diagnosticTargets() {
 								ui.Show(func() bool { _, ok := latestCheck(v.checks.Get(), host); return ok }, func() {
-									ui.Button(host).AccessSelected(func() bool { return current.Get().Host == host }).Style(controlStyle, pressOnlyTransition, s.Height(28), s.Padding(0, 10), s.FontSize(12), s.Dynamic(func() s.Attr {
+									ui.Button(host).AccessSelected(func() bool { return current.Get().Host == host }).Style(controlStyle, pressOnlyTransition, s.Height(dip28), s.Padding(dip0, dip10), s.FontSize(fontSize12), s.Dynamic(func() s.Attr {
 										if current.Get().Host == host {
 											return s.Of(s.Background(accentFill), s.TextColor(white), s.Hover(s.Background(accentFill)), s.Pressed(s.Background(accentFill)))
 										}
@@ -197,7 +198,7 @@ func (v *desktopShell) diagnostics() {
 						v.timingDetail(current.Get)
 						v.feedbackButton(v.tr(keyCopyDiagnosis), func(done func(string)) {
 							summary := v.diagnosticSummaryText(current.Peek())
-							if summary == "" {
+							if summary == emptyString {
 								return
 							}
 							v.window.WriteClipboard(summary)
@@ -223,7 +224,7 @@ func restored(c network.Check) bool {
 
 func (v *desktopShell) diagnosticSummary() {
 	recovered := func() int {
-		n := 0
+		n := firstIndex
 		for _, c := range v.checks.Get() {
 			if restored(c) {
 				n++
@@ -245,72 +246,72 @@ func (v *desktopShell) diagnosticSummary() {
 	}
 	mint := s.Hex(hexD8F5E5)
 	green := s.Hex(hex075534)
-	compact := func() bool { return v.layout.Get().width < 930 }
-	ui.Row().Style(panelStyle, nightFill, s.Padding(22, 24), s.MinHeight(142), s.Align(s.Center), s.Gap(16)).Children(func() {
+	compact := func() bool { return v.layout.Get().width < dip930 }
+	ui.Row().Style(panelStyle, nightFill, s.Padding(dip22, dip24), s.MinHeight(dip142), s.Align(s.Center), s.Gap(dip16)).Children(func() {
 		ui.Show(func() bool { return !compact() }, func() {
 			ui.DynamicOn(ready, func(ok bool) {
 				icon, ink, fill := iconFocus3, white, s.Hex(hexFFFFFF28)
 				if ok {
 					icon, ink, fill = iconShieldCheck, green, mint
 				}
-				ui.Box().Style(s.Width(56), s.Height(56), s.Radius(16), s.Padding(12), s.Background(fill)).Children(func() {
-					ui.Icon(icons.Must(icon)).Style(s.Width(32), s.Height(32), s.TextColor(ink))
+				ui.Box().Style(s.Width(dip56), s.Height(dip56), s.Radius(dip16), s.Padding(dip12), s.Background(fill)).Children(func() {
+					ui.Icon(icons.Must(icon)).Style(s.Width(dip32), s.Height(dip32), s.TextColor(ink))
 				})
 			})
 		})
-		ui.Column().Style(flexible, s.Gap(10)).Children(func() {
+		ui.Column().Style(flexible, s.Gap(dip10)).Children(func() {
 			ui.Row().Style(rowStyle, s.Wrap(true)).Children(func() {
 				ui.Text(func() string {
 					if ready() {
-						if recovered() > 0 {
+						if recovered() > emptyCount {
 							return v.tr(keyDiagOptimized)()
 						}
 						return v.tr(keyDiagnosticOk)()
 					}
 					return v.conclusion()
-				}).Style(s.FontSize(24), s.FontWeight(s.Semibold), s.TextColor(white))
+				}).Style(s.FontSize(fontSize24), s.FontWeight(s.Semibold), s.TextColor(white))
 				ui.Show(ready, func() {
-					ui.Row().Style(s.Padding(3, 10), s.Radius(12), s.Align(s.Center), s.Background(mint), s.Gap(5)).Children(func() {
+					ui.Row().Style(s.Padding(dip3, dip10), s.Radius(dip12), s.Align(s.Center), s.Background(mint), s.Gap(dip5)).Children(func() {
 						statusDot(green)
-						ui.Text(v.tr(keyDiagStatus)).Style(s.FontSize(12), s.TextColor(green))
+						ui.Text(v.tr(keyDiagStatus)).Style(s.FontSize(fontSize12), s.TextColor(green))
 					})
 				})
 			})
 			ui.Text(func() string {
 				items := v.checks.Get()
-				if len(items) == 0 {
+				if len(items) == emptyCount {
 					if v.mapping.Get() {
 						return v.tr(keyMappingEnabled)()
 					}
 					return v.tr(keyMappingDisabled)()
 				}
-				if n := recovered(); n > 0 {
+				if n := recovered(); n > firstIndex {
 					return fmt.Sprintf(v.tr(keyDiagRecovery)(), n)
 				}
 				return fmt.Sprintf(v.tr(keyDiagSummary)(), len(items), countPassed(items, false))
 			}).Style(bodyStyle, s.TextColor(s.Hex(hexC9CDDC)))
-			small := s.Of(quietButtonStyle, s.Height(28), s.Padding(0, 10), s.FontSize(12), s.Background(s.Hex(hexFFFFFF28)), s.TextColor(white), s.Hover(s.Background(s.Hex(hexFFFFFF40))), s.Pressed(s.Background(s.Hex(hexFFFFFF28))))
-			ui.Row().Style(rowStyle, s.Gap(5), s.Wrap(true)).Children(func() {
+			small := s.Of(quietButtonStyle, s.Height(dip28), s.Padding(dip0, dip10), s.FontSize(fontSize12), s.Background(s.Hex(hexFFFFFF28)), s.TextColor(white), s.Hover(s.Background(s.Hex(hexFFFFFF40))), s.Pressed(s.Background(s.Hex(hexFFFFFF28))))
+			ui.Row().Style(rowStyle, s.Gap(dip5), s.Wrap(true)).Children(func() {
 				ui.Button(v.tr(keyDiagQuery)).Style(small, s.TextColor(green), s.Background(mint), s.Hover(s.Background(white)), s.Pressed(s.Background(mint))).OnClick(func() { v.page.Set(pageRelease) })
 				v.feedbackButton(v.tr(keyDiagRefresh), v.refresh).Style(small).Disabled(v.busy)
 
 			})
 		})
-		ui.Box().Style(s.Width(float32(.5)), s.Height(52), s.Background(s.Hex(hexFFFFFF42)))
+		ui.Box().Style(s.Width(float32(ratio0p5)), s.Height(dip52), s.Background(s.Hex(hexFFFFFF42)))
 		change := ui.NewMemo(func() latencyComparison { return comparison(v.checks.Get()) })
 		for _, k := range []string{keyDiagBase, keyDiagNow, keyImprovement} {
-			ui.Column().Style(s.MinWidth(76), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Column().Style(s.MinWidth(dip76), s.Gap(dip6), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string {
 					if k == keyImprovement {
 						c := change.Get()
 						label := v.tr(c.label)()
-						if c.pairs > 0 {
+						if c.pairs > emptyCount {
 							return fmt.Sprintf(v.tr(keyPairedLatency)(), label, c.pairs)
 						}
 						return label
 					}
 					return v.tr(k)()
-				}).Style(s.FontSize(12), s.TextColor(s.Hex(hexD2DAEB)))
+				}).Style(s.FontSize(fontSize12), s.TextColor(s.Hex(hexD2DAEB)))
 				ui.Text(func() string {
 					if k == keyImprovement {
 						return change.Get().value
@@ -319,18 +320,18 @@ func (v *desktopShell) diagnosticSummary() {
 					base := k == keyDiagBase
 					total := len(items)
 					if base {
-						total = 0
+						total = noLatency
 						for _, c := range items {
 							if c.Baseline != nil {
 								total++
 							}
 						}
 					}
-					if total == 0 {
+					if total == noLatency {
 						return emDash
 					}
 					return fmt.Sprintf(spacedCountFormat, countPassed(items, base), total)
-				}).Style(s.FontSize(24), s.TextColor(white), s.FontWeight(s.Semibold))
+				}).Style(s.FontSize(fontSize24), s.TextColor(white), s.FontWeight(s.Semibold))
 			})
 		}
 	})
@@ -339,9 +340,9 @@ func (v *desktopShell) diagnosticSummary() {
 func diagnosticTargets() []string { return append(network.DiagnosticHosts(), network.ArchiveHost) }
 
 func (v *desktopShell) serviceTable(selected func() string, show func(string)) {
-	row := s.Of(s.Width(s.Fill), s.Columns(s.Tracks(s.Fr(33), s.Fr(22), s.Fr(22), s.Fr(23))), s.Align(s.Center))
-	ui.Column().Style(panelStyle, s.Padding(14, 16, 12), s.Gap(0)).Children(func() {
-		ui.Row().Style(rowStyle, s.Padding(0, 0, 8)).Children(func() {
+	row := s.Of(s.Width(s.Fill), s.Columns(s.Tracks(s.Fr(columnWeight33), s.Fr(columnWeight22), s.Fr(columnWeight22), s.Fr(columnWeight23))), s.Align(s.Center))
+	ui.Column().Style(panelStyle, s.Padding(dip14, dip16, dip12), s.Gap(dip0)).Children(func() {
+		ui.Row().Style(rowStyle, s.Padding(dip0, dip0, dip8)).Children(func() {
 			ui.Text(v.tr(keyServiceComparison)).Style(headingStyle)
 			ui.Text(v.tr(keyDiagnosticPick)).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
 			ui.Text(func() string {
@@ -353,7 +354,7 @@ func (v *desktopShell) serviceTable(selected func() string, show func(string)) {
 			}).Style(captionStyle)
 		})
 		divider()
-		ui.Box().Style(row, s.Padding(13, 12, 10)).Children(func() {
+		ui.Box().Style(row, s.Padding(dip13, dip12, dip10)).Children(func() {
 			for _, key := range []string{keyDiagnosticService, keyDiagBefore, keyDiagAfter} {
 				ui.Text(v.tr(key)).Style(captionStyle)
 			}
@@ -363,12 +364,12 @@ func (v *desktopShell) serviceTable(selected func() string, show func(string)) {
 		divider()
 		for i, host := range diagnosticTargets() {
 			// Keep the highlight clear of the header rule and adjacent rows.
-			ui.Box().Style(s.Height(4), s.Shrink(0))
+			ui.Box().Style(s.Height(dip4), s.Shrink(dip0))
 			check := func() network.Check { c, _ := latestCheck(v.checks.Get(), host); return c }
 			running := func() bool {
 				return v.checking.Get() && (v.checkTarget.Get() == host || v.checkTarget.Get() == emptyString && check().Host == emptyString)
 			}
-			ui.Button(emptyString).Label(v.tr(names[i])).Tooltip(host).Style(quietButtonStyle, row, s.Radius(10), s.Height(42), s.Padding(0, 12), s.Hover(s.Background(pair(hexF2F5FF, hex252F44))), s.Dynamic(func() s.Attr {
+			ui.Button(emptyString).Label(v.tr(names[i])).Tooltip(host).Style(quietButtonStyle, row, s.Radius(dip10), s.Height(dip42), s.Padding(dip0, dip12), s.Hover(s.Background(pair(hexF2F5FF, hex252F44))), s.Dynamic(func() s.Attr {
 				if selected() == host {
 					return s.Of(s.Background(pair(hexEAF0FF, hex233355)), s.Hover(s.Background(navSelectionColor)))
 				}
@@ -401,7 +402,7 @@ func (v *desktopShell) serviceTable(selected func() string, show func(string)) {
 					}
 					ui.Text(func() string {
 						c := reading()
-						if c.Host == emptyString && c.Status == 0 && c.Error == emptyString {
+						if c.Host == emptyString && c.Status == noHTTPStatus && c.Error == emptyString {
 							if base && check().Host != emptyString {
 								return v.tr(baselineReason(check()))()
 							}
@@ -418,12 +419,12 @@ func (v *desktopShell) serviceTable(selected func() string, show func(string)) {
 							return textFakeIP + value
 						}
 						return value
-					}).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.Dynamic(func() s.Attr {
+					}).Style(s.FontSize(fontSize13), s.FontWeight(s.Medium), s.SingleLine(true), s.Dynamic(func() s.Attr {
 						return s.TextColor(checkColor(reading()))
 					})).TooltipTruncated()
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center)).Children(func() {
-					ui.Row().Style(s.Padding(3, 10), s.Gap(4), s.Radius(12), s.Align(s.Center), s.Dynamic(func() s.Attr {
+					ui.Row().Style(s.Padding(dip3, dip10), s.Gap(dip4), s.Radius(dip12), s.Align(s.Center), s.Dynamic(func() s.Attr {
 						c := check()
 						if running() || c.Host == emptyString {
 							return s.Background(insetColor)
@@ -437,9 +438,9 @@ func (v *desktopShell) serviceTable(selected func() string, show func(string)) {
 							}
 							return s.TextColor(checkColor(c))
 						})
-						ui.Show(running, func() { ui.Spinner().Style(s.Width(13), s.Height(13)) }, func() {
+						ui.Show(running, func() { ui.Spinner().Style(s.Width(dip13), s.Height(dip13)) }, func() {
 							ui.Show(func() bool { return passed(check()) }, func() {
-								ui.Show(func() bool { return restored(check()) }, func() { ui.Icon(icons.Must(iconShieldCheck)).Style(ink, s.Width(14), s.Height(14)) }, func() { ui.Icon(icons.Must(iconCheckboxCircle)).Style(ink, s.Width(14), s.Height(14)) })
+								ui.Show(func() bool { return restored(check()) }, func() { ui.Icon(icons.Must(iconShieldCheck)).Style(ink, s.Width(dip14), s.Height(dip14)) }, func() { ui.Icon(icons.Must(iconCheckboxCircle)).Style(ink, s.Width(dip14), s.Height(dip14)) })
 							})
 						})
 						ui.Text(func() string {
@@ -463,7 +464,7 @@ func (v *desktopShell) serviceTable(selected func() string, show func(string)) {
 								return v.tr(keyDiagNormal)()
 							}
 							return checkLabel(v.language.Get(), c)
-						}).Style(ink, s.FontSize(12), s.SingleLine(true))
+						}).Style(ink, s.FontSize(fontSize12), s.SingleLine(true))
 					})
 				})
 			})
@@ -486,49 +487,49 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 	line(func() {
 		ui.Text(v.tr(keyDiagStage)).Style(captionStyle)
 		ui.Text(v.tr(keyDiagnosticTotal)).Style(captionStyle)
-		ui.Text(func() string { return phase(check().Duration) }).Style(s.FontWeight(s.Semibold), s.FontSize(13), s.Dynamic(func() s.Attr { return s.TextColor(checkColor(check())) }))
+		ui.Text(func() string { return phase(check().Duration) }).Style(s.FontWeight(s.Semibold), s.FontSize(fontSize13), s.Dynamic(func() s.Attr { return s.TextColor(checkColor(check())) }))
 		space()
 		ui.Text(func() string {
-			if total() == 0 {
+			if total() == noLatency {
 				return emDash
 			}
 			var parts []string
 			for i, phase := range phases {
-				parts = append(parts, fmt.Sprintf(progressFormat, []string{textDNS, textTCP, textTLS, textHTTP}[i], 100*float64(phase.duration(check()))/float64(total())))
+				parts = append(parts, fmt.Sprintf(progressFormat, []string{textDNS, textTCP, textTLS, textHTTP}[i], percentScale*float64(phase.duration(check()))/float64(total())))
 			}
 			return strings.Join(parts, fourSpaces)
 		}).Style(captionStyle)
 	})
-	ui.Row().Style(s.Height(9), s.Width(s.Fill), s.Radius(5), s.Overflow(s.Clip), s.Background(insetColor)).Children(func() {
+	ui.Row().Style(s.Height(dip9), s.Width(s.Fill), s.Radius(dip5), s.Overflow(s.Clip), s.Background(insetColor)).Children(func() {
 		for _, p := range phases {
-			ui.Box().Style(s.Height(9), s.Background(p.color), s.Dynamic(func() s.Attr {
-				if total() <= 0 {
-					return s.Grow(0)
+			ui.Box().Style(s.Height(dip9), s.Background(p.color), s.Dynamic(func() s.Attr {
+				if total() <= noLatency {
+					return s.Grow(dip0)
 				}
-				return s.Grow(int(10000 * float64(p.duration(check())) / float64(total())))
+				return s.Grow(int(durationScale * float64(p.duration(check())) / float64(total())))
 			}))
 		}
 	})
-	grid := s.Of(s.Width(s.Fill), s.Gap(12), s.Dynamic(func() s.Attr {
-		if v.layout.Get().width < 940 {
-			return s.Columns(s.Repeat(2, s.Fr(1)))
+	grid := s.Of(s.Width(s.Fill), s.Gap(dip12), s.Dynamic(func() s.Attr {
+		if v.layout.Get().width < dip940 {
+			return s.Columns(s.Repeat(dip2, s.Fr(flexUnit)))
 		}
-		return s.Columns(s.Repeat(4, s.Fr(1)))
+		return s.Columns(s.Repeat(dip4, s.Fr(flexUnit)))
 	}))
 	ui.Box().Style(grid).Children(func() {
 		for _, p := range phases {
-			ui.Column().Style(s.Width(s.Fill), s.Background(insetColor), s.Padding(12), s.Radius(12), s.Gap(6)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Background(insetColor), s.Padding(dip12), s.Radius(dip12), s.Gap(dip6)).Children(func() {
 				line(func() {
 					statusDot(p.color)
 					ui.Text(v.tr(p.key)).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
-					ui.Text(func() string { return phase(p.duration(check())) }).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.Dynamic(func() s.Attr { return s.TextColor(latencyInk.color(p.duration(check()), false)) }))
+					ui.Text(func() string { return phase(p.duration(check())) }).Style(s.FontSize(fontSize15), s.FontWeight(s.Semibold), s.Dynamic(func() s.Attr { return s.TextColor(latencyInk.color(p.duration(check()), false)) }))
 				})
 				note := func() (string, s.Color) {
 					c := check()
 					switch {
 					case p.key == keyDiagnosticTls && c.TLSVersion != emptyString:
 						return c.TLSVersion + tripleSpace + c.Issuer, s.Palette.TextMuted
-					case p.key == keyDiagnosticFirst && c.Status > 0:
+					case p.key == keyDiagnosticFirst && c.Status > noHTTPStatus:
 						if passed(c) && cdnRootResponse(c) {
 							return v.tr(keyLocalCdn)(), s.Palette.TextMuted
 						}
@@ -538,7 +539,7 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 					}
 					b := c.Baseline
 					label := v.tr(keySystemBase)() + tripleSpace
-					if b == nil || p.duration(*b) <= 0 {
+					if b == nil || p.duration(*b) <= noLatency {
 						return label + emDash, s.Palette.TextMuted
 					}
 					label += phase(p.duration(*b))
@@ -554,11 +555,11 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 			})
 		}
 	})
-	ui.Box().Style(grid, hairline, s.Radius(14), s.Padding(14, 16), s.Gap(16), s.Background(pair(hexF8FAFF, hex202737))).Children(func() {
+	ui.Box().Style(grid, hairline, s.Radius(dip14), s.Padding(dip14, dip16), s.Gap(dip16), s.Background(pair(hexF8FAFF, hex202737))).Children(func() {
 		field := func(k string, value func(network.Check) string) {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(dip5)).Children(func() {
 				ui.Text(v.tr(k)).Style(captionStyle, s.TextColor(pair(hex59647C, hexABB6CF)))
-				ui.Text(func() string { return orDash(value(check())) }).Style(labelStyle, s.MaxLines(2), s.Dynamic(func() s.Attr {
+				ui.Text(func() string { return orDash(value(check())) }).Style(labelStyle, s.MaxLines(dip2), s.Dynamic(func() s.Attr {
 					if k == keyDiagnosticIp {
 						return s.Font(monospaceFont)
 					}
@@ -626,7 +627,7 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 					status = v.tr(keyDiagnosticReachable)()
 				}
 				return label + tripleSpace + orDash(b.IP) + tripleSpace + status
-			}).Style(captionStyle, s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).TooltipTruncated().Selectable()
+			}).Style(captionStyle, s.SingleLine(true), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated().Selectable()
 			ui.Text(func() string {
 				if b := check().Baseline; b != nil {
 					return phase(b.Duration)
@@ -640,18 +641,18 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 			}))
 		})
 	})
-	ui.Row().Style(rowStyle, s.Background(insetColor), s.Radius(12), s.Padding(8, 12)).Children(func() {
+	ui.Row().Style(rowStyle, s.Background(insetColor), s.Radius(dip12), s.Padding(dip8, dip12)).Children(func() {
 		ui.Text(func() string {
 			label := v.tr(keyDiagIndependent)()
 			for _, r := range v.relays.Get() {
-				if r.RangeReadable || r.Error != emptyString || r.Status > 0 {
+				if r.RangeReadable || r.Error != emptyString || r.Status > noHTTPStatus {
 					return label + doubleSpace + r.ID + tripleSpace + v.relayStatusText(r.ID)
 				}
 			}
 			return label + tripleSpace + v.tr(keyNotChecked)()
-		}).Style(captionStyle, s.MinWidth(0), s.Shrink(1), s.MaxLines(2))
+		}).Style(captionStyle, s.MinWidth(dip0), s.Shrink(flexUnit), s.MaxLines(dip2))
 		ui.Text(v.tr(keyDiagNote)).Style(flexible, captionStyle)
-		v.ioButton(v.tr(keyDiagCheckHost), func() { v.check(check().Host) }).Style(controlStyle, s.FontSize(12), s.TextColor(accentText), s.Background(panelColor)).Disabled(v.checking)
+		v.ioButton(v.tr(keyDiagCheckHost), func() { v.check(check().Host) }).Style(controlStyle, s.FontSize(fontSize12), s.TextColor(accentText), s.Background(panelColor)).Disabled(v.checking)
 	})
 	ui.Show(func() bool { return check().Error != emptyString }, func() {
 		ui.Text(func() string {
@@ -666,3 +667,8 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 		}).Style(captionStyle).Selectable()
 	})
 }
+
+const (
+	durationScale = 10000
+	noChange      = 0
+)

@@ -1,0 +1,262 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/store"
+)
+
+const (
+	listTestEarlier        = `{"id":3,"tag_name":"v1","published_at":"2026-12-14T11:00:00Z","body":"v1","prerelease":true}`
+	listTestLater          = `{"id":2,"tag_name":"v2","published_at":"2026-12-15T11:00:00Z"}`
+	listTestRows           = `[` + listTestEarlier + `,` + listTestLater + `]`
+	listTestDrafts         = `[{"draft":true}]`
+	listTestNext           = `<https://api.github.com/repos/a/b/releases?page=2&per_page=5>; rel="next"`
+	listTestFullNext       = `<https://api.github.com/repos/a/b/releases?page=2&per_page=20>; rel="next"`
+	listTestFullSecond     = "per_page=20&page=2"
+	listTestExtraRow       = `,{"id":%d,"tag_name":"v%d","published_at":"2026-12-15T11:00:00Z"}`
+	listTestFullCount      = 20
+	listTestLimit          = 16 << 20
+	listTestMetadataLimit  = 2 << 20
+	listTestOversize       = listTestLimit + responseOverflowByte - len(listTestRows)
+	listTestPadding        = " "
+	listTestFirst          = 0
+	listTestSecondPage     = 2
+	listTestSmallQuery     = "per_page=5&page=1"
+	listTestSecondQuery    = "per_page=5&page=2"
+	listTestLargeQuery     = "per_page=20&page=1"
+	listTestListPath       = "/releases?"
+	listTestParentAndPages = 3
+)
+
+func TestMixedTrackingUsesGitHubOrderAndSharesMenu(t *testing.T) {
+	var calls int
+	var rows strings.Builder
+	rows.WriteString(openBracket + listTestEarlier)
+	for i := previewFirstPage; i < listTestFullCount; i++ {
+		id := previewTestReleaseID + i
+		fmt.Fprintf(&rows, listTestExtraRow, id, id)
+	}
+	rows.WriteString(closeBracket)
+	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.RawQuery == listTestFullSecond {
+			return apiResult(http.StatusOK, openBracket+listTestLater+closeBracket), nil
+		}
+		if req.URL.RawQuery != listTestLargeQuery {
+			return nil, ErrSubscriptionPage
+		}
+		res := apiResult(http.StatusOK, rows.String())
+		res.Header.Set(previewLinkHeader, listTestFullNext)
+		return res, nil
+	})}
+	first, err := c.Latest(t.Context(), anchorTag, testB, true)
+	if err != nil || first.ID != previewTestReleaseID || first.Body != testV1 || !first.Prerelease {
+		t.Fatal(first, err)
+	}
+	page, err := c.MenuReleases(t.Context(), anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if err != nil || calls != previewFirstPage || !page.More || page.Size != listTestFullCount || len(page.Items) != listTestFullCount || page.Items[listTestFirst].ID != first.ID || page.Items[listTestFirst].Body != emptyString {
+		t.Fatal(page, calls, err)
+	}
+	second, err := c.MenuReleases(t.Context(), anchorTag, testB, listTestSecondPage, page.Size)
+	if err != nil || calls != listTestSecondPage || second.More || second.Size != listTestFullCount || len(second.Items) != previewFirstPage || second.Items[listTestFirst].ID != previewTestOtherID {
+		t.Fatal(second, calls, err)
+	}
+}
+
+func TestMixedTrackingSkipsDraftPage(t *testing.T) {
+	var calls int
+	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		switch req.URL.RawQuery {
+		case listTestLargeQuery:
+			res := apiResult(http.StatusOK, listTestDrafts)
+			res.Header.Set(previewLinkHeader, listTestFullNext)
+			return res, nil
+		case listTestFullSecond:
+			res := apiResult(http.StatusOK, listTestRows)
+			res.Header.Set(headerETag, testV1)
+			return res, nil
+		}
+		return nil, ErrSubscriptionPage
+	})}
+	r, err := c.Latest(t.Context(), anchorTag, testB, true)
+	if err != nil || r.ID != previewTestReleaseID || calls != listTestSecondPage || r.ETag != emptyString {
+		t.Fatal(r, calls, err)
+	}
+}
+
+func TestTrackingRevalidatesMenuAfterRefresh(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), databaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var calls int
+	c := Client{Store: db, HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.RawQuery != listTestLargeQuery {
+			return nil, ErrSubscriptionPage
+		}
+		if req.Header.Get(headerIfNoneMatch) == testV1 {
+			return apiResult(http.StatusNotModified, emptyString), nil
+		}
+		if calls != previewFirstPage {
+			return nil, ErrSubscriptionPage
+		}
+		res := apiResult(http.StatusOK, listTestRows)
+		res.Header.Set(headerETag, testV1)
+		res.Header.Set(previewLinkHeader, listTestFullNext)
+		return res, nil
+	})}
+	if _, err = c.Latest(ctx, anchorTag, testB, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.InvalidateReleasePreview(ctx, anchorTag, testB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Latest(ctx, anchorTag, testB, true); err != nil {
+		t.Fatal(err)
+	}
+	page, err := c.MenuReleases(ctx, anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if err != nil || calls != listTestSecondPage || page.Size != listTestFullCount || !page.More || len(page.Items) != listTestSecondPage || page.Items[listTestFirst].Body != emptyString {
+		t.Fatal(page, calls, err)
+	}
+}
+
+func TestMenuIgnoresSmallPageWithoutOverflow(t *testing.T) {
+	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.RawQuery != listTestLargeQuery {
+			return nil, ErrSubscriptionPage
+		}
+		return apiResult(http.StatusOK, listTestRows), nil
+	})}
+	p := c.previewFor(anchorTag, testB, previewUnknownID, c.account())
+	c.savePreviewPage(p, previewFirstPage, previewPage{size: reducedReleasePageSize, at: time.Now()})
+	page, err := c.MenuReleases(t.Context(), anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if err != nil || page.Size != listTestFullCount {
+		t.Fatal(page, err)
+	}
+}
+
+func TestMixedTrackingShrinksOnlyOnSizeLimit(t *testing.T) {
+	ctx := t.Context()
+	var calls int
+	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		switch req.URL.RawQuery {
+		case listTestLargeQuery:
+			return apiResult(http.StatusOK, strings.Repeat(listTestPadding, listTestOversize)+listTestRows), nil
+		case listTestSmallQuery:
+			return apiResult(http.StatusOK, listTestRows), nil
+		}
+		return nil, ErrSubscriptionPage
+	})}
+	r, err := c.Latest(ctx, anchorTag, testB, true)
+	if err != nil || r.ID != previewTestReleaseID || calls != listTestSecondPage {
+		t.Fatal(r, calls, err)
+	}
+	page, err := c.MenuReleases(ctx, anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if err != nil || page.Size != reducedReleasePageSize || calls != listTestSecondPage {
+		t.Fatal(page, calls, err)
+	}
+}
+
+func TestReleaseListResponseLimits(t *testing.T) {
+	ctx := t.Context()
+	var calls int
+	body := strings.Repeat(listTestPadding, listTestLimit-len(listTestRows)) + listTestRows
+	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return apiResult(http.StatusOK, body), nil
+	})}
+	page, err := c.MenuReleases(ctx, anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if err != nil || calls != previewFirstPage || page.Size != ReleasesPageSize || len(page.Items) != listTestSecondPage {
+		t.Fatal(page.Size, calls, err)
+	}
+	src := SubscriptionSource{client: &c, owner: anchorTag, repo: testB}
+	rows, _, err := src.FreshReleasePage(ctx, ReleasesPageSize, previewFirstPage)
+	if err != nil || len(rows) != len(page.Items) {
+		t.Fatal(rows, err)
+	}
+	body = strings.Repeat(listTestPadding, listTestMetadataLimit) + listTestEarlier
+	if _, err = c.Latest(ctx, anchorTag, testB, false); err == nil || err.Error() != errMsgGitHubResponseExceeds2MiB {
+		t.Fatal(err)
+	}
+	scan := src.NewAssetScan(rows[listTestFirst], ReleasesPageSize)
+	if _, err = src.ReadAssets(ctx, &scan); !errors.Is(err, network.ErrSubscriptionPageSize) {
+		t.Fatal(err)
+	}
+}
+
+func TestMenuShrinksLargePageAndKeepsNextOffset(t *testing.T) {
+	var calls int
+	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		switch req.URL.RawQuery {
+		case listTestLargeQuery:
+			return apiResult(http.StatusOK, strings.Repeat(listTestPadding, listTestOversize)+listTestRows), nil
+		case listTestSmallQuery:
+			res := apiResult(http.StatusOK, listTestRows)
+			res.Header.Set(previewLinkHeader, listTestNext)
+			return res, nil
+		case listTestSecondQuery:
+			return apiResult(http.StatusOK, openBracket+listTestLater+closeBracket), nil
+		}
+		return nil, ErrSubscriptionPage
+	})}
+	first, err := c.MenuReleases(t.Context(), anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if err != nil || first.Size != reducedReleasePageSize || !first.More || first.Number != previewFirstPage {
+		t.Fatal(first, err)
+	}
+	second, err := c.MenuReleases(t.Context(), anchorTag, testB, listTestSecondPage, first.Size)
+	if err != nil || second.More || len(second.Items) != previewFirstPage || second.Items[listTestFirst].ID != previewTestOtherID {
+		t.Fatal(second, err)
+	}
+	again, err := c.MenuReleases(t.Context(), anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if err != nil || calls != listTestParentAndPages || again.Size != reducedReleasePageSize {
+		t.Fatal(again, calls, err)
+	}
+}
+
+type largeListAccount struct {
+	mockAccount
+	calls int
+}
+
+func (a *largeListAccount) Get(ctx context.Context, g uint64, endpoint string) (*http.Response, error) {
+	a.calls++
+	switch {
+	case strings.HasSuffix(endpoint, listTestListPath+listTestLargeQuery):
+		return nil, network.ErrSubscriptionPageSize
+	case strings.HasSuffix(endpoint, listTestListPath+listTestSmallQuery):
+		return apiResult(http.StatusOK, listTestRows), nil
+	}
+	return a.mockAccount.Get(ctx, g, endpoint)
+}
+func TestMenuShrinksAuthenticatedPageWithoutSwitchingAccounts(t *testing.T) {
+	account := &largeListAccount{}
+	c := Client{Account: account}
+	page, err := c.MenuReleases(t.Context(), anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if err != nil || page.Size != reducedReleasePageSize || account.calls != listTestParentAndPages {
+		t.Fatal(page, err, account.calls)
+	}
+	var calls int
+	c = Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return nil, network.ErrBudget
+	})}
+	_, err = c.MenuReleases(t.Context(), anchorTag, testB, previewFirstPage, ReleasesPageSize)
+	if !errors.Is(err, network.ErrBudget) || calls != previewFirstPage {
+		t.Fatal(err, calls)
+	}
+}

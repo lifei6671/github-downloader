@@ -46,3 +46,25 @@ const (
 	testMotrix                                          = "Motrix"
 	testTestAPIConnectionFailure                        = "test API connection failure"
 )
+
+// Shared values
+const (
+	emptyCount = 0
+	firstIndex = 0
+	mibShift   = 20
+	singleItem = 1
+)
+
+// Test inputs and expectations
+const (
+	sampleBytes0  = 0
+	sampleBytes10 = 10
+	sampleCount0  = 0
+	sampleCount1  = 1
+	sampleCount3  = 3
+	testMinutes2  = 2
+	testSeconds30 = 30
+	testSeconds40 = 40
+	wantCount1    = 1
+	wantCount2    = 2
+)

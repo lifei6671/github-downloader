@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -24,34 +25,34 @@ func TestLastChecksSurviveRestartAndClear(t *testing.T) {
 		}
 	}
 	a := open()
-	if got, err := a.LastChecks(ctx); err != nil || len(got) != 0 {
+	if got, err := a.LastChecks(ctx); err != nil || len(got) != emptyCount {
 		t.Fatal(got, err)
 	}
 	at := time.Now()
 	items := []network.Check{
-		{Host: githubHost, Route: sourceOfficialMapping, IP: test192021, Status: 200, At: at, Duration: time.Second, TLS: time.Millisecond, Issuer: testExampleCA, Baseline: &network.Check{Host: githubHost, SyntheticDNS: true, Route: sourceSystemDNS, Error: testContextDeadlineExceededAtExampleInvalid}},
+		{Host: githubHost, Route: sourceOfficialMapping, IP: test192021, Status: http.StatusOK, At: at, Duration: time.Second, TLS: time.Millisecond, Issuer: testExampleCA, Baseline: &network.Check{Host: githubHost, SyntheticDNS: true, Route: sourceSystemDNS, Error: testContextDeadlineExceededAtExampleInvalid}},
 		{Host: network.ArchiveHost, At: at, Error: testConnectionFailedAtExampleInvalid},
 	}
 	if err := a.SaveChecks(ctx, items); err != nil {
 		t.Fatal(err)
 	}
-	if items[0].Baseline.Error == codeTimeout || items[1].Error == codeConnectionFailed {
+	if items[firstIndex].Baseline.Error == codeTimeout || items[secondIndex].Error == codeConnectionFailed {
 		t.Fatal(msgLiveChecksMutated)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := a.SaveChecks(canceled, items[:1]); !errors.Is(err, context.Canceled) {
+	if err := a.SaveChecks(canceled, items[:sampleCount1]); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	closeApp(a)
 
 	a = open()
 	got, err := a.LastChecks(ctx)
-	if err != nil || len(got) != 2 {
+	if err != nil || len(got) != wantCount2 {
 		t.Fatal(got, err)
 	}
-	c := got[0]
-	if !c.At.Equal(at) || c.Status != 200 || c.Route != sourceOfficialMapping || c.IP != test192021 || c.Duration != time.Second || c.TLS != time.Millisecond || c.Issuer != testExampleCA || c.Baseline == nil || !c.Baseline.SyntheticDNS || c.Baseline.Error != codeTimeout || got[1].Host != network.ArchiveHost || got[1].Error != codeConnectionFailed {
+	c := got[firstIndex]
+	if !c.At.Equal(at) || c.Status != http.StatusOK || c.Route != sourceOfficialMapping || c.IP != test192021 || c.Duration != time.Second || c.TLS != time.Millisecond || c.Issuer != testExampleCA || c.Baseline == nil || !c.Baseline.SyntheticDNS || c.Baseline.Error != codeTimeout || got[secondIndex].Host != network.ArchiveHost || got[secondIndex].Error != codeConnectionFailed {
 		t.Fatalf(msgUnexpectedReport, got)
 	}
 	if err := a.SaveChecks(ctx, nil); err != nil {
@@ -60,7 +61,7 @@ func TestLastChecksSurviveRestartAndClear(t *testing.T) {
 	closeApp(a)
 	a = open()
 	defer closeApp(a)
-	if got, err := a.LastChecks(ctx); err != nil || len(got) != 0 {
+	if got, err := a.LastChecks(ctx); err != nil || len(got) != emptyCount {
 		t.Fatal(got, err)
 	}
 }

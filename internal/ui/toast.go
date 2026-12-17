@@ -31,16 +31,16 @@ func (v *desktopShell) toastViewport() {
 	ui.ToastViewportBase(func(box ui.Element) {
 		box.Style(s.Attach(s.AnchorBottom, s.AnchorBottom), s.Bottom(func() float32 {
 			if mainWindow && v.page != nil && v.page.Get() == pageLibrary && v.categories.organizing != nil && v.categories.organizing.Get() {
-				return 94
+				return dip94
 			}
-			return 24
-		}), s.Gap(10), s.Align(s.Center))
+			return dip24
+		}), s.Gap(dip10), s.Align(s.Center))
 	}, func(t ui.ToastParts) {
-		t.Root.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(9, 10, 9, 12), s.MaxWidth(440), s.Radius(16),
+		t.Root.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(dip10), s.Padding(dip9, dip10, dip9, dip12), s.MaxWidth(dip440), s.Radius(dip16),
 			s.Background(pair(hexFFFFFFFA, hex242B3AFC)), hairline,
-			s.Shadow(s.BoxShadow{Y: 6, Blur: 22, Spread: -4, Color: pair(hex17295336, hex00000066)}),
-			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 140 * time.Millisecond}),
-			s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0), s.Y(4)))
+			s.Shadow(s.BoxShadow{Y: dip6, Blur: dip22, Spread: -dip4, Color: pair(hex17295336, hex00000066)}),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionMillis180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: motionMillis140 * time.Millisecond}),
+			s.Enter(s.Opacity(dip0), s.Y(dip8)), s.Exit(s.Opacity(dip0), s.Y(dip4)))
 		fill, ink := navSelectionColor, accentText
 		symbol := iconInformation
 		switch t.Type {
@@ -49,19 +49,19 @@ func (v *desktopShell) toastViewport() {
 		case statusSuccess:
 			fill, ink, symbol = pair(hexD8F5E5, hex123C31), s.Palette.Success, iconCheckboxCircle
 		}
-		ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center), s.Background(fill)).Children(func() {
-			ui.Icon(icons.Must(symbol)).Style(s.Width(16), s.Height(16), s.TextColor(ink))
+		ui.Box().Style(s.Width(dip24), s.Height(dip24), s.Radius(dip12), s.Shrink(dip0), s.Align(s.Center), s.Justify(s.Center), s.Background(fill)).Children(func() {
+			ui.Icon(icons.Must(symbol)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(ink))
 		})
-		ui.Text(t.Title).Style(s.TextColor(s.Palette.Text), labelStyle, s.Shrink(1), s.MinWidth(0), s.MaxLines(4)).TooltipTruncated()
+		ui.Text(t.Title).Style(s.TextColor(s.Palette.Text), labelStyle, s.Shrink(flexUnit), s.MinWidth(dip0), s.MaxLines(dip4)).TooltipTruncated()
 		if t.Action != emptyString {
-			t.ActionButton().Style(quietButtonStyle, labelStyle, s.TextColor(accentText), s.Padding(4, 8), s.Shrink(0)).Children(func() { ui.Text(t.Action) })
+			t.ActionButton().Style(quietButtonStyle, labelStyle, s.TextColor(accentText), s.Padding(dip4, dip8), s.Shrink(dip0)).Children(func() { ui.Text(t.Action) })
 		}
 		closeKey := keyDismiss
-		if t.Action != "" {
+		if t.Action != emptyString {
 			closeKey = keyCloseNotice
 		}
-		t.CloseButton().Label(v.tr(closeKey)).Style(quietButtonStyle, s.Width(28), s.Height(28), s.Radius(14), s.Padding(7), s.Shrink(0)).Children(func() {
-			ui.Icon(icons.Must(iconClose)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+		t.CloseButton().Label(v.tr(closeKey)).Style(quietButtonStyle, s.Width(dip28), s.Height(dip28), s.Radius(dip14), s.Padding(dip7), s.Shrink(dip0)).Children(func() {
+			ui.Icon(icons.Must(iconClose)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }
@@ -77,7 +77,7 @@ func (v *desktopShell) toastError(id, text string) {
 	if v.trayWindow != nil {
 		target = v.trayWindow
 	}
-	target.AddToast(ui.Toast{ID: id, Title: text, Type: fieldError, Timeout: 6 * time.Second})
+	target.AddToast(ui.Toast{ID: id, Title: text, Type: fieldError, Timeout: toastSeconds6 * time.Second})
 }
 
 func errorText(lang string, err error, update bool) string {
@@ -116,7 +116,7 @@ func errorText(lang string, err error, update bool) string {
 			key = keyPermissionDenied
 		case status.Status == http.StatusGone:
 			key = keyResourceChanged
-		case status.Status >= 500:
+		case status.Status >= http.StatusInternalServerError:
 			key = keyServiceUnavailable
 		}
 		return fmt.Sprintf(httpErrorFormat, tr(key), status.Status)
@@ -165,3 +165,7 @@ func checkMessage(lang string, p library.Progress) string {
 	}
 	return msg
 }
+
+const (
+	toastSeconds6 = 6
+)

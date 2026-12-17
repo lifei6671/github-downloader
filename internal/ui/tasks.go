@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -81,7 +82,7 @@ func (v *desktopShell) batchButton(tasks func() []downloader.Task, label string)
 			}
 		}
 	}).Tooltip(func() string {
-		n := 0
+		n := firstIndex
 		for _, t := range tasks() {
 			if enabled(t) {
 				n++
@@ -89,7 +90,7 @@ func (v *desktopShell) batchButton(tasks func() []downloader.Task, label string)
 		}
 		return fmt.Sprintf(v.tr(keyBatchScope)(), v.tr(label)(), n)
 	}).Disabled(func() bool { return !slices.ContainsFunc(tasks(), enabled) }).Children(func() {
-		glyph := ui.Icon(icons.Must(icon)).Style(s.Width(16), s.Height(16))
+		glyph := ui.Icon(icons.Must(icon)).Style(s.Width(dip16), s.Height(dip16))
 		if label == keyRetryAll {
 			glyph.Style(s.TextColor(accentText))
 		}
@@ -97,11 +98,11 @@ func (v *desktopShell) batchButton(tasks func() []downloader.Task, label string)
 }
 
 func (v *desktopShell) taskActions(filtered func() []downloader.Task) {
-	ui.Row().Style(s.Align(s.Center), s.Shrink(0)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Shrink(dip0)).Children(func() {
 		for _, label := range []string{keyPauseAll, keyResumeAll, keyRetryAll} {
 			v.batchButton(filtered, label)
 		}
-		ui.Box().Style(s.Width(float32(.5)), s.Height(16), s.Background(separatorColor), s.Margin(0, 4))
+		ui.Box().Style(s.Width(float32(ratio0p5)), s.Height(dip16), s.Background(separatorColor), s.Margin(dip0, dip4))
 		iconButton(keyRefresh, v.tr(keyRefreshPage), func() {
 			if v.app != nil {
 				v.refreshTasks(false)
@@ -121,11 +122,11 @@ func transferSize(t downloader.Task) string {
 func rateText(lang string, t downloader.Task) string {
 	n := max(t.Committed, t.Transferred)
 	text := emptyString
-	if t.State == downloader.StateDownloading && t.BytesPerSecond > 0 {
+	if t.State == downloader.StateDownloading && t.BytesPerSecond > noRate {
 		text = size(t.BytesPerSecond) + perSecondSuffix
-		if left := t.Resource.Size - n; left > 0 {
-			eta := time.Duration(1+(left-1)/t.BytesPerSecond) * time.Second
-			if eta > 0 {
+		if left := t.Resource.Size - n; left > emptyBytes {
+			eta := time.Duration(roundingByte+(left-roundingByte)/t.BytesPerSecond) * time.Second
+			if eta > noDelay {
 				text += tripleSpace + fmt.Sprintf(locales.T(lang, keyRemainingTime), eta)
 			}
 		}
@@ -158,9 +159,9 @@ func (r *transferRate) update(t downloader.Task, now time.Time, tick bool) int64
 		rate := int64(float64(offset-r.offset) / now.Sub(r.at).Seconds())
 		// Dampen one uneven sample, but never leave a stalled transfer
 		// displaying a nonzero speed indefinitely.
-		idle := rate == 0
-		if r.bps > 0 && !(idle && r.idle) {
-			rate = r.bps + (rate-r.bps)/2
+		idle := rate == noRate
+		if r.bps > noRate && !(idle && r.idle) {
+			rate = r.bps + (rate-r.bps)/centerDivisor
 		}
 		r.at, r.offset, r.bps, r.idle = now, offset, rate, idle
 	}
@@ -200,28 +201,28 @@ func (v *desktopShell) taskDashboard() {
 	v.speedHistory = history
 	ui.Watch(v.clock.Get, func(now, _ time.Time) {
 		xs := history.Peek()
-		for len(xs) > 0 && now.Sub(xs[0].at) > time.Minute {
-			xs = xs[1:]
+		for len(xs) > emptyCount && now.Sub(xs[firstIndex].at) > time.Minute {
+			xs = xs[secondIndex:]
 		}
-		if len(xs) > 0 && !now.After(xs[len(xs)-1].at) {
+		if len(xs) > emptyCount && !now.After(xs[len(xs)-lastIndexOffset].at) {
 			xs = nil
 		}
 		history.Set(append(slices.Clone(xs), sample{now, float64(speed(v.tasks.Peek()))}))
 	})
 	rate := func() string { return size(speed(v.tasks.Get())) + perSecondSuffix }
-	compact := ui.NewMemo(func() bool { return v.layout.Get().height < 640 || len(v.tasks.Get()) == 0 }).Get
-	card := s.Of(panelStyle, s.MinWidth(0), s.Dynamic(func() s.Attr {
+	compact := ui.NewMemo(func() bool { return v.layout.Get().height < dip640 || len(v.tasks.Get()) == emptyCount }).Get
+	card := s.Of(panelStyle, s.MinWidth(dip0), s.Dynamic(func() s.Attr {
 		if compact() {
-			return s.Of(s.Height(88), s.Padding(10, 14), s.Gap(8))
+			return s.Of(s.Height(dip88), s.Padding(dip10, dip14), s.Gap(dip8))
 		}
-		return s.Of(s.Height(v.layout.Get().summaryHeight()), s.Padding(14), s.Gap(6))
+		return s.Of(s.Height(v.layout.Get().summaryHeight()), s.Padding(dip14), s.Gap(dip6))
 	}))
-	dashboardGrid(compact, 14).Children(func() {
+	dashboardGrid(compact, dip14).Children(func() {
 		ui.Show(compact, func() {
-			ui.Row().Style(card, nightFill, s.Gap(12), s.Align(s.Center)).Children(func() {
-				ui.Column().Style(s.Gap(5), s.MinWidth(0), s.MaxWidth(155), s.Shrink(1)).Children(func() {
+			ui.Row().Style(card, nightFill, s.Gap(dip12), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Gap(dip5), s.MinWidth(dip0), s.MaxWidth(dip155), s.Shrink(flexUnit)).Children(func() {
 					ui.Text(v.tr(keyTaskStatus)).Style(captionStyle, s.TextColor(s.Hex(hexC3C6D7)))
-					ui.Text(rate).Style(metricStyle, s.Font(monospaceFont), s.FontSize(18)).TooltipTruncated()
+					ui.Text(rate).Style(metricStyle, s.Font(monospaceFont), s.FontSize(fontSize18)).TooltipTruncated()
 				})
 				ui.Box().Style(flexible, s.Height(s.Fill)).Children(func() { v.trend(v.clock, time.Minute, history.Get) })
 			})
@@ -232,15 +233,15 @@ func (v *desktopShell) taskDashboard() {
 					space()
 					taskChip(func() string {
 						n := taskCount(v.tasks.Get(), keyActive)
-						if n == 0 {
+						if n == firstIndex {
 							return v.tr(keyTaskIdle)()
 						}
 						return fmt.Sprintf(v.tr(keyTaskRunning)(), n)
 					})
 				})
 				line(func() {
-					ui.Text(rate).Style(metricStyle, s.Font(monospaceFont), s.FontSize(24), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
-					ui.Show(func() bool { return v.layout.Get().width >= 1090 }, func() {
+					ui.Text(rate).Style(metricStyle, s.Font(monospaceFont), s.FontSize(fontSize24), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
+					ui.Show(func() bool { return v.layout.Get().width >= dip1090 }, func() {
 						ui.Text(v.tr(keyTaskRate)).Style(captionStyle, s.TextColor(s.Hex(hexC3C6D7)))
 					})
 					space()
@@ -269,9 +270,9 @@ func (v *desktopShell) taskDashboard() {
 }
 
 func taskChip(label func() string) ui.Element {
-	return ui.Row().Style(badgeStyle(s.Hex(hex075438), s.Hex(hexD8F5E5)), s.Align(s.Center), s.Gap(5)).Children(func() {
-		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Hex(hex087249)))
-		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true))
+	return ui.Row().Style(badgeStyle(s.Hex(hex075438), s.Hex(hexD8F5E5)), s.Align(s.Center), s.Gap(dip5)).Children(func() {
+		ui.Box().Style(s.Width(dip6), s.Height(dip6), s.Radius(dip3), s.Background(s.Hex(hex087249)))
+		ui.Text(label).Style(s.FontSize(fontSize12), s.FontWeight(s.Medium), s.SingleLine(true))
 	})
 }
 
@@ -282,7 +283,7 @@ func (v *desktopShell) taskSummary() {
 		ui.Text(func() string { return fmt.Sprintf(v.tr(keyTotalTasks)(), len(v.tasks.Get())) }).Style(captionStyle)
 	})
 	space()
-	ui.Box().Style(s.Width(s.Fill), pairedColumns(true), s.Gap(8)).Children(func() {
+	ui.Box().Style(s.Width(s.Fill), pairedColumns(true), s.Gap(dip8)).Children(func() {
 		for i, item := range []struct{ state, filter, label string }{
 			{downloader.StateDownloading, statusTransferring, keyTaskTransfers},
 			{downloader.StateQueued, keyWaiting, keyTaskPending},
@@ -293,30 +294,30 @@ func (v *desktopShell) taskSummary() {
 		} {
 			cell := func() {
 				_, ink, _ := taskAppearance(item.state)
-				ui.Row().Style(rowStyle, s.Height(27), s.MinWidth(0), s.Gap(5)).Children(func() {
+				ui.Row().Style(rowStyle, s.Height(dip27), s.MinWidth(dip0), s.Gap(dip5)).Children(func() {
 					statusDot(ink)
 					ui.Text(v.tr(item.label)).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
 					ui.Text(func() string {
 						return fmt.Sprint(taskCount(v.tasks.Get(), item.filter))
-					}).Style(s.Font(monospaceFont), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(ink))
+					}).Style(s.Font(monospaceFont), s.FontSize(fontSize13), s.FontWeight(s.Medium), s.TextColor(ink))
 				})
-				if i < 4 {
+				if i < taskSummaryLimit {
 					divider()
 				}
 			}
 			inset := s.Dynamic(func() s.Attr {
-				if v.layout.Get().width < 960 {
-					return s.Padding(0)
+				if v.layout.Get().width < dip960 {
+					return s.Padding(dip0)
 				}
-				if i%2 == 1 {
-					return s.Padding(0, 0, 0, 5)
+				if i%rowParityDivisor == oddRow {
+					return s.Padding(dip0, dip0, dip0, dip5)
 				}
-				return s.Padding(0, 5, 0, 0)
+				return s.Padding(dip0, dip5, dip0, dip0)
 			})
-			ui.Column().Style(s.MinWidth(0), inset).Children(func() {
+			ui.Column().Style(s.MinWidth(dip0), inset).Children(func() {
 				if item.state == downloader.StateCanceled {
 					ui.Show(func() bool {
-						return taskCount(v.tasks.Get(), item.filter) > 0
+						return taskCount(v.tasks.Get(), item.filter) > emptyCount
 					}, cell)
 				} else {
 					cell()
@@ -327,19 +328,19 @@ func (v *desktopShell) taskSummary() {
 }
 
 func (v *desktopShell) taskFooter() {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 22, 0), s.BorderWidth(float32(.5), 0, 0, 0), s.BorderColor(separatorColor), s.Shrink(0)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(dip10, dip22, dip0), s.BorderWidth(float32(hairlineWidth), dip0, dip0, dip0), s.BorderColor(separatorColor), s.Shrink(dip0)).Children(func() {
 		line(func() {
 			ui.Text(func() string {
 				limit := v.prefs.Get().MaxBytesPerSecond
 				value := v.tr(keyUnlimited)()
-				if limit > 0 {
+				if limit > unlimitedSpeed {
 					value = speedValue(limit) + singleSpace + v.tr(keySpeedUnit)()
 				}
 				return v.tr(keySpeedLimit)() + doubleSpace + value
 			}).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
 			ui.Text(func() string {
 				tasks := v.tasks.Get()
-				if v.prefs.Get().MaxActive == 0 {
+				if v.prefs.Get().MaxActive == emptyCount {
 					return fmt.Sprintf(v.tr(keyTaskSlotsUnlimited)(), taskCount(tasks, keyActive))
 				}
 				return fmt.Sprintf(v.tr(keyTaskSlots)(), taskCount(tasks, keyActive), v.prefs.Get().MaxActive)
@@ -371,24 +372,26 @@ func (v *desktopShell) taskContent(filter *ui.Signal[string]) {
 		v.ioAction(iconAdd, v.tr(keyNewDownload), func() { v.page.Set(pageRelease) }).Style(v.pageActionStyle())
 	})
 	v.taskDashboard()
-	empty := func() bool { return len(v.tasks.Get()) == 0 && filter.Get() == keyAll && search.Get() == emptyString }
-	ui.Column().Style(panelStyle, pageFill, s.Padding(12, 0, 10)).Children(func() {
-		ui.Column().Hidden(empty).Style(s.Width(s.Fill), s.Padding(0, 20, 6), s.Shrink(0)).Children(func() {
+	empty := func() bool {
+		return len(v.tasks.Get()) == emptyCount && filter.Get() == keyAll && search.Get() == emptyString
+	}
+	ui.Column().Style(panelStyle, pageFill, s.Padding(dip12, dip0, dip10)).Children(func() {
+		ui.Column().Hidden(empty).Style(s.Width(s.Fill), s.Padding(dip0, dip20, dip6), s.Shrink(dip0)).Children(func() {
 			line(func() {
 				v.downloadTabs(filter)
 				space()
 				v.taskActions(filtered)
-				ui.Row().Style(searchStyle, s.Height(28), s.Padding(0, 10), s.Gap(4), s.Align(s.Center), s.Dynamic(func() s.Attr {
-					return s.Width(min(198, max(134, v.layout.Get().width*.16)))
+				ui.Row().Style(searchStyle, s.Height(dip28), s.Padding(dip0, dip10), s.Gap(dip4), s.Align(s.Center), s.Dynamic(func() s.Attr {
+					return s.Width(min(dip198, max(dip134, v.layout.Get().width*ratio0p16)))
 				})).Children(func() {
-					ui.Icon(icons.Must(iconSearch)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+					ui.Icon(icons.Must(iconSearch)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(s.Palette.TextMuted))
 					field := ui.TextInput(search)
-					v.find[pageDownloads] = func() { field.Focus(); field.SetTextSelection(0, len([]rune(search.Peek()))) }
-					field.Placeholder(v.tr(keySearchTasks)).Label(v.tr(keySearchTasks)).KeyShortcuts(ui.Cmd, ui.KeyF).Style(flexible, s.Height(26), s.FontSize(12), s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Padding(0))
+					v.find[pageDownloads] = func() { field.Focus(); field.SetTextSelection(firstIndex, len([]rune(search.Peek()))) }
+					field.Placeholder(v.tr(keySearchTasks)).Label(v.tr(keySearchTasks)).KeyShortcuts(ui.Cmd, ui.KeyF).Style(flexible, s.Height(dip26), s.FontSize(fontSize12), s.Background(s.Transparent), s.BorderWidth(float32(dip0)), s.Padding(dip0))
 				})
 			})
 		})
-		ui.Show(func() bool { return len(filtered()) == 0 }, func() {
+		ui.Show(func() bool { return len(filtered()) == emptyCount }, func() {
 			ui.Show(empty, func() {
 				emptyState(keyDownload, v.tr(keyEmpty))
 			}, func() {
@@ -401,7 +404,7 @@ func (v *desktopShell) taskContent(filter *ui.Signal[string]) {
 					}
 					return v.tr(keyEmpty)()
 				}, func() {
-					ui.Button(v.tr(keyResetSearch)).Style(controlStyle).OnClick(func() { search.Set(""); filter.Set(keyAll) })
+					ui.Button(v.tr(keyResetSearch)).Style(controlStyle).OnClick(func() { search.Set(emptyString); filter.Set(keyAll) })
 				})
 			})
 		})
@@ -411,7 +414,7 @@ func (v *desktopShell) taskContent(filter *ui.Signal[string]) {
 		var existing map[string]taskStore
 		ui.WatchFunc(filtered, func(tasks, _ []downloader.Task) {
 			next := make(map[string]taskStore, len(tasks))
-			list := make([]taskStore, 0, len(tasks))
+			list := make([]taskStore, emptyCount, len(tasks))
 			for _, t := range tasks {
 				row := existing[t.ID]
 				if row == nil {
@@ -427,20 +430,20 @@ func (v *desktopShell) taskContent(filter *ui.Signal[string]) {
 		}, nil)
 		taskList := ui.List(rows.Get, func(row taskStore) string { return row.Peek().ID }, func(row taskStore, _ ui.ListRow) {
 			v.taskRow(row, expanded)
-		}).EstimatedRowHeight(68).RowStyle(s.Of(s.Padding(0, 22), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(v.scrollArea(false)).Hidden(func() bool { return len(rows.Get()) == 0 })
+		}).EstimatedRowHeight(dip68).RowStyle(s.Of(s.Padding(dip0, dip22), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(v.scrollArea(false)).Hidden(func() bool { return len(rows.Get()) == emptyCount })
 		scroll := ui.NewScrollState()
-		taskList.TrackScroll(scroll)
+		verticalScroll(taskList.TrackScroll(scroll))
 		offsets := make(map[string]float32)
 		ui.Watch(func() string {
-			if strings.TrimSpace(search.Get()) != "" {
-				return ""
+			if strings.TrimSpace(search.Get()) != emptyString {
+				return emptyString
 			}
 			return filter.Get()
 		}, func(next, prev string) {
-			if prev != "" {
+			if prev != emptyString {
 				offsets[prev] = scroll.Y()
 			}
-			scroll.ScrollTo(0, offsets[next])
+			scroll.ScrollTo(dip0, offsets[next])
 		})
 		v.taskFooter()
 	})
@@ -462,20 +465,23 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 			expanded.Set(id)
 		}
 	}
-	ui.Column().Style(listRowStyle, s.Padding(0), s.Shrink(0)).Children(func() {
-		ui.Row().Style(rowStyle, s.Padding(10, 4), s.Cursor(s.CursorPointer)).OnClick(toggle).Children(func() {
+	ui.Column().Style(listRowStyle, s.Padding(dip0), s.Shrink(dip0)).Children(func() {
+		ui.Row().Style(rowStyle, s.Padding(dip10, dip4), s.Cursor(s.CursorPointer)).OnClick(toggle).Children(func() {
 			ui.DynamicOn(state.Get, func(status string) {
 				icon, ink, fill := taskAppearance(status)
-				ui.Box().Style(s.Width(32), s.Height(32), s.Background(fill), s.Radius(9), s.Padding(7), s.Shrink(0)).Children(func() { ui.Icon(icons.Must(icon)).Style(s.Width(18), s.Height(18), s.TextColor(ink)) })
+				ui.Box().Style(s.Width(dip32), s.Height(dip32), s.Background(fill), s.Radius(dip9), s.Padding(dip7), s.Shrink(dip0)).Children(func() { ui.Icon(icons.Must(icon)).Style(s.Width(dip18), s.Height(dip18), s.TextColor(ink)) })
 			})
-			ui.Column().Style(flexible, s.Gap(5)).Children(func() {
+			ui.Column().Style(flexible, s.Gap(dip5)).Children(func() {
 				line(func() {
-					ui.Text(func() string { return filepath.Base(path.Get()) }).TruncateMiddle().Style(labelStyle, s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).Tooltip(path.Get)
+					ui.Text(func() string { return filepath.Base(path.Get()) }).TruncateMiddle().Style(labelStyle, s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).Tooltip(path.Get)
+					if origin := item.Peek().Origin; origin != emptyString {
+						ui.Text(v.tr(historyKeyPrefix+origin)).Style(captionStyle, s.Shrink(dip0))
+					}
 					ui.Show(func() bool {
 						status := state.Get()
 						return status == downloader.StateResolving || status == downloader.StateVerifying || status == downloader.StateFinalizing
 					}, func() {
-						ui.Spinner().AccessHidden(true).Style(s.Width(15), s.Height(15))
+						ui.Spinner().AccessHidden(true).Style(s.Width(dip15), s.Height(dip15))
 					})
 					ui.Text(func() string {
 						task := item.Get()
@@ -497,11 +503,11 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 				ui.Show(func() bool {
 					return state.Get() == downloader.StateFailed && item.Get().Error == network.ErrNoRange.Error()
 				}, func() {
-					ui.Button(v.tr(keyRestartDownload)).Style(controlStyle, s.Height(28), s.AlignSelf(s.Start)).OnClick(func() { v.restartDownload(id) })
+					ui.Button(v.tr(keyRestartDownload)).Style(controlStyle, s.Height(dip28), s.AlignSelf(s.Start)).OnClick(func() { v.restartDownload(id) })
 				})
 				taskBar(item.Get)
 			})
-			ui.Row().Style(s.Width(136), s.Gap(6), s.Justify(s.End), s.Shrink(0)).Children(func() {
+			ui.Row().Style(s.Width(dip136), s.Gap(dip6), s.Justify(s.End), s.Shrink(dip0)).Children(func() {
 				type actions struct {
 					state   string
 					restart bool
@@ -526,7 +532,7 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 						iconButton(icon, v.tr(label), func() { v.resume(id) }).Disabled(func() bool { return v.stopping.Has(id) || v.launching.Has(id) })
 					}
 					if status != downloader.StateCompleted && status != downloader.StateCanceled {
-						ui.Button(v.tr(keyCancel)).Style(quietButtonStyle, s.Height(32), s.Width(60), s.Padding(0, 4), s.FontSize(12), s.Shrink(0),
+						ui.Button(v.tr(keyCancel)).Style(quietButtonStyle, s.Height(dip32), s.Width(dip60), s.Padding(dip0, dip4), s.FontSize(fontSize12), s.Shrink(dip0),
 							s.Hover(s.TextColor(s.Palette.Danger)), s.FocusVisible(s.TextColor(s.Palette.Danger)),
 							s.Dynamic(func() s.Attr {
 								if confirm.Get() {
@@ -552,11 +558,11 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 		})
 		ui.Show(confirm.Get, func() {
 			keep := func() { confirm.Set(false) }
-			ui.Shortcut(0, ui.KeyEscape, keep)
-			ui.Row().Style(rowStyle, s.Padding(4, 14, 10, 44), s.Gap(8)).Children(func() {
+			ui.Shortcut(noModifiers, ui.KeyEscape, keep)
+			ui.Row().Style(rowStyle, s.Padding(dip4, dip14, dip10, dip44), s.Gap(dip8)).Children(func() {
 				ui.Text(func() string {
 					t := item.Get()
-					if n := max(t.Committed, t.Transferred); n > 0 {
+					if n := max(t.Committed, t.Transferred); n > firstIndex {
 						return filepath.Base(t.Path) + doubleSpace + fmt.Sprintf(v.tr(keyDiscardTransfer)(), size(n))
 					}
 					return filepath.Base(t.Path) + doubleSpace + v.tr(keyDiscardInProgress)()
@@ -570,16 +576,16 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 				ui.Button(v.tr(keyKeepTask)).Style(controlStyle).AutoFocus().OnClick(keep)
 			})
 		})
-		disclosure(open, s.Padding(0, 4, 12, 44), func() { v.taskDetails(item) })
+		disclosure(open, s.Padding(dip0, dip4, dip12, dip44), func() { v.taskDetails(item) })
 	})
 }
 
 func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 	t := item.Peek()
-	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 14), s.Gap(7), s.Radius(14), s.Background(insetColor)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(dip10, dip14), s.Gap(dip7), s.Radius(dip14), s.Background(insetColor)).Children(func() {
 		field := func(key string, body func()) {
-			ui.Row().Style(rowStyle, s.Gap(10)).Children(func() {
-				ui.Text(v.tr(key)).Style(captionStyle, s.Width(90), s.Shrink(0), s.FontWeight(s.Medium))
+			ui.Row().Style(rowStyle, s.Gap(dip10)).Children(func() {
+				ui.Text(v.tr(key)).Style(captionStyle, s.Width(dip90), s.Shrink(dip0), s.FontWeight(s.Medium))
 				body()
 			})
 		}
@@ -587,7 +593,7 @@ func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 			v.feedbackButton(v.tr(key), func(done func(string)) {
 				v.window.WriteClipboard(value())
 				done(keyCopied)
-			}).Style(quietButtonStyle, s.Height(26), s.Padding(0, 10), s.FontSize(12), s.TextColor(accentText), s.Background(s.Palette.Surface), s.Shrink(0))
+			}).Style(quietButtonStyle, s.Height(dip26), s.Padding(dip0, dip10), s.FontSize(fontSize12), s.TextColor(accentText), s.Background(s.Palette.Surface), s.Shrink(dip0))
 		}
 		field(keyTaskPath, func() {
 			v.ioAction(iconFolder, func() string { return item.Get().Path }, func() {
@@ -597,20 +603,20 @@ func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 					path = t.TempPath
 				}
 				v.showFile(path)
-			}).Style(quietButtonStyle, s.Direction(s.Horizontal), s.Justify(s.Start), s.Align(s.Center), s.Gap(6), s.Padding(0), s.Height(26), bodyStyle, s.TextColor(accentText), s.MinWidth(0), s.Shrink(1)).Tooltip(func() string { return v.tr(keyTaskLocate)() + lineBreak + item.Get().Path })
+			}).Style(quietButtonStyle, s.Direction(s.Horizontal), s.Justify(s.Start), s.Align(s.Center), s.Gap(dip6), s.Padding(dip0), s.Height(dip26), bodyStyle, s.TextColor(accentText), s.MinWidth(dip0), s.Shrink(flexUnit)).Tooltip(func() string { return v.tr(keyTaskLocate)() + lineBreak + item.Get().Path })
 			space()
 			copyValue(keyTaskCopyPath, func() string { return item.Peek().Path })
 		})
 		if t.Resource.Tag != emptyString || t.Resource.Repo != emptyString {
 			field(keyTaskVersion, func() {
 				if t.Resource.Tag != emptyString {
-					ui.Text(t.Resource.Tag).Style(badgeStyle(accentText, navSelectionColor), s.MaxWidth(205), s.Shrink(1), s.MinWidth(0), s.Font(monospaceFont)).TooltipTruncated()
+					ui.Text(t.Resource.Tag).Style(badgeStyle(accentText, navSelectionColor), s.MaxWidth(dip205), s.Shrink(flexUnit), s.MinWidth(dip0), s.Font(monospaceFont)).TooltipTruncated()
 				}
 				if t.Resource.Repo != emptyString {
-					ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(bodyStyle, s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+					ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(bodyStyle, s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 				}
 				space()
-				if t.Resource.Tag != "" {
+				if t.Resource.Tag != emptyString {
 					copyValue(keyCopyVersion, func() string { return item.Peek().Resource.Tag })
 				}
 			})
@@ -620,7 +626,7 @@ func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 		})
 		ui.Show(func() bool { return item.Get().FinalSHA256 != emptyString }, func() {
 			field(keyTaskSha, func() {
-				ui.Text(func() string { return item.Get().FinalSHA256 }).Style(flexible, s.Font(monospaceFont), s.FontSize(12), s.SingleLine(true)).Selectable().TooltipTruncated()
+				ui.Text(func() string { return item.Get().FinalSHA256 }).Style(flexible, s.Font(monospaceFont), s.FontSize(fontSize12), s.SingleLine(true)).Selectable().TooltipTruncated()
 				copyValue(keyTaskCopyHash, func() string { return item.Peek().FinalSHA256 })
 			})
 		})
@@ -660,30 +666,30 @@ func (v *desktopShell) failureReason(reason, fallback string) string {
 		return v.tr(keyCheckDns)()
 	case downloader.ReasonCertificate:
 		return v.tr(keyCheckCertificate)()
-	case "resource length changed", "resource validator changed":
+	case reasonLengthChanged, reasonValidatorChanged:
 		return v.tr(keyResourceChanged)()
-	case "pending publication file failed verification":
+	case reasonPendingVerification:
 		return v.tr(keyDigestMismatch)()
 	}
 	switch {
-	case reason == "temporary_cleanup_failed":
+	case reason == reasonCleanup:
 		return v.tr(keyCleanupRetry)()
-	case reason == "resource length mismatch" || reason == "range response length mismatch":
+	case reason == reasonLengthMismatch || reason == reasonRangeMismatch:
 		return v.tr(keyResourceChanged)()
-	case strings.Contains(reason, "no such host"):
+	case strings.Contains(reason, reasonNoHost):
 		return v.tr(keyCheckDns)()
-	case strings.Contains(reason, "x509:"):
+	case strings.Contains(reason, reasonCertificate):
 		return v.tr(keyCheckCertificate)()
-	case strings.Contains(reason, "unexpected EOF") || reason == "EOF":
+	case strings.Contains(reason, reasonUnexpectedEOF) || reason == reasonEOF:
 		return v.tr(keyTransferInterrupted)()
-	case strings.Contains(reason, "timeout") || strings.Contains(reason, context.DeadlineExceeded.Error()):
+	case strings.Contains(reason, keyTimeout) || strings.Contains(reason, context.DeadlineExceeded.Error()):
 		return v.tr(keyTimeout)()
 	}
 	var code int
-	if _, err := fmt.Sscanf(reason, "HTTP %d", &code); err == nil && code >= 400 && code <= 599 && reason == fmt.Sprintf("HTTP %d", code) {
+	if _, err := fmt.Sscanf(reason, httpStatusFormat, &code); err == nil && code >= http.StatusBadRequest && code <= maxHTTPErrorStatus && reason == fmt.Sprintf(httpStatusFormat, code) {
 		return errorText(v.language.Get(), &network.StatusError{Status: code}, false)
 	}
-	if reason == "SHA-256 mismatch" {
+	if reason == reasonHashMismatch {
 		return v.tr(keyDigestMismatch)()
 	}
 	return v.tr(fallback)()
@@ -709,7 +715,7 @@ func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 	t := item.Peek()
 	ui.Row().Style(rowStyle).Children(func() {
 		if t.Resource.Repo != emptyString {
-			ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(captionStyle, s.SingleLine(true), s.MaxWidth(190), s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
+			ui.Text(t.Resource.Owner+pathSlash+t.Resource.Repo).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip190), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated()
 		}
 		if t.State == downloader.StateCompleted {
 			ui.Text(size(t.Committed)).Style(captionStyle, s.Font(monospaceFont))
@@ -717,13 +723,13 @@ func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 				ui.Text(func() string { return fmt.Sprintf(v.tr(keyTaskDoneTime)(), t.CompletedAt.Local().Format(clockLayout)) }).Style(captionStyle)
 			}
 		} else if t.State != downloader.StateFailed {
-			ui.Text(func() string { return transferSize(item.Get()) }).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+			ui.Text(func() string { return transferSize(item.Get()) }).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 		}
 		if t.State == downloader.StateDownloading {
-			ui.Text(func() string { return rateText(v.language.Get(), item.Get()) }).Hidden(func() bool { return item.Get().BytesPerSecond <= 0 }).Style(captionStyle, s.Font(monospaceFont), s.TextColor(accentText), s.SingleLine(true))
+			ui.Text(func() string { return rateText(v.language.Get(), item.Get()) }).Hidden(func() bool { return item.Get().BytesPerSecond <= noRate }).Style(captionStyle, s.Font(monospaceFont), s.TextColor(accentText), s.SingleLine(true))
 		}
 		if t.State == downloader.StateFailed {
-			ui.Text(func() string { return v.taskError(item.Get().Error) }).Style(captionStyle, s.TextColor(s.Palette.Danger), s.Shrink(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+			ui.Text(func() string { return v.taskError(item.Get().Error) }).Style(captionStyle, s.TextColor(s.Palette.Danger), s.Shrink(flexUnit), s.MinWidth(dip0), s.SingleLine(true)).TooltipTruncated()
 		}
 		ui.Text(func() string {
 			switch t.State {
@@ -741,7 +747,7 @@ func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 			case downloader.StateQueued:
 				return v.tr(keyTaskQueued)()
 			case downloader.StatePaused:
-				if item.Get().Committed > 0 {
+				if item.Get().Committed > emptyBytes {
 					return v.tr(keyTaskPaused)()
 				}
 			case downloader.StateVerifying:
@@ -752,7 +758,7 @@ func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 				}
 			}
 			return emptyString
-		}).Style(captionStyle, s.MinWidth(0), s.Shrink(1), s.SingleLine(true)).TooltipTruncated()
+		}).Style(captionStyle, s.MinWidth(dip0), s.Shrink(flexUnit), s.SingleLine(true)).TooltipTruncated()
 	})
 }
 
@@ -782,14 +788,14 @@ func (v *desktopShell) taskLabel(t downloader.Task) string {
 }
 
 func taskProgress(t downloader.Task) (float64, bool) {
-	if t.Resource.Size <= 0 || t.State != downloader.StateDownloading && t.State != downloader.StatePaused && t.State != downloader.StateVerifying {
-		return 0, false
+	if t.Resource.Size <= emptyBytes || t.State != downloader.StateDownloading && t.State != downloader.StatePaused && t.State != downloader.StateVerifying {
+		return noProgress, false
 	}
 	n := max(t.Committed, t.Transferred)
 	if t.State == downloader.StateVerifying {
 		n = t.VerifiedBytes
 	}
-	return min(100, max(0, float64(n)*100/float64(t.Resource.Size))), true
+	return min(percentScale, max(noProgress, float64(n)*percentScale/float64(t.Resource.Size))), true
 }
 
 // Only interpolate between observed values within one phase. A pause,
@@ -800,7 +806,7 @@ func displayedProgress(current func() downloader.Task) *ui.Animated {
 		state      string
 		percent    float32
 	}
-	progress := ui.NewAnimated(0, ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut})
+	progress := ui.NewAnimated(noProgress, ui.Animation{Duration: motionMillis190 * time.Millisecond, Ease: ui.EaseOut})
 	ui.Watch(func() sample {
 		t := current()
 		p, _ := taskProgress(t)
@@ -820,21 +826,41 @@ func taskBar(current func() downloader.Task) {
 		progress := displayedProgress(current)
 		// UI Automation queries RangeValue separately from the spoken text.
 		// Publish the measured progress, never the interpolated paint value.
-		bar := ui.Box().Role(ui.RoleProgress).Range(0, 100, func() float64 { p, _ := taskProgress(current()); return p }).Label(func() string { return filepath.Base(current().Path) }).Value(func() string {
+		bar := ui.Box().Role(ui.RoleProgress).Range(noProgress, percentScale, func() float64 { p, _ := taskProgress(current()); return p }).Label(func() string { return filepath.Base(current().Path) }).Value(func() string {
 			p, ok := taskProgress(current())
 			if !ok {
-				return ""
+				return emptyString
 			}
 			return fmt.Sprintf(paddedPercentFormat, int(p))
-		}).Style(s.Width(s.Fill), s.Height(4), s.Shrink(0), s.Radius(2), s.Background(separatorColor))
+		}).Style(s.Width(s.Fill), s.Height(dip4), s.Shrink(dip0), s.Radius(dip2), s.Background(separatorColor))
 		bar.Draw(func(p *ui.Painter, r ui.Rect) {
 			_, ink, _ := taskAppearance(current().State)
-			r.W *= progress.Peek() / 100
-			if r.W > 0 {
-				p.Fill(r, p.Theme().Resolve(ink), min(2, r.W/2))
+			r.W *= progress.Peek() / percentScale
+			if r.W > dip0 {
+				p.Fill(r, p.Theme().Resolve(ink), min(dip2, r.W/centerDivisor))
 			}
 		})
 		ui.Watch(progress.Get, func(_, _ float32) { bar.Repaint() })
 		ui.Watch(func() string { return current().State }, func(_, _ string) { bar.Repaint() })
 	})
 }
+
+const (
+	maxHTTPErrorStatus        = 599
+	noRate                    = 0
+	oddRow                    = 1
+	reasonCertificate         = "x509:"
+	reasonCleanup             = "temporary_cleanup_failed"
+	reasonEOF                 = "EOF"
+	reasonHashMismatch        = "SHA-256 mismatch"
+	reasonLengthChanged       = "resource length changed"
+	reasonLengthMismatch      = "resource length mismatch"
+	reasonNoHost              = "no such host"
+	reasonPendingVerification = "pending publication file failed verification"
+	reasonRangeMismatch       = "range response length mismatch"
+	reasonUnexpectedEOF       = "unexpected EOF"
+	reasonValidatorChanged    = "resource validator changed"
+	roundingByte              = 1
+	rowParityDivisor          = 2
+	taskSummaryLimit          = 4
+)

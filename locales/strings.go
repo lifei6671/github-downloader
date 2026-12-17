@@ -22,9 +22,9 @@ func load() map[string]map[string]string {
 		if err := json.Unmarshal(data, &messages); err != nil {
 			panic(err)
 		}
-		if runtime.GOOS == "darwin" {
-			for _, key := range []string{"login", "login_tray_hint", "tray", "tray_failed"} {
-				messages[key] = messages[key+"_macos"]
+		if runtime.GOOS == systemDarwin {
+			for _, key := range []string{keyLogin, keyLoginTrayHint, keyTray, keyTrayFailed} {
+				messages[key] = messages[key+macSuffix]
 			}
 		}
 		result[language] = messages
@@ -40,3 +40,12 @@ func T(language, key string) string {
 	}
 	return key
 }
+
+const (
+	keyLogin         = "login"
+	keyLoginTrayHint = "login_tray_hint"
+	keyTray          = "tray"
+	keyTrayFailed    = "tray_failed"
+	macSuffix        = "_macos"
+	systemDarwin     = "darwin"
+)

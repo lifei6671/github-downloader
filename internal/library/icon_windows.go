@@ -13,6 +13,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const msiIconQuery = "SELECT `Icon`.`Data` FROM `Icon`, `Property` WHERE `Property`.`Property` = 'ARPPRODUCTICON' AND `Icon`.`Name` = `Property`.`Value`"
+
 func iconFile(history []store.History) (string, string) {
 	for _, h := range history {
 		switch strings.ToLower(filepath.Ext(h.Path)) {
@@ -20,11 +22,11 @@ func iconFile(history []store.History) (string, string) {
 		default:
 			continue
 		}
-		if !filepath.IsAbs(h.Path) || len(filepath.VolumeName(h.Path)) != 2 {
+		if !filepath.IsAbs(h.Path) || len(filepath.VolumeName(h.Path)) != drivePrefixLength {
 			continue
 		}
 		info, err := os.Lstat(h.Path)
-		if err == nil && info.Mode().IsRegular() && (h.Size == 0 || h.Size == info.Size()) {
+		if err == nil && info.Mode().IsRegular() && (h.Size == emptyBytes || h.Size == info.Size()) {
 			return h.Path, fmt.Sprintf(iconCacheKeyFormat, h.TaskID, h.FinalSHA256, info.Size(), info.ModTime().UnixNano())
 		}
 	}
@@ -38,12 +40,12 @@ var (
 	// Names can be strings or integer IDs and are only valid in the callback.
 	firstGroup = windows.NewCallback(func(module, typ, name uintptr, found *windows.Handle) uintptr {
 		h, _, callErr := findResource.Call(module, name, typ)
-		if h == 0 {
+		if h == nullHandle {
 			slog.Debug(textFindIconResource, fieldError, callErr)
-			return 0
+			return nullHandle
 		}
 		*found = windows.Handle(h)
-		return 0
+		return nullHandle
 	})
 )
 
@@ -52,7 +54,7 @@ func packageIcon(file string) []byte {
 		return installerIcon(file)
 	}
 	// Map as data only. Never run the downloaded executable or its imports.
-	mod, err := windows.LoadLibraryEx(file, 0, windows.LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE)
+	mod, err := windows.LoadLibraryEx(file, nullHandle, windows.LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE)
 	if err != nil {
 		return nil
 	}
@@ -63,10 +65,10 @@ func packageIcon(file string) []byte {
 	}()
 	var group windows.Handle
 	ok, _, enumErr := enumNames.Call(uintptr(mod), uintptr(windows.RT_GROUP_ICON), firstGroup, uintptr(unsafe.Pointer(&group)))
-	if ok == 0 && group == 0 {
+	if ok == winFailure && group == noResourceGroup {
 		slog.Debug(textEnumerateIconResources, fieldError, enumErr)
 	}
-	if group == 0 {
+	if group == noResourceGroup {
 		return nil
 	}
 	data, err := windows.LoadResourceData(mod, group)
@@ -98,7 +100,7 @@ var (
 
 // Installer APIs return a status code directly. LastError alone cannot indicate failure.
 func installerFailed(status uintptr, _ uintptr, lastErr error) bool {
-	if status == 0 {
+	if status == winSuccess {
 		return false
 	}
 	slog.Debug(textWindowsInstallerIconQueryFailed, fieldStatus, status, fieldLastError, lastErr)
@@ -121,12 +123,11 @@ func installerIcon(file string) []byte {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var db, view, row uint32
-	if installerFailed(openDatabase.Call(uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(&db)))) {
+	if installerFailed(openDatabase.Call(uintptr(unsafe.Pointer(name)), nullHandle, uintptr(unsafe.Pointer(&db)))) {
 		return nil
 	}
 	defer closeInstaller(db)
-	const sql = "SELECT `Icon`.`Data` FROM `Icon`, `Property` WHERE `Property`.`Property` = 'ARPPRODUCTICON' AND `Icon`.`Name` = `Property`.`Value`"
-	query, err := windows.UTF16PtrFromString(sql)
+	query, err := windows.UTF16PtrFromString(msiIconQuery)
 	if err != nil {
 		return nil
 	}
@@ -134,7 +135,7 @@ func installerIcon(file string) []byte {
 		return nil
 	}
 	defer closeInstaller(view)
-	if installerFailed(executeView.Call(uintptr(view), 0)) {
+	if installerFailed(executeView.Call(uintptr(view), nullHandle)) {
 		return nil
 	}
 	if installerFailed(fetchRecord.Call(uintptr(view), uintptr(unsafe.Pointer(&row)))) {
@@ -142,12 +143,22 @@ func installerIcon(file string) []byte {
 	}
 	defer closeInstaller(row)
 	var size uint32
-	if installerFailed(readStream.Call(uintptr(row), 1, 0, uintptr(unsafe.Pointer(&size)))) || size == 0 || size > maxIconBytes {
+	if installerFailed(readStream.Call(uintptr(row), iconColumn, nullHandle, uintptr(unsafe.Pointer(&size)))) || size == emptyBytes || size > maxIconBytes {
 		return nil
 	}
 	data := make([]byte, size)
-	if installerFailed(readStream.Call(uintptr(row), 1, uintptr(unsafe.Pointer(&data[0])), uintptr(unsafe.Pointer(&size)))) || int(size) != len(data) {
+	if installerFailed(readStream.Call(uintptr(row), iconColumn, uintptr(unsafe.Pointer(&data[firstIndex])), uintptr(unsafe.Pointer(&size)))) || int(size) != len(data) {
 		return nil
 	}
 	return iconFrames(data, nil)
 }
+
+const (
+	drivePrefixLength = 2
+	emptyBytes        = 0
+	iconColumn        = 1
+	noResourceGroup   = 0
+	nullHandle        = 0
+	winFailure        = 0
+	winSuccess        = 0
+)

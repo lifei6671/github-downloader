@@ -5,16 +5,26 @@ import (
 	"testing"
 )
 
+const fixtureOAuthFlagsId, fixtureOAuthFlagsSecret = "sample-app-client-id", "sample-app-secret-value"
+
 func TestOAuthFlags(t *testing.T) {
-	const id, secret = "sample-app-client-id", "sample-app-secret-value"
-	flags, err := oauthFlags(id, secret)
-	if err != nil || !strings.Contains(flags, "internal/auth/github.clientID="+id) || !strings.Contains(flags, "internal/auth/github.clientSecret="+secret) {
-		t.Fatal("missing desktop linker flags")
+	flags, err := oauthFlags(fixtureOAuthFlagsId, fixtureOAuthFlagsSecret)
+	if err != nil || !strings.Contains(flags, sampleInternalAuthGithubClientID+fixtureOAuthFlagsId) || !strings.Contains(flags, sampleInternalAuthGithubClientSecret+fixtureOAuthFlagsSecret) {
+		t.Fatal(msgMissingDesktopLinkerFlags)
 	}
-	for _, pair := range [][2]string{{"", secret}, {id, ""}, {id, secret + "\n"}, {id + " -X another=value", secret}, {id, secret + "'"}} {
-		flags, err := oauthFlags(pair[0], pair[1])
-		if flags != "" || err == nil || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), id) {
-			t.Fatal("invalid configuration was accepted or logged")
+	for _, pair := range [][arrayLength2]string{{emptyString, fixtureOAuthFlagsSecret}, {fixtureOAuthFlagsId, emptyString}, {fixtureOAuthFlagsId, fixtureOAuthFlagsSecret + newline}, {fixtureOAuthFlagsId + sampleXAnotherValue, fixtureOAuthFlagsSecret}, {fixtureOAuthFlagsId, fixtureOAuthFlagsSecret + symbolU0027}} {
+		flags, err := oauthFlags(pair[firstIndex], pair[secondIndex])
+		if flags != emptyString || err == nil || strings.Contains(err.Error(), fixtureOAuthFlagsSecret) || strings.Contains(err.Error(), fixtureOAuthFlagsId) {
+			t.Fatal(msgInvalidConfigurationWasAcceptedOrLogged)
 		}
 	}
 }
+
+const (
+	msgInvalidConfigurationWasAcceptedOrLogged = "invalid configuration was accepted or logged"
+	msgMissingDesktopLinkerFlags               = "missing desktop linker flags"
+	sampleInternalAuthGithubClientID           = "internal/auth/github.clientID="
+	sampleInternalAuthGithubClientSecret       = "internal/auth/github.clientSecret="
+	sampleXAnotherValue                        = " -X another=value"
+	symbolU0027                                = "'"
+)

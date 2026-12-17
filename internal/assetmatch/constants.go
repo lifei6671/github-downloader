@@ -253,3 +253,22 @@ const (
 const (
 	commentStart = "<!--"
 )
+
+// Shared values
+const (
+	emptyCount      = 0
+	firstIndex      = 0
+	indexStep       = 1
+	lastIndexOffset = 1
+	secondIndex     = 1
+	singleItem      = 1
+	unsetID         = 0
+)
+
+const (
+	tokenIntel   = "intel"
+	firstDigit   = '0'
+	lastDigit    = '9'
+	missingIndex = -1
+	space        = " "
+)

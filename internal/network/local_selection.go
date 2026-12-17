@@ -29,34 +29,38 @@ type LocalChoice struct {
 
 func (c LocalChoice) Median() time.Duration {
 	times := slices.Clone(c.Samples)
-	if len(times) == 0 {
-		return 0
+	if len(times) == emptyCount {
+		return noLatency
 	}
 	slices.Sort(times)
-	return (times[len(times)/2] + times[(len(times)-1)/2]) / 2
+	return (times[len(times)/medianDivisor] + times[(len(times)-lastIndexOffset)/medianDivisor]) / medianDivisor
 }
 
 type LocalResult struct {
-	Host, State, Reason string
-	Status              int
-	Choice              LocalChoice
-	TUN, DoHFailed      bool
-	Verified            []LocalChoice
-	Lookups             []DoHLookup
-	Checks              []LocalCheck
+	Host, State    string
+	Reason         LocalReason
+	Status         int
+	Choice         LocalChoice
+	TUN, DoHFailed bool
+	Verified       []LocalChoice
+	Lookups        []DoHLookup
+	Checks         []LocalCheck
 }
 
 // LocalCheck counts outcomes without keeping rejected or untested addresses.
 type LocalCheck struct {
-	Family, Reason string
-	Status, Count  int
+	Family        AddressFamily
+	Reason        LocalReason
+	Status, Count int
 }
 
 // DoHLookup reports one DNS query without retaining unverified IPs.
 type DoHLookup struct {
-	Provider, Family, Reason string
-	Duration                 time.Duration
-	Status, Answers          int
+	Provider        string
+	Family          AddressFamily
+	Reason          LocalReason
+	Duration        time.Duration
+	Status, Answers int
 }
 
 type localSelection struct {
@@ -97,7 +101,7 @@ func (s *Service) LocalChoices() map[string]LocalChoice {
 		p.Sources = slices.Clone(p.Sources)
 		out[h] = p
 	}
-	if len(out) == 0 && !now.Before(s.local.verifiedUntil) {
+	if len(out) == emptyCount && !now.Before(s.local.verifiedUntil) {
 		return nil
 	}
 	return out
@@ -149,7 +153,7 @@ func localNetwork() (string, bool) {
 	var ipv6 bool
 	var keys []string
 	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		if iface.Flags&net.FlagUp == noFlags || iface.Flags&net.FlagLoopback != noFlags {
 			continue
 		}
 		addresses, err := iface.Addrs()
@@ -175,7 +179,7 @@ func localNetwork() (string, bool) {
 func (s *Service) CheckLocalNetwork(ctx context.Context) error {
 	l := &s.local
 	l.mu.Lock()
-	if l.active == nil && len(l.choices) == 0 && !time.Now().Before(l.verifiedUntil) {
+	if l.active == nil && len(l.choices) == emptyCount && !time.Now().Before(l.verifiedUntil) {
 		l.mu.Unlock()
 		return nil
 	}
@@ -187,8 +191,8 @@ func (s *Service) CheckLocalNetwork(ctx context.Context) error {
 		l.mu.Unlock()
 		return nil
 	}
-	now := time.Now().Round(0)
-	changed := key == emptyString || key != l.fingerprint || now.Sub(l.last) > 12*time.Second || now.Before(l.last)
+	now := time.Now().Round(stripMonotonic)
+	changed := key == emptyString || key != l.fingerprint || now.Sub(l.last) > fingerprintSeconds*time.Second || now.Before(l.last)
 	l.last = now
 	if changed {
 		l.reset()
@@ -213,7 +217,7 @@ func (s *Service) CheckLocalNetwork(ctx context.Context) error {
 }
 
 // ErrSelectionCooldown applies only to manual IP selection within this session.
-var ErrSelectionCooldown = errors.New("IP selection started less than 30 seconds ago")
+var ErrSelectionCooldown = errors.New(errMsgSelectionCooldown)
 
 // NextSelectionStart returns the earliest start time for the next round.
 func (s *Service) NextSelectionStart() time.Time {
@@ -247,14 +251,14 @@ func (s *Service) SelectLocal(ctx context.Context, selected DoHSelection, progre
 		l.mu.Unlock()
 		return ErrSelectionCooldown
 	}
-	l.nextStart = now.Add(30 * time.Second)
+	l.nextStart = now.Add(selectionCooldownSeconds * time.Second)
 	if l.fingerprint != emptyString && l.fingerprint != key {
 		l.reset()
 	}
-	round, cancel := context.WithTimeout(ctx, 20*time.Second)
+	round, cancel := context.WithTimeout(ctx, selectionTimeoutSeconds*time.Second)
 	defer cancel()
 	l.fingerprint = key
-	l.last = time.Now().Round(0)
+	l.last = time.Now().Round(stripMonotonic)
 	l.gen++
 	gen := l.gen
 	l.active = cancel
@@ -291,7 +295,7 @@ func (s *Service) SelectLocal(ctx context.Context, selected DoHSelection, progre
 	close(jobs)
 	results := make(chan trial, len(hosts))
 	var wg sync.WaitGroup
-	for range 2 {
+	for range selectionRounds {
 		wg.Go(func() {
 			for host := range jobs {
 				if round.Err() != nil {
@@ -352,7 +356,7 @@ func (s *Service) SelectLocal(ctx context.Context, selected DoHSelection, progre
 	}
 	err := s.Hosts.store.Put(ctx, localKey, next)
 	if err == nil {
-		l.last = time.Now().Round(0)
+		l.last = time.Now().Round(stripMonotonic)
 		l.choices = next
 		l.verifiedUntil = verifiedUntil
 		l.trials = wins
@@ -388,7 +392,7 @@ func pickChoice(old LocalChoice, r trial, lastWin string, now time.Time) (LocalC
 	if old.IP == emptyString || old.IP == best.IP {
 		return best, emptyString
 	}
-	if best.Median()*5 > old.Median()*4 {
+	if best.Median()*switchDenominator > old.Median()*switchNumerator {
 		return old, emptyString
 	}
 	if lastWin == best.IP {
@@ -397,7 +401,7 @@ func pickChoice(old LocalChoice, r trial, lastWin string, now time.Time) (LocalC
 	return old, best.IP
 }
 
-func (c localCandidate) is6() bool { return strings.Contains(c.ip, ":") }
+func (c localCandidate) is6() bool { return strings.Contains(c.ip, colon) }
 
 func mergeCandidates(all []localCandidate, c localCandidate) []localCandidate {
 	addr, err := netip.ParseAddr(c.ip)
@@ -414,12 +418,12 @@ func mergeCandidates(all []localCandidate, c localCandidate) []localCandidate {
 		}
 		return all
 	}
-	if len(all) < 8 {
+	if len(all) < maxCandidates {
 		return append(all, c)
 	}
 	// Reserve one slot for the other family even when the first source filled the list.
 	if !slices.ContainsFunc(all, func(v localCandidate) bool { return v.is6() == c.is6() }) {
-		all[len(all)-1] = c
+		all[len(all)-lastIndexOffset] = c
 	}
 	return all
 }
@@ -428,12 +432,12 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	r := trial{LocalResult: LocalResult{Host: host}}
 	var all []localCandidate
 	sources := make(map[string][]string)
-	var pending [2]int
+	var pending [addressFamilyCount]int
 	familyIndex := func(c localCandidate) int {
 		if c.is6() {
-			return 1
+			return ipv6Index
 		}
-		return 0
+		return ipv4Index
 	}
 	now := time.Now()
 	add := func(c localCandidate) {
@@ -445,19 +449,19 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 			sources[c.ip] = append(sources[c.ip], c.source)
 		}
 	}
-	if now.Before(old.Until) && (ipv6 || !strings.Contains(old.IP, ":")) {
+	if now.Before(old.Until) && (ipv6 || !strings.Contains(old.IP, colon)) {
 		// A cached address is not evidence of a fresh reply from its provider.
 		all = mergeCandidates(all, localCandidate{old.IP, old.Source, old.Until})
 	}
-	if end := snap.ConfirmedAt.Add(2 * time.Hour); end.After(now) {
+	if end := snap.ConfirmedAt.Add(mappingFreshHours * time.Hour); end.After(now) {
 		for _, ip := range snap.Entries[host] {
 			add(localCandidate{ip, textHelloGitHub, end})
 		}
 	}
-	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+	lookup, cancel := context.WithTimeout(ctx, resolverSeconds*time.Second)
 	family := lookupNetworkIP
 	if !ipv6 {
-		family = "ip4"
+		family = ipv4Network
 	}
 	addrs, lookupErr := s.lookup(lookup, family, host)
 	cancel()
@@ -476,9 +480,9 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	// Query only opted-in providers. Merge in stable order so a fast server
 	// with many records cannot fill every candidate slot.
 	results := s.queryFamilies(ctx, host, doh, ipv6)
-	maxAnswers := 0
+	maxAnswers := emptyCount
 	for _, result := range results {
-		r.DoHFailed = r.DoHFailed || result.lookup.Reason != ""
+		r.DoHFailed = r.DoHFailed || result.lookup.Reason != emptyString
 		r.Lookups = append(r.Lookups, result.lookup)
 		maxAnswers = max(maxAnswers, len(result.answers))
 	}
@@ -493,9 +497,9 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 		return r
 	}
 	r.State = codeLocalNone
-	if lookupErr != nil && len(all) == 0 {
+	if lookupErr != nil && len(all) == emptyCount {
 		r.State = codeLocalFailed
-		r.Reason = "local_dns_failed"
+		r.Reason = reasonDNSFailed
 	}
 	// Prefer recent real successes over probes and de-prioritize failed routes.
 	type history struct {
@@ -505,17 +509,17 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	}
 	recent := map[string]history{}
 	for _, o := range obs {
-		if o.Host != host || o.Diagnostic || o.At.Before(since) || now.Sub(o.At) > 5*time.Minute || o.IP == emptyString {
+		if o.Host != host || o.Diagnostic || o.At.Before(since) || now.Sub(o.At) > observationMinutes*time.Minute || o.IP == emptyString {
 			continue
 		}
 		h := recent[o.IP]
 		if o.Error != emptyString {
 			h.failures++
 			h.samples = nil
-		} else if o.Status >= 200 && o.Status < 300 && o.Duration > 0 {
-			h.failures = 0
+		} else if o.Status >= http.StatusOK && o.Status < http.StatusMultipleChoices && o.Duration > noLatency {
+			h.failures = emptyCount
 			latency := o.FirstByte
-			if latency <= 0 {
+			if latency <= noLatency {
 				latency = o.Duration
 			}
 			h.last = o.At
@@ -525,29 +529,29 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	}
 	slices.SortStableFunc(all, func(a, b localCandidate) int {
 		x, y := recent[a.ip], recent[b.ip]
-		if len(x.samples) > 0 && len(y.samples) == 0 {
-			return -1
+		if len(x.samples) > emptyCount && len(y.samples) == emptyCount {
+			return sortBefore
 		}
-		if len(y.samples) > 0 && len(x.samples) == 0 {
-			return 1
+		if len(y.samples) > emptyCount && len(x.samples) == emptyCount {
+			return sortAfter
 		}
 		// A system answer without a TTL cannot become a saved choice.
 		if a.until.IsZero() != b.until.IsZero() {
 			if a.until.IsZero() {
-				return 1
+				return sortAfter
 			}
-			return -1
+			return sortBefore
 		}
 		return x.failures - y.failures
 	})
 	// Within the three-probe budget, try both families before a second
 	// address of the same family. Recent business successes still win.
-	if ipv6 && len(all) > 1 {
-		for i := 1; i < len(all); i++ {
-			if all[i].is6() != all[0].is6() {
+	if ipv6 && len(all) > singleItem {
+		for i := secondIndex; i < len(all); i++ {
+			if all[i].is6() != all[firstIndex].is6() {
 				other := all[i]
-				copy(all[2:i+1], all[1:i])
-				all[1] = other
+				copy(all[displacedCandidateIndex:i+indexStep], all[secondIndex:i])
+				all[secondIndex] = other
 				break
 			}
 		}
@@ -555,8 +559,8 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	for _, c := range all {
 		pending[familyIndex(c)]++
 	}
-	record := func(f int, reason string, status, count int) {
-		family := [2]string{"IPv4", "IPv6"}[f]
+	record := func(f int, reason LocalReason, status, count int) {
+		family := [addressFamilyCount]AddressFamily{FamilyIPv4, FamilyIPv6}[f]
 		pending[f] -= count
 		for i, c := range r.Checks {
 			if c.Family == family && c.Reason == reason && c.Status == status {
@@ -567,17 +571,17 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 		r.Checks = append(r.Checks, LocalCheck{family, reason, status, count})
 	}
 	var bestBusiness bool
-	var tried [2]bool
-	attempts := 0
+	var tried [addressFamilyCount]bool
+	attempts := emptyCount
 	for _, a := range all {
-		if attempts >= 3 || ctx.Err() != nil {
+		if attempts >= maxProbeAttempts || ctx.Err() != nil {
 			break
 		}
 		if !a.until.IsZero() && !time.Now().Before(a.until) {
 			continue
 		}
 		h := recent[a.ip]
-		business := len(h.samples) > 0
+		business := len(h.samples) > emptyCount
 		f := familyIndex(a)
 		if !business && tried[f] && (bestBusiness || host == apiHost && r.State == codeLocalPending) {
 			continue
@@ -585,7 +589,7 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 		tried[f] = true
 		attempts++
 		p := LocalChoice{IP: a.ip, Source: a.source, Until: a.until, Level: textHttps, Checked: time.Now()}
-		if cap := p.Checked.Add(30 * time.Minute); p.Until.After(cap) {
+		if cap := p.Checked.Add(probeLifetimeMinutes * time.Minute); p.Until.After(cap) {
 			p.Until = cap
 		}
 		if business {
@@ -602,19 +606,19 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 			}
 			if err != nil {
 				if code == http.StatusForbidden && errors.Is(err, errLocalRateLimit) {
-					r.State, r.Status, r.Reason = codeLocalLimited, code, "local_rate"
-					record(f, r.Reason, code, 1)
+					r.State, r.Status, r.Reason = codeLocalLimited, code, reasonRate
+					record(f, r.Reason, code, singleItem)
 					break
 				}
 				if errors.Is(err, ErrBudget) {
 					r.State = codeLocalLimited
-					r.Reason = "local_cooldown"
+					r.Reason = reasonCooldown
 					break
 				}
 				if a.ip == old.IP {
 					r.failed = true
 				}
-				record(f, localFailure(err), 0, 1)
+				record(f, localFailure(err), noHTTPStatus, singleItem)
 				if r.Choice.IP == emptyString && r.State != codeLocalPending {
 					r.State = codeLocalFailed
 					r.Reason = localFailure(err)
@@ -623,27 +627,27 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 			}
 			p.Checked = time.Now()
 			if host == apiHost {
-				record(f, codeLocalPending, 0, 1)
-				if r.Choice.IP == "" {
+				record(f, codeLocalPending, noHTTPStatus, singleItem)
+				if r.Choice.IP == emptyString {
 					r.Reason = emptyString
 					r.State = codeLocalPending
 				}
 				continue
 			}
-			if code == 404 && (host == objectsHost || host == releaseAssetsHost) {
+			if code == http.StatusNotFound && (host == objectsHost || host == releaseAssetsHost) {
 				p.Level = codeLocalCdn
-			} else if code < 200 || code >= 400 {
+			} else if code < http.StatusOK || code >= http.StatusBadRequest {
 				r.State = codeLocalFailed
 				r.Reason, r.Status = localHTTPReason(code), code
-				record(f, r.Reason, code, 1)
-				if code == 429 || code == 403 || code == 503 {
+				record(f, r.Reason, code, singleItem)
+				if code == http.StatusTooManyRequests || code == http.StatusForbidden || code == http.StatusServiceUnavailable {
 					r.State = codeLocalLimited
 				} else if a.ip == old.IP {
 					r.failed = true
 				}
 				break
 			}
-			if latency <= 0 {
+			if latency <= noLatency {
 				continue
 			}
 			if a.ip == old.IP {
@@ -654,18 +658,18 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 		if !p.Until.IsZero() && !time.Now().Before(p.Until) {
 			continue
 		}
-		if len(p.Samples) > 3 {
-			p.Samples = p.Samples[len(p.Samples)-3:]
+		if len(p.Samples) > probeSamples {
+			p.Samples = p.Samples[len(p.Samples)-probeSamples:]
 		}
 		p.Sources = sources[p.IP]
-		if len(p.Sources) == 0 && p.IP == old.IP {
+		if len(p.Sources) == emptyCount && p.IP == old.IP {
 			p.Sources = old.Sources
 		}
 		if a.ip == old.IP {
 			r.previous = p
 		}
 		if p.Until.IsZero() {
-			record(f, codeLocalUncached, 0, 1)
+			record(f, codeLocalUncached, noHTTPStatus, singleItem)
 			if r.Choice.IP == emptyString {
 				r.Reason = emptyString
 				r.State = codeLocalUncached
@@ -673,7 +677,7 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 			continue
 		}
 		r.Verified = append(r.Verified, p)
-		record(f, codeLocalVerified, 0, 1)
+		record(f, codeLocalVerified, noHTTPStatus, singleItem)
 		if r.Choice.Until.IsZero() || business && !bestBusiness || business == bestBusiness && p.Median() < r.Choice.Median() {
 			r.Choice = p
 			r.Reason = emptyString
@@ -682,8 +686,8 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 		}
 	}
 	for f, count := range pending {
-		if count > 0 {
-			record(f, "local_untested", 0, count)
+		if count > emptyCount {
+			record(f, reasonUntested, noHTTPStatus, count)
 		}
 	}
 	slices.SortStableFunc(r.Verified, func(a, b LocalChoice) int {
@@ -692,56 +696,56 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	return r
 }
 
-func localHTTPReason(code int) string {
+func localHTTPReason(code int) LocalReason {
 	switch code {
-	case 403:
-		return "local_forbidden"
-	case 429:
-		return "local_rate"
-	case 503:
-		return "local_unavailable"
+	case http.StatusForbidden:
+		return reasonForbidden
+	case http.StatusTooManyRequests:
+		return reasonRate
+	case http.StatusServiceUnavailable:
+		return reasonUnavailable
 	default:
-		return "local_http"
+		return reasonHTTP
 	}
 }
 
-func localFailure(err error) string {
+func localFailure(err error) LocalReason {
 	var timeout net.Error
 	var cert *tls.CertificateVerificationError
 	var record tls.RecordHeaderError
 	switch {
 	case errors.As(err, &timeout) && timeout.Timeout():
-		return "local_timeout"
+		return reasonTimeout
 	case errors.As(err, &cert), errors.As(err, &record):
-		return "local_tls"
+		return reasonTLS
 	default:
-		return "local_connect"
+		return reasonConnect
 	}
 }
 
-var errLocalRateLimit = errors.New("probe rate limited")
+var errLocalRateLimit = errors.New(errMsgRateLimited)
 
 // Probe exactly one public IP with the official service's Host, SNI and
 // certificate policy. Never follow redirects or replay an attachment URL.
 func (s *Service) sampleLocal(ctx context.Context, host, ip string) (time.Duration, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, probeTimeoutSeconds*time.Second)
 	defer cancel()
 	probe := &endpointProbe{pin: ip}
 	start := time.Now()
 	if host == apiHost {
 		release, err := s.budget.acquire(ctx, host)
 		if err != nil {
-			return 0, 0, err
+			return noLatency, noHTTPStatus, err
 		}
 		defer release()
 		if err := s.budget.take(ctx, host, time.Now()); err != nil {
-			return 0, 0, err
+			return noLatency, noHTTPStatus, err
 		}
 		conn, err := s.connectProbe(ctx, transportTCP, host+httpsPortSuffix, true, probe)
 		if err == nil {
 			err = conn.Close()
 		}
-		return time.Since(start), 0, err
+		return time.Since(start), noHTTPStatus, err
 	}
 	t := s.transport.Clone()
 	t.DialTLSContext = func(_ context.Context, network, address string) (net.Conn, error) {
@@ -751,25 +755,76 @@ func (s *Service) sampleLocal(ctx context.Context, host, ip string) (time.Durati
 	ctx = httptrace.WithClientTrace(ctx, probe.trace())
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, httpsPrefix+host+slash, nil)
 	if err != nil {
-		return 0, 0, err
+		return noLatency, noHTTPStatus, err
 	}
 	req.Header.Set(headerUserAgent, userAgent)
 	res, err := (budgetTransport{&s.budget, t}).RoundTrip(req)
 	if err != nil {
-		return 0, 0, err
+		return noLatency, noHTTPStatus, err
 	}
 	if err := res.Body.Close(); err != nil {
-		return 0, res.StatusCode, err
+		return noLatency, res.StatusCode, err
 	}
-	if res.StatusCode == http.StatusForbidden && (res.Header.Get(headerRetryAfter) != "" || res.Header.Get(headerXRateLimitRemaining) == zeroText) {
-		return 0, res.StatusCode, errLocalRateLimit
+	if res.StatusCode == http.StatusForbidden && (res.Header.Get(headerRetryAfter) != emptyString || res.Header.Get(headerXRateLimitRemaining) == zeroText) {
+		return noLatency, res.StatusCode, errLocalRateLimit
 	}
 	probe.mu.Lock()
 	defer probe.mu.Unlock()
-	if probe.measurement.TTFB <= 0 {
+	if probe.measurement.TTFB <= noLatency {
 		// Fast local responses can arrive in the clock tick that wrote the
 		// request. Never rank that zero as an instantaneous response.
 		return time.Since(start), res.StatusCode, nil
 	}
 	return probe.measurement.TTFB, res.StatusCode, nil
 }
+
+type AddressFamily string
+
+const (
+	FamilyIPv4 AddressFamily = "IPv4"
+	FamilyIPv6 AddressFamily = "IPv6"
+)
+
+type LocalReason string
+
+const (
+	reasonConnect     LocalReason = "local_connect"
+	reasonCooldown    LocalReason = "local_cooldown"
+	reasonDNSFailed   LocalReason = "local_dns_failed"
+	reasonForbidden   LocalReason = "local_forbidden"
+	reasonHTTP        LocalReason = "local_http"
+	reasonRate        LocalReason = "local_rate"
+	reasonTLS         LocalReason = "local_tls"
+	reasonTimeout     LocalReason = "local_timeout"
+	reasonUnavailable LocalReason = "local_unavailable"
+	reasonUntested    LocalReason = "local_untested"
+)
+
+const (
+	addressFamilyCount      = 2
+	colon                   = ":"
+	displacedCandidateIndex = 2
+	errMsgRateLimited       = "probe rate limited"
+	errMsgSelectionCooldown = "IP selection started less than 30 seconds ago"
+	fingerprintSeconds      = 12
+	ipv4Index               = 0
+	ipv4Network             = "ip4"
+	ipv6Index               = 1
+	maxProbeAttempts        = 3
+	medianDivisor           = 2
+	noFlags                 = 0
+
+	observationMinutes       = 5
+	probeLifetimeMinutes     = 30
+	probeSamples             = 3
+	probeTimeoutSeconds      = 3
+	resolverSeconds          = 2
+	selectionCooldownSeconds = 30
+	selectionRounds          = 2
+	selectionTimeoutSeconds  = 20
+	sortAfter                = 1
+	sortBefore               = -1
+	stripMonotonic           = 0
+	switchDenominator        = 5
+	switchNumerator          = 4
+)

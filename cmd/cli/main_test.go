@@ -72,7 +72,7 @@ func TestRelayInventoryAndExplicitCheckArguments(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &data); err != nil {
 		t.Fatal(err)
 	}
-	if data.Enabled || len(data.Sources) != 4 || data.Sources[3].ID != testGhproxyNet {
+	if data.Enabled || len(data.Sources) != wantCount4 || data.Sources[fourthIndex].ID != testGhproxyNet {
 		t.Fatal(data)
 	}
 	for _, args := range [][]string{{commandRelayTest}, {commandRelayTest, testUnknown}, {commandRelayTest, testGhproxyNet, testExtra}} {

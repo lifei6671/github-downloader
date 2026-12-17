@@ -37,9 +37,9 @@ func (rec *iconRecord) startFallback(language string) {
 func (rec *iconRecord) advance() {
 	rec.Image = iconValidators{}
 	rec.Path = emptyString
-	rec.PendingImage = len(rec.Fallback) != 0
+	rec.PendingImage = len(rec.Fallback) != emptyCount
 	if rec.PendingImage {
-		rec.Path, rec.Fallback = rec.Fallback[0], rec.Fallback[1:]
+		rec.Path, rec.Fallback = rec.Fallback[firstIndex], rec.Fallback[secondIndex:]
 	}
 }
 

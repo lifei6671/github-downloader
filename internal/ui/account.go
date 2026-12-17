@@ -14,7 +14,13 @@ import (
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
 )
 
-const accountTab = "github_account"
+const (
+	accountTab          = "github_account"
+	keyAccountConnect   = "account_connect"
+	keyAccountReconnect = "account_reconnect"
+	keyStarsImport      = "stars_import"
+	accountNoID         = 0
+)
 
 type accountUI struct {
 	state          *ui.Signal[auth.Snapshot]
@@ -30,18 +36,13 @@ func (v *desktopShell) initAccount() {
 	v.account = accountUI{
 		avatar: ui.NewSignal[*ui.Bitmap](nil),
 		state:  ui.NewSignal(auth.Snapshot{Status: auth.Unconfigured}), quota: ui.NewSignal(network.Quota{}),
-		message: ui.NewSignal(""), busy: ui.NewSignal(false),
+		message: ui.NewSignal(emptyString), busy: ui.NewSignal(false),
 		source: ui.NewSignal[*starDialog](nil), dialog: ui.NewSignal[*starDialog](nil),
 	}
 	a := &v.account
 	v.syncAccount()
 	ui.Watch(v.clock.Get, func(_, _ time.Time) { v.syncAccount() })
 	ui.Watch(v.page.Get, func(_, _ string) { a.source.Set(nil) })
-	ui.Watch(v.settingsTab.Get, func(_, _ string) {
-		if a.choosing(pageSettings) {
-			a.source.Set(nil)
-		}
-	})
 	ui.Watch(a.dialog.Get, func(next, old *starDialog) {
 		if old == nil {
 			return
@@ -97,25 +98,25 @@ func (v *desktopShell) syncAccount() {
 func accountMessage(err error) string {
 	switch {
 	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, auth.ErrSwitch), errors.Is(err, auth.ErrStorage), errors.Is(err, auth.ErrChanged):
-		return ""
+		return emptyString
 	case errors.Is(err, auth.ErrCleanup):
-		return "account_cleanup"
+		return keyAccountCleanup
 	case errors.Is(err, auth.ErrClient):
-		return "oauth_client_rejected"
+		return keyOAuthClientRejected
 	case errors.Is(err, auth.ErrBrowser):
-		return "account_browser"
+		return keyAccountBrowser
 	case errors.Is(err, auth.ErrCallback):
-		return "account_callback"
+		return keyAccountCallback
 	case errors.Is(err, auth.ErrDenied):
-		return "account_denied"
+		return keyAccountDenied
 	case errors.Is(err, context.DeadlineExceeded):
-		return "account_timeout"
+		return keyAccountTimeout
 	case errors.Is(err, auth.ErrScope), errors.Is(err, auth.ErrToken), errors.Is(err, auth.ErrIdentity):
-		return "account_invalid"
+		return keyAccountInvalid
 	case errors.Is(err, network.ErrBudget):
-		return "stars_limit"
+		return keyStarsLimit
 	default:
-		return "account_failed"
+		return keyAccountFailed
 	}
 }
 
@@ -124,7 +125,7 @@ func (v *desktopShell) accountAction(action func(*auth.Service) error) {
 	if v.app == nil || v.app.Account == nil || a.busy.Peek() {
 		return
 	}
-	a.message.Set("")
+	a.message.Set(emptyString)
 	a.busy.Set(true)
 	v.work(func() {
 		err := action(v.app.Account)
@@ -152,7 +153,7 @@ func (v *desktopShell) accountSettings() {
 		}
 		return session{}
 	}, func(target session) {
-		if target.id == 0 || v.app == nil || v.app.Network == nil || a.avatar.Peek() != nil {
+		if target.id == unsetID || v.app == nil || v.app.Network == nil || a.avatar.Peek() != nil {
 			return
 		}
 		ctx, cancel := context.WithCancel(v.ctx)
@@ -176,26 +177,26 @@ func (v *desktopShell) accountSettings() {
 	})
 	// Do not rebuild the controls when only the remaining quota changes.
 	ui.DynamicOn(a.state.Get, func(state auth.Snapshot) {
-		pending := state.PendingLogin != "" && state.Status != auth.Exchanging
+		pending := state.PendingLogin != emptyString && state.Status != auth.Exchanging
 		waiting := state.Status == auth.Authorizing || state.Status == auth.Exchanging
-		status := "account_" + string(state.Status)
-		ui.Column().Style(panelStyle, s.Padding(18), s.Gap(16)).Children(func() {
+		status := keyAccountPrefix + string(state.Status)
+		ui.Column().Style(panelStyle, s.Padding(dip18), s.Gap(dip16)).Children(func() {
 			line(func() {
-				if state.Login != "" {
+				if state.Login != emptyString {
 					ui.DynamicOn(a.avatar.Get, func(pic *ui.Bitmap) {
-						ui.Avatar(state.Login, pic).Style(s.Width(40), s.Height(40), s.Radius(20), s.Background(navSelectionColor), s.TextColor(accentText))
+						ui.Avatar(state.Login, pic).Style(s.Width(dip40), s.Height(dip40), s.Radius(dip20), s.Background(navSelectionColor), s.TextColor(accentText))
 					})
 				} else {
-					ui.Box().Style(s.Width(40), s.Height(40), s.Radius(20), s.Background(navSelectionColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Icon(icons.Must("github")).Style(s.Width(24), s.Height(24))
+					ui.Box().Style(s.Width(dip40), s.Height(dip40), s.Radius(dip20), s.Background(navSelectionColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Icon(icons.Must(iconGitHub)).Style(s.Width(dip24), s.Height(dip24))
 					})
 				}
-				ui.Column().Style(flexible, s.Gap(4)).Children(func() {
+				ui.Column().Style(flexible, s.Gap(dip4)).Children(func() {
 					title := func() string {
-						if state.Login != "" {
-							return "@" + state.Login
+						if state.Login != emptyString {
+							return atSign + state.Login
 						}
-						return "GitHub"
+						return githubName
 					}
 					ui.Text(title).Style(headingStyle, s.SingleLine(true)).TooltipTruncated()
 					ui.Text(v.tr(status)).Style(captionStyle, s.Width(s.Fill))
@@ -203,38 +204,41 @@ func (v *desktopShell) accountSettings() {
 				if waiting || state.Status == auth.Refreshing {
 					ui.Spinner().Label(v.tr(status))
 				} else if state.Active && !pending {
-					ui.Button(v.tr("account_switch")).Style(controlStyle).Disabled(a.busy).OnClick(v.connectGitHub)
+					ui.Button(v.tr(keyAccountSwitch)).Style(controlStyle).Disabled(a.busy).OnClick(v.connectGitHub)
 				}
 			})
 			if state.Active {
 				preferenceDivider()
 				line(func() {
-					ui.Text(v.tr("account_quota")).Style(labelStyle)
+					ui.Text(v.tr(keyAccountQuota)).Style(labelStyle)
 					space()
 					ui.Text(func() string {
 						q := a.quota.Get()
 						if q.Reset.IsZero() {
-							return v.tr("account_unknown")()
+							return v.tr(keyAccountUnknown)()
 						}
-						return fmt.Sprintf(v.tr("account_balance")(), q.Remaining, q.Limit, q.Reset.Local().Format("15:04"))
+						return fmt.Sprintf(v.tr(keyAccountBalance)(), q.Remaining, q.Limit, q.Reset.Local().Format(clockLayout))
 					}).Style(bodyStyle)
 				})
 			}
 			if state.Status == auth.Disconnected || state.Status == auth.ReauthRequired {
-				ui.Text(v.tr("account_privacy")).Style(captionStyle, s.Width(s.Fill))
+				ui.Text(v.tr(keyAccountPrivacy)).Style(captionStyle, s.Width(s.Fill))
 			}
 			if pending {
-				ui.Text(func() string { return fmt.Sprintf(v.tr("account_candidate")(), state.PendingLogin) }).Style(bodyStyle, s.Width(s.Fill))
+				ui.Text(func() string { return fmt.Sprintf(v.tr(keyAccountCandidate)(), state.PendingLogin) }).Style(bodyStyle, s.Width(s.Fill))
 			}
-			ui.Show(func() bool { return a.message.Get() != "" || state.CleanupFailed }, func() {
+			ui.Show(func() bool { return a.message.Get() != emptyString || state.CleanupFailed }, func() {
 				ui.Text(func() string {
 					if state.CleanupFailed {
-						return v.tr("account_cleanup")()
+						return v.tr(keyAccountCleanup)()
 					}
 					return v.tr(a.message.Get())()
 				}).Style(captionStyle, s.Width(s.Fill), s.TextColor(s.Palette.Danger))
 			})
-			ui.Row().Style(rowStyle).Hidden(func() bool { return a.choosing(pageSettings) }).Children(func() {
+			if state.Active && !waiting && !pending && state.Status != auth.SessionOnly {
+				return
+			}
+			ui.Row().Style(rowStyle).Children(func() {
 				accept := func(session bool) {
 					v.accountAction(func(service *auth.Service) error { return service.Accept(v.ctx, session) })
 				}
@@ -247,46 +251,45 @@ func (v *desktopShell) accountSettings() {
 				switch {
 				case waiting:
 					if state.CanReopen {
-						ui.Button(v.tr("account_reopen")).Style(controlStyle).OnClick(func() { a.message.Set(accountMessage(v.app.Account.Reopen(mygo.Shell.OpenExternal))) })
+						ui.Button(v.tr(keyAccountReopen)).Style(controlStyle).OnClick(func() { a.message.Set(accountMessage(v.app.Account.Reopen(mygo.Shell.OpenExternal))) })
 					}
 					ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(cancel)
 				case pending:
-					key := "account_switch"
+					key := keyAccountSwitch
 					if state.Status == auth.StorageError {
-						key = "account_save"
+						key = keyAccountSave
 					}
 					ui.Button(v.tr(key)).Style(primaryStyle).Disabled(a.busy).OnClick(func() { accept(false) })
 					if state.Status == auth.StorageError {
-						ui.Button(v.tr("account_once")).Style(controlStyle).Disabled(a.busy).OnClick(func() { accept(true) })
+						ui.Button(v.tr(keyAccountOnce)).Style(controlStyle).Disabled(a.busy).OnClick(func() { accept(true) })
 					}
 					ui.Button(v.tr(keyCancel)).Style(controlStyle).Disabled(a.busy).OnClick(cancel)
 				default:
-					if !state.Active && state.Status != auth.Unconfigured {
-						key := "account_connect"
-						if state.ID != 0 {
-							key = "account_reconnect"
+					if !state.Active {
+						key := keyAccountConnect
+						if state.ID != accountNoID {
+							key = keyAccountReconnect
 						}
-						v.ioButton(v.tr(key), v.connectGitHub).Style(primaryStyle).Disabled(a.busy)
+						v.ioButton(v.tr(key), v.connectGitHub).Style(primaryStyle).Disabled(func() bool {
+							return a.busy.Get() || state.Status == auth.Unconfigured
+						})
 					}
-					var importButton ui.Element
-					importButton = v.ioAction(iconStar, v.tr("stars_import"), func() { v.openStars(importButton) }).Style(controlStyle)
 					if state.Status == auth.SessionOnly {
-						ui.Button(v.tr("account_save")).Style(controlStyle).Disabled(a.busy).OnClick(func() { accept(false) })
+						ui.Button(v.tr(keyAccountSave)).Style(controlStyle).Disabled(a.busy).OnClick(func() { accept(false) })
 					}
 				}
 			})
-			v.starSourceForm(pageSettings)
 		})
-		if state.ID != 0 && !waiting && !pending {
+		if state.ID != unsetID && !waiting && !pending {
 			ui.Column().Style(panelStyle).Children(func() {
-				v.settingRow("account_remote", func() {
-					v.ioButton(v.tr("account_manage"), func() {
+				v.settingRow(keyAccountRemote, func() {
+					v.ioButton(v.tr(keyAccountManage), func() {
 						v.accountAction(func(service *auth.Service) error { return service.Manage(mygo.Shell.OpenExternal) })
 					}).Style(controlStyle).Disabled(a.busy)
 				})
 				preferenceDivider()
-				v.settingRow("account_local", func() {
-					v.ioButton(v.tr("account_disconnect"), func() { v.accountAction(func(service *auth.Service) error { return service.Disconnect(v.ctx) }) }).Style(controlStyle, s.TextColor(s.Palette.Danger)).Disabled(a.busy)
+				v.settingRow(keyAccountLocal, func() {
+					v.ioButton(v.tr(keyAccountDisconnect), func() { v.accountAction(func(service *auth.Service) error { return service.Disconnect(v.ctx) }) }).Style(controlStyle, s.TextColor(s.Palette.Danger)).Disabled(a.busy)
 				})
 			})
 		}
@@ -297,3 +300,9 @@ func (v *desktopShell) connectGitHub() {
 	lang := v.language.Peek()
 	v.accountAction(func(service *auth.Service) error { return service.Connect(v.ctx, lang, mygo.Shell.OpenExternal) })
 }
+
+const (
+	atSign     = "@"
+	githubName = "GitHub"
+	iconGitHub = "github"
+)

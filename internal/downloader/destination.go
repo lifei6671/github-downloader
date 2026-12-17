@@ -25,22 +25,31 @@ type Selection struct {
 	Name     string
 }
 
+func (r Resource) officialDigest() bool {
+	return (r.DigestSource == sourceOfficialAPI || r.DigestSource == sourceOfficialWeb) && len(r.SHA256) == sha256HexLength
+}
+
 // SameAsset rejects republished assets even if the original URL is reused.
 func (r Resource) SameAsset(other Resource) bool {
-	if r.RepositoryID != 0 && other.RepositoryID != 0 && r.RepositoryID != other.RepositoryID ||
-		r.Owner != "" && other.Owner != "" && !strings.EqualFold(r.Owner, other.Owner) ||
-		r.Repo != "" && other.Repo != "" && !strings.EqualFold(r.Repo, other.Repo) ||
-		r.Tag != "" && other.Tag != "" && r.Tag != other.Tag ||
-		r.ReleaseID != 0 && other.ReleaseID != 0 && r.ReleaseID != other.ReleaseID ||
-		r.Size >= 0 && other.Size >= 0 && r.Size != other.Size ||
-		r.UpdatedAt != "" && other.UpdatedAt != "" && r.UpdatedAt != other.UpdatedAt ||
-		r.SHA256 != "" && other.SHA256 != "" && !strings.EqualFold(r.SHA256, other.SHA256) {
+	if r.RepositoryID != unsetID && other.RepositoryID != unsetID && r.RepositoryID != other.RepositoryID ||
+		r.Owner != emptyString && other.Owner != emptyString && !strings.EqualFold(r.Owner, other.Owner) ||
+		r.Repo != emptyString && other.Repo != emptyString && !strings.EqualFold(r.Repo, other.Repo) ||
+		r.Tag != emptyString && other.Tag != emptyString && r.Tag != other.Tag ||
+		r.ReleaseID != unsetID && other.ReleaseID != unsetID && r.ReleaseID != other.ReleaseID ||
+		r.Size >= emptyBytes && other.Size >= emptyBytes && r.Size != other.Size ||
+		r.SHA256 != emptyString && other.SHA256 != emptyString && !strings.EqualFold(r.SHA256, other.SHA256) {
 		return false
 	}
-	if r.AssetID != 0 && other.AssetID != 0 {
+	// A description edit changes updated_at without changing the file.
+	// Only matching official digests and a known identity prove that case.
+	if r.UpdatedAt != emptyString && other.UpdatedAt != emptyString && r.UpdatedAt != other.UpdatedAt {
+		return r.ReleaseID > unsetID && r.ReleaseID == other.ReleaseID && r.AssetID > unsetID && r.AssetID == other.AssetID &&
+			r.Size >= emptyBytes && r.Size == other.Size && r.officialDigest() && other.officialDigest()
+	}
+	if r.AssetID != unsetID && other.AssetID != unsetID {
 		return r.AssetID == other.AssetID
 	}
-	return r.URL != "" && r.URL == other.URL
+	return r.URL != emptyString && r.URL == other.URL
 }
 
 type BatchResult struct {
@@ -60,7 +69,7 @@ func (e *Engine) EnqueueBatch(ctx context.Context, dir string, items []Selection
 	if !filepath.IsAbs(dir) {
 		return BatchResult{Failed: items}, errors.New(errMsgInvalidDownloadDestination)
 	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, downloadDirMode); err != nil {
 		return BatchResult{Failed: items}, err
 	}
 	e.enqueueMu.Lock()
@@ -80,7 +89,7 @@ next:
 			if t.State != StateCompleted {
 				continue next
 			}
-			if item.Resource.SHA256 != "" && !strings.EqualFold(item.Resource.SHA256, t.FinalSHA256) {
+			if item.Resource.SHA256 != emptyString && !strings.EqualFold(item.Resource.SHA256, t.FinalSHA256) {
 				continue
 			}
 			info, err := os.Stat(t.Path)
@@ -93,7 +102,7 @@ next:
 				continue next
 			}
 		}
-		if n := item.Resource.Size; n > 0 {
+		if n := item.Resource.Size; n > firstIndex {
 			if n > math.MaxInt64-bytes {
 				return BatchResult{Failed: items}, ErrDiskSpace
 			}
@@ -102,7 +111,7 @@ next:
 		pending = append(pending, item)
 	}
 	result := BatchResult{Skipped: len(items) - len(pending)}
-	if len(pending) == 0 {
+	if len(pending) == emptyCount {
 		return result, nil
 	}
 	if _, err := directoryBudget(dir, bytes); err != nil {
@@ -121,7 +130,7 @@ next:
 		t, err := e.enqueueIn(ctx, item.Resource, dir, item.Name, reserved)
 		if err != nil {
 			result.Failed = append(result.Failed, item)
-			failures = append(failures, fmt.Errorf("%s: %w", item.Name, err))
+			failures = append(failures, fmt.Errorf(destinationErrorFormat, item.Name, err))
 			continue
 		}
 		result.Added = append(result.Added, t)
@@ -141,23 +150,31 @@ func reservedPaths(tasks []Task) map[string]bool {
 }
 
 func (e *Engine) enqueueIn(ctx context.Context, r Resource, dir, name string, reserved map[string]bool) (Task, error) {
-	if !filepath.IsAbs(dir) || !filepath.IsLocal(name) || strings.ContainsAny(name, invalidFilenameChars) ||
-		strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.TrimRight(name, trailingNameChars) != name {
-		return Task{}, errors.New(errMsgInvalidDownloadDestination)
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	dest, err := destinationPath(ctx, dir, name, reserved)
+	if err != nil {
 		return Task{}, err
+	}
+	return e.enqueue(ctx, r, dest, true)
+}
+
+func destinationPath(ctx context.Context, dir, name string, reserved map[string]bool) (string, error) {
+	if !filepath.IsAbs(dir) || !filepath.IsLocal(name) || strings.ContainsAny(name, invalidFilenameChars) ||
+		strings.IndexFunc(name, unicode.IsControl) >= firstIndex || strings.TrimRight(name, trailingNameChars) != name {
+		return emptyString, errors.New(errMsgInvalidDownloadDestination)
+	}
+	if err := os.MkdirAll(dir, downloadDirMode); err != nil {
+		return emptyString, err
 	}
 	ext := filepath.Ext(name)
 	if strings.HasSuffix(strings.ToLower(name), extTarGz) {
-		ext = name[len(name)-7:]
+		ext = name[len(name)-len(extTarGz):]
 	}
-	for n := 0; ; n++ {
+	for n := firstIndex; ; n++ {
 		if err := ctx.Err(); err != nil {
-			return Task{}, err
+			return emptyString, err
 		}
 		file := name
-		if n > 0 {
+		if n > firstIndex {
 			file = fmt.Sprintf(numberedNameFormat, strings.TrimSuffix(name, ext), n, ext)
 		}
 		dest := filepath.Join(dir, file)
@@ -165,9 +182,14 @@ func (e *Engine) enqueueIn(ctx context.Context, r Resource, dir, name string, re
 			continue
 		}
 		if _, err := os.Lstat(dest); errors.Is(err, os.ErrNotExist) {
-			return e.enqueue(ctx, r, dest, true)
+			return dest, nil
 		} else if err != nil {
-			return Task{}, err
+			return emptyString, err
 		}
 	}
 }
+
+const (
+	destinationErrorFormat = "%s: %w"
+	downloadDirMode        = 0755
+)

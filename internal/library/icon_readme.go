@@ -70,13 +70,13 @@ func readmeHeader(text string) string {
 	for line := range strings.SplitSeq(text, lineBreak) {
 		trim := strings.TrimSpace(line)
 		if fence != emptyString {
-			if strings.HasPrefix(trim, fence) && strings.Trim(trim, fence[:1]) == emptyString {
+			if strings.HasPrefix(trim, fence) && strings.Trim(trim, fence[:fenceMarkerLength]) == emptyString {
 				fence = emptyString
 			}
 			continue
 		}
 		if strings.HasPrefix(trim, backtickFence) || strings.HasPrefix(trim, tildeFence) {
-			fence = trim[:len(trim)-len(strings.TrimLeft(trim, trim[:1]))]
+			fence = trim[:len(trim)-len(strings.TrimLeft(trim, trim[:fenceMarkerLength]))]
 			continue
 		}
 		if strings.HasPrefix(trim, secondLevelHeading) || strings.HasPrefix(strings.ToLower(trim), headingPrefix) {
@@ -86,7 +86,7 @@ func readmeHeader(text string) string {
 			continue
 		}
 		out = append(out, iconInline.ReplaceAllString(line, emptyString)...)
-		out = append(out, '\n')
+		out = append(out, newlineRune)
 	}
 	return string(out)
 }
@@ -95,23 +95,23 @@ func readmeHeader(text string) string {
 func discoverIcon(repo, ref string, data []byte) string {
 	header := readmeHeader(string(data))
 	name := path.Base(repo)
-	best, chosen := 0, emptyString
+	best, chosen := noScore, emptyString
 	consider := func(src, alt string) {
 		p := iconPath(repo, ref, src)
 		if p == emptyString || iconSkip.MatchString(p+space+alt) {
 			return
 		}
-		score := 0
+		score := noScore
 		base := path.Base(p)
 		if iconWord.MatchString(base) {
-			score += 3
+			score += logoBonus
 		}
 		alt = strings.TrimSpace(alt)
 		if strings.EqualFold(strings.TrimSuffix(base, path.Ext(base)), name) || strings.EqualFold(alt, name) {
-			score += 2
+			score += iconBonus
 		}
 		if strings.EqualFold(alt, name+textLogo) || strings.EqualFold(alt, name+textIcon) {
-			score += 2
+			score += nearTopBonus
 		}
 		if score > best {
 			chosen, best = p, score
@@ -120,19 +120,19 @@ func discoverIcon(repo, ref string, data []byte) string {
 		}
 	}
 	refs := map[string]string{}
-	for _, m := range iconReference.FindAllStringSubmatch(header, -1) {
-		refs[strings.ToLower(m[1])] = m[2]
+	for _, m := range iconReference.FindAllStringSubmatch(header, allMatches) {
+		refs[strings.ToLower(m[secondIndex])] = m[sourceGroup]
 	}
-	for _, m := range iconMarkdown.FindAllStringSubmatch(header, -1) {
-		src := m[2]
+	for _, m := range iconMarkdown.FindAllStringSubmatch(header, allMatches) {
+		src := m[sourceGroup]
 		if src == emptyString {
-			label := m[3]
+			label := m[labelGroup]
 			if label == emptyString {
-				label = m[1]
+				label = m[secondIndex]
 			}
 			src = refs[strings.ToLower(label)]
 		}
-		consider(src, m[1])
+		consider(src, m[secondIndex])
 	}
 	z := html.NewTokenizer(strings.NewReader(header))
 	inPicture := false
@@ -160,8 +160,8 @@ func discoverIcon(repo, ref string, data []byte) string {
 				case srcAttribute:
 					src = attr.Val
 				case srcsetAttribute:
-					if parts := strings.Fields(strings.SplitN(attr.Val, comma, 2)[0]); len(parts) > 0 && src == emptyString {
-						src = parts[0]
+					if parts := strings.Fields(strings.SplitN(attr.Val, comma, srcsetSplitLimit)[firstIndex]); len(parts) > emptyCount && src == emptyString {
+						src = parts[firstIndex]
 					}
 				}
 			}
@@ -169,3 +169,16 @@ func discoverIcon(repo, ref string, data []byte) string {
 		}
 	}
 }
+
+const (
+	allMatches        = -1
+	fenceMarkerLength = 1
+	iconBonus         = 2
+	labelGroup        = 3
+	logoBonus         = 3
+	nearTopBonus      = 2
+	newlineRune       = '\n'
+	noScore           = 0
+	sourceGroup       = 2
+	srcsetSplitLimit  = 2
+)

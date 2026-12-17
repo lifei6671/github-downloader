@@ -40,14 +40,14 @@ func (v *desktopShell) localSelectionCard() {
 	disabled := func() bool { return v.selecting.Get() || !v.mapping.Get() }
 	remaining := func() int {
 		left := v.nextSelection.Get().Sub(v.clock.Get())
-		if left <= 0 {
-			return 0
+		if left <= noDelay {
+			return noDelay
 		}
-		return int((left + time.Second - 1) / time.Second)
+		return int((left + time.Second - roundingTick) / time.Second)
 	}
-	startUnavailable := func() bool { return remaining() > 0 || !v.mapping.Get() || v.busy.Get() }
+	startUnavailable := func() bool { return remaining() > noDelay || !v.mapping.Get() || v.busy.Get() }
 	startLabel := func() string {
-		if seconds := remaining(); seconds > 0 {
+		if seconds := remaining(); seconds > noDelay {
 			return fmt.Sprintf(v.tr(keyLocalCountdown)(), seconds)
 		}
 		if enabled() {
@@ -59,14 +59,14 @@ func (v *desktopShell) localSelectionCard() {
 	startResult, stopped := v.buttonResult()
 	clearResult, cleared := v.buttonResult()
 	ui.Column().Style(panelStyle, nightFill, s.Dynamic(func() s.Attr {
-		if v.layout.Get().settingsWidth < 660 {
-			return s.Of(s.Padding(12, 16), s.Gap(6))
+		if v.layout.Get().settingsWidth < dip660 {
+			return s.Of(s.Padding(dip12, dip16), s.Gap(dip6))
 		}
-		return s.Of(s.MinHeight(198), s.Padding(16), s.Gap(9))
+		return s.Of(s.MinHeight(dip198), s.Padding(dip16), s.Gap(dip9))
 	}), s.Justify(s.SpaceBetween)).Children(func() {
 		line(func() {
 			ui.Text(v.tr(keyLocalSelect)).Style(headingStyle, s.TextColor(white), flexible)
-			ui.Text(v.tr(keyShortMapping)).Style(s.FontSize(12), s.TextColor(white))
+			ui.Text(v.tr(keyShortMapping)).Style(s.FontSize(fontSize12), s.TextColor(white))
 			ui.Switch(v.mapping, emptyString).Label(v.tr(keyMappingToggle)).Disabled(v.saving).DimDisabled(false).OnChange(func() { v.setMapping(v.mapping.Peek()) })
 		})
 		ui.Text(func() string {
@@ -74,21 +74,21 @@ func (v *desktopShell) localSelectionCard() {
 				return v.tr(keyLocalDisabled)()
 			}
 			return v.tr(keyLocalProvider)() + wideSlash + fmt.Sprintf(v.tr(keyLocalCount)(), len(network.CandidateHosts()))
-		}).Style(s.FontSize(13), s.TextColor(white)).Tooltip(strings.Join(network.CandidateHosts(), lineBreak))
-		ui.Row().Label(v.tr(keyDohProvider)).Style(rowStyle, s.Wrap(true), s.Gap(16)).Disabled(v.saving).DimDisabled(false).Children(func() {
+		}).Style(s.FontSize(fontSize13), s.TextColor(white)).Tooltip(strings.Join(network.CandidateHosts(), lineBreak))
+		ui.Row().Label(v.tr(keyDohProvider)).Style(rowStyle, s.Wrap(true), s.Gap(dip16)).Disabled(v.saving).DimDisabled(false).Children(func() {
 			for i, name := range network.DoHProviders() {
 				checked := switches[i]
-				ui.Switch(checked, name).Style(s.FontSize(13), s.TextColor(white), s.Gap(5)).Disabled(disabled).OnChange(func() {
+				ui.Switch(checked, name).Style(s.FontSize(fontSize13), s.TextColor(white), s.Gap(dip5)).Disabled(disabled).OnChange(func() {
 					p := v.prefs.Peek()
 					p.DoHProviders[i] = checked.Peek()
 					v.savePreferences(p)
 				})
 			}
 		})
-		ui.Text(v.tr(keyLocalScope)).Style(s.FontSize(12), s.TextColor(white))
+		ui.Text(v.tr(keyLocalScope)).Style(s.FontSize(fontSize12), s.TextColor(white))
 		ui.Row().Style(rowStyle, s.Wrap(true)).Children(func() {
 			ui.Show(v.selecting, func() {
-				ui.Spinner().Label(v.tr(keyLocalWorking)).Style(s.Width(16), s.Height(16), s.TextColor(white))
+				ui.Spinner().Label(v.tr(keyLocalWorking)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(white))
 				ui.Text(func() string {
 					return fmt.Sprintf(spacedCountFormat, len(v.localResults.Get()), len(network.CandidateHosts()))
 				}).Style(s.TextColor(white))
@@ -111,9 +111,9 @@ func (v *desktopShell) localSelectionCard() {
 					return startUnavailable() || v.saving.Get()
 				})
 				ui.Show(func() bool {
-					return clearResult.Get() != emptyString || len(v.localIPs.Get()) > 0 || len(v.localResults.Get()) > 0
+					return clearResult.Get() != emptyString || len(v.localIPs.Get()) > emptyCount || len(v.localResults.Get()) > emptyCount
 				}, func() {
-					v.actionButton(emptyString, v.tr(keyLocalClear), func() { v.clearSelection(emptyString, cleared) }, clearResult).Style(controlStyle, s.FontSize(12), s.Padding(0, 10)).Disabled(func() bool { return v.busy.Get() || clearResult.Get() != emptyString })
+					v.actionButton(emptyString, v.tr(keyLocalClear), func() { v.clearSelection(emptyString, cleared) }, clearResult).Style(controlStyle, s.FontSize(fontSize12), s.Padding(dip0, dip10)).Disabled(func() bool { return v.busy.Get() || clearResult.Get() != emptyString })
 				})
 			})
 		})
@@ -130,7 +130,7 @@ func (v *desktopShell) applyLocalChoices(choices map[string]network.LocalChoice)
 	if !v.selecting.Peek() {
 		var updated map[string]network.LocalResult
 		for host, r := range v.localResults.Peek() {
-			if len(r.Verified) == 0 {
+			if len(r.Verified) == emptyCount {
 				continue
 			}
 			now := v.clock.Peek()
@@ -141,7 +141,7 @@ func (v *desktopShell) applyLocalChoices(choices map[string]network.LocalChoice)
 			} else {
 				continue
 			}
-			if !now.Before(r.Choice.Until) || len(r.Verified) == 0 {
+			if !now.Before(r.Choice.Until) || len(r.Verified) == emptyCount {
 				r.Choice = network.LocalChoice{}
 			}
 			if updated == nil {
@@ -248,7 +248,7 @@ func (v *desktopShell) clearSelection(host string, done func(string)) {
 
 func (v *desktopShell) localSources(p network.LocalChoice) string {
 	names := slices.Clone(p.Sources)
-	if len(names) == 0 {
+	if len(names) == emptyCount {
 		names = []string{p.Source}
 	}
 	for i, name := range names {
@@ -264,7 +264,7 @@ func (v *desktopShell) localResultRow(host string) {
 		state := v.localResults.Get()[host].State
 		return v.localIPs.Get()[host].IP != emptyString || state != emptyString && (state != keyLocalVerified || v.selecting.Get())
 	}, func() {
-		ui.Row().Style(rowStyle, s.Margin(0, 0, 10), s.Padding(8, 12), s.Background(insetColor), s.Radius(12)).Children(func() {
+		ui.Row().Style(rowStyle, s.Margin(dip0, dip0, dip10), s.Padding(dip8, dip12), s.Background(insetColor), s.Radius(dip12)).Children(func() {
 			ui.Text(func() string {
 				p := v.localIPs.Get()[host]
 				r := v.localResults.Get()[host]
@@ -274,8 +274,8 @@ func (v *desktopShell) localResultRow(host string) {
 					if v.preferred.Get()[host].ip != emptyString {
 						parts = append(parts, v.tr(keyIpLocalAlternative)()+singleSpace+p.IP)
 					}
-					remaining := max(0, int(p.Until.Sub(v.clock.Get()).Seconds()))
-					parts = append(parts, source, v.tr(keyLocalVerifiedAt)()+singleSpace+p.Checked.Local().Format(clockSecondsLayout), fmt.Sprintf(v.tr(keyLocalRemaining)(), remaining/60, remaining%60))
+					remaining := max(noDelay, int(p.Until.Sub(v.clock.Get()).Seconds()))
+					parts = append(parts, source, v.tr(keyLocalVerifiedAt)()+singleSpace+p.Checked.Local().Format(clockSecondsLayout), fmt.Sprintf(v.tr(keyLocalRemaining)(), remaining/secondsPerMinute, remaining%secondsPerMinute))
 					if p.Level != emptyString && p.Level != textHttps {
 						parts = append(parts, v.tr(p.Level)())
 					}
@@ -283,8 +283,8 @@ func (v *desktopShell) localResultRow(host string) {
 				if r.State != emptyString && r.State != keyLocalVerified {
 					message := v.tr(r.State)()
 					if r.Reason != emptyString {
-						message = v.tr(r.Reason)()
-						if r.Status != 0 {
+						message = v.tr(string(r.Reason))()
+						if r.Status != noHTTPStatus {
 							message = fmt.Sprintf(message, r.Status)
 						}
 					}
@@ -293,7 +293,7 @@ func (v *desktopShell) localResultRow(host string) {
 				if r.TUN {
 					parts = append(parts, v.tr(keyLocalTun)())
 				}
-				if len(parts) == 0 {
+				if len(parts) == emptyCount {
 					return v.tr(keyLocalVerified)()
 				}
 				return strings.Join(parts, fourSpaces)
@@ -307,16 +307,21 @@ func (v *desktopShell) localResultRow(host string) {
 				if p := v.localIPs.Get()[host]; p.IP != emptyString {
 					return p.Median()
 				}
-				return 0
+				return noLatency
 			}
-			ui.Show(func() bool { return median() > 0 }, func() {
+			ui.Show(func() bool { return median() > noLatency }, func() {
 				ui.Text(func() string { return phase(median()) }).Style(captionStyle, s.FontWeight(s.Semibold), s.SingleLine(true), s.Dynamic(func() s.Attr {
 					return s.TextColor(latencyInk.color(median(), false))
 				}))
 			})
 			ui.Show(func() bool { return v.localIPs.Get()[host].IP != emptyString }, func() {
-				v.ioButton(v.tr(keyLocalAuto), func() { v.clearSelection(host, v.notice) }).Style(quietButtonStyle, s.Height(28), s.FontSize(12), s.TextColor(accentText)).Disabled(func() bool { return v.busy.Get() || v.selecting.Get() })
+				v.ioButton(v.tr(keyLocalAuto), func() { v.clearSelection(host, v.notice) }).Style(quietButtonStyle, s.Height(dip28), s.FontSize(fontSize12), s.TextColor(accentText)).Disabled(func() bool { return v.busy.Get() || v.selecting.Get() })
 			})
 		})
 	})
 }
+
+const (
+	roundingTick     = 1
+	secondsPerMinute = 60
+)

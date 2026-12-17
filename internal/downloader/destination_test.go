@@ -9,6 +9,34 @@ import (
 	"testing"
 )
 
+const automaticFilename = "example.tar.gz"
+
+func TestSameAssetMetadataEditRequiresOfficialEvidence(t *testing.T) {
+	original := Resource{URL: fileAppZip, RepositoryID: sampleID1, ReleaseID: sampleID2, AssetID: sampleID3,
+		Size: emptyBytes, SHA256: emptyHash(), DigestSource: sourceOfficialAPI, UpdatedAt: sampleV1}
+	edited := original
+	edited.UpdatedAt = testV2
+	if !original.SameAsset(edited) || !edited.SameAsset(original) {
+		t.Fatal(edited)
+	}
+	for _, change := range []func(*Resource){
+		func(r *Resource) { r.RepositoryID++ },
+		func(r *Resource) { r.ReleaseID = unsetID },
+		func(r *Resource) { r.AssetID = unsetID },
+		func(r *Resource) { r.Size++ },
+		func(r *Resource) { r.Size = unknownSize },
+		func(r *Resource) { r.DigestSource = emptyString },
+		func(r *Resource) { r.SHA256 = emptyString },
+		func(r *Resource) { r.SHA256 = testDigest },
+	} {
+		other := edited
+		change(&other)
+		if original.SameAsset(other) || other.SameAsset(original) {
+			t.Fatal(other)
+		}
+	}
+}
+
 func TestSelectionReservationsAndIdentity(t *testing.T) {
 	e, server, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
 		if _, err := w.Write([]byte(testTest)); err != nil {
@@ -16,39 +44,39 @@ func TestSelectionReservationsAndIdentity(t *testing.T) {
 		}
 	})
 	dir := t.TempDir()
-	item := Selection{Resource: Resource{URL: server.URL, AssetID: 1, Size: 4, UpdatedAt: "v1"}, Name: "app.zip"}
+	item := Selection{Resource: Resource{URL: server.URL, AssetID: sampleID1, Size: sampleBytes4, UpdatedAt: sampleV1}, Name: fileAppZip}
 	other := item
-	other.Resource.AssetID = 2
+	other.Resource.AssetID = sampleID2
 	bad := item
 	bad.Name = testEscape
-	bad.Resource.AssetID = 3
+	bad.Resource.AssetID = sampleID3
 	huge := item
 	huge.Resource.Size = math.MaxInt64
-	if _, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, huge}); !errors.Is(err, ErrDiskSpace) || len(e.Tasks()) != 0 {
+	if _, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, huge}); !errors.Is(err, ErrDiskSpace) || len(e.Tasks()) != emptyCount {
 		t.Fatal(err, e.Tasks())
 	}
 	result, err := e.EnqueueBatch(t.Context(), dir, []Selection{item, bad, item, other})
 	added := result.Added
-	if result.Skipped != 1 || len(result.Failed) != 1 || result.Failed[0].Resource.AssetID != 3 {
+	if result.Skipped != wantCount1 || len(result.Failed) != singleItem || result.Failed[firstIndex].Resource.AssetID != sampleID3 {
 		t.Fatal(result)
 	}
-	if retry, err := e.EnqueueBatch(t.Context(), dir, result.Failed); err == nil || len(retry.Added) != 0 || len(e.Tasks()) != 2 {
+	if retry, err := e.EnqueueBatch(t.Context(), dir, result.Failed); err == nil || len(retry.Added) != emptyCount || len(e.Tasks()) != wantCount2 {
 		t.Fatal(retry, err)
 	}
-	if err == nil || len(added) != 2 || added[0].Path == added[1].Path || added[1].Resource.AssetID != 2 {
+	if err == nil || len(added) != wantCount2 || added[firstIndex].Path == added[secondIndex].Path || added[secondIndex].Resource.AssetID != sampleID2 {
 		t.Fatal(added, err)
 	}
-	if err := e.RunQueued(t.Context(), added[0].ID, nil); err != nil {
+	if err := e.RunQueued(t.Context(), added[firstIndex].ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, other}); err != nil || len(got) != 0 {
+	if got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item, other}); err != nil || len(got) != emptyCount {
 		t.Fatal(got, err)
 	}
-	if err := os.Remove(added[0].Path); err != nil {
+	if err := os.Remove(added[firstIndex].Path); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan int, 2)
-	for range 2 {
+	done := make(chan int, sampleCount2)
+	for range sampleCount2 {
 		go func() {
 			got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item})
 			if err != nil {
@@ -57,59 +85,59 @@ func TestSelectionReservationsAndIdentity(t *testing.T) {
 			done <- len(got)
 		}()
 	}
-	if count := <-done + <-done; count != 1 {
+	if count := <-done + <-done; count != wantCount1 {
 		t.Fatal(count)
 	}
-	item.Resource.UpdatedAt = "v2"
-	if got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item}); err != nil || len(got) != 1 {
+	item.Resource.UpdatedAt = testV2
+	if got, err := e.EnqueueSelection(t.Context(), dir, []Selection{item}); err != nil || len(got) != singleItem {
 		t.Fatal(got, err)
 	}
 }
 
 func TestCancelSnapshot(t *testing.T) {
 	e, server, _ := fixture(t, http.NotFound)
-	item := Selection{Resource: Resource{URL: server.URL, AssetID: 1, Size: 4, UpdatedAt: "v1"}, Name: "app.zip"}
+	item := Selection{Resource: Resource{URL: server.URL, AssetID: sampleID1, Size: sampleBytes4, UpdatedAt: sampleV1}, Name: fileAppZip}
 	added, err := e.EnqueueSelection(t.Context(), t.TempDir(), []Selection{item})
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown := added[0]
+	shown := added[firstIndex]
 	stale := shown
 	stale.Generation++
-	if err := e.CancelSnapshot(t.Context(), stale); err != nil || e.Tasks()[0].State != shown.State {
+	if err := e.CancelSnapshot(t.Context(), stale); err != nil || e.Tasks()[firstIndex].State != shown.State {
 		t.Fatal(err, e.Tasks())
 	}
 	stale = shown
 	stale.State = StatePaused
-	if err := e.CancelSnapshot(t.Context(), stale); err != nil || e.Tasks()[0].State != shown.State {
+	if err := e.CancelSnapshot(t.Context(), stale); err != nil || e.Tasks()[firstIndex].State != shown.State {
 		t.Fatal(err, e.Tasks())
 	}
 	shown.State = StateDownloading
 	live := shown
-	live.Transferred = 1
+	live.Transferred = sampleCount1
 	if err := e.save(t.Context(), live); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(shown.TempPath, "occupied"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(shown.TempPath, sampleOccupied), directoryMode); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.CancelSnapshot(t.Context(), shown); !errors.Is(err, ErrCancelCleanup) || e.Tasks()[0].State != StateCanceled {
+	if err := e.CancelSnapshot(t.Context(), shown); !errors.Is(err, ErrCancelCleanup) || e.Tasks()[firstIndex].State != StateCanceled {
 		t.Fatal(err, e.Tasks())
 	}
 	if err := e.CancelSnapshot(t.Context(), shown); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(shown.TempPath, "occupied")); err != nil {
+	if err := os.Remove(filepath.Join(shown.TempPath, sampleOccupied)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(shown.TempPath); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(shown.TempPath, []byte("x"), 0600); err != nil {
+	if err := os.WriteFile(shown.TempPath, []byte(testX), privateFileMode); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := New(t.Context(), e.db, e.http)
-	if err != nil || reopened.Tasks()[0].Error != "" {
+	if err != nil || reopened.Tasks()[firstIndex].Error != emptyString {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(shown.TempPath); !os.IsNotExist(err) {
@@ -123,28 +151,27 @@ func TestAutomaticDestinations(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	r := Resource{URL: server.URL, Size: 4}
+	r := Resource{URL: server.URL, Size: sampleBytes4}
 	dir := filepath.Join(t.TempDir(), applicationName)
 	for _, bad := range []string{emptyString, parentDir, testEscape, testAB, testAB2, testAB3, testTrailing, testA} {
 		if _, err := e.EnqueueIn(t.Context(), r, dir, bad); err == nil {
 			t.Fatalf(msgAccepted, bad)
 		}
 	}
-	const name = "example.tar.gz"
-	first, err := e.EnqueueIn(t.Context(), r, dir, name)
+	first, err := e.EnqueueIn(t.Context(), r, dir, automaticFilename)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Path != filepath.Join(dir, name) {
+	if first.Path != filepath.Join(dir, automaticFilename) {
 		t.Fatal(first.Path)
 	}
 	if err := e.RunQueued(t.Context(), first.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	results := make(chan string, 2)
-	for range 2 {
+	results := make(chan string, sampleCount2)
+	for range sampleCount2 {
 		go func() {
-			task, err := e.EnqueueIn(t.Context(), r, dir, name)
+			task, err := e.EnqueueIn(t.Context(), r, dir, automaticFilename)
 			if err != nil {
 				t.Error(err)
 			}
@@ -159,3 +186,9 @@ func TestAutomaticDestinations(t *testing.T) {
 		t.Fatalf(msgExistingFileChanged, data, err)
 	}
 }
+
+const (
+	fileAppZip     = "app.zip"
+	sampleOccupied = "occupied"
+	sampleV1       = "v1"
+)

@@ -31,32 +31,34 @@ const (
 )
 
 type desktopShell struct {
-	fallbackBusy     *ui.Signal[bool]
-	artUsers         map[int64]*artLease
-	navigation       uint64
-	pinVersion       uint64
-	pinBusy          map[int64]bool
-	workspace        *app.Workspace
-	find             map[string]func()
-	updates          softwareUpdates
-	categories       categoryUI
-	app              *app.App
-	ctx              context.Context
-	win              **mygo.Window
-	post, background func(func())
-	report           func(error)
-	prefs            *ui.Signal[app.Preferences]
-	saving           *ui.Signal[bool]
-	actionPending    *ui.Signal[int]
-	checkTarget      *ui.Signal[string]
-	stopCheck        context.CancelFunc
-	clearingChecks   bool
-	cards            *ui.Signal[[]library.Card]
-	recent           *ui.Signal[[]string]
-	inspecting       *ui.Signal[appInspection]
-	progress         *ui.Signal[library.Progress]
-	running          *ui.Signal[bool]
-	stopBatch        context.CancelFunc
+	fallbackBusy       *ui.Signal[bool]
+	artUsers           map[int64]*artLease
+	navigation         uint64
+	pinVersion         uint64
+	pinBusy            map[int64]bool
+	workspace          *app.Workspace
+	find               map[string]func()
+	updates            softwareUpdates
+	categories         categoryUI
+	app                *app.App
+	subscriptions      app.SubscriptionRunner
+	ctx                context.Context
+	win                **mygo.Window
+	post, background   func(func())
+	report             func(error)
+	prefs              *ui.Signal[app.Preferences]
+	saving             *ui.Signal[bool]
+	actionPending      *ui.Signal[int]
+	checkTarget        *ui.Signal[string]
+	stopCheck          context.CancelFunc
+	clearingChecks     bool
+	cards              *ui.Signal[[]library.Card]
+	recent             *ui.Signal[[]string]
+	inspecting         *ui.Signal[appInspection]
+	subscriptionNotice *ui.Signal[*app.SubscriptionResult]
+	progress           *ui.Signal[library.Progress]
+	running            *ui.Signal[bool]
+	stopBatch          context.CancelFunc
 
 	preferred     *ui.Signal[map[string]manualIP]
 	localIPs      *ui.Signal[map[string]network.LocalChoice]
@@ -117,7 +119,7 @@ func (v *desktopShell) tr(key string) func() string {
 func formKeys(submit, cancel func()) func(ui.TextKey) bool {
 	return func(k ui.TextKey) bool {
 		switch {
-		case k.Key == ui.KeyEnter && k.Mods&^ui.Shift == 0:
+		case k.Key == ui.KeyEnter && k.Mods&^ui.Shift == noModifiers:
 			submit()
 		case k.Key == ui.KeyEscape && cancel != nil:
 			cancel()
@@ -140,7 +142,7 @@ func (v *desktopShell) render() {
 	}
 	v.cards = ui.NewSignalFunc([]library.Card{}, nil)
 	ui.Watch(v.page.Get, func(_, _ string) { v.navigation++ })
-	v.resultInput = ui.NewSignal("")
+	v.resultInput = ui.NewSignal(emptyString)
 	v.launching, v.stopping = ui.NewSet[string](), ui.NewSet[string]()
 	v.querying, v.queryNotice = ui.NewSignal(false), ui.NewSignal(false)
 	v.fallbackBusy = ui.NewSignal(false)
@@ -164,6 +166,7 @@ func (v *desktopShell) render() {
 		ui.Watch(v.clock.Get, func(_, _ time.Time) { v.preferred.Set(v.preferredHosts()) })
 	}
 	v.inspecting = ui.NewSignal(appInspection{})
+	v.subscriptionNotice = ui.NewSignal[*app.SubscriptionResult](nil)
 	v.progress = ui.NewSignal(library.Progress{})
 	v.running = ui.NewSignal(false)
 	v.saving = ui.NewSignal(false)
@@ -193,13 +196,13 @@ func (v *desktopShell) render() {
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvasColor), s.Align(s.Center), s.FontWeight(s.Regular)).Draw(drawCanvas).Children(func() {
 		v.titleBar()
-		ui.Column().Style(pageFill, s.Gap(14), s.Dynamic(func() s.Attr {
+		ui.Column().Style(pageFill, s.Gap(dip14), s.Dynamic(func() s.Attr {
 			l := v.layout.Get()
 			return s.Padding(l.top, l.margin, l.bottom)
 		})).Children(func() {
 			arrival := pageArrival(v.page)
 			page := func(key string, body func()) {
-				ui.Column().Hidden(func() bool { return v.page.Get() != key }).Style(pageFill, s.Gap(14), arrival).Children(body)
+				ui.Column().Hidden(func() bool { return v.page.Get() != key }).Style(pageFill, s.Gap(dip14), arrival).Children(body)
 			}
 			page(pageOverview, func() {
 				v.checkHeader(pageOverview)
@@ -208,13 +211,13 @@ func (v *desktopShell) render() {
 			page(pageRelease, func() {
 				v.pageHeader(pageRelease, v.tr(keyReleaseHint), func() {
 					ui.Show(func() bool {
-						return v.release.Get().Tag != emptyString && !v.querying.Get() && v.layout.Get().width >= 960
+						return v.release.Get().Tag != emptyString && !v.querying.Get() && v.layout.Get().width >= dip960
 					}, func() {
 						ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleasePolicy)(), v.downloadPath()) }).Style(captionStyle, s.SingleLine(true))
 					})
 					v.ioAction(keyRefresh, v.tr(keyRefreshPage), func() {
 						v.requery()
-					}).Style(v.pageActionStyle(), controlStyle, s.Height(36), s.Radius(10)).Disabled(func() bool {
+					}).Style(v.pageActionStyle(), controlStyle, s.Height(dip36), s.Radius(dip10)).Disabled(func() bool {
 						q, err := github.Parse(v.input.Get())
 						return v.querying.Get() || err != nil || q.AssetURL != emptyString
 					})
@@ -226,49 +229,49 @@ func (v *desktopShell) render() {
 			page(pageLibrary, v.applicationGrid)
 			page(pageDiagnostics, func() {
 				v.checkHeader(pageDiagnostics)
-				ui.ScrollView().Style(v.scrollArea(false)).Children(v.diagnostics)
+				scrollView().Style(v.scrollArea(false)).Children(v.diagnostics)
 			})
 			page(pageSettings, v.settings)
 		})
 	})
 }
 
-func space()               { ui.Box().Style(s.Grow(1)) }
+func space()               { ui.Box().Style(s.Grow(flexUnit)) }
 func line(children func()) { ui.Row().Style(rowStyle).Children(children) }
 
 func (v *desktopShell) titleBar() {
 	bar := ui.Current().TitleBar()
-	ui.Row().DragWindow().Style(rowStyle, s.Gap(0), s.Shrink(0), s.Dynamic(func() s.Attr {
+	ui.Row().DragWindow().Style(rowStyle, s.Gap(dip0), s.Shrink(dip0), s.Dynamic(func() s.Attr {
 		b := bar.Get()
 		h := titleExtent(v.viewport.Get(), b.Height)
 		// MyGo reports the height centered on the native traffic lights.
-		if b.Left > 0 && b.Height >= 60 {
-			return s.Of(s.Height(h), s.Padding(0, 0, h-b.Height))
+		if b.Left > dip0 && b.Height >= dip60 {
+			return s.Of(s.Height(h), s.Padding(dip0, dip0, h-b.Height))
 		}
-		return s.Of(s.Height(h), s.Padding(min(float32(14), 4+(h-60)*.55), 0, 0))
+		return s.Of(s.Height(h), s.Padding(min(float32(dip14), dip4+(h-dip60)*ratio0p55), dip0, dip0))
 	})).Children(func() {
-		gap, title := float32(10), headingStyle
+		gap, title := float32(dip10), headingStyle
 		if runtime.GOOS == systemDarwin {
-			gap = 7
-			title = s.Of(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true))
+			gap = dip7
+			title = s.Of(s.FontSize(fontSize14), s.FontWeight(s.Semibold), s.SingleLine(true))
 		}
 		ui.Row().Style(flexible, s.Height(s.Fill), s.Align(s.Center), s.Gap(gap)).Children(func() {
 			ui.Box().Style(s.Dynamic(func() s.Attr {
 				inset := v.layout.Get().margin
-				if left := bar.Get().Left; left > 0 {
-					inset = left + 24
+				if left := bar.Get().Left; left > dip0 {
+					inset = left + dip24
 				}
 				return s.Width(inset - gap)
 			}))
 			if runtime.GOOS == systemDarwin {
-				ui.Icon(titlebarMark).Style(s.Width(24), s.Height(24), s.Shrink(0), s.TextColor(s.Palette.Text))
+				ui.Icon(titlebarMark).Style(s.Width(dip24), s.Height(dip24), s.Shrink(dip0), s.TextColor(s.Palette.Text))
 			} else {
-				brandIcon(36)
+				brandIcon(dip36)
 			}
-			ui.Show(func() bool { return v.viewport.Get().Width >= max(1100, 1020+2*bar.Get().Left) }, func() { ui.Text(v.tr(keyTitle)).Style(title) })
+			ui.Show(func() bool { return v.viewport.Get().Width >= max(dip1100, dip1020+dip2*bar.Get().Left) }, func() { ui.Text(v.tr(keyTitle)).Style(title) })
 		})
-		ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(surfaceStyle, s.Background(pair(hexFFFFFFF2, hex202333F2)), s.Padding(4), s.Radius(24), s.Gap(4), s.Align(s.Center), s.Shrink(0), s.Shadow(s.BoxShadow{Y: 2, Blur: 5, Color: s.Hex(hex0000000E)})).Children(v.slidingTabs)
-		ui.Box().Style(flexible, s.Height(s.Fill), s.Dynamic(func() s.Attr { return s.MinWidth(bar.Get().Right + 8) }))
+		ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(surfaceStyle, s.Background(pair(hexFFFFFFF2, hex202333F2)), s.Padding(dip4), s.Radius(dip24), s.Gap(dip4), s.Align(s.Center), s.Shrink(dip0), s.Shadow(s.BoxShadow{Y: dip2, Blur: dip5, Color: s.Hex(hex0000000E)})).Children(v.slidingTabs)
+		ui.Box().Style(flexible, s.Height(s.Fill), s.Dynamic(func() s.Attr { return s.MinWidth(bar.Get().Right + dip8) }))
 	})
 }
 
@@ -289,27 +292,27 @@ var brandBitmap = func() *ui.Bitmap {
 }()
 
 func brandIcon(size float32) {
-	ui.Image(brandBitmap).Style(s.Width(size), s.Height(size), s.Shrink(0))
+	ui.Image(brandBitmap).Style(s.Width(size), s.Height(size), s.Shrink(dip0))
 }
 
 // Keep the same target across pages, including the longer English actions.
 func (v *desktopShell) pageActionStyle() s.Attr {
-	return s.Of(inverseStyle, s.Direction(s.Horizontal), s.Gap(6), s.Shrink(0), s.Padding(0, 10), s.Dynamic(func() s.Attr {
+	return s.Of(inverseStyle, s.Direction(s.Horizontal), s.Gap(dip6), s.Shrink(dip0), s.Padding(dip0, dip10), s.Dynamic(func() s.Attr {
 		if v.language.Get() == languageEnglish {
-			return s.Width(172)
+			return s.Width(dip172)
 		}
-		return s.Width(116)
+		return s.Width(dip116)
 	}))
 }
 
 func (v *desktopShell) pageHeader(key string, subtitle func() string, actions func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Shrink(0), s.Gap(3)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Shrink(dip0), s.Gap(dip3)).Children(func() {
 		line(func() {
 			ui.Text(v.tr(key)).Style(flexible, pageTitleStyle, s.SingleLine(true))
 			if key == pageRelease {
 				ui.Show(func() bool { return v.querying.Get() && v.queryNotice.Get() }, func() { ui.Text(v.tr(keyWorking)).Style(captionStyle) })
 			} else if key == pageSettings || key == pageDiagnostics || key == pageOverview {
-				ui.Show(func() bool { return v.busy.Get() && v.status.Get() != "" }, func() {
+				ui.Show(func() bool { return v.busy.Get() && v.status.Get() != emptyString }, func() {
 					ui.Spinner().Label(v.tr(keyWaitingIo))
 					ui.Text(func() string { return v.tr(v.status.Get())() }).Style(captionStyle)
 				})
@@ -317,7 +320,7 @@ func (v *desktopShell) pageHeader(key string, subtitle func() string, actions fu
 			actions()
 		})
 		if subtitle != nil {
-			ui.Text(subtitle).Style(captionStyle, s.FontSize(13), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
+			ui.Text(subtitle).Style(captionStyle, s.FontSize(fontSize13), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
 		}
 	})
 }
@@ -327,33 +330,33 @@ func (v *desktopShell) openSettings(key string) { v.settingsTab.Set(key); v.page
 func (v *desktopShell) downloadTabs(filter *ui.Signal[string]) {
 	keys := []string{keyAll, keyActive, keyWaiting, keyFailed, keyCompleted}
 	count := tabCounts(keys, func(k string) string { return fmt.Sprint(taskCount(v.tasks.Get(), k)) })
-	ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(downloadTabsStyle, s.Height(28), s.Radius(9), s.Padding(2)).Children(func() {
+	horizontalScroll(ui.Row()).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(downloadTabsStyle, s.Height(dip28), s.Radius(dip9), s.Padding(dip2)).Children(func() {
 		widths := make([]ui.Reader[ui.Size], len(keys))
-		font := s.Of(s.FontSize(12), s.FontWeight(s.Medium))
+		font := s.Of(s.FontSize(fontSize12), s.FontWeight(s.Medium))
 		for i, key := range keys {
-			tab := ui.Button(emptyString).Label(v.tr(key)).Role(ui.RoleTab).Checked(func() bool { return filter.Get() == key }).Style(downloadTabStyle, font, s.Height(24), s.Radius(7), s.Dynamic(func() s.Attr {
-				if v.layout.Get().width < 920 {
-					return s.Padding(0, 6)
+			tab := ui.Button(emptyString).Label(v.tr(key)).Role(ui.RoleTab).Checked(func() bool { return filter.Get() == key }).Style(downloadTabStyle, font, s.Height(dip24), s.Radius(dip7), s.Dynamic(func() s.Attr {
+				if v.layout.Get().width < dip920 {
+					return s.Padding(dip0, dip6)
 				}
-				return s.Padding(0, 10)
+				return s.Padding(dip0, dip10)
 			})).OnClick(func() { filter.Set(key) }).Children(func() {
-				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(dip4), s.Align(s.Center)).Children(func() {
 					ui.Text(v.tr(key)).Style(font, s.SingleLine(true))
-					ui.Text(func() string { return count(key) }).Style(font, s.FontFeatures("tnum"))
+					ui.Text(func() string { return count(key) }).Style(font, s.FontFeatures(tabularFigures))
 				})
 			})
 			widths[i] = tab.Size()
 		}
-		v.movingPill(keys, filter, widths, 2, 24, font, count)
+		v.movingPill(keys, filter, widths, compactTabs, font, count)
 	})
 }
 
 func disclosureArrow(open func() bool) {
-	ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(16), s.Height(16), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}}), s.Dynamic(func() s.Attr {
+	ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(dip16), s.Height(dip16), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: motionMillis200 * time.Millisecond, Ease: ui.EaseOut}}), s.Dynamic(func() s.Attr {
 		if open() {
-			return s.Rotate(90)
+			return s.Rotate(dip90)
 		}
-		return s.Rotate(0)
+		return s.Rotate(dip0)
 	}))
 }
 
@@ -365,20 +368,22 @@ func disclosureButton(label func() string, open func() bool, click func()) {
 
 func iconButton(name string, label func() string, onClick func()) ui.Element {
 	button := iconControl(label, onClick)
-	button.Children(func() { ui.Icon(icons.Must(name)).Style(s.Width(16), s.Height(16)) })
+	button.Children(func() { ui.Icon(icons.Must(name)).Style(s.Width(dip16), s.Height(dip16)) })
 	return button
 }
 
 func iconControl(label func() string, onClick func()) ui.Element {
-	return ui.Button(emptyString).Label(label).Style(quietButtonStyle, s.Width(32), s.Height(32), s.Padding(8), s.Shrink(0), s.Pressed(s.Shadow(s.BoxShadow{Inset: true, Y: 1, Blur: 2, Color: s.Hex(hex0000000E)}))).OnClick(onClick).Tooltip(label)
+	return ui.Button(emptyString).Label(label).Style(quietButtonStyle, s.Width(dip32), s.Height(dip32), s.Padding(dip8), s.Shrink(dip0), s.Pressed(s.Shadow(s.BoxShadow{Inset: true, Y: dip1, Blur: dip2, Color: s.Hex(hex0000000E)}))).OnClick(onClick).Tooltip(label)
 }
 
 func emptyState(icon string, text func() string) { emptyStateWithAction(icon, text, nil) }
 
 // Keep recovery actions beside the empty message, above transient bottom overlays.
 func emptyStateWithAction(icon string, text func() string, action func()) {
-	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(80), s.Justify(s.Center), s.Align(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
-		ui.Box().Style(s.Width(44), s.Height(44), s.Radius(10), s.Background(s.Palette.SurfaceHover), s.Padding(12)).Children(func() { ui.Icon(icons.Must(icon)).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.TextMuted)) })
+	ui.Column().Style(s.Grow(flexUnit), s.Width(s.Fill), s.MinHeight(dip80), s.Justify(s.Center), s.Align(s.Center), s.Gap(dip16), s.Padding(dip24)).Children(func() {
+		ui.Box().Style(s.Width(dip44), s.Height(dip44), s.Radius(dip10), s.Background(s.Palette.SurfaceHover), s.Padding(dip12)).Children(func() {
+			ui.Icon(icons.Must(icon)).Style(s.Width(dip20), s.Height(dip20), s.TextColor(s.Palette.TextMuted))
+		})
 		ui.Text(text).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
 		if action != nil {
 			action()
@@ -408,7 +413,7 @@ func taskMatches(state, filter string) bool {
 }
 
 func taskCount(tasks []downloader.Task, filter string) int {
-	n := 0
+	n := firstIndex
 	for i := range tasks {
 		if taskMatches(tasks[i].State, filter) {
 			n++
@@ -428,13 +433,18 @@ func selectTasks(tasks []downloader.Task, filter string) []downloader.Task {
 }
 
 func size(n int64) string {
-	if n < 0 {
+	if n < firstIndex {
 		return questionMark
 	}
 	units := [...]string{unitKiB, unitMiB, unitGiB, unitTiB, unitPiB, unitEiB}
-	i := 0
-	for i+1 < len(units) && n >= 1<<(10*(i+2)) {
+	i := firstIndex
+	for i+indexStep < len(units) && n >= bitUnit<<(kibShift*(i+nextUnitOffset)) {
 		i++
 	}
-	return fmt.Sprintf(quantityFormat, float64(n)/float64(int64(1)<<(10*(i+1))), units[i])
+	return fmt.Sprintf(quantityFormat, float64(n)/float64(int64(bitUnit)<<(kibShift*(i+indexStep))), units[i])
 }
+
+const (
+	nextUnitOffset = 2
+	tabularFigures = "tnum"
+)

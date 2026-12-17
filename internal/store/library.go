@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ type Entry struct {
 	ID, RepositoryID, CategoryID int64
 	Repo                         string
 	Tracking, Pinned             bool
+	Subscribed                   bool
 	SharedPath                   bool // Another known repository, possibly removed, used this path.
 	AddedAt                      time.Time
 	History                      []History
@@ -30,7 +32,7 @@ func (s *Store) ReleaseCacheID(ctx context.Context, repo string) (int64, error) 
 	var id int64
 	err := s.Get(ctx, pathReleaseRepository+strings.ToLower(repo), &id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return unsetID, nil
 	}
 	return id, err
 }
@@ -46,19 +48,22 @@ type History struct {
 	UpdatedAt, SHA256, DigestSource, FinalSHA256 string
 }
 
-// Database timestamps are UTC nanoseconds. NULL is distinct from the Unix epoch.
-func timestamp(t time.Time) sql.NullInt64 {
+// Reserve the lowest SQLite integer for an absent timestamp. It sorts before
+// all real downloads, including the Unix epoch and pre-epoch dates.
+const noTimestamp int64 = math.MinInt64
+
+func timestamp(t time.Time) int64 {
 	if t.IsZero() {
-		return sql.NullInt64{}
+		return noTimestamp
 	}
-	return sql.NullInt64{Int64: t.UnixNano(), Valid: true}
+	return t.UnixNano()
 }
 
-func instant(n sql.NullInt64) time.Time {
-	if !n.Valid {
+func instant(n int64) time.Time {
+	if n == noTimestamp {
 		return time.Time{}
 	}
-	return time.Unix(0, n.Int64).UTC()
+	return time.Unix(epochSeconds, n).UTC()
 }
 
 // RecordDownload indexes a durable Completed task. Check the task ID before
@@ -92,13 +97,13 @@ func (s *Store) RecordDownload(ctx context.Context, repo string, repositoryID in
 // task to a known repository when several repositories have used that path.
 func downloadEntry(ctx context.Context, tx *sql.Tx, repo string, repositoryID int64, completedAt time.Time) (int64, error) {
 	var id int64
-	if repositoryID != 0 {
+	if repositoryID != unsetID {
 		err := tx.QueryRowContext(ctx, sqlEntryByRepositoryID, repositoryID).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
+			return unsetID, err
 		}
 	} else {
 		// Reconciliation can visit a pre-removal download after a newer
@@ -108,59 +113,59 @@ func downloadEntry(ctx context.Context, tx *sql.Tx, repo string, repositoryID in
 			return id, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
+			return unsetID, err
 		}
 	}
 	err := tx.QueryRowContext(ctx, sqlUnidentifiedEntryByName, repo).Scan(&id)
 	if err == nil {
-		if repositoryID != 0 {
+		if repositoryID != unsetID {
 			_, err = tx.ExecContext(ctx, sqlDownloadEntryUpdateLibraryEntries, repositoryID, repo, id)
 		}
 		return id, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
+		return unsetID, err
 	}
-	if repositoryID == 0 {
+	if repositoryID == unsetID {
 		// Only Identify can restore a removed repository from a new path-only download.
 		err = tx.QueryRowContext(ctx, sqlUnambiguousEntryByName, repo).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
+			return unsetID, err
 		}
 	}
 	res, err := tx.ExecContext(ctx, sqlDownloadEntryInsertLibraryEntries, repo, repositoryID, time.Now().UnixNano())
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	return res.LastInsertId()
 }
 
 func RepositoryMetadataKey(id int64) string {
-	return "repository_metadata/" + strconv.FormatInt(id, 10)
+	return repositoryMetadataPrefix + strconv.FormatInt(id, decimalBase)
 }
 
 // AddRepository records an explicit subscription, including the validated
 // identity and snapshot, without manufacturing a completed download.
 func (s *Store) AddRepository(ctx context.Context, repo string, repositoryID, categoryID int64, metadata any) (id int64, returnErr error) {
-	if repositoryID <= 0 {
-		return 0, errors.New(errMsgMissingGitHubRepositoryID)
+	if repositoryID <= unsetID {
+		return unsetID, errors.New(errMsgMissingGitHubRepositoryID)
 	}
 	data, err := json.Marshal(metadata)
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	defer rollback(tx, &returnErr)
 	now := time.Now()
 	id, err = addRepository(ctx, tx, repo, repositoryID, categoryID, data, now, now)
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	return id, tx.Commit()
 }
@@ -168,62 +173,119 @@ func (s *Store) AddRepository(ctx context.Context, repo string, repositoryID, ca
 func addRepository(ctx context.Context, tx *sql.Tx, repo string, repositoryID, categoryID int64, data []byte, now, fetched time.Time) (int64, error) {
 	id, err := downloadEntry(ctx, tx, repo, repositoryID, now)
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	if _, err = tx.ExecContext(ctx, sqlAddRepository, repo, categoryID, now.UnixNano(), id); err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	var shared bool
 	if err = tx.QueryRowContext(ctx, sqlSharedRepositoryPath, repo, id).Scan(&shared); err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	if shared {
-		if _, err = tx.ExecContext(ctx, sqlPutInsertSettings, pathReleaseRepository+strings.ToLower(repo), []byte(strconv.FormatInt(repositoryID, 10))); err != nil {
-			return 0, err
+		if _, err = tx.ExecContext(ctx, sqlPutInsertSettings, pathReleaseRepository+strings.ToLower(repo), []byte(strconv.FormatInt(repositoryID, decimalBase))); err != nil {
+			return unsetID, err
 		}
 	}
 	if _, err = tx.ExecContext(ctx, sqlPutInsertSettings, RepositoryMetadataKey(id), data); err != nil {
-		return 0, err
+		return unsetID, err
 	}
-	if _, err = tx.ExecContext(ctx, sqlSaveRefreshInsertRefreshState, id, "repository", nil, timestamp(fetched), timestamp(fetched), nil, 0, ""); err != nil {
-		return 0, err
+	if _, err = tx.ExecContext(ctx, sqlSaveRefreshInsertRefreshState, id, repositoryKey, noTimestamp, timestamp(fetched), timestamp(fetched), noTimestamp, emptyCount, emptyString); err != nil {
+		return unsetID, err
 	}
 	return id, nil
 }
 
-// Library uses one snapshot for the cards and their newest-first histories.
+// Library reads both sets from one snapshot, with no repeated repository data.
 func (s *Store) Library(ctx context.Context) (result []Entry, returnErr error) {
-	rows, err := s.db.QueryContext(ctx, sqlLibrarySelectLibraryEntries)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			returnErr = errors.Join(returnErr, closeErr)
+	defer rollback(tx, &returnErr)
+	entries, err := listLibraryEntries(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != emptyCount {
+		if err = attachLibraryHistory(ctx, tx, entries); err != nil {
+			return nil, err
 		}
-	}()
+	}
+	return entries, tx.Commit()
+}
+
+func listLibraryEntries(ctx context.Context, tx *sql.Tx) ([]Entry, error) {
+	rows, err := tx.QueryContext(ctx, sqlLibraryEntries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	var entries []Entry
 	for rows.Next() {
 		var e Entry
-		var h History
-		var task sql.NullString
-		var added, completed sql.NullInt64
-		if err = rows.Scan(&e.ID, &e.RepositoryID, &e.Repo, &e.Tracking, &e.Pinned, &e.CategoryID, &added, &e.SharedPath, &task, &h.Path, &h.Tag, &h.Source, &h.AssetID, &h.ReleaseID, &h.Size, &completed, &h.Verified, &h.UpdatedAt, &h.SHA256, &h.DigestSource, &h.FinalSHA256, &h.Prerelease); err != nil {
+		var added int64
+		if err = rows.Scan(&e.ID, &e.RepositoryID, &e.Repo, &e.Tracking, &e.Pinned,
+			&e.CategoryID, &added, &e.SharedPath, &e.Subscribed); err != nil {
 			return nil, err
 		}
-		if len(entries) == 0 || entries[len(entries)-1].ID != e.ID {
-			e.AddedAt = instant(added)
-			entries = append(entries, e)
-		}
-		if !task.Valid {
-			continue
-		}
-		h.TaskID = task.String
-		h.CompletedAt = instant(completed)
-		last := &entries[len(entries)-1]
-		last.History = append(last.History, h)
+		e.AddedAt = instant(added)
+		entries = append(entries, e)
 	}
 	return entries, rows.Err()
+}
+
+func attachLibraryHistory(ctx context.Context, tx *sql.Tx, entries []Entry) error {
+	rows, err := tx.QueryContext(ctx, sqlLibraryHistory)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	// Both statements select the same active IDs in ascending order.
+	i := firstIndex
+	for rows.Next() {
+		var h History
+		var id, completed int64
+		if err = rows.Scan(&id, &h.TaskID, &h.Path, &h.Tag, &h.Source, &h.AssetID, &h.ReleaseID,
+			&h.Size, &completed, &h.Verified, &h.UpdatedAt, &h.SHA256, &h.DigestSource, &h.FinalSHA256, &h.Prerelease); err != nil {
+			return err
+		}
+		for entries[i].ID < id {
+			i++
+		}
+		h.CompletedAt = instant(completed)
+		entries[i].History = append(entries[i].History, h)
+	}
+	return rows.Err()
+}
+
+func (s *Store) HistoryPaths(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, sqlLibraryPaths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err = rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, rows.Err()
+}
+
+// HasRepository checks a confirmed ID or, before resolution, an unambiguous path.
+func (s *Store) HasRepository(ctx context.Context, repo string, id int64) (bool, error) {
+	var found bool
+	var err error
+	if id == unsetID {
+		err = s.db.QueryRowContext(ctx, sqlKnownPath, repo).Scan(&found)
+	} else {
+		err = s.db.QueryRowContext(ctx, sqlKnownRepository, id, repo).Scan(&found)
+	}
+	return found, err
 }
 
 func (s *Store) HasEntry(ctx context.Context, id int64) (bool, error) {
@@ -250,35 +312,35 @@ func (s *Store) SetPinned(ctx context.Context, id int64, enabled bool) error {
 // Identify applies an official repository response. A transfer may reveal
 // that a provisional entry belongs to a previously known repository.
 func (s *Store) Identify(ctx context.Context, id, repositoryID int64, repo string) (resultID int64, returnErr error) {
-	if repositoryID <= 0 {
-		return 0, errors.New(errMsgMissingGitHubRepositoryID)
+	if repositoryID <= unsetID {
+		return unsetID, errors.New(errMsgMissingGitHubRepositoryID)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	defer rollback(tx, &returnErr)
 	var known int64
 	if err = tx.QueryRowContext(ctx, sqlIdentifySelectLibraryEntries, id).Scan(&known); err != nil {
-		return 0, err
+		return unsetID, err
 	}
-	if known != 0 && known != repositoryID {
-		return 0, errors.New(errMsgGitHubRepositoryIdentityChanged)
+	if known != unsetID && known != repositoryID {
+		return unsetID, errors.New(errMsgGitHubRepositoryIdentityChanged)
 	}
 	var target int64
 	err = tx.QueryRowContext(ctx, sqlEntryByRepositoryID, repositoryID).Scan(&target)
 	if errors.Is(err, sql.ErrNoRows) {
 		target = id
 	} else if err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	if target != id {
 		if err = mergeEntry(ctx, tx, id, target); err != nil {
-			return 0, err
+			return unsetID, err
 		}
 	}
 	if _, err = tx.ExecContext(ctx, sqlDownloadEntryUpdateLibraryEntries, repositoryID, repo, target); err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	return target, tx.Commit()
 }
@@ -298,3 +360,9 @@ func mergeEntry(ctx context.Context, tx *sql.Tx, from, to int64) error {
 	_, err := tx.ExecContext(ctx, sqlMergeEntryDeleteLibraryEntries, from)
 	return err
 }
+
+const (
+	epochSeconds             = 0
+	repositoryKey            = "repository"
+	repositoryMetadataPrefix = "repository_metadata/"
+)

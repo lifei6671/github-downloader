@@ -28,23 +28,23 @@ func serviceKey(host string) string {
 }
 
 func (v *desktopShell) addressTable() {
-	wide := func() bool { return v.layout.Get().settingsWidth >= 790 }
+	wide := func() bool { return v.layout.Get().settingsWidth >= dip790 }
 	columns := s.Dynamic(func() s.Attr {
 		if wide() {
-			return s.Columns(s.Tracks(s.Fr(1.4), s.Fr(1), s.Fr(1.1), s.Fixed(108)))
+			return s.Columns(s.Tracks(s.Fr(columnWeight1p4), s.Fr(flexUnit), s.Fr(columnWeight1p1), s.Fixed(dip108)))
 		}
-		return s.Columns(s.Tracks(s.Fr(1.25), s.Fr(1), s.Fixed(108)))
+		return s.Columns(s.Tracks(s.Fr(columnWeight1p25), s.Fr(flexUnit), s.Fixed(dip108)))
 	})
-	row := s.Of(s.Width(s.Fill), columns, s.Gap(12), s.Align(s.Center))
-	ui.Column().Style(panelStyle, s.Padding(16, 18, 8)).Children(func() {
+	row := s.Of(s.Width(s.Fill), columns, s.Gap(dip12), s.Align(s.Center))
+	ui.Column().Style(panelStyle, s.Padding(dip16, dip18, dip8)).Children(func() {
 		ui.Text(v.tr(keyIpList)).Style(headingStyle)
 		ui.Text(func() string {
 			if !v.mapping.Get() {
 				return v.tr(keyIpOffHint)()
 			}
 			return v.tr(keyIpListHint)()
-		}).Style(captionStyle, s.Width(s.Fill), s.Padding(5, 0, 16))
-		ui.Box().Style(row, s.Padding(0, 0, 9)).Children(func() {
+		}).Style(captionStyle, s.Width(s.Fill), s.Padding(dip5, dip0, dip16))
+		ui.Box().Style(row, s.Padding(dip0, dip0, dip9)).Children(func() {
 			ui.Text(v.tr(keyDomain)).Style(captionStyle)
 			ui.Show(wide, func() { ui.Text(v.tr(keyIpAddress)).Style(captionStyle) })
 			ui.Text(v.tr(keyPreferred)).Style(captionStyle)
@@ -60,19 +60,19 @@ func (v *desktopShell) addressTable() {
 				return v.hosts.Get().Entries[host]
 			}, slices.Equal[[]string])
 			preferenceDivider()
-			ui.Box().Style(row, s.Padding(11, 0)).Children(func() {
-				ui.Column().Style(s.MinWidth(0), s.Width(s.Fill), s.Gap(3)).Children(func() {
+			ui.Box().Style(row, s.Padding(dip11, dip0)).Children(func() {
+				ui.Column().Style(s.MinWidth(dip0), s.Width(s.Fill), s.Gap(dip3)).Children(func() {
 					ui.Text(v.tr(serviceKey(host))).Style(labelStyle)
-					ui.Text(host).Style(captionStyle, s.Font(monospaceFont), s.Width(s.Fill), s.MaxLines(2)).Tooltip(host)
+					ui.Text(host).Style(captionStyle, s.Font(monospaceFont), s.Width(s.Fill), s.MaxLines(dip2)).Tooltip(host)
 				})
 				ui.Show(wide, func() {
 					ui.Text(func() string {
-						if len(ips.Get()) == 0 {
+						if len(ips.Get()) == emptyCount {
 							return v.noSuggestedIP()
 						}
 						return strings.Join(ips.Get(), lineBreak)
-					}).Style(s.Width(s.Fill), s.Font(monospaceFont), s.FontSize(12), s.MaxLines(3), s.Dynamic(func() s.Attr {
-						if len(ips.Get()) == 0 {
+					}).Style(s.Width(s.Fill), s.Font(monospaceFont), s.FontSize(fontSize12), s.MaxLines(dip3), s.Dynamic(func() s.Attr {
+						if len(ips.Get()) == emptyCount {
 							return s.TextColor(s.Palette.TextMuted)
 						}
 						return s.TextColor(s.Palette.Text)
@@ -85,14 +85,14 @@ func (v *desktopShell) addressTable() {
 					}
 					return v.tr(keyIpEdit)()
 				}
-				ui.Button(emptyString).Label(action).Expanded(editing).Disabled(func() bool { return !editing.Get() && !v.mapping.Get() && v.preferred.Get()[host].ip == emptyString }).Style(controlStyle, s.Direction(s.Horizontal), s.Padding(0, 6), s.TextColor(accentText), s.Gap(2), s.Justify(s.Center), s.Align(s.Center)).OnClick(func() { editing.Set(!editing.Peek()) }).Children(func() {
-					ui.Text(action).Style(s.FontSize(12), s.SingleLine(true))
+				ui.Button(emptyString).Label(action).Expanded(editing).Disabled(func() bool { return !editing.Get() && !v.mapping.Get() && v.preferred.Get()[host].ip == emptyString }).Style(controlStyle, s.Direction(s.Horizontal), s.Padding(dip0, dip6), s.TextColor(accentText), s.Gap(dip2), s.Justify(s.Center), s.Align(s.Center)).OnClick(func() { editing.Set(!editing.Peek()) }).Children(func() {
+					ui.Text(action).Style(s.FontSize(fontSize12), s.SingleLine(true))
 					disclosureArrow(editing.Get)
 				})
 			})
 			v.localResultRow(host)
-			disclosure(editing.Get, s.Padding(0, 0, 10), func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Background(insetColor), s.Radius(12), s.Gap(8)).Children(func() {
+			disclosure(editing.Get, s.Padding(dip0, dip0, dip10), func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(dip12), s.Background(insetColor), s.Radius(dip12), s.Gap(dip8)).Children(func() {
 					v.addressOptions(host, ips.Get, draft)
 				})
 			})
@@ -115,8 +115,8 @@ func (v *desktopShell) addressPriority(host string) {
 			return keyIpAuto
 		}
 	}
-	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Start), s.Gap(3)).Children(func() {
-		ui.Row().Style(rowStyle, s.Gap(5), s.Wrap(true)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(dip0), s.Align(s.Start), s.Gap(dip3)).Children(func() {
+		ui.Row().Style(rowStyle, s.Gap(dip5), s.Wrap(true)).Children(func() {
 			ui.Text(func() string { return v.tr(mode())() }).Style(s.Dynamic(func() s.Attr {
 				switch mode() {
 				case keyIpManual:
@@ -139,7 +139,7 @@ func (v *desktopShell) addressPriority(host string) {
 					return ip
 				}
 				return local().IP
-			}).Style(s.FontSize(12), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
+			}).Style(s.FontSize(fontSize12), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
 		})
 	})
 }
@@ -155,13 +155,13 @@ func (v *desktopShell) addressOptions(host string, ips func() []string, draft *u
 	busy := func() bool { return v.busy.Get() || v.saving.Get() || v.selecting.Get() }
 	ui.Show(func() bool { return v.preferred.Get()[host].ip != emptyString }, func() {
 		line(func() {
-			ui.Text(func() string { return v.tr(keyIpManual)() + doubleSpace + v.preferred.Get()[host].ip }).Style(flexible, s.FontSize(12), s.SingleLine(true)).TooltipTruncated()
+			ui.Text(func() string { return v.tr(keyIpManual)() + doubleSpace + v.preferred.Get()[host].ip }).Style(flexible, s.FontSize(fontSize12), s.SingleLine(true)).TooltipTruncated()
 			v.ioButton(v.tr(keyAutoIp), func() { v.setCandidate(host, emptyString, true, nil) }).Style(settingsAction, s.Background(panelColor)).Disabled(busy)
 		})
 	})
 	ui.Show(v.mapping, func() {
 		result := func() network.LocalResult { return v.localResults.Get()[host] }
-		tested := func() bool { return result().State != "" }
+		tested := func() bool { return result().State != emptyString }
 		options := func() []network.LocalChoice {
 			if !tested() {
 				var raw []network.LocalChoice
@@ -185,7 +185,7 @@ func (v *desktopShell) addressOptions(host string, ips func() []string, draft *u
 			}
 			return v.tr(keyIpAddress)()
 		}).Style(captionStyle)
-		ui.Show(func() bool { return len(options()) == 0 }, func() {
+		ui.Show(func() bool { return len(options()) == emptyCount }, func() {
 			ui.Text(func() string {
 				if tested() {
 					return v.tr(keyLocalNoVerified)()
@@ -196,8 +196,8 @@ func (v *desktopShell) addressOptions(host string, ips func() []string, draft *u
 		ui.For(options, func(p network.LocalChoice) string { return p.IP }, func(p network.LocalChoice) {
 			ip := p.IP
 			line(func() {
-				ui.Column().Style(flexible, s.Gap(3)).Children(func() {
-					ui.Text(ip).Style(s.Width(s.Fill), s.Font(monospaceFont), s.FontSize(12), s.SingleLine(true)).Tooltip(ip)
+				ui.Column().Style(flexible, s.Gap(dip3)).Children(func() {
+					ui.Text(ip).Style(s.Width(s.Fill), s.Font(monospaceFont), s.FontSize(fontSize12), s.SingleLine(true)).Tooltip(ip)
 					if !p.Until.IsZero() {
 						ui.Text(func() string { return v.localSources(p) }).Style(captionStyle, s.Width(s.Fill))
 					}
@@ -218,47 +218,47 @@ func (v *desktopShell) addressOptions(host string, ips func() []string, draft *u
 }
 
 func (v *desktopShell) lookupDetails(result func() network.LocalResult) {
-	ui.Show(func() bool { return len(result().Checks) > 0 }, func() {
+	ui.Show(func() bool { return len(result().Checks) > emptyCount }, func() {
 		preferenceDivider()
 		ui.Text(v.tr(keyLocalChecks)).Style(captionStyle)
-		for _, family := range []string{"IPv4", "IPv6"} {
+		for _, family := range []network.AddressFamily{network.FamilyIPv4, network.FamilyIPv6} {
 			summary := func() string {
 				var parts []string
 				for _, check := range result().Checks {
 					if check.Family != family {
 						continue
 					}
-					label := v.tr(check.Reason)()
-					if check.Status != 0 {
+					label := v.tr(string(check.Reason))()
+					if check.Status != noHTTPStatus {
 						label = fmt.Sprintf(label, check.Status)
 					}
-					parts = append(parts, fmt.Sprintf("%s × %d", label, check.Count))
+					parts = append(parts, fmt.Sprintf(checkCountFormat, label, check.Count))
 				}
 				return strings.Join(parts, wideSlash)
 			}
-			ui.Show(func() bool { return summary() != "" }, func() {
+			ui.Show(func() bool { return summary() != emptyString }, func() {
 				line(func() {
-					ui.Text(family).Style(s.FontSize(12), s.Width(128))
+					ui.Text(string(family)).Style(s.FontSize(fontSize12), s.Width(dip128))
 					ui.Text(summary).Style(captionStyle, flexible)
 				})
 			})
 		}
 	})
 	queries := func() []network.DoHLookup { return result().Lookups }
-	ui.Show(func() bool { return len(queries()) > 0 }, func() {
+	ui.Show(func() bool { return len(queries()) > emptyCount }, func() {
 		preferenceDivider()
 		ui.Text(v.tr(keyLocalLookups)).Style(captionStyle)
-		ui.For(queries, func(q network.DoHLookup) string { return q.Provider + q.Family }, func(q network.DoHLookup) {
+		ui.For(queries, func(q network.DoHLookup) string { return q.Provider + string(q.Family) }, func(q network.DoHLookup) {
 			line(func() {
-				ui.Text(q.Provider+doubleSpace+q.Family).Style(s.FontSize(12), s.Width(128))
+				ui.Text(q.Provider+doubleSpace+string(q.Family)).Style(s.FontSize(fontSize12), s.Width(dip128))
 				ui.Text(func() string {
-					if q.Status != 0 {
-						return fmt.Sprintf(v.tr(q.Reason)(), q.Status)
+					if q.Status != noHTTPStatus {
+						return fmt.Sprintf(v.tr(string(q.Reason))(), q.Status)
 					}
-					if q.Reason != "" {
-						return v.tr(q.Reason)()
+					if q.Reason != emptyString {
+						return v.tr(string(q.Reason))()
 					}
-					if q.Answers == 0 {
+					if q.Answers == emptyCount {
 						return v.tr(keyLocalNoAnswer)()
 					}
 					return fmt.Sprintf(v.tr(keyLocalAnswers)(), q.Answers)
@@ -268,3 +268,7 @@ func (v *desktopShell) lookupDetails(result func() network.LocalResult) {
 		})
 	})
 }
+
+const (
+	checkCountFormat = "%s × %d"
+)

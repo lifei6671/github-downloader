@@ -19,7 +19,7 @@ type refreshCall struct {
 func (s *Service) Bind(ctx context.Context, generation uint64) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
-	if s.closed || generation != s.generation || s.pair.Access == "" {
+	if s.closed || generation != s.generation || s.pair.Access == emptyString {
 		cancel()
 	}
 	stop := context.AfterFunc(s.life, cancel)
@@ -31,7 +31,7 @@ func (s *Service) Get(ctx context.Context, generation uint64, endpoint string) (
 	ctx, cancel := s.Bind(ctx, generation)
 	defer cancel()
 	var rejected string
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := firstIndex; attempt < maxRefreshAttempts; attempt++ {
 		p, err := s.usable(ctx, generation, rejected)
 		if err != nil {
 			return nil, err
@@ -58,8 +58,8 @@ func (s *Service) Get(ctx context.Context, generation uint64, endpoint string) (
 		ref := s.ref
 		s.invalidateLocked()
 		s.mu.Unlock()
-		if ref.Key != "" {
-			save, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		if ref.Key != emptyString {
+			save, stop := context.WithTimeout(context.Background(), saveSeconds*time.Second)
 			defer stop()
 			if s.db.Put(save, settingsKey, ref) != nil {
 				return nil, ErrStorage
@@ -72,7 +72,7 @@ func (s *Service) Get(ctx context.Context, generation uint64, endpoint string) (
 }
 
 func (s *Service) invalidateLocked() {
-	if s.ref.ID == 0 {
+	if s.ref.ID == unsetID {
 		s.ref = pointer{ID: s.pair.AccountID, Login: s.pair.Login, Invalid: true, Client: s.cfg.ID}
 	}
 	s.resetLocked()
@@ -86,17 +86,17 @@ func (s *Service) usable(ctx context.Context, gen uint64, rejected string) (Pair
 		}
 		s.mu.Lock()
 		p := s.pair
-		if gen != s.generation || s.closed || p.Access == "" {
+		if gen != s.generation || s.closed || p.Access == emptyString {
 			s.mu.Unlock()
 			return Pair{}, ErrChanged
 		}
 		f := s.flight
 		if f == nil {
-			if p.Access != rejected && time.Until(p.ExpiresAt) > 2*time.Minute {
+			if p.Access != rejected && time.Until(p.ExpiresAt) > refreshAheadMinutes*time.Minute {
 				s.mu.Unlock()
 				return p, nil
 			}
-			if s.loginCancel != nil || s.candidate.Access != "" {
+			if s.loginCancel != nil || s.candidate.Access != emptyString {
 				s.mu.Unlock()
 				return Pair{}, ErrActive
 			}
@@ -107,7 +107,7 @@ func (s *Service) usable(ctx context.Context, gen uint64, rejected string) (Pair
 			f = &refreshCall{done: make(chan struct{})}
 			s.flight = f
 			s.status = Refreshing
-			s.workers.Add(1)
+			s.workers.Add(singleWorker)
 			go s.refresh(s.life, gen, p, s.ref, f)
 		}
 		s.mu.Unlock()
@@ -124,7 +124,7 @@ func (s *Service) usable(ctx context.Context, gen uint64, rejected string) (Pair
 
 func (s *Service) refresh(life context.Context, gen uint64, p Pair, ref pointer, f *refreshCall) {
 	defer s.workers.Done()
-	ctx, cancel := context.WithTimeout(life, 35*time.Second)
+	ctx, cancel := context.WithTimeout(life, refreshSeconds*time.Second)
 	defer cancel()
 	next, updated, err := s.rotate(ctx, p, ref)
 	s.mu.Lock()
@@ -142,7 +142,7 @@ func (s *Service) refresh(life context.Context, gen uint64, p Pair, ref pointer,
 		s.pair = next
 		s.status = s.idle()
 	case errors.Is(err, ErrStorage):
-		if next.Access != "" {
+		if next.Access != emptyString {
 			// The previous pair is unusable. Only a user choice can resume.
 			s.resetLocked()
 			s.candidate = next
@@ -162,7 +162,7 @@ func (s *Service) refresh(life context.Context, gen uint64, p Pair, ref pointer,
 // rotation. A crash or a lost response must not replay the old refresh.
 func (s *Service) rotate(ctx context.Context, p Pair, ref pointer) (Pair, pointer, error) {
 	held := ref
-	if ref.Key != "" {
+	if ref.Key != emptyString {
 		held.Invalid = true
 		s.writer <- struct{}{}
 		deferUnlock := func() { <-s.writer }
@@ -173,7 +173,7 @@ func (s *Service) rotate(ctx context.Context, p Pair, ref pointer) (Pair, pointe
 		deferUnlock()
 	}
 	next, err := s.cfg.Rotate(ctx, s.net, p)
-	if ref.Key == "" {
+	if ref.Key == emptyString {
 		return next, ref, err
 	}
 	s.writer <- struct{}{}
@@ -196,3 +196,10 @@ func (s *Service) rotate(ctx context.Context, p Pair, ref pointer) (Pair, pointe
 	}
 	return next, ref, nil
 }
+
+const (
+	maxRefreshAttempts  = 2
+	refreshAheadMinutes = 2
+	refreshSeconds      = 35
+	saveSeconds         = 5
+)

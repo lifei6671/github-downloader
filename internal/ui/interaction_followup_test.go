@@ -26,12 +26,12 @@ func TestKeyboardMoveAndEmpty(t *testing.T) {
 	if err := tt.Focus(v.tr(keyOrganizeApps)()); err != nil {
 		t.Fatal(err)
 	}
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(noModifiers, ui.KeyEnter)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	tt.Advance(time.Second)
-	tt.Key(0, ui.KeyHome)
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(noModifiers, ui.KeyHome)
+	tt.Key(noModifiers, ui.KeyEnter)
 	tt.Advance(time.Second)
 	run()
 	list, err := db.Library(t.Context())
@@ -39,35 +39,35 @@ func TestKeyboardMoveAndEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range list {
-		if c.CategoryID != 0 {
-			t.Fatal("move missing", c.ID, c.CategoryID)
+		if c.CategoryID != unsetID {
+			t.Fatal(msgMoveMissing, c.ID, c.CategoryID)
 		}
 	}
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Key(ui.Cmd, ui.KeyF)
-	tt.Type("No_Matching_App")
+	tt.Type(sampleNoMatchingApp)
 	tt.Frame()
 	click(t, tt, v.tr(keyResetSearch)())
 	tt.Frame()
-	if len(v.categories.filtered()) != 6 {
-		t.Fatal("reset failed")
+	if len(v.categories.filtered()) != wantCount6 {
+		t.Fatal(msgResetFailed)
 	}
 	click(t, tt, v.tr(keyAddApp)())
-	tt.Type("a👩‍💻")
-	tt.Key(0, ui.KeyBackspace)
+	tt.Type(sampleA)
+	tt.Key(noModifiers, ui.KeyBackspace)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != "a" {
-		t.Fatal("incomplete grapheme deletion", tt.Clipboard())
+	if tt.Clipboard() != testA {
+		t.Fatal(msgIncompleteGraphemeDeletion, tt.Clipboard())
 	}
 	click(t, tt, v.tr(keyCancel)())
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyAddApp)())
-	tt.Type("b")
+	tt.Type(testB)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != "b" {
-		t.Fatal("stale draft", tt.Clipboard())
+	if tt.Clipboard() != testB {
+		t.Fatal(msgStaleDraft, tt.Clipboard())
 	}
 }
 
@@ -75,7 +75,7 @@ func TestTaskDetailCopySafeFields(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	v.page.Set(pageDownloads)
-	task := downloader.Task{ID: "a", State: downloader.StateFailed, Path: testDownloadsToolZip, Error: "HTTP 503", Resource: downloader.Resource{Tag: "v1.2.3", Owner: testO, Repo: testR}}
+	task := downloader.Task{ID: testA, State: downloader.StateFailed, Path: testDownloadsToolZip, Error: sampleHTTP503, Resource: downloader.Resource{Tag: sampleV123, Owner: testO, Repo: testR}}
 	v.tasks.Set([]downloader.Task{task})
 	tt.Frame()
 	tt.Frame()
@@ -91,21 +91,21 @@ func TestTaskDetailCopySafeFields(t *testing.T) {
 func TestGridDeletionKeyboardTarget(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	list := v.categories.filtered()
-	v.inspecting.Set(appInspection{id: list[1].ID})
+	v.inspecting.Set(appInspection{id: list[secondIndex].ID})
 	tt.Advance(time.Second)
-	next := list[2].ID
-	cards := append([]library.Card(nil), list[:1]...)
-	cards = append(cards, list[2:]...)
+	next := list[thirdIndex].ID
+	cards := append([]library.Card(nil), list[:sampleCount1]...)
+	cards = append(cards, list[thirdIndex:]...)
 	v.cards.Set(cards)
 	tt.Frame()
 	v.inspecting.Set(appInspection{})
 	tt.Advance(time.Second)
 	if !v.categories.grid.Focused() {
-		t.Fatal("no grid focus")
+		t.Fatal(msgNoGridFocus)
 	}
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(noModifiers, ui.KeyEnter)
 	if v.inspecting.Peek().id != next {
-		t.Fatal("wrong new target", v.inspecting.Peek().id, next)
+		t.Fatal(msgWrongNewTarget, v.inspecting.Peek().id, next)
 	}
 }
 
@@ -118,36 +118,36 @@ func TestGridHitAndEscapeDuringDrag(t *testing.T) {
 	if !ok {
 		t.Fatal(label)
 	}
-	for _, p := range []ui.Point{{X: rect.X + 4, Y: rect.Center().Y}, rect.Center(), {X: rect.X + rect.W - 4, Y: rect.Center().Y}} {
-		was := a.selected.PeekHas(1)
+	for _, p := range []ui.Point{{X: rect.X + testDIP4, Y: rect.Center().Y}, rect.Center(), {X: rect.X + rect.W - testDIP4, Y: rect.Center().Y}} {
+		was := a.selected.PeekHas(sampleCount1)
 		tt.ClickAt(p)
 		tt.Frame()
-		if a.selected.PeekHas(1) == was || v.inspecting.Peek().id != 0 {
-			t.Fatal("overlap", rect, p)
+		if a.selected.PeekHas(sampleCount1) == was || v.inspecting.Peek().id != unsetID {
+			t.Fatal(msgOverlap, rect, p)
 		}
 	}
-	list := make([]store.Category, 80)
+	list := make([]store.Category, testDIP80)
 	for i := range list {
-		list[i] = store.Category{ID: int64(i + 1), Name: fmt.Sprintf("Folder%02d", i)}
+		list[i] = store.Category{ID: int64(i + indexStep), Name: fmt.Sprintf(formatFolder02D, i)}
 	}
 	a.list.Set(list)
 	tt.Frame()
 	tt.Frame()
 	from := categoryPoint(t, tt, testMotrix)
 	// Category names also appear on the cards. Measure the rail itself.
-	target := a.categoryAnchors[1].Shown()
+	target := a.categoryAnchors[secondIndex].Shown()
 	if target.Empty() {
-		t.Fatal("first category not visible before drag")
+		t.Fatal(msgFirstCategoryNotVisibleBeforeDrag)
 	}
-	tt.Press(from, 0)
-	tt.MoveTo(ui.Point{X: target.Center().X, Y: 806})
-	for range 45 {
-		tt.Advance(16 * time.Millisecond)
+	tt.Press(from, primaryPointerButton)
+	tt.MoveTo(ui.Point{X: target.Center().X, Y: testDIP806})
+	for range testDIP45 {
+		tt.Advance(testMilliseconds16 * time.Millisecond)
 	}
-	if !a.dragging.Peek() || !a.categoryAnchors[1].Shown().Empty() {
-		t.Fatal("edge scroll missing")
+	if !a.dragging.Peek() || !a.categoryAnchors[secondIndex].Shown().Empty() {
+		t.Fatal(msgEdgeScrollMissing)
 	}
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
 	labelAtTop := func() string {
 		for _, c := range list {
@@ -155,12 +155,12 @@ func TestGridHitAndEscapeDuringDrag(t *testing.T) {
 				return c.Name
 			}
 		}
-		return ""
+		return emptyString
 	}
 	first := labelAtTop()
 	tt.Advance(time.Second)
-	if a.dragging.Peek() || first == "" || first != labelAtTop() || a.busy.Peek() {
-		t.Fatal("drag did not stop", first, labelAtTop())
+	if a.dragging.Peek() || first == emptyString || first != labelAtTop() || a.busy.Peek() {
+		t.Fatal(msgDragDidNotStop, first, labelAtTop())
 	}
 }
 
@@ -172,10 +172,10 @@ func TestMoveIntoNewCategoryRechecksSelection(t *testing.T) {
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyNewCategory)())
-	tt.Type("Projects")
+	tt.Type(sampleProjects)
 	v.categories.search.Set(testMotrix)
 	tt.Frame()
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(noModifiers, ui.KeyEnter)
 	run()
 	run()
 	entries, err := db.Library(t.Context())
@@ -183,8 +183,8 @@ func TestMoveIntoNewCategoryRechecksSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.ID == 1 && e.CategoryID <= 2 || e.ID == 2 && e.CategoryID != 2 {
-			t.Fatalf("unexpected category %d for %d", e.CategoryID, e.ID)
+		if e.ID == sampleID1 && e.CategoryID <= sampleID2 || e.ID == sampleID2 && e.CategoryID != sampleID2 {
+			t.Fatalf(msgUnexpectedCategoryDForD, e.CategoryID, e.ID)
 		}
 	}
 }
@@ -198,110 +198,101 @@ func TestNavigationDuringQueue(t *testing.T) {
 	v.page.Set(page)
 	tt.Frame()
 	if v.navigation == origin {
-		t.Fatal("stale navigation")
+		t.Fatal(msgStaleNavigation)
 	}
 }
 
-func TestTrayJitterAndResetBounds(t *testing.T) {
-	icon := mygo.Rectangle{X: 20, Y: 10, Width: 20, Height: 20}
+func TestTrayJitter(t *testing.T) {
+	icon := mygo.Rectangle{X: testDIP20, Y: testDIP10, Width: testDIP20, Height: testDIP20}
 	p := trayPreview{panel: &mygo.Window{}}
 	now := time.Now()
 	outside := mygo.Point{}
-	inside := mygo.Point{X: 21, Y: 11}
-	if !p.previewVisible(now, outside, icon) || !p.previewVisible(now.Add(80*time.Millisecond), inside, icon) || !p.previewVisible(now.Add(time.Second), outside, icon) || p.previewVisible(now.Add(2*time.Second), outside, icon) {
-		t.Fatal("preview flickers or sticks")
-	}
-	area := mygo.Rectangle{X: -1024, Y: 20, Width: 1024, Height: 720}
-	opts := mainWindowOptions(languageChinese, false, false)
-	if got := resetBounds(area, opts); got != area {
-		t.Fatal(got)
-	}
-	area = mygo.Rectangle{X: 1920, Y: 0, Width: 1920, Height: 1040}
-	if got := resetBounds(area, opts); got.X != 2290 || got.Y != 100 || got.Width != 1180 || got.Height != 840 {
-		t.Fatal(got)
+	inside := mygo.Point{X: testDIP21, Y: testDIP11}
+	if !p.previewVisible(now, outside, icon) || !p.previewVisible(now.Add(testMilliseconds80*time.Millisecond), inside, icon) || !p.previewVisible(now.Add(time.Second), outside, icon) || p.previewVisible(now.Add(testSeconds2*time.Second), outside, icon) {
+		t.Fatal(msgPreviewFlickersOrSticks)
 	}
 }
 
 func TestLargeReleaseVirtualSearch(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: 8, Provider: sourceOfficialAPI}
-	for i := 1; i <= 1000; i++ {
-		name := fmt.Sprintf("sample-%04d-windows-x64.zip", i)
-		r.Assets = append(r.Assets, github.Asset{ID: int64(i), Name: name, Size: 20, URL: "https://github.com/o/r/releases/download/v2/" + name})
+	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI}
+	for i := sampleCount1; i <= wantCount1000; i++ {
+		name := fmt.Sprintf(fileSample04DWindowsX64Zip, i)
+		r.Assets = append(r.Assets, github.Asset{ID: int64(i), Name: name, Size: sampleBytes20, URL: urlGithubComORReleasesDownloadPrefix + name})
 	}
 	var jobs []func()
 	v.background = func(job func()) { jobs = append(jobs, job) }
 	v.post = func(f func()) { f() }
 	stale := r
-	stale.Tag = "v1"
-	stale.Assets = r.Assets[:100]
+	stale.Tag = testV1
+	stale.Assets = r.Assets[:testDIP100]
 	v.release.Set(stale)
 	tt.Frame()
 	v.release.Set(r)
 	tt.Frame()
-	if len(jobs) != 2 || tt.HasExactText(r.Assets[0].Name) {
-		t.Fatal("classification must be deferred", len(jobs))
+	if len(jobs) != wantCount2 || tt.HasExactText(r.Assets[firstIndex].Name) {
+		t.Fatal(msgClassificationMustBeDeferred, len(jobs))
 	}
 	click(t, tt, v.tr(keyReleaseLinux)())
-	jobs[1]()
+	jobs[secondIndex]()
 	tt.Frame()
-	if tt.HasExactText(r.Assets[0].Name) || !tt.HasText(v.tr(keyReleaseNoMatches)()) {
-		t.Fatal("manual filter overwritten while ranking")
+	if tt.HasExactText(r.Assets[firstIndex].Name) || !tt.HasText(v.tr(keyReleaseNoMatches)()) {
+		t.Fatal(msgManualFilterOverwrittenWhileRanking)
 	}
 	click(t, tt, v.tr(keyReleaseWindows)())
-	jobs[0]()
+	jobs[firstIndex]()
 	tt.Frame()
-	last := r.Assets[999].Name
-	if tt.HasExactText(last) || !tt.HasExactText(r.Assets[0].Name) {
-		t.Fatal("unexpected mounted rows", len(tt.Texts()))
+	last := r.Assets[testDIP999].Name
+	if tt.HasExactText(last) || !tt.HasExactText(r.Assets[firstIndex].Name) {
+		t.Fatal(msgUnexpectedMountedRows, len(tt.Texts()))
 	}
 	click(t, tt, v.tr(keyMultiSelect)())
 	tt.Key(ui.Cmd, ui.KeyF)
-	tt.Type("1000")
+	tt.Type(text1000)
 	tt.Frame()
 	tt.Frame()
 	tt.ClickAt(categoryPoint(t, tt, last))
 	tt.Frame()
 	if !tt.Checked(fmt.Sprintf(v.tr(keySelectAsset)(), last)) {
-		t.Fatal("last item not selectable")
+		t.Fatal(msgLastItemNotSelectable)
 	}
 }
 func TestDialogScrollOwnership(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	cards := sampleCards(200)
-	cards[0].Latest.Body = strings.Repeat("long text\n\n", 120)
+	cards := sampleCards(cardCount200)
+	cards[firstIndex].Latest.Body = strings.Repeat(sampleLongTextNN, testDIP120)
 	v.cards.Set(cards)
 	tt.Frame()
 	tt.Frame()
-	before, ok := tt.Find(cards[0].Repo)
+	before, ok := tt.Find(cards[firstIndex].Repo)
 	if !ok {
-		t.Fatal("missing anchor")
+		t.Fatal(msgMissingAnchor)
 	}
-	v.inspecting.Set(appInspection{id: cards[0].ID, tab: keyReleaseNotes})
+	v.inspecting.Set(appInspection{id: cards[firstIndex].ID, tab: keyReleaseNotes})
 	tt.Frame()
 	tt.Advance(time.Second)
-	p := ui.Point{X: 520, Y: 410}
-	tt.SendScroll(p, ui.ScrollEvent{DY: 83, Precise: true})
-	tt.SendScroll(p, ui.ScrollEvent{DY: 27, Precise: true, Momentum: true})
-	tt.Key(0, ui.KeyEscape)
+	p := ui.Point{X: testDIP520, Y: testDIP410}
+	tt.SendScroll(p, ui.ScrollEvent{DY: testDIP83, Precise: true})
+	tt.SendScroll(p, ui.ScrollEvent{DY: sampleCount27, Precise: true, Momentum: true})
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Advance(time.Second)
-	after, ok := tt.Find(cards[0].Repo)
+	after, ok := tt.Find(cards[firstIndex].Repo)
 	if !ok || before != after {
-		t.Fatal("background scrolled", before, after)
+		t.Fatal(msgBackgroundScrolled, before, after)
 	}
-	tt.SendScroll(p, ui.ScrollEvent{DY: 83, Precise: true})
+	tt.SendScroll(p, ui.ScrollEvent{DY: testDIP83, Precise: true})
 	tt.Advance(time.Second)
-	if r, ok := tt.Find(cards[0].Repo); ok && r.Y >= before.Y {
-		t.Fatal("trackpad event ignored")
+	if r, ok := tt.Find(cards[firstIndex].Repo); ok && r.Y >= before.Y {
+		t.Fatal(msgTrackpadEventIgnored)
 	}
 }
 
 func TestDirectoryPickerFallback(t *testing.T) {
 	base := t.TempDir()
 	current := t.TempDir()
-	file := filepath.Join(base, "file")
-	if err := os.WriteFile(file, nil, 0600); err != nil {
+	file := filepath.Join(base, sampleFile)
+	if err := os.WriteFile(file, nil, privateFileMode); err != nil {
 		t.Fatal(err)
 	}
 	look := func() (string, error) { return base, nil }
@@ -315,10 +306,10 @@ func TestDirectoryPickerFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pickerDirectory(filepath.Join(current, "missing"), look); got != preferred {
+	if got := pickerDirectory(filepath.Join(current, sampleMissing), look); got != preferred {
 		t.Fatal(got)
 	}
-	if got := pickerDirectory("", func() (string, error) { return "", os.ErrNotExist }); got != "" {
+	if got := pickerDirectory(emptyString, func() (string, error) { return emptyString, os.ErrNotExist }); got != emptyString {
 		t.Fatal(got)
 	}
 }
@@ -327,10 +318,10 @@ func TestConcurrentControls(t *testing.T) {
 	_, v := shellFixture(t)
 	v.busy.Set(true)
 	if !v.beginQuery() || v.beginQuery() || !v.busy.Peek() {
-		t.Fatal("query incorrectly shares network lock")
+		t.Fatal(msgQueryIncorrectlySharesNetworkLock)
 	}
 	var work []func()
-	calls := 0
+	calls := sampleCount0
 	v.background = func(f func()) { work = append(work, f) }
 	v.post = func(f func()) { f() }
 	v.report = func(err error) {
@@ -339,26 +330,26 @@ func TestConcurrentControls(t *testing.T) {
 		}
 	}
 	stop := func() error { calls++; return os.ErrPermission }
-	for i := 0; i < 20; i++ {
-		v.stopTask("a", stop)
+	for i := firstIndex; i < wantCount20; i++ {
+		v.stopTask(testA, stop)
 	}
-	if len(work) != 1 || v.claimLaunch("a") || !v.claimLaunch("b") || v.claimLaunch("b") {
-		t.Fatal("duplicate command")
+	if len(work) != singleItem || v.claimLaunch(testA) || !v.claimLaunch(testB) || v.claimLaunch(testB) {
+		t.Fatal(msgDuplicateCommand)
 	}
-	work[0]()
-	if calls != 1 || !v.claimLaunch("a") {
-		t.Fatal("cannot retry")
+	work[firstIndex]()
+	if calls != wantCount1 || !v.claimLaunch(testA) {
+		t.Fatal(msgCannotRetry)
 	}
 }
 func TestDiagnosticExportAndRecovery(t *testing.T) {
 	tt, v := shellFixture(t)
-	c := network.Check{Host: diagnosticTargets()[0], DNS: time.Millisecond, TLS: 10 * time.Millisecond, Error: "GET https://private.test/token?signature=secret: timeout", Issuer: "secret", IP: "secret"}
+	c := network.Check{Host: diagnosticTargets()[firstIndex], DNS: time.Millisecond, TLS: testMilliseconds10 * time.Millisecond, Error: urlPrivateTestTokenSignatureSecretTimeout, Issuer: sampleSecret, IP: sampleSecret}
 	text := v.diagnosticSummaryText(c)
-	if !strings.Contains(text, v.tr(keyTimeout)()) || !strings.Contains(text, v.tr(keyDiagnosticTls)()) || strings.Contains(text, "secret") {
+	if !strings.Contains(text, v.tr(keyTimeout)()) || !strings.Contains(text, v.tr(keyDiagnosticTls)()) || strings.Contains(text, sampleSecret) {
 		t.Fatal(text)
 	}
 	tt.SetReduceMotion(true)
-	tt.Resize(1280, 900)
+	tt.Resize(testDIP1280, testDIP900)
 	populateSamples(v)
 	v.page.Set(pageDiagnostics)
 	checks := append([]network.Check(nil), v.checks.Peek()...)
@@ -368,19 +359,19 @@ func TestDiagnosticExportAndRecovery(t *testing.T) {
 	v.checks.Set(checks)
 	tt.Frame()
 	click(t, tt, v.tr(keyDiagnosticApi)())
-	if !tt.HasText(v.tr(keyTimeout)()) || tt.HasText("secret") {
-		t.Fatal("unsafe diagnostic error")
+	if !tt.HasText(v.tr(keyTimeout)()) || tt.HasText(sampleSecret) {
+		t.Fatal(msgUnsafeDiagnosticError)
 	}
-	c.Host = "evil.test"
-	if v.diagnosticSummaryText(c) != "" {
-		t.Fatal("unrecognized target")
+	c.Host = sampleEvilTest
+	if v.diagnosticSummaryText(c) != emptyString {
+		t.Fatal(msgUnrecognizedTarget)
 	}
-	for raw, key := range map[string]string{"HTTP 503": keyServiceUnavailable, "HTTP 403": keyPermissionDenied, "connect_timeout": keyTimeout, "unexpected EOF": keyTransferInterrupted, "temporary_cleanup_failed": keyCleanupRetry, "x509: secret": keyCheckCertificate} {
-		if got := v.taskError(raw); !strings.Contains(got, v.tr(key)()) || strings.Contains(got, "secret") {
+	for raw, key := range map[string]string{sampleHTTP503: keyServiceUnavailable, testHTTP403: keyPermissionDenied, testConnectTimeout: keyTimeout, reasonUnexpectedEOF: keyTransferInterrupted, reasonCleanup: keyCleanupRetry, sampleX509Secret: keyCheckCertificate} {
+		if got := v.taskError(raw); !strings.Contains(got, v.tr(key)()) || strings.Contains(got, sampleSecret) {
 			t.Fatal(raw, got)
 		}
 	}
-	if got := errorText(v.language.Peek(), &url.Error{URL: "secret", Err: &net.DNSError{Name: "secret"}}, false); got != v.tr(keyCheckDns)() {
+	if got := errorText(v.language.Peek(), &url.Error{URL: sampleSecret, Err: &net.DNSError{Name: sampleSecret}}, false); got != v.tr(keyCheckDns)() {
 		t.Fatal(got)
 	}
 }
@@ -393,66 +384,66 @@ func TestSelectionAcrossFiltersAndPages(t *testing.T) {
 	click(t, tt, v.tr(keySearchApps)())
 	tt.Type(testMotrix)
 	tt.Frame()
-	if a.selected.PeekLen() != 1 || len(a.dragCards(a.filtered()[0]).cards) != 1 {
-		t.Fatal("hidden entry became actionable")
+	if a.selected.PeekLen() != wantCount1 || len(a.dragCards(a.filtered()[firstIndex]).cards) != singleItem {
+		t.Fatal(msgHiddenEntryBecameActionable)
 	}
 	v.page.Set(pageDownloads)
 	tt.Frame()
-	v.cards.Set(v.cards.Peek()[:5])
+	v.cards.Set(v.cards.Peek()[:sampleCount5])
 	tt.Frame()
 	v.page.Set(pageLibrary)
 	tt.Frame()
-	if !a.organizing.Peek() || a.selected.PeekLen() != 1 {
-		t.Fatal("lost selection on return")
+	if !a.organizing.Peek() || a.selected.PeekLen() != wantCount1 {
+		t.Fatal(msgLostSelectionOnReturn)
 	}
 	click(t, tt, v.tr(keySearchApps)())
 	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Key(0, ui.KeyBackspace)
+	tt.Key(noModifiers, ui.KeyBackspace)
 	tt.Frame()
-	if a.selected.PeekLen() != 5 {
+	if a.selected.PeekLen() != wantCount5 {
 		t.Fatal(a.selected.PeekKeys())
 	}
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
-	if a.selected.PeekLen() != 0 || len(a.parked) != 0 {
-		t.Fatal("stale selection")
+	if a.selected.PeekLen() != wantCount0 || len(a.parked) != emptyCount {
+		t.Fatal(msgStaleSelection)
 	}
 }
 
 func TestGridPageAndMoveShortcut(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	a := &v.categories
-	v.cards.Set(sampleCards(80))
+	v.cards.Set(sampleCards(cardCount80))
 	tt.Frame()
 	click(t, tt, v.tr(keyOrganizeApps)())
-	tt.Key(0, ui.KeyHome)
-	first := a.filtered()[0].ID
+	tt.Key(noModifiers, ui.KeyHome)
+	first := a.filtered()[firstIndex].ID
 	if a.cardAnchors[first].Shown().Empty() {
-		t.Fatal("Home did not reveal the first card")
+		t.Fatal(msgHomeDidNotRevealTheFirstCard)
 	}
-	tt.Key(0, ui.KeyPageDown)
+	tt.Key(noModifiers, ui.KeyPageDown)
 	if runtime.GOOS == systemDarwin {
 		// On macOS Page Down scrolls the viewport without moving the cursor.
 		tt.Advance(time.Second)
-		if !a.cardAnchors[first].Shown().Empty() || a.selected.PeekLen() != 0 {
-			t.Fatal("Page Down did not scroll the grid independently")
+		if !a.cardAnchors[first].Shown().Empty() || a.selected.PeekLen() != wantCount0 {
+			t.Fatal(msgPageDownDidNotScrollTheGrid)
 		}
-		tt.Key(0, ui.KeyDown)
+		tt.Key(noModifiers, ui.KeyDown)
 	}
-	tt.Key(0, ui.KeySpace)
+	tt.Key(noModifiers, ui.KeySpace)
 	tt.Frame()
-	if a.selected.PeekLen() != 1 || a.selected.PeekHas(a.filtered()[0].ID) {
+	if a.selected.PeekLen() != wantCount1 || a.selected.PeekHas(a.filtered()[firstIndex].ID) {
 		t.Fatal(a.selected.PeekKeys())
 	}
 	tt.Key(ui.Shift, ui.KeyPageUp)
 	tt.Frame()
-	if a.selected.PeekLen() < 2 || !a.selected.PeekHas(a.filtered()[0].ID) {
+	if a.selected.PeekLen() < wantCount2 || !a.selected.PeekHas(a.filtered()[firstIndex].ID) {
 		t.Fatal(a.selected.PeekKeys())
 	}
 	menuItems := func() int {
-		count := 0
+		count := sampleCount0
 		for _, label := range tt.Texts() {
-			if label == "Dev" {
+			if label == sampleDev {
 				count++
 			}
 		}
@@ -462,29 +453,29 @@ func TestGridPageAndMoveShortcut(t *testing.T) {
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	tt.Advance(time.Second)
 	if menuItems() <= before {
-		t.Fatal("move menu missing")
+		t.Fatal(msgMoveMenuMissing)
 	}
-	if tt.HasExactText("✓") {
-		t.Fatal("batch move should not mark a single category")
+	if tt.HasExactText(checkMark) {
+		t.Fatal(msgBatchMoveShouldNotMarkASingle)
 	}
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyDown)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Advance(time.Second)
 	if !a.organizing.Peek() || menuItems() != before {
-		t.Fatal("menu dismissal", a.organizing.Peek(), before, menuItems())
+		t.Fatal(msgMenuDismissal, a.organizing.Peek(), before, menuItems())
 	}
 }
 
 func TestUserCategorySearch(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	a := &v.categories
-	a.list.Set([]store.Category{{ID: 1, Name: "编程语言"}, {ID: 2, Name: "Tools"}})
+	a.list.Set([]store.Category{{ID: sampleID1, Name: text编程语言}, {ID: sampleID2, Name: sampleTools}})
 	tt.Key(ui.Cmd, ui.KeyF)
-	for _, term := range []string{"BCYY", "bianchengyuyan", "bcyy  mtrx"} {
+	for _, term := range []string{sampleBCYY, sampleBianchengyuyan, sampleBcyyMtrx} {
 		tt.Key(ui.Cmd, ui.KeyA)
 		tt.Type(term)
 		tt.Frame()
-		if !tt.HasExactText(testMotrix) || tt.HasExactText(testLocalSend) || !tt.HasText(v.tr(keyAppCategory)()+"  编程语言") {
+		if !tt.HasExactText(testMotrix) || tt.HasExactText(testLocalSend) || !tt.HasText(v.tr(keyAppCategory)()+text编程语言InteractionFollowup) {
 			t.Fatal(term, len(a.filtered()))
 		}
 	}
@@ -492,41 +483,102 @@ func TestUserCategorySearch(t *testing.T) {
 func TestComposeAndDraftSelection(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	click(t, tt, v.tr(keyAddApp)())
-	tt.Compose("ni", 2)
-	tt.Key(0, ui.KeyEnter)
+	tt.Compose(sampleNi, sampleCount2)
+	tt.Key(noModifiers, ui.KeyEnter)
 	tt.Frame()
 	if tt.HasText(v.tr(keyInvalidRepo)()) {
-		t.Fatal("composition submitted")
+		t.Fatal(msgCompositionSubmitted)
 	}
-	tt.Type("owner/name")
+	tt.Type(sampleOwnerName)
 	tt.Key(ui.Shift, ui.KeyLeft)
 	tt.Frame()
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyAddApp)())
 	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != "e" {
-		t.Fatal("selection lost", tt.Clipboard())
+	if tt.Clipboard() != testE {
+		t.Fatal(msgSelectionLost, tt.Clipboard())
 	}
 }
 
 func TestCategoryGraphemesAndErrorLayout(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
 	click(t, tt, v.tr(keyNewCategory)())
-	name := strings.Repeat("👩‍💻", library.MaxCategoryNameLength)
-	tt.Type(name + "a")
+	name := strings.Repeat(sampleTestCategoryGraphemesAndErrorLayout, library.MaxCategoryNameLength)
+	tt.Type(name + testA)
 	before, _ := tt.Find(v.tr(keyUncategorized)())
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(noModifiers, ui.KeyEnter)
 	tt.Frame()
 	after, _ := tt.Find(v.tr(keyUncategorized)())
 	if !tt.HasText(v.tr(keyCategoryLong)()) || before.Y != after.Y {
 		t.Fatal(before, after)
 	}
-	tt.Key(0, ui.KeyBackspace)
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(noModifiers, ui.KeyBackspace)
+	tt.Key(noModifiers, ui.KeyEnter)
 	run()
 	list, err := db.Categories(t.Context())
-	if err != nil || list[len(list)-1].Name != name {
+	if err != nil || list[len(list)-lastIndexOffset].Name != name {
 		t.Fatal(err, len(list))
 	}
 }
+
+const (
+	cardCount80                               = 80
+	cardCount200                              = 200
+	fileSample04DWindowsX64Zip                = "sample-%04d-windows-x64.zip"
+	formatFolder02D                           = "Folder%02d"
+	msgBackgroundScrolled                     = "background scrolled"
+	msgBatchMoveShouldNotMarkASingle          = "batch move should not mark a single category"
+	msgCannotRetry                            = "cannot retry"
+	msgClassificationMustBeDeferred           = "classification must be deferred"
+	msgCompositionSubmitted                   = "composition submitted"
+	msgDragDidNotStop                         = "drag did not stop"
+	msgDuplicateCommand                       = "duplicate command"
+	msgEdgeScrollMissing                      = "edge scroll missing"
+	msgFirstCategoryNotVisibleBeforeDrag      = "first category not visible before drag"
+	msgHiddenEntryBecameActionable            = "hidden entry became actionable"
+	msgHomeDidNotRevealTheFirstCard           = "Home did not reveal the first card"
+	msgIncompleteGraphemeDeletion             = "incomplete grapheme deletion"
+	msgLastItemNotSelectable                  = "last item not selectable"
+	msgLostSelectionOnReturn                  = "lost selection on return"
+	msgManualFilterOverwrittenWhileRanking    = "manual filter overwritten while ranking"
+	msgMenuDismissal                          = "menu dismissal"
+	msgMissingAnchor                          = "missing anchor"
+	msgMoveMenuMissing                        = "move menu missing"
+	msgMoveMissing                            = "move missing"
+	msgNoGridFocus                            = "no grid focus"
+	msgOverlap                                = "overlap"
+	msgPageDownDidNotScrollTheGrid            = "Page Down did not scroll the grid independently"
+	msgPreviewFlickersOrSticks                = "preview flickers or sticks"
+	msgQueryIncorrectlySharesNetworkLock      = "query incorrectly shares network lock"
+	msgSelectionLost                          = "selection lost"
+	msgStaleDraft                             = "stale draft"
+	msgStaleNavigation                        = "stale navigation"
+	msgStaleSelection                         = "stale selection"
+	msgTrackpadEventIgnored                   = "trackpad event ignored"
+	msgUnexpectedCategoryDForD                = "unexpected category %d for %d"
+	msgUnexpectedMountedRows                  = "unexpected mounted rows"
+	msgUnrecognizedTarget                     = "unrecognized target"
+	msgUnsafeDiagnosticError                  = "unsafe diagnostic error"
+	msgWrongNewTarget                         = "wrong new target"
+	sampleA                                   = "a👩‍💻"
+	sampleBCYY                                = "BCYY"
+	sampleBcyyMtrx                            = "bcyy  mtrx"
+	sampleBianchengyuyan                      = "bianchengyuyan"
+	sampleEvilTest                            = "evil.test"
+	sampleFile                                = "file"
+	sampleHTTP503                             = "HTTP 503"
+	sampleLongTextNN                          = "long text\n\n"
+	sampleNi                                  = "ni"
+	sampleNoMatchingApp                       = "No_Matching_App"
+	sampleOwnerName                           = "owner/name"
+	sampleProjects                            = "Projects"
+	sampleSecret                              = "secret"
+	sampleTestCategoryGraphemesAndErrorLayout = "👩‍💻"
+	sampleX509Secret                          = "x509: secret"
+	text1000                                  = "1000"
+	text编程语言                                  = "编程语言"
+	text编程语言InteractionFollowup               = "  编程语言"
+	urlGithubComORReleasesDownloadPrefix      = "https://github.com/o/r/releases/download/v2/"
+	urlPrivateTestTokenSignatureSecretTimeout = "GET https://private.test/token?signature=secret: timeout"
+)

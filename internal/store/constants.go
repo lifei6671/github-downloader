@@ -27,3 +27,20 @@ const (
 	extLock      = ".lock"
 	sqliteDriver = "sqlite"
 )
+
+// Shared values
+const (
+	decimalBase     = 10
+	emptyCount      = 0
+	firstIndex      = 0
+	initialRevision = 0
+	lastIndexOffset = 1
+	privateDirMode  = 0700
+	privateFileMode = 0600
+	unsetID         = 0
+)
+
+const (
+	emptyString = ""
+	oneRow      = 1
+)

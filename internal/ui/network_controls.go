@@ -33,7 +33,7 @@ func (p latencyPalette) color(d time.Duration, failed bool) s.Color {
 	switch {
 	case failed:
 		return p.failed
-	case d <= 0:
+	case d <= noDelay:
 		return p.unknown
 	case d <= greenLimit:
 		return p.fast
@@ -45,11 +45,11 @@ func (p latencyPalette) color(d time.Duration, failed bool) s.Color {
 }
 
 func checkColor(c network.Check) s.Color {
-	return latencyInk.color(c.Duration, c.Error != emptyString || c.Status != 0 && !passed(c))
+	return latencyInk.color(c.Duration, c.Error != emptyString || c.Status != noHTTPStatus && !passed(c))
 }
 
 func phase(t time.Duration) string {
-	if t <= 0 {
+	if t <= noDelay {
 		return emDash
 	}
 	return fmt.Sprintf(preciseMillisecondFormat, float64(t)/float64(time.Millisecond))
@@ -115,7 +115,7 @@ func (v *desktopShell) runChecks(host string) {
 			next := withCheck(items, result)
 			items = next
 			// Show progress, but never replace a complete report with a partial run.
-			if i == len(targets)-1 {
+			if i == len(targets)-lastIndexOffset {
 				if err := v.app.SaveChecks(ctx, next); err != nil && ctx.Err() == nil {
 					v.report(err)
 				}
@@ -168,10 +168,10 @@ func (v *desktopShell) clearChecks(done func(string)) {
 }
 
 func (v *desktopShell) diagnosticTools() {
-	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Shrink(0),
-		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 100 * time.Millisecond}),
-		s.Enter(s.Opacity(0), s.X(5)), s.Exit(s.Opacity(0), s.X(5))).Children(func() {
-		v.feedbackButton(v.tr(keyClearResults), v.clearChecks).Style(controlStyle, s.FontSize(12), s.Padding(0, 10), s.Height(28)).Disabled(v.checking)
+	ui.Row().Style(s.Gap(dip8), s.Align(s.Center), s.Shrink(dip0),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionMillis160 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: motionMillis100 * time.Millisecond}),
+		s.Enter(s.Opacity(dip0), s.X(dip5)), s.Exit(s.Opacity(dip0), s.X(dip5))).Children(func() {
+		v.feedbackButton(v.tr(keyClearResults), v.clearChecks).Style(controlStyle, s.FontSize(fontSize12), s.Padding(dip0, dip10), s.Height(dip28)).Disabled(v.checking)
 		v.feedbackButton(v.tr(keyCopyReport), func(done func(string)) {
 			var out []byte
 			lang := v.language.Peek()
@@ -183,15 +183,15 @@ func (v *desktopShell) diagnosticTools() {
 			}
 			v.window.WriteClipboard(string(out))
 			done(keyCopied)
-		}).Style(controlStyle, s.TextColor(accentText), s.FontSize(12), s.Padding(0, 10), s.Height(28)).Disabled(func() bool { return len(v.checks.Get()) == 0 })
+		}).Style(controlStyle, s.TextColor(accentText), s.FontSize(fontSize12), s.Padding(dip0, dip10), s.Height(dip28)).Disabled(func() bool { return len(v.checks.Get()) == emptyCount })
 	})
 }
 func (v *desktopShell) candidateInput(host string, value *ui.Signal[string]) {
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.TextInput(value).Placeholder(v.tr(keyPublicIp)).Label(host).Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Font(monospaceFont), s.FontSize(13))
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(dip8)).Children(func() {
+		ui.TextInput(value).Placeholder(v.tr(keyPublicIp)).Label(host).Style(s.Grow(flexUnit), s.MinWidth(dip0), s.Height(dip32), s.Font(monospaceFont), s.FontSize(fontSize13))
 		v.ioButton(v.tr(keyUseIpHour), func() {
 			v.setCandidate(host, strings.TrimSpace(value.Peek()), false, func() { value.Set(emptyString) })
-		}).Style(primaryStyle, s.FontSize(12)).Disabled(func() bool {
+		}).Style(primaryStyle, s.FontSize(fontSize12)).Disabled(func() bool {
 			return v.busy.Get() || v.saving.Get() || v.selecting.Get() || !v.mapping.Get() || strings.TrimSpace(value.Get()) == emptyString
 		})
 	})
@@ -246,7 +246,7 @@ func (v *desktopShell) preferredHosts() map[string]manualIP {
 func (v *desktopShell) checkRelaysButton() {
 	v.ioButton(v.tr(keyCheckRelays), func() {
 		choices := v.prefs.Peek().Relays
-		v.probing.Set(choices[0].ID)
+		v.probing.Set(choices[firstIndex].ID)
 		v.work(func() {
 			for _, choice := range choices {
 				if v.ctx.Err() != nil {
@@ -264,11 +264,11 @@ func (v *desktopShell) checkRelaysButton() {
 	}).Style(v.pageActionStyle()).Disabled(func() bool { return v.probing.Get() != emptyString })
 }
 func (v *desktopShell) relayList() {
-	wide := func() bool { return v.layout.Get().settingsWidth >= 840 }
-	columns := s.Columns(s.Tracks(s.Fixed(94), s.Fr(3), s.Fr(2), s.Fixed(68), s.Fixed(164)))
-	ui.Column().Style(panelStyle, s.Padding(4, 8)).Children(func() {
+	wide := func() bool { return v.layout.Get().settingsWidth >= dip840 }
+	columns := s.Columns(s.Tracks(s.Fixed(dip94), s.Fr(columnWeight3), s.Fr(columnWeight2), s.Fixed(dip68), s.Fixed(dip164)))
+	ui.Column().Style(panelStyle, s.Padding(dip4, dip8)).Children(func() {
 		ui.Show(wide, func() {
-			ui.Box().Style(s.Width(s.Fill), columns, s.Gap(10), s.Padding(12, 10)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), columns, s.Gap(dip10), s.Padding(dip12, dip10)).Children(func() {
 				for _, key := range []string{keyRelayPriority, keyRelayName, keyResult, keyRelayEnabled, keyActions} {
 					ui.Text(func() string {
 						if key == keyRelayEnabled && !v.fallback.Get() {
@@ -285,7 +285,7 @@ func (v *desktopShell) relayList() {
 			Pos int
 		}
 		list := ui.Column().Style(s.Width(s.Fill))
-		d := v.orderDrag(true, len(v.prefs.Peek().Relays), 0, func(from, to int) {
+		d := v.orderDrag(true, len(v.prefs.Peek().Relays), firstIndex, func(from, to int) {
 			p := v.prefs.Peek()
 			moveItem(p.Relays[:], from, to)
 			v.savePreferences(p)
@@ -305,28 +305,28 @@ func (v *desktopShell) relayList() {
 						source = candidate
 					}
 				}
-				ui.Box().Style(s.Width(s.Fill), d.style(r.Pos), s.Gap(10), s.Align(s.Center), s.Padding(10), s.BorderWidth(float32(.5), 0, 0, 0), s.BorderColor(separatorColor), s.Dynamic(func() s.Attr {
+				ui.Box().Style(s.Width(s.Fill), d.style(r.Pos), s.Gap(dip10), s.Align(s.Center), s.Padding(dip10), s.BorderWidth(float32(hairlineWidth), dip0, dip0, dip0), s.BorderColor(separatorColor), s.Dynamic(func() s.Attr {
 					if wide() {
-						return s.Of(columns, s.Height(62))
+						return s.Of(columns, s.Height(dip62))
 					}
-					return s.Of(s.Height(98), s.Columns(s.Tracks(s.Fixed(150), s.Fr(1), s.Fixed(48))))
+					return s.Of(s.Height(dip98), s.Columns(s.Tracks(s.Fixed(dip150), s.Fr(flexUnit), s.Fixed(dip48))))
 				})).Children(func() {
-					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(dip6), s.Align(s.Center)).Children(func() {
 						d.grip(r.Pos, func() string { return source.Name })
-						ui.Text(func() string { return fmt.Sprint(d.position(r.Pos) + 1) }).Style(captionStyle, s.Width(18))
+						ui.Text(func() string { return fmt.Sprint(d.position(r.Pos) + indexStep) }).Style(captionStyle, s.Width(dip18))
 					})
-					ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(dip3)).Children(func() {
 						ui.Text(source.Name).Style(labelStyle, s.SingleLine(true)).TooltipTruncated()
 						ui.Text(source.Host).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true)).Tooltip(source.Host)
 					})
 					result := ui.NewMemo(func() relayPresentation { return v.relayResult(r.ID) })
-					ui.Row().Style(s.Align(s.Center), s.MinWidth(0), s.Dynamic(func() s.Attr {
+					ui.Row().Style(s.Align(s.Center), s.MinWidth(dip0), s.Dynamic(func() s.Attr {
 						if !wide() {
-							return s.Of(s.ColumnStart(1), s.RowStart(2))
+							return s.Of(s.ColumnStart(dip1), s.RowStart(dip2))
 						}
 						return s.Of()
 					})).Children(func() {
-						ui.Text(func() string { return result.Get().text }).Style(s.Dynamic(func() s.Attr { r := result.Get(); return badgeStyle(r.ink, r.fill) }), s.Shrink(1), s.MinWidth(0)).Tooltip(func() string {
+						ui.Text(func() string { return result.Get().text }).Style(s.Dynamic(func() s.Attr { r := result.Get(); return badgeStyle(r.ink, r.fill) }), s.Shrink(flexUnit), s.MinWidth(dip0)).Tooltip(func() string {
 							r := result.Get()
 							if r.hint != emptyString {
 								return r.text + lineBreak + r.hint
@@ -346,14 +346,14 @@ func (v *desktopShell) relayList() {
 						on.Set(r.Enabled)
 						v.savePreferences(p)
 					})
-					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Dynamic(func() s.Attr {
+					ui.Row().Style(s.Gap(dip4), s.Align(s.Center), s.Dynamic(func() s.Attr {
 						if !wide() {
-							return s.Of(s.ColumnStart(2), s.ColumnSpan(2), s.RowStart(2), s.Justify(s.End))
+							return s.Of(s.ColumnStart(dip2), s.ColumnSpan(dip2), s.RowStart(dip2), s.Justify(s.End))
 						}
 						return s.Of()
 					})).Children(func() {
-						v.ioButton(v.tr(keyCheck), func() { v.probeRelay(r.ID) }).Label(func() string { return v.tr(keyCheck)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Height(30), s.Padding(0, 6), s.FontSize(13), s.TextColor(accentText)).Disabled(func() bool { return v.probing.Get() != emptyString })
-						v.ioButton(v.tr(keyServicePolicy), func() { v.openPolicy(source.PolicyURL) }).Label(func() string { return v.tr(keyServicePolicy)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Cursor(s.CursorPointer), s.Height(30), s.Padding(0, 6), s.FontSize(13), s.TextColor(accentText))
+						v.ioButton(v.tr(keyCheck), func() { v.probeRelay(r.ID) }).Label(func() string { return v.tr(keyCheck)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Height(dip30), s.Padding(dip0, dip6), s.FontSize(fontSize13), s.TextColor(accentText)).Disabled(func() bool { return v.probing.Get() != emptyString })
+						v.ioButton(v.tr(keyServicePolicy), func() { v.openPolicy(source.PolicyURL) }).Label(func() string { return v.tr(keyServicePolicy)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Cursor(s.CursorPointer), s.Height(dip30), s.Padding(dip0, dip6), s.FontSize(fontSize13), s.TextColor(accentText))
 					})
 				})
 			})

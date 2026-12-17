@@ -51,7 +51,7 @@ func newSoftwareUpdates() softwareUpdates {
 	return softwareUpdates{
 		offer: ui.NewSignal[*mygo.Update](nil), open: ui.NewSignal(false),
 		checking: ui.NewSignal(false), installing: ui.NewSignal(false), ready: ui.NewSignal(false),
-		failed: ui.NewSignal(false), percent: ui.NewSignal(0),
+		failed: ui.NewSignal(false), percent: ui.NewSignal(noProgress),
 		check: mygo.Updater.Check, install: (*mygo.Update).Install,
 	}
 }
@@ -63,7 +63,7 @@ func (v *desktopShell) startSoftwareUpdates() {
 	if version := mygo.Updater.RolledBack(); version != emptyString {
 		v.toastError(updateResultEvent, fmt.Sprintf(v.tr(keyUpdateRollback)(), version))
 	}
-	v.scheduleSoftwareCheck(8 * time.Second)
+	v.scheduleSoftwareCheck(softwareUpdateSeconds8 * time.Second)
 }
 
 func (v *desktopShell) scheduleSoftwareCheck(delay time.Duration) {
@@ -91,7 +91,7 @@ func (v *desktopShell) checkSoftware(done func(string)) {
 	}
 	u.checking.Set(true)
 	v.work(func() {
-		ctx, cancel := context.WithTimeout(v.ctx, 25*time.Second)
+		ctx, cancel := context.WithTimeout(v.ctx, softwareUpdateSeconds25*time.Second)
 		defer cancel()
 		var offer *mygo.Update
 		delay, err := v.app.CheckSoftware(ctx, automatic, func(ctx context.Context) error {
@@ -141,22 +141,22 @@ func (v *desktopShell) installSoftware() {
 		return
 	}
 	v.window.CloseToast(updateResultEvent)
-	u.percent.Set(0)
+	u.percent.Set(noProgress)
 	u.failed.Set(false)
 	u.installing.Set(true)
 	v.work(func() {
-		ctx, cancel := context.WithTimeout(v.ctx, 30*time.Minute)
+		ctx, cancel := context.WithTimeout(v.ctx, softwareUpdateMinutes30*time.Minute)
 		defer cancel()
 		var last time.Time
 		var lastTotal int64
 		err := u.install(offer, ctx, func(n, total int64) {
 			// MyGo starts a new download if a delta cannot be applied. Don't
 			// leave the completed patch's percentage on the full archive.
-			if total <= 0 || total == lastTotal && n != total && time.Since(last) < 250*time.Millisecond {
+			if total <= emptyBytes || total == lastTotal && n != total && time.Since(last) < delayMillis250*time.Millisecond {
 				return
 			}
 			last, lastTotal = time.Now(), total
-			percent := min(100, int(float64(n)/float64(total)*100))
+			percent := min(percentScale, int(float64(n)/float64(total)*percentScale))
 			v.post(func() { u.percent.Set(percent) })
 		})
 		v.app.RecordEvent(keyInstallUpdate, err)
@@ -183,11 +183,11 @@ func (v *desktopShell) softwareCheckButton() {
 			return v.tr(keyCheckingSelf)()
 		}
 		return v.tr(keyCheckSelf)()
-	}, v.checkSoftware).Style(primaryStyle, s.Height(36), s.Radius(10), s.FontSize(12), s.Shrink(0), s.Dynamic(func() s.Attr {
+	}, v.checkSoftware).Style(primaryStyle, s.Height(dip36), s.Radius(dip10), s.FontSize(fontSize12), s.Shrink(dip0), s.Dynamic(func() s.Attr {
 		if v.language.Get() == languageEnglish {
-			return s.Width(170)
+			return s.Width(dip170)
 		}
-		return s.Width(118)
+		return s.Width(dip118)
 	})).Disabled(u.checking)
 }
 
@@ -197,11 +197,11 @@ func updateVersion(offer *mygo.Update) string {
 
 func (v *desktopShell) softwareUpdateRow() {
 	u := &v.updates
-	ui.Row().Style(rowStyle, s.MinHeight(64), s.Padding(12, 14), s.Radius(12), s.Background(navSelectionColor)).Children(func() {
-		icon := s.Of(s.Width(20), s.Height(20), s.TextColor(accentText))
+	ui.Row().Style(rowStyle, s.MinHeight(dip64), s.Padding(dip12, dip14), s.Radius(dip12), s.Background(navSelectionColor)).Children(func() {
+		icon := s.Of(s.Width(dip20), s.Height(dip20), s.TextColor(accentText))
 		ui.Show(u.ready.Get, func() { ui.Icon(icons.Must(iconCheckboxCircle)).Style(icon) },
 			func() { ui.Icon(icons.Must(keyDownload)).Style(icon) })
-		ui.Column().Style(flexible, s.Gap(4)).Children(func() {
+		ui.Column().Style(flexible, s.Gap(dip4)).Children(func() {
 			ui.Text(func() string {
 				if offer := u.offer.Get(); offer != nil {
 					return fmt.Sprintf(v.tr(keyUpdateVersion)(), updateVersion(offer))
@@ -209,8 +209,8 @@ func (v *desktopShell) softwareUpdateRow() {
 				return emptyString
 			}).Style(labelStyle, s.FontWeight(s.Semibold), s.TextColor(accentText), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
 			ui.Show(u.installing.Get, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(4), s.Radius(2), s.Background(separatorColor)).Children(func() {
-					ui.Box().Style(s.Height(4), s.Radius(2), s.Background(accentText), s.Dynamic(func() s.Attr {
+				ui.Box().Style(s.Width(s.Fill), s.Height(dip4), s.Radius(dip2), s.Background(separatorColor)).Children(func() {
+					ui.Box().Style(s.Height(dip4), s.Radius(dip2), s.Background(accentText), s.Dynamic(func() s.Attr {
 						return s.Width(s.Percent(float32(u.percent.Get())))
 					}))
 				})
@@ -224,10 +224,10 @@ func (v *desktopShell) softwareUpdateRow() {
 					default:
 						return v.tr(keyUpdateHint)()
 					}
-				}).Style(captionStyle, s.Width(s.Fill), s.MaxLines(2)).TooltipTruncated()
+				}).Style(captionStyle, s.Width(s.Fill), s.MaxLines(dip2)).TooltipTruncated()
 			})
 		})
-		ui.Button(v.tr(keyViewUpdate)).Style(quietButtonStyle, s.TextColor(accentText), s.FontSize(13), s.Height(36), s.Padding(0, 10), s.Shrink(0)).
+		ui.Button(v.tr(keyViewUpdate)).Style(quietButtonStyle, s.TextColor(accentText), s.FontSize(fontSize13), s.Height(dip36), s.Padding(dip0, dip10), s.Shrink(dip0)).
 			Disabled(u.checking).OnClick(func() { u.open.Set(true) })
 		v.updateAction()
 	})
@@ -240,7 +240,7 @@ func (v *desktopShell) updateAction() {
 		case u.ready.Get():
 			return v.tr(keyRestartUpdate)()
 		case u.installing.Get():
-			if u.percent.Get() >= 100 {
+			if u.percent.Get() >= percentScale {
 				return v.tr(keyUpdateInstalling)()
 			}
 			return fmt.Sprintf(v.tr(keyInstallingUpdate)(), u.percent.Get())
@@ -249,11 +249,11 @@ func (v *desktopShell) updateAction() {
 		default:
 			return v.tr(keyInstallUpdate)()
 		}
-	}).Style(primaryStyle, s.Height(36), s.FontSize(13), s.Shrink(0), s.Dynamic(func() s.Attr {
+	}).Style(primaryStyle, s.Height(dip36), s.FontSize(fontSize13), s.Shrink(dip0), s.Dynamic(func() s.Attr {
 		if v.language.Get() == languageEnglish {
-			return s.Width(146)
+			return s.Width(dip146)
 		}
-		return s.Width(112)
+		return s.Width(dip112)
 	})).
 		Disabled(func() bool { return u.installing.Get() || u.checking.Get() }).OnClick(func() {
 		if !u.ready.Peek() {
@@ -276,11 +276,11 @@ func (v *desktopShell) updateDialog() {
 		panel.Style(v.readingDialog(detailMotion))
 		line(func() {
 			ui.Text(v.tr(keyReleaseNotes)).Style(dialogTitleStyle)
-			ui.Text(updateVersion(offer)).Style(badgeStyle(accentText, navSelectionColor), s.MinWidth(0)).TooltipTruncated()
+			ui.Text(updateVersion(offer)).Style(badgeStyle(accentText, navSelectionColor), s.MinWidth(dip0)).TooltipTruncated()
 			space()
 			iconButton(iconClose, v.tr(keyReleaseClose), closeDialog)
 		})
-		ui.ScrollView().Style(v.readingBody(136)).Children(func() {
+		scrollView().Style(v.readingBody(dip136)).Children(func() {
 			if strings.TrimSpace(offer.Notes) == emptyString {
 				ui.Text(v.tr(keyNoUpdateNotes)).Style(captionStyle)
 			} else {
@@ -300,3 +300,9 @@ func (v *desktopShell) updateDialog() {
 		})
 	})
 }
+
+const (
+	softwareUpdateMinutes30 = 30
+	softwareUpdateSeconds8  = 8
+	softwareUpdateSeconds25 = 25
+)

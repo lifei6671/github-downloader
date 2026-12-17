@@ -109,3 +109,59 @@ const (
 	testZfm042WindowsAmd64TarGz                    = "zfm-0.4.2-windows-amd64.tar.gz"
 	urlGithubComExample                            = "https://github.com/example/"
 )
+
+// Shared fixtures
+const (
+	fileAppArm64Apk = "App-arm64.apk"
+	fileTarGz       = "tar.gz"
+	sampleB         = "b"
+	sampleC         = "c"
+	sampleZip       = "zip"
+)
+
+// Shared values
+const (
+	fourthIndex = 3
+	ninthIndex  = 8
+	thirdIndex  = 2
+)
+
+// Test inputs and expectations
+const (
+	sampleBytes2   = 2
+	sampleBytes3   = 3
+	sampleBytes10  = 10
+	sampleBytes100 = 100
+	sampleCount0   = 0
+	sampleCount1   = 1
+	sampleCount2   = 2
+	sampleCount3   = 3
+	sampleCount4   = 4
+	sampleCount6   = 6
+	sampleCount8   = 8
+	sampleCount9   = 9
+	sampleCount10  = 10
+	sampleCount11  = 11
+	sampleCount21  = 21
+	sampleCount22  = 22
+	sampleCount24  = 24
+	sampleCount26  = 26
+	sampleCount32  = 32
+	sampleCount33  = 33
+	sampleCount64  = 64
+	sampleCount128 = 128
+	sampleCount140 = 140
+	sampleID1      = 1
+	sampleID2      = 2
+	sampleID3      = 3
+	sampleID4      = 4
+	sampleID9      = 9
+	sampleID10     = 10
+	sampleID11     = 11
+	wantCount0     = 0
+	wantCount1     = 1
+	wantCount2     = 2
+	wantCount3     = 3
+	wantCount8     = 8
+	wantCount16    = 16
+)

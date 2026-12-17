@@ -97,3 +97,22 @@ const (
 	identityEncoding = "identity"
 	tempFilePrefix   = ".github-downloader-"
 )
+
+// Shared values
+const (
+	emptyCount      = 0
+	firstIndex      = 0
+	gibShift        = 30
+	indexStep       = 1
+	kibShift        = 10
+	lastIndexOffset = 1
+	mibShift        = 20
+	privateFileMode = 0600
+	secondIndex     = 1
+	unsetID         = 0
+)
+
+const (
+	transferBufferKiB = 128
+	emptyBytes        = 0
+)

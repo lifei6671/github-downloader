@@ -14,8 +14,8 @@ import (
 const MaxCategoryNameLength = 32
 
 var (
-	ErrCategoryName   = errors.New("invalid category name")
-	ErrCategoryExists = errors.New("category already exists")
+	ErrCategoryName   = errors.New(errMsgCategoryName)
+	ErrCategoryExists = errors.New(errMsgDuplicateCategory)
 )
 
 // CategoryNameTooLong counts user-perceived characters, including joined emoji.
@@ -24,7 +24,7 @@ func CategoryNameTooLong(name string) bool {
 		return true
 	}
 	it := graphemes.FromString(name)
-	for n := 0; it.Next(); n++ {
+	for n := firstIndex; it.Next(); n++ {
 		if n >= MaxCategoryNameLength {
 			return true
 		}
@@ -38,7 +38,7 @@ func (l *Library) Categories(ctx context.Context) ([]store.Category, error) {
 
 func (l *Library) SaveCategory(ctx context.Context, c store.Category) (store.Category, error) {
 	c.Name = strings.TrimSpace(c.Name)
-	if c.Name == "" || CategoryNameTooLong(c.Name) || strings.ContainsAny(c.Name, "\r\n\x00") {
+	if c.Name == emptyString || CategoryNameTooLong(c.Name) || strings.ContainsAny(c.Name, invalidCategoryChars) {
 		return store.Category{}, ErrCategoryName
 	}
 	list, err := l.db.Categories(ctx)
@@ -89,3 +89,9 @@ func (l *Library) MoveApps(ctx context.Context, moves []store.CategoryMove) erro
 	}
 	return err
 }
+
+const (
+	errMsgCategoryName      = "invalid category name"
+	errMsgDuplicateCategory = "category already exists"
+	invalidCategoryChars    = "\r\n\x00"
+)

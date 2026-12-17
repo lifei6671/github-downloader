@@ -204,3 +204,81 @@ const (
 	testV300Beta1                                 = "v3.0.0-beta.1"
 	testV5                                        = "v5"
 )
+
+// Shared values
+const (
+	fifthIndex      = 4
+	ninthIndex      = 8
+	privateFileMode = 0600
+	singleItem      = 1
+	thirdIndex      = 2
+	unitStep        = 1
+)
+
+// Test inputs and expectations
+const (
+	sampleCount0    = 0
+	sampleCount1    = 1
+	sampleCount2    = 2
+	sampleCount3    = 3
+	sampleCount4    = 4
+	sampleCount5    = 5
+	sampleCount6    = 6
+	sampleCount7    = 7
+	sampleCount9    = 9
+	sampleCount12   = 12
+	sampleCount14   = 14
+	sampleCount21   = 21
+	sampleCount22   = 22
+	sampleCount31   = 31
+	sampleCount32   = 32
+	sampleCount36   = 36
+	sampleCount40   = 40
+	sampleCount42   = 42
+	sampleCount43   = 43
+	sampleCount48   = 48
+	sampleCount64   = 64
+	sampleCount80   = 80
+	sampleCount87   = 87
+	sampleCount99   = 99
+	sampleCount100  = 100
+	sampleCount101  = 101
+	sampleCount102  = 102
+	sampleCount128  = 128
+	sampleCount255  = 255
+	sampleCount256  = 256
+	sampleCount300  = 300
+	sampleCount320  = 320
+	sampleCount1000 = 1000
+	sampleID1       = 1
+	sampleID2       = 2
+	sampleID3       = 3
+	sampleID4       = 4
+	sampleID5       = 5
+	sampleID33      = 33
+	sampleID42      = 42
+	sampleID43      = 43
+	sampleID80      = 80
+	sampleID88      = 88
+	sampleID101     = 101
+	sampleSize2049  = 2049
+	sampleSize65535 = 65535
+	sampleSize99999 = 99999
+	testHours2      = 2
+	testHours3      = 3
+	testHours13     = 13
+	testHours24     = 24
+	testMinutes2    = 2
+	testSeconds5    = 5
+	wantCount0      = 0
+	wantCount1      = 1
+	wantCount2      = 2
+	wantCount3      = 3
+	wantCount4      = 4
+	wantCount5      = 5
+	wantCount6      = 6
+	wantCount7      = 7
+	wantCount10     = 10
+	wantCount137    = 137
+	wantCount1000   = 1000
+)

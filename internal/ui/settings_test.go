@@ -15,7 +15,7 @@ import (
 func TestDownloadPreferences(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	tt.Resize(1180, 900)
+	tt.Resize(testDIP1180, testDIP900)
 	v.openSettings(keyDownloadPrefs)
 	path, err := downloadDirectory(emptyString)
 	if err != nil {
@@ -37,12 +37,12 @@ func TestDownloadPreferences(t *testing.T) {
 	tt.Frame()
 	v.openSettings(keyDownloadPrefs)
 	tt.Frame()
-	if tt.HasText(wantSpeedApply) || v.prefs.Peek().MaxBytesPerSecond != 0 {
+	if tt.HasText(wantSpeedApply) || v.prefs.Peek().MaxBytesPerSecond != wantCount0 {
 		t.Fatal(msgUnsavedSpeedSurvivedLeavingSettings, tt.Texts())
 	}
 	click(t, tt, wantUnlimited)
 	click(t, tt, test5MiBS)
-	if v.prefs.Peek().MaxBytesPerSecond != 5<<20 || !tt.HasText(test5MiBS) {
+	if v.prefs.Peek().MaxBytesPerSecond != sampleSize5<<mibShift || !tt.HasText(test5MiBS) {
 		t.Fatal(msgPresetNotApplied, tt.Texts())
 	}
 	edit := func(active string) {
@@ -52,7 +52,7 @@ func TestDownloadPreferences(t *testing.T) {
 			trailingCheck(t, tt, ui.RoleListItem, active)
 		} else {
 			trailingCheck(t, tt, ui.RoleListItem, wantSpeedCustom)
-			menuPreview(t, tt, "speed-options")
+			menuPreview(t, tt, sampleSpeedOptions)
 		}
 		click(t, tt, wantSpeedCustom)
 		tt.Frame()
@@ -63,9 +63,9 @@ func TestDownloadPreferences(t *testing.T) {
 	edit(test5MiBS)
 	tt.Type(zeroText)
 	tt.Frame()
-	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
 	tt.Frame()
-	if !tt.HasText(v.tr(keySpeedInvalid)()) || v.prefs.Peek().MaxBytesPerSecond != 5<<20 {
+	if !tt.HasText(v.tr(keySpeedInvalid)()) || v.prefs.Peek().MaxBytesPerSecond != sampleSize5<<mibShift {
 		t.Fatal(msgInvalidValueChangedLimit, tt.Texts())
 	}
 	click(t, tt, wantCancel)
@@ -73,37 +73,37 @@ func TestDownloadPreferences(t *testing.T) {
 	tt.Type(test15)
 	tt.Frame()
 	click(t, tt, wantSpeedApply)
-	if v.prefs.Peek().MaxBytesPerSecond != 1536<<10 || !tt.HasText(test15MiBS) || tt.HasText(wantSpeedApply) {
+	if v.prefs.Peek().MaxBytesPerSecond != wantCount1536<<kibShift || !tt.HasText(test15MiBS) || tt.HasText(wantSpeedApply) {
 		t.Fatal(msgSpeedLimitNotApplied, tt.Texts())
 	}
 	edit(test15MiBS)
 	tt.Type(test4)
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Frame()
 	if !tt.HasText(test15MiBS) || tt.HasText(wantCancel) {
 		t.Fatal(msgEscapeDidNotDiscardEdit, tt.Texts())
 	}
 	edit(test15MiBS)
 	tt.Type(test325)
-	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
 	tt.Frame()
-	if v.prefs.Peek().MaxBytesPerSecond != 13<<18 {
+	if v.prefs.Peek().MaxBytesPerSecond != sampleSize13<<wantCount18 {
 		t.Fatal(msgEnterDidNotSave, tt.Texts())
 	}
 	click(t, tt, test325MiBS)
 	click(t, tt, wantUnlimited)
-	if v.prefs.Peek().MaxBytesPerSecond != 0 {
+	if v.prefs.Peek().MaxBytesPerSecond != wantCount0 {
 		t.Fatal(msgLimitNotRemoved)
 	}
 	click(t, tt, test3)
 	trailingCheck(t, tt, ui.RoleListItem, test3)
 	click(t, tt, wantUnlimited)
-	if v.prefs.Peek().MaxActive != 0 {
+	if v.prefs.Peek().MaxActive != wantCount0 {
 		t.Fatal(msgTaskCapNotRemoved, tt.Texts())
 	}
 	v.page.Set(pageDownloads)
 	tt.Frame()
-	if !tt.HasText(wantUnlimitedSlots) || !tt.HasText(wantUnlimitedSpeed) || !tt.HasText("0.0 KiB/s") {
+	if !tt.HasText(wantUnlimitedSlots) || !tt.HasText(wantUnlimitedSpeed) || !tt.HasText(sample00KiBS) {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -126,11 +126,11 @@ func TestDataSettingsConfirmation(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.openSettings(keyData)
 	p := app.Defaults()
-	p.MaxActive = 2
+	p.MaxActive = sampleCount2
 	v.prefs.Set(p)
 	advance := func() {
 		tt.Frame()
-		tt.Advance(250 * time.Millisecond)
+		tt.Advance(testMilliseconds250 * time.Millisecond)
 		tt.Frame()
 	}
 	advance()
@@ -151,7 +151,7 @@ func TestDataSettingsConfirmation(t *testing.T) {
 			}
 			click(t, tt, wantCancel)
 		case keyClearCompleted:
-			tt.KeyPress(0, ui.KeyEscape)
+			tt.KeyPress(sampleCount0, ui.KeyEscape)
 		case keyRestoreDefaults:
 			click(t, tt, wantCancel)
 		}
@@ -194,7 +194,7 @@ func TestRelaySaveFailureKeepsEffectiveSwitch(t *testing.T) {
 		}
 	}()
 	tt, v := shellFixture(t)
-	tt.Resize(1280, 900)
+	tt.Resize(testDIP1280, testDIP900)
 	v.openSettings(pageChannels)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -206,15 +206,15 @@ func TestRelaySaveFailureKeepsEffectiveSwitch(t *testing.T) {
 	v.post = func(f func()) { f() }
 	var reported error
 	v.report = func(err error) { reported = err }
-	label := network.RelaySources()[0].Name
+	label := network.RelaySources()[firstIndex].Name
 	click(t, tt, label)
-	if !errors.Is(reported, context.Canceled) || !v.prefs.Peek().Relays[0].Enabled || !a.Preferences().Relays[0].Enabled {
+	if !errors.Is(reported, context.Canceled) || !v.prefs.Peek().Relays[firstIndex].Enabled || !a.Preferences().Relays[firstIndex].Enabled {
 		t.Fatalf(msgFailedSaveChangedRelaySettings, reported)
 	}
 	// A single retry must still disable the service, not turn it back on.
 	v.ctx = t.Context()
 	click(t, tt, label)
-	if a.Preferences().Relays[0].Enabled || v.prefs.Peek().Relays[0].Enabled {
+	if a.Preferences().Relays[firstIndex].Enabled || v.prefs.Peek().Relays[firstIndex].Enabled {
 		t.Fatal(msgSwitchKeptTheFailedEdit)
 	}
 }
@@ -222,7 +222,7 @@ func TestRelaySaveFailureKeepsEffectiveSwitch(t *testing.T) {
 func TestReleaseTrackingChoices(t *testing.T) {
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		tt, v := shellFixture(t)
-		tt.Resize(1180, 980)
+		tt.Resize(testDIP1180, testDIP980)
 		tt.SetReduceMotion(true)
 		v.language.Set(lang)
 		p := v.prefs.Peek()
@@ -236,16 +236,16 @@ func TestReleaseTrackingChoices(t *testing.T) {
 		} {
 			click(t, tt, interval)
 			trailingCheck(t, tt, ui.RoleListItem, interval)
-			tt.Key(0, ui.KeyEscape)
+			tt.Key(noModifiers, ui.KeyEscape)
 			tt.Frame()
 		}
 		stable, all := v.tr(keyStableOnly)(), v.tr(keyIncludePrereleases)()
 		if v.prefs.Peek().Library.IncludePrereleases || !tt.HasText(stable) {
-			t.Fatal(lang, "stable should be the default")
+			t.Fatal(lang, sampleStableShouldBeTheDefault)
 		}
 		click(t, tt, stable)
 		trailingCheck(t, tt, ui.RoleListItem, stable)
-		menuPreview(t, tt, "channel-options-"+lang)
+		menuPreview(t, tt, sampleChannelOptions+lang)
 		click(t, tt, all)
 		if !v.prefs.Peek().Library.IncludePrereleases || !tt.HasText(all) {
 			t.Fatal(lang, tt.Texts())
@@ -319,17 +319,17 @@ func TestCleanupFeedbackAfterConfirmation(t *testing.T) {
 	advance(time.Second)
 	for _, key := range []string{keyClearMapping, keyClearCompleted} {
 		click(t, tt, v.tr(key+suffixAction)())
-		advance(250 * time.Millisecond)
+		advance(testMilliseconds250 * time.Millisecond)
 		var work func()
 		v.background = func(f func()) { work = f }
 		click(t, tt, v.tr(key+suffixConfirm)())
-		advance(250 * time.Millisecond)
+		advance(testMilliseconds250 * time.Millisecond)
 		if _, waiting := tt.Find(v.tr(keyWaitingIo)()); work == nil || !waiting || tt.HasText(wantCleared) {
 			t.Fatal(msgMissingPendingState, key, tt.Texts())
 		}
 		v.background = func(f func()) { f() }
 		work()
-		advance(250 * time.Millisecond)
+		advance(testMilliseconds250 * time.Millisecond)
 		if reported != nil || !tt.HasText(wantCleared) {
 			t.Fatal(key, reported, tt.Texts())
 		}
@@ -339,10 +339,17 @@ func TestCleanupFeedbackAfterConfirmation(t *testing.T) {
 	cancel()
 	v.ctx = ctx
 	click(t, tt, wantClearMappingAction)
-	advance(250 * time.Millisecond)
+	advance(testMilliseconds250 * time.Millisecond)
 	click(t, tt, wantClearMappingConfirm)
-	advance(250 * time.Millisecond)
+	advance(testMilliseconds250 * time.Millisecond)
 	if reported == nil || tt.HasText(wantCleared) {
 		t.Fatal(msgFailedCleanupMustNotReportSuccess, reported)
 	}
 }
+
+const (
+	sample00KiBS                   = "0.0 KiB/s"
+	sampleChannelOptions           = "channel-options-"
+	sampleSpeedOptions             = "speed-options"
+	sampleStableShouldBeTheDefault = "stable should be the default"
+)

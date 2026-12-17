@@ -2,6 +2,8 @@
 
 | Component | Version | License | Use |
 | --- | --- | --- | --- |
+| [GitHub gemoji](https://github.com/github/gemoji/tree/v4.1.0) | v4.1.0 | MIT | Offline Unicode shortcode map in internal/ui/github_emoji.json, extracted from db/emoji.json (aliases → emoji). Copyright (c) 2019 GitHub, Inc. Full notice in resources/licenses/gemoji-LICENSE |
+| [aqua pkg/asset](https://github.com/aquaproj/aqua/tree/a342c3132665eb1d44507cf493060d7aa90e7821/pkg/asset) | a342c313 | MIT | Adapted OS, architecture, version and template detection in internal/assetmatch/features.go. Copyright (c) 2021 Shunsuke Suzuki. Full notice in resources/licenses/aqua-LICENSE |
 | [go-keyring](https://github.com/zalando/go-keyring/tree/v0.2.9) | v0.2.9 | MIT | Desktop OAuth credentials and protocol probe, resources/licenses/go-keyring-LICENSE |
 | [wincred](https://github.com/danieljoos/wincred/tree/v1.2.3) | v1.2.3 | MIT | Windows Credential Manager via go-keyring, resources/licenses/wincred-LICENSE |
 | [dbus](https://github.com/godbus/dbus/tree/v5.2.2) | v5.2.2 | BSD-2-Clause | Secret Service via go-keyring, resources/licenses/dbus-LICENSE |

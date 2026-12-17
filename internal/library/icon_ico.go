@@ -10,63 +10,63 @@ import (
 // ends each entry with a resource ID instead of an offset in the file.
 func iconFrames(data []byte, resource func(uint16) []byte) []byte {
 	le := binary.LittleEndian
-	if len(data) < 6 || len(data) > maxIconBytes || le.Uint32(data) != 0x10000 {
+	if len(data) < icoHeaderSize || len(data) > maxIconBytes || le.Uint32(data) != icoMagic {
 		return nil
 	}
-	stride := 16
+	stride := icoStride
 	if resource != nil {
-		stride = 14
+		stride = resourceStride
 	}
-	count := int(le.Uint16(data[4:]))
-	if count > 128 || 6+count*stride > len(data) {
+	count := int(le.Uint16(data[icoCountOffset:]))
+	if count > maxIconFrames || icoHeaderSize+count*stride > len(data) {
 		return nil
 	}
 	var best []byte
-	bestSize := 0
+	bestSize := noIconSize
 	for n := range count {
-		e := data[6+n*stride:]
-		size := int(e[0])
-		if size == 0 {
-			size = 256
+		e := data[icoHeaderSize+n*stride:]
+		size := int(e[firstIndex])
+		if size == encodedFullSize {
+			size = fullIconSize
 		}
-		if e[0] != e[1] || size < 32 || size <= bestSize {
+		if e[firstIndex] != e[secondIndex] || size < minIconSize || size <= bestSize {
 			continue
 		}
 		var frame []byte
 		if resource != nil {
-			frame = resource(le.Uint16(e[12:]))
+			frame = resource(le.Uint16(e[icoResourceOffset:]))
 		} else {
-			start, length := int64(le.Uint32(e[12:])), int64(le.Uint32(e[8:]))
-			if start < int64(6+count*stride) || start+length > int64(len(data)) {
+			start, length := int64(le.Uint32(e[icoDataOffset:])), int64(le.Uint32(e[icoLengthOffset:]))
+			if start < int64(icoHeaderSize+count*stride) || start+length > int64(len(data)) {
 				continue
 			}
 			frame = data[start : start+length]
 		}
-		if len(frame) < 40 || len(frame) > maxIconBytes {
+		if len(frame) < dibHeaderSize || len(frame) > maxIconBytes {
 			continue
 		}
 		var png []byte
 		var err error
 		if bytes.HasPrefix(frame, []byte(pngSignature)) {
-			if binary.BigEndian.Uint32(frame[16:]) != uint32(size) || binary.BigEndian.Uint32(frame[20:]) != uint32(size) {
+			if binary.BigEndian.Uint32(frame[pngWidthOffset:]) != uint32(size) || binary.BigEndian.Uint32(frame[pngHeightOffset:]) != uint32(size) {
 				continue
 			}
 			png, err = Thumbnail(frame)
-		} else if le.Uint32(frame) == 40 && le.Uint32(frame[4:]) == uint32(size) &&
-			le.Uint32(frame[8:]) == uint32(2*size) && le.Uint16(frame[14:]) == 32 &&
-			le.Uint32(frame[16:]) == 0 && len(frame) >= 40+4*size*size {
+		} else if le.Uint32(frame) == dibHeaderSize && le.Uint32(frame[dibWidthOffset:]) == uint32(size) &&
+			le.Uint32(frame[dibHeightOffset:]) == uint32(dibHeightFactor*size) && le.Uint16(frame[dibDepthOffset:]) == dibDepth &&
+			le.Uint32(frame[dibCompressionOffset:]) == dibUncompressed && len(frame) >= dibHeaderSize+pixelBytes*size*size {
 			// Uncompressed BGRA, bottom up. The height includes the AND mask.
-			src := image.NewNRGBA(image.Rect(0, 0, size, size))
+			src := image.NewNRGBA(image.Rect(imageOrigin, imageOrigin, size, size))
 			var alpha byte
 			for y := range size {
 				for x := range size {
-					p := frame[40+4*((size-1-y)*size+x):]
-					dst := src.Pix[4*(y*size+x):]
-					dst[0], dst[1], dst[2], dst[3] = p[2], p[1], p[0], p[3]
-					alpha |= p[3]
+					p := frame[dibHeaderSize+pixelBytes*((size-lastIndexOffset-y)*size+x):]
+					dst := src.Pix[pixelBytes*(y*size+x):]
+					dst[redIndex], dst[greenIndex], dst[blueIndex], dst[alphaIndex] = p[blueIndex], p[greenIndex], p[redIndex], p[alphaIndex]
+					alpha |= p[alphaIndex]
 				}
 			}
-			if alpha != 0 {
+			if alpha != transparentAlpha {
 				png, err = scaleIcon(src)
 			}
 		}
@@ -79,3 +79,34 @@ func iconFrames(data []byte, resource func(uint16) []byte) []byte {
 	}
 	return best
 }
+
+const (
+	alphaIndex           = 3
+	blueIndex            = 2
+	dibCompressionOffset = 16
+	dibDepth             = 32
+	dibDepthOffset       = 14
+	dibHeaderSize        = 40
+	dibHeightFactor      = 2
+	dibHeightOffset      = 8
+	dibUncompressed      = 0
+	dibWidthOffset       = 4
+	encodedFullSize      = 0
+	fullIconSize         = 256
+	greenIndex           = 1
+	icoCountOffset       = 4
+	icoDataOffset        = 12
+	icoHeaderSize        = 6
+	icoLengthOffset      = 8
+	icoMagic             = 0x10000
+	icoResourceOffset    = 12
+	icoStride            = 16
+	maxIconFrames        = 128
+	noIconSize           = 0
+	pixelBytes           = 4
+	pngHeightOffset      = 20
+	pngWidthOffset       = 16
+	redIndex             = 0
+	resourceStride       = 14
+	transparentAlpha     = 0
+)

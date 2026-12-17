@@ -19,7 +19,7 @@ func TestOfficialDownloadResume(t *testing.T) {
 	if os.Getenv(envLIVETEST) != oneText {
 		t.Skip(msgSetGHDLIVETEST1ForTheAuthorizedPublicNetworkAccep)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testMinutes2*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
 	a, err := app.Open(ctx, dir, false)
@@ -64,7 +64,7 @@ func TestOfficialDownloadResume(t *testing.T) {
 	}
 	interrupted, stop := context.WithCancel(ctx)
 	err = a.Downloads.Run(interrupted, task.ID, func(progress downloader.Task) {
-		if progress.Committed > 0 {
+		if progress.Committed > sampleBytes0 {
 			stop()
 		}
 	})
@@ -72,14 +72,14 @@ func TestOfficialDownloadResume(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf(msgExpectedInterruptedTransferGot, err)
 	}
-	paused := a.Downloads.Tasks()[0]
-	if paused.State != downloader.StatePaused || paused.Committed <= 0 {
+	paused := a.Downloads.Tasks()[firstIndex]
+	if paused.State != downloader.StatePaused || paused.Committed <= sampleBytes0 {
 		t.Fatalf(msgNoDurablePrefix, paused)
 	}
 	if err = a.Downloads.Run(ctx, task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	completed := a.Downloads.Tasks()[0]
+	completed := a.Downloads.Tasks()[firstIndex]
 	if completed.State != downloader.StateCompleted || completed.FinalSHA256 != asset.SHA256() {
 		t.Fatalf(msgIncorrectCompletion, completed)
 	}
@@ -87,7 +87,7 @@ func TestOfficialDownloadResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	cards, err := a.Library.Cards(ctx, a.Preferences().Library)
-	if err != nil || len(cards) != 1 || !cards[0].Last().Verified || cards[0].Last().Tag != r.Tag {
+	if err != nil || len(cards) != singleItem || !cards[firstIndex].Last().Verified || cards[firstIndex].Last().Tag != r.Tag {
 		t.Fatalf(msgHistoryAfterResume, cards, err)
 	}
 	t.Logf(msgSampleAssetIdSizeInterruptedAtSha256, asset.Name, asset.ID, asset.Size, paused.Committed, completed.FinalSHA256)

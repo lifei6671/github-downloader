@@ -15,7 +15,7 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateSamples(v)
 	v.page.Set(pageOverview)
-	tt.Resize(1280, 900)
+	tt.Resize(testDIP1280, testDIP900)
 	tt.Frame()
 	tt.Frame()
 	drag := func(from, to string, cancel bool) {
@@ -27,21 +27,21 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 			t.Fatal(from, to, tt.Texts())
 		}
 		p := a.Center()
-		tt.Press(p, 0)
-		tt.MoveTo(ui.Point{X: p.X + 8, Y: p.Y + 8})
+		tt.Press(p, primaryPointerButton)
+		tt.MoveTo(ui.Point{X: p.X + testDIP8, Y: p.Y + testDIP8})
 		tt.MoveTo(b.Center())
 		tt.Frame()
-		tt.Advance(200 * time.Millisecond)
+		tt.Advance(testMilliseconds200 * time.Millisecond)
 		tt.Frame()
 		if v.prefs.Peek().AssetOrder != before {
 			t.Fatal(msgDragPreviewSavedTooEarly)
 		}
 		if cancel {
-			tt.KeyPress(0, ui.KeyEscape)
+			tt.KeyPress(sampleCount0, ui.KeyEscape)
 		}
 		tt.Release(b.Center())
 		tt.Frame()
-		tt.Advance(200 * time.Millisecond)
+		tt.Advance(testMilliseconds200 * time.Millisecond)
 		tt.Frame()
 	}
 	drag(testDragDownloadRoutesAndOpenSettings, testIP, true)
@@ -70,7 +70,7 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 		t.Fatal(got)
 	}
 	drag(testDragDownloadRoutesAndOpenSettings, testDNS, false)
-	if v.prefs.Peek().AssetOrder[0] != network.ThirdParty {
+	if v.prefs.Peek().AssetOrder[firstIndex] != network.ThirdParty {
 		t.Fatal(msgDragBackFailed)
 	}
 	original := v.prefs.Peek().Relays
@@ -79,7 +79,7 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 		t.Fatal(msgCancelledServiceDragPersisted)
 	}
 	drag(testGHProxy, testGHProxyNet, false)
-	if got := v.prefs.Peek().Relays; got[3] != original[0] || got[0] != original[1] {
+	if got := v.prefs.Peek().Relays; got[fourthIndex] != original[firstIndex] || got[firstIndex] != original[secondIndex] {
 		t.Fatal(got)
 	}
 	click(t, tt, wantRestoreDefaultsAction)
@@ -91,16 +91,16 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 func TestOrderHandleInput(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateSamples(v)
-	tt.Resize(1280, 900)
+	tt.Resize(testDIP1280, testDIP900)
 	v.page.Set(pageOverview)
 	check := func(label string) {
 		t.Helper()
 		tt.Frame()
 		tt.Advance(time.Second)
 		click(t, tt, label)
-		tt.MoveTo(ui.Point{X: 2, Y: 2})
+		tt.MoveTo(ui.Point{X: testDIP2, Y: testDIP2})
 		if tt.Focused(label) {
-			t.Errorf("mouse click focused %s", label)
+			t.Errorf(msgMouseClickFocusedS, label)
 		}
 	}
 	check(testIP)
@@ -110,18 +110,18 @@ func TestOrderHandleInput(t *testing.T) {
 	if err := tt.Focus(testGHProxy); err != nil {
 		t.Fatal(err)
 	}
-	first := v.prefs.Peek().Relays[0]
-	tt.KeyPress(0, ui.KeyDown)
+	first := v.prefs.Peek().Relays[firstIndex]
+	tt.KeyPress(sampleCount0, ui.KeyDown)
 	tt.Frame()
-	if v.prefs.Peek().Relays[1] != first {
-		t.Fatal("keyboard reorder failed")
+	if v.prefs.Peek().Relays[secondIndex] != first {
+		t.Fatal(msgKeyboardReorderFailed)
 	}
 }
 
 func TestOrderHandlesFollowAndSnap(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateSamples(v)
-	tt.Resize(1280, 900)
+	tt.Resize(testDIP1280, testDIP900)
 	v.page.Set(pageOverview)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -152,18 +152,18 @@ func TestOrderHandlesFollowAndSnap(t *testing.T) {
 		if tt.Cursor() != s.CursorGrab {
 			t.Error(msgMissingGrabCursor, label, tt.Cursor())
 		}
-		tt.Press(a, 0)
+		tt.Press(a, primaryPointerButton)
 		near, free := b, a
 		if vertical {
-			free.Y += 24
-			near.Y -= 3
+			free.Y += testDIP24
+			near.Y -= testDIP3
 		} else {
-			free.X += 24
-			near.X -= 3
+			free.X += testDIP24
+			near.X -= testDIP3
 		}
 		tt.MoveTo(free)
 		tt.Frame()
-		if got := find(label); math.Abs(float64(got.X-free.X))+math.Abs(float64(got.Y-free.Y)) > 1 {
+		if got := find(label); math.Abs(float64(got.X-free.X))+math.Abs(float64(got.Y-free.Y)) > wantCount1 {
 			t.Error(msgLag, label, free, got)
 		}
 		if tt.Cursor() != s.CursorGrabbing {
@@ -171,13 +171,13 @@ func TestOrderHandlesFollowAndSnap(t *testing.T) {
 		}
 		tt.MoveTo(near)
 		tt.Frame()
-		if got := find(label); math.Abs(float64(got.X-b.X))+math.Abs(float64(got.Y-b.Y)) > 1 {
+		if got := find(label); math.Abs(float64(got.X-b.X))+math.Abs(float64(got.Y-b.Y)) > wantCount1 {
 			t.Error(msgNoSnap, label, b, got)
 		}
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Release(near)
 		tt.Frame()
-		tt.Advance(200 * time.Millisecond)
+		tt.Advance(testMilliseconds200 * time.Millisecond)
 		tt.Frame()
 	}
 	drag(testIP, testDNS, githubHost, false)
@@ -200,7 +200,7 @@ func TestOrderDropPersistsAfterRestart(t *testing.T) {
 		return a
 	}
 	tt, v := shellFixture(t)
-	tt.Resize(1280, 900)
+	tt.Resize(testDIP1280, testDIP900)
 	v.openSettings(pageChannels)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -219,9 +219,9 @@ func TestOrderDropPersistsAfterRestart(t *testing.T) {
 		var save func()
 		v.background = func(f func()) { save = f }
 		tt.Frame()
-		for _, labels := range [][2]string{{wantRouteRelayStep, wantShortMapping}, {testGHProxyNet2, testGHProxy2}} {
-			src, ok := tt.Find(testOrderDropPersistsAfterRestart + labels[0])
-			dst, ok2 := tt.Find(testOrderDropPersistsAfterRestart + labels[1])
+		for _, labels := range [][pairLength]string{{wantRouteRelayStep, wantShortMapping}, {testGHProxyNet2, testGHProxy2}} {
+			src, ok := tt.Find(testOrderDropPersistsAfterRestart + labels[firstIndex])
+			dst, ok2 := tt.Find(testOrderDropPersistsAfterRestart + labels[secondIndex])
 			if !ok || !ok2 {
 				t.Fatal(labels)
 			}
@@ -232,10 +232,10 @@ func TestOrderDropPersistsAfterRestart(t *testing.T) {
 			}
 			save()
 			tt.Frame()
-			tt.Advance(300 * time.Millisecond)
+			tt.Advance(testMilliseconds300 * time.Millisecond)
 			tt.Frame()
-			after, ok := tt.Find(testOrderDropPersistsAfterRestart + labels[0])
-			if !ok || math.Abs(float64(after.X-dst.X))+math.Abs(float64(after.Y-dst.Y)) > 1 {
+			after, ok := tt.Find(testOrderDropPersistsAfterRestart + labels[firstIndex])
+			if !ok || math.Abs(float64(after.X-dst.X))+math.Abs(float64(after.Y-dst.Y)) > wantCount1 {
 				t.Fatal(msgNotSettled, labels, after, dst)
 			}
 		}
@@ -246,7 +246,12 @@ func TestOrderDropPersistsAfterRestart(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if p := reopened.Preferences(); p.AssetOrder[0] != network.ThirdParty || p.Relays[0] != network.DefaultRelays()[3] || p != v.prefs.Peek() {
+	if p := reopened.Preferences(); p.AssetOrder[firstIndex] != network.ThirdParty || p.Relays[firstIndex] != network.DefaultRelays()[fourthIndex] || p != v.prefs.Peek() {
 		t.Fatal(msgIncorrectStoredOrder, p)
 	}
 }
+
+const (
+	msgKeyboardReorderFailed = "keyboard reorder failed"
+	msgMouseClickFocusedS    = "mouse click focused %s"
+)

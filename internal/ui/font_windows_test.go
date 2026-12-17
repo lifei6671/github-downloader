@@ -10,14 +10,21 @@ import (
 func TestWindowsInterfaceFont(t *testing.T) {
 	light, dark := themes()
 	for _, theme := range []*ui.Theme{light, dark} {
-		if !strings.HasPrefix(theme.Font, "Raise Sans,") || !strings.Contains(theme.Font, "Microsoft YaHei UI") {
-			t.Fatalf("unexpected font fallback order: %q", theme.Font)
+		if !strings.HasPrefix(theme.Font, sampleRaiseSans) || !strings.Contains(theme.Font, sampleMicrosoftYaHeiUI) {
+			t.Fatalf(msgUnexpectedFontFallbackOrderQ, theme.Font)
 		}
 	}
 	for _, family := range ui.FontFamilies() {
-		if family.Name == "Raise Sans" && family.Registered {
+		if family.Name == raiseSansFamily && family.Registered {
 			return
 		}
 	}
-	t.Fatal("Raise Sans was not registered by the application")
+	t.Fatal(msgRaiseSansWasNotRegisteredByThe)
 }
+
+const (
+	msgRaiseSansWasNotRegisteredByThe = "Raise Sans was not registered by the application"
+	msgUnexpectedFontFallbackOrderQ   = "unexpected font fallback order: %q"
+	sampleMicrosoftYaHeiUI            = "Microsoft YaHei UI"
+	sampleRaiseSans                   = "Raise Sans,"
+)

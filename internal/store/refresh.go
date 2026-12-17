@@ -27,7 +27,7 @@ func scanRefresh(row interface{ Scan(...any) error }) (int64, string, RefreshSta
 	var id int64
 	var kind string
 	var state RefreshState
-	var next, attempt, success, cooldown sql.NullInt64
+	var next, attempt, success, cooldown int64
 	err := row.Scan(&id, &kind, &next, &attempt, &success, &cooldown, &state.FailureCount, &state.LastError)
 	state.NextDueAt = instant(next)
 	state.LastAttemptAt = instant(attempt)

@@ -25,7 +25,7 @@ func TestDownloadOrderPreference(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := p
-	bad.AssetOrder[1] = network.ThirdParty
+	bad.AssetOrder[secondIndex] = network.ThirdParty
 	if a.Save(ctx, bad) == nil {
 		t.Fatal(msgAcceptedDuplicateRoute)
 	}

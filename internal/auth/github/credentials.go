@@ -76,9 +76,9 @@ func (s *Service) restore(ctx context.Context) {
 		return
 	}
 	s.ref = ref
-	if ref.Cleanup != "" && ref.Cleanup != ref.Key {
+	if ref.Cleanup != emptyString && ref.Cleanup != ref.Key {
 		if s.vault.remove(ref.Cleanup) == nil {
-			ref.Cleanup = ""
+			ref.Cleanup = emptyString
 			if s.db.Put(ctx, settingsKey, ref) == nil {
 				s.ref = ref
 			}
@@ -86,11 +86,11 @@ func (s *Service) restore(ctx context.Context) {
 			s.cleanupFailed = true
 		}
 	}
-	if ref.ID <= 0 {
+	if ref.ID <= unsetID {
 		return
 	}
 	s.status = ReauthRequired
-	if ref.Invalid || ref.Key == "" {
+	if ref.Invalid || ref.Key == emptyString {
 		return
 	}
 	p, err := s.vault.load(ref.Key)
@@ -100,8 +100,8 @@ func (s *Service) restore(ctx context.Context) {
 		}
 		return
 	}
-	if p.Version != 1 || p.ClientID != s.cfg.ID || p.AccountID != ref.ID || p.Login != ref.Login || !loginPattern.MatchString(p.Login) ||
-		p.Access == "" || p.Refresh == "" || p.Access == p.Refresh || p.Scope != "" && p.Scope != "offline_access" || p.ExpiresAt.IsZero() ||
+	if p.Version != credentialVersion || p.ClientID != s.cfg.ID || p.AccountID != ref.ID || p.Login != ref.Login || !loginPattern.MatchString(p.Login) ||
+		p.Access == emptyString || p.Refresh == emptyString || p.Access == p.Refresh || p.Scope != emptyString && p.Scope != offlineScope || p.ExpiresAt.IsZero() ||
 		!p.RefreshExpiresAt.After(time.Now()) || !p.RefreshExpiresAt.After(p.ExpiresAt) {
 		return
 	}
@@ -113,12 +113,12 @@ func (s *Service) restore(ctx context.Context) {
 // so a crash leaves at most one discoverable orphan. Publish the active
 // pointer only after the complete pair has been written.
 func (s *Service) persist(ctx context.Context, old pointer, p Pair) (pointer, error) {
-	if old.Cleanup != "" && s.vault.remove(old.Cleanup) != nil {
+	if old.Cleanup != emptyString && s.vault.remove(old.Cleanup) != nil {
 		return old, ErrCleanup
 	}
 	next := pointer{Client: s.cfg.ID, ID: p.AccountID, Login: p.Login, Cleanup: old.Key}
-	if p.AccountID != 0 {
-		next.Key = fmt.Sprintf("%s:%d:%s", s.cfg.ID, p.AccountID, rand.Text())
+	if p.AccountID != unsetID {
+		next.Key = fmt.Sprintf(credentialKeyFormat, s.cfg.ID, p.AccountID, rand.Text())
 		staged := old
 		staged.Client = s.cfg.ID
 		staged.Cleanup = next.Key
@@ -133,7 +133,7 @@ func (s *Service) persist(ctx context.Context, old pointer, p Pair) (pointer, er
 		}
 	}
 	if s.db.Put(ctx, settingsKey, next) != nil {
-		if next.Key != "" && s.vault.remove(next.Key) != nil {
+		if next.Key != emptyString && s.vault.remove(next.Key) != nil {
 			return old, ErrCleanup
 		}
 		return old, ErrStorage
@@ -142,9 +142,13 @@ func (s *Service) persist(ctx context.Context, old pointer, p Pair) (pointer, er
 }
 
 func (s *Service) cleanup(ctx context.Context, ref pointer) pointer {
-	if ref.Cleanup != "" && s.vault.remove(ref.Cleanup) == nil {
-		ref.Cleanup = ""
+	if ref.Cleanup != emptyString && s.vault.remove(ref.Cleanup) == nil {
+		ref.Cleanup = emptyString
 		_ = s.db.Put(ctx, settingsKey, ref) // Repeating deletion of an absent item is safe.
 	}
 	return ref
 }
+
+const (
+	credentialKeyFormat = "%s:%d:%s"
+)

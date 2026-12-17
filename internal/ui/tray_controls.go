@@ -26,10 +26,10 @@ func (c *windowControls) togglePanel() {
 	}
 	c.preview.dismiss()
 	panel := mygo.NewFlyout(mygo.FlyoutOptions{
-		Tray: c.tray, Placement: mygo.PlacementBottom, Gap: 8,
-		Width: trayControlsWidth, Height: 350, FitContent: true,
+		Tray: c.tray, Placement: mygo.PlacementBottom, Gap: dip8,
+		Width: trayControlsWidth, Height: dip350, FitContent: true,
 		MinWidth: trayControlsWidth, MaxWidth: trayControlsWidth,
-		Focusable: true, Shadow: true, CornerRadius: 14, Content: ui.View(c.panelView),
+		Focusable: true, Shadow: true, CornerRadius: dip14, Content: ui.View(c.panelView),
 	})
 	c.panel = panel
 	// A focusable flyout also closes on Escape, focus loss or an outside click.
@@ -53,11 +53,11 @@ func panelQueue(tasks []downloader.Task) trayQueue {
 		t := &tasks[i]
 		switch {
 		case taskMatches(t.State, keyActive):
-			if len(q.rows) < 3 {
+			if len(q.rows) < panelQueueCount3 {
 				q.rows = append(q.rows, *t)
 			}
 		case taskMatches(t.State, keyWaiting):
-			if len(waiting) < 3 {
+			if len(waiting) < panelQueueCount3 {
 				waiting = append(waiting, *t)
 			}
 		default:
@@ -67,7 +67,7 @@ func panelQueue(tasks []downloader.Task) trayQueue {
 		q.canPause = q.canPause || canPause(*t)
 		q.canResume = q.canResume || t.State == downloader.StatePaused
 	}
-	q.rows = append(q.rows, waiting[:min(len(waiting), 3-len(q.rows))]...)
+	q.rows = append(q.rows, waiting[:min(len(waiting), trayRowLimit-len(q.rows))]...)
 	return q
 }
 
@@ -79,18 +79,18 @@ func (v *desktopShell) trayControls(show, quit func()) {
 	ui.OnCleanup(func() { v.trayWindow = nil })
 	v.toastViewport()
 	queue := ui.NewMemoFunc(func() trayQueue { return panelQueue(v.tasks.Get()) }, nil).Get
-	ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(dip16), s.Gap(dip12)).Children(func() {
 		line(func() {
-			brandIcon(28)
+			brandIcon(dip28)
 			ui.Text(v.tr(keyTitle)).Style(headingStyle)
 			space()
 			ui.Text(buildVersion()).Style(captionStyle, s.Font(monospaceFont))
 		})
-		ui.Column().Style(s.Width(s.Fill), s.Height(126), s.Radius(10), s.Padding(12), s.Gap(8), nightFill).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(dip126), s.Radius(dip10), s.Padding(dip12), s.Gap(dip8), nightFill).Children(func() {
 			line(func() {
 				ui.Text(v.tr(keyTaskRate)).Style(captionStyle, s.TextColor(s.Hex(hexC3C6D7)))
 				space()
-				ui.Text(func() string { return size(speed(v.tasks.Get())) + perSecondSuffix }).Style(metricStyle, s.Font(monospaceFont), s.FontSize(20))
+				ui.Text(func() string { return size(speed(v.tasks.Get())) + perSecondSuffix }).Style(metricStyle, s.Font(monospaceFont), s.FontSize(fontSize20))
 			})
 			v.trend(v.clock, time.Minute, v.speedHistory.Get)
 		})
@@ -99,16 +99,16 @@ func (v *desktopShell) trayControls(show, quit func()) {
 			ui.Text(v.tr(keyDownloads)).Style(headingStyle)
 			ui.Text(func() string { return strconv.Itoa(queue().total) }).Style(captionStyle)
 			space()
-			ui.Button(v.tr(keyViewAll)).Style(quietButtonStyle, s.FontSize(13), s.Height(28), s.TextColor(accentText)).OnClick(func() {
+			ui.Button(v.tr(keyViewAll)).Style(quietButtonStyle, s.FontSize(fontSize13), s.Height(dip28), s.TextColor(accentText)).OnClick(func() {
 				v.showDownloads()
 				show()
 			})
 		})
-		ui.Show(func() bool { return queue().total == 0 }, func() {
+		ui.Show(func() bool { return queue().total == emptyCount }, func() {
 			trayInfoRow(keyDownload, v.tr(keyTrayIdle), nil, s.Of())
 		})
 		ui.ForStore(func() []downloader.Task { return queue().rows }, func(t downloader.Task) string { return t.ID }, v.trayControlTask)
-		ui.Box().Style(s.Width(s.Fill), s.Height(float32(.5)), s.Background(separatorColor))
+		ui.Box().Style(s.Width(s.Fill), s.Height(float32(ratio0p5)), s.Background(separatorColor))
 		line(func() {
 			ui.Button(v.tr(keyShowWindow)).Style(primaryStyle).OnClick(show)
 			space()
@@ -129,7 +129,7 @@ func (v *desktopShell) trayControls(show, quit func()) {
 func (v *desktopShell) trayControlTask(item *ui.Store[downloader.Task]) {
 	line(func() {
 		ui.Box().Style(flexible).Children(func() { v.trayTask(item) })
-		ui.Box().Style(s.Width(32), s.Height(32)).Children(func() {
+		ui.Box().Style(s.Width(dip32), s.Height(dip32)).Children(func() {
 			ui.Show(func() bool { return canPause(item.Get()) }, func() {
 				iconButton(keyPause, v.tr(keyPause), func() { v.pause(item.Peek().ID) })
 			})
@@ -139,3 +139,8 @@ func (v *desktopShell) trayControlTask(item *ui.Store[downloader.Task]) {
 		})
 	})
 }
+
+const (
+	panelQueueCount3 = 3
+	trayRowLimit     = 3
+)

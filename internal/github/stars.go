@@ -18,20 +18,20 @@ import (
 )
 
 var (
-	ErrStarUser     = errors.New("invalid GitHub username")
-	ErrStarResponse = errors.New("invalid GitHub Star response")
-	ErrStarPage     = errors.New("invalid Star pagination")
-	ErrStarLimit    = errors.New("Star preview limit reached")
-	loginName       = regexp.MustCompile("^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+	ErrStarUser     = errors.New(errMsgUsername)
+	ErrStarResponse = errors.New(errMsgStarResponse)
+	ErrStarPage     = errors.New(errMsgStarPagination)
+	ErrStarLimit    = errors.New(errMsgStarLimit)
+	loginName       = regexp.MustCompile(usernamePattern)
 )
 
 func StarUser(input string) (string, error) {
 	name := strings.TrimSpace(input)
-	if strings.HasPrefix(name, "https://github.com/") {
-		name = strings.TrimSuffix(strings.TrimPrefix(name, "https://github.com/"), "/")
+	if strings.HasPrefix(name, githubBaseURL) {
+		name = strings.TrimSuffix(strings.TrimPrefix(name, githubBaseURL), slash)
 	}
-	if !loginName.MatchString(name) || strings.Contains(name, "--") {
-		return "", ErrStarUser
+	if !loginName.MatchString(name) || strings.Contains(name, consecutiveHyphens) {
+		return emptyString, ErrStarUser
 	}
 	return name, nil
 }
@@ -57,31 +57,31 @@ func (c *Client) StarSource(input string, mine bool) (*StarSource, error) {
 		if !a.Active {
 			return nil, auth.ErrReconnect
 		}
-		return &StarSource{client: c, path: "/user/starred", id: a.ID, generation: a.Generation}, nil
+		return &StarSource{client: c, path: ownStarsPath, id: a.ID, generation: a.Generation}, nil
 	}
 	name, err := StarUser(input)
 	if err != nil {
 		return nil, err
 	}
-	return &StarSource{client: c, path: "/users/" + name + "/starred", login: name}, nil
+	return &StarSource{client: c, path: usersPath + name + starredSuffix, login: name}, nil
 }
 
 func (s *StarSource) Valid() bool {
-	if s.login != "" {
+	if s.login != emptyString {
 		return true
 	}
 	a := s.client.account()
 	return a.Active && a.Generation == s.generation && a.ID == s.id
 }
 func (s *StarSource) Bind(ctx context.Context) (context.Context, context.CancelFunc) {
-	if s.login != "" {
+	if s.login != emptyString {
 		return context.WithCancel(ctx)
 	}
 	return s.client.Account.Bind(ctx, s.generation)
 }
 
 func starQuery(page int) string {
-	return fmt.Sprintf("per_page=100&page=%d&sort=created&direction=desc", page)
+	return fmt.Sprintf(starQueryFormat, page)
 }
 
 // Page may return validated rows alongside an invalid or truncated next link.
@@ -90,22 +90,22 @@ func (s *StarSource) Page(ctx context.Context, page int) ([]Star, bool, error) {
 	if !s.Valid() {
 		return nil, false, auth.ErrChanged
 	}
-	if page < 1 || page > 100 {
+	if page < firstPage || page > maxStarPages {
 		return nil, false, ErrStarLimit
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, starTimeoutSeconds*time.Second)
 	defer cancel()
-	endpoint := "https://api.github.com" + s.path + "?" + starQuery(page)
+	endpoint := apiBaseURL + s.path + querySeparator + starQuery(page)
 	var res *http.Response
 	var err error
-	if s.login == "" {
+	if s.login == emptyString {
 		res, err = s.client.Account.Get(ctx, s.generation, endpoint)
 	} else {
 		req, e := apiRequest(network.FirstHop(ctx), endpoint)
 		if e != nil {
 			return nil, false, ErrStarUser
 		}
-		req.Header.Set("Accept", "application/vnd.github.star+json")
+		req.Header.Set(headerAccept, starMediaType)
 		res, err = s.client.HTTP.Do(req)
 	}
 	if err != nil {
@@ -115,12 +115,12 @@ func (s *StarSource) Page(ctx context.Context, page int) ([]Star, bool, error) {
 		res.Body.Close()
 		return nil, false, err
 	}
-	if res.StatusCode != 200 {
+	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
 		return nil, false, ErrStarResponse
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, (16<<20)+1))
-	if res.Body.Close() != nil || err != nil || len(data) > 16<<20 {
+	data, err := io.ReadAll(io.LimitReader(res.Body, (starLimitMiB<<mibShift)+responseOverflowByte))
+	if res.Body.Close() != nil || err != nil || len(data) > starLimitMiB<<mibShift {
 		return nil, false, ErrStarResponse
 	}
 	var list []struct {
@@ -136,31 +136,31 @@ func (s *StarSource) Page(ctx context.Context, page int) ([]Star, bool, error) {
 			Archived, Fork        bool
 		}
 	}
-	if json.Unmarshal(data, &list) != nil || list == nil || len(list) > 100 {
+	if json.Unmarshal(data, &list) != nil || list == nil || len(list) > starsPerPage {
 		return nil, false, ErrStarResponse
 	}
 	now := time.Now()
-	rows := make([]Star, 0, len(list))
+	rows := make([]Star, emptyCount, len(list))
 	for _, item := range list {
 		v := item.Repo
 		if v == nil || item.At.IsZero() {
 			return nil, false, ErrStarResponse
 		}
-		if v.Private == nil || *v.Private || (v.Visibility != nil && string(v.Visibility) != `"public"`) {
+		if v.Private == nil || *v.Private || (v.Visibility != nil && string(v.Visibility) != publicVisibilityJSON) {
 			continue
 		}
-		owner, name, ok := strings.Cut(v.FullName, "/")
-		if !ok || !validRepo(owner, name) || v.ID <= 0 || v.Stars != nil && *v.Stars < 0 {
+		owner, name, ok := strings.Cut(v.FullName, slash)
+		if !ok || !validRepo(owner, name) || v.ID <= unsetID || v.Stars != nil && *v.Stars < emptyCount {
 			return nil, false, ErrStarResponse
 		}
 		r := Repository{ID: v.ID, FullName: v.FullName, Description: v.Description, Language: v.Language, DefaultBranch: v.Branch, Stars: v.Stars, Archived: v.Archived, FetchedAt: now}
 		rows = append(rows, Star{r, item.At, v.Fork})
 	}
-	more, err := s.next(ctx, res.Header.Values("Link"), page)
+	more, err := s.next(ctx, res.Header.Values(previewLinkHeader), page)
 	if !s.Valid() {
 		return nil, false, auth.ErrChanged
 	}
-	if page == 100 && more {
+	if page == maxStarPages && more {
 		return rows, false, ErrStarLimit
 	}
 	return rows, more, err
@@ -169,39 +169,39 @@ func (s *StarSource) Page(ctx context.Context, page int) ([]Star, bool, error) {
 func (s *StarSource) next(ctx context.Context, links []string, page int) (bool, error) {
 	found := false
 	for _, header := range links {
-		for _, link := range strings.Split(header, ",") {
-			raw, attrs, ok := strings.Cut(strings.TrimSpace(link), ">;")
-			if !ok || !strings.HasPrefix(raw, "<") {
+		for _, link := range strings.Split(header, linkSeparator) {
+			raw, attrs, ok := strings.Cut(strings.TrimSpace(link), linkDelimiter)
+			if !ok || !strings.HasPrefix(raw, linkStart) {
 				return false, ErrStarPage
 			}
 			rel := strings.TrimSpace(attrs)
 			switch rel {
-			case `rel="last"`, `rel="prev"`, `rel="first"`:
+			case linkLast, linkPrevious, linkFirst:
 				continue
-			case `rel="next"`:
+			case nextReleaseLink:
 			default:
 				return false, ErrStarPage
 			}
-			u, e := url.Parse(raw[1:])
-			if found || e != nil || u.Scheme != "https" || u.Host != "api.github.com" || u.User != nil || u.Fragment != "" || u.RawPath != "" {
+			u, e := url.Parse(raw[secondIndex:])
+			if found || e != nil || u.Scheme != httpsScheme || u.Host != apiHost || u.User != nil || u.Fragment != emptyString || u.RawPath != emptyString {
 				return false, ErrStarPage
 			}
 			q, e := url.ParseQuery(u.RawQuery)
-			want, _ := url.ParseQuery(starQuery(page + 1))
+			want, _ := url.ParseQuery(starQuery(page + pageStep))
 			if e != nil || q.Encode() != want.Encode() {
 				return false, ErrStarPage
 			}
 			if u.Path != s.path {
 				// GitHub canonicalizes /users/{login}/starred to /user/{numericID}/starred.
-				if !strings.HasPrefix(u.Path, "/user/") || !strings.HasSuffix(u.Path, "/starred") {
+				if !strings.HasPrefix(u.Path, userPath) || !strings.HasSuffix(u.Path, starredSuffix) {
 					return false, ErrStarPage
 				}
-				if s.id == 0 {
+				if s.id == unsetID {
 					if err := s.resolveID(ctx); err != nil {
 						return false, err
 					}
 				}
-				if u.Path != "/user/"+strconv.FormatInt(s.id, 10)+"/starred" {
+				if u.Path != userPath+strconv.FormatInt(s.id, decimalBase)+starredSuffix {
 					return false, ErrStarPage
 				}
 			}
@@ -212,7 +212,7 @@ func (s *StarSource) next(ctx context.Context, links []string, page int) (bool, 
 }
 
 func (s *StarSource) resolveID(ctx context.Context) error {
-	req, err := apiRequest(network.FirstHop(ctx), "https://api.github.com/users/"+s.login)
+	req, err := apiRequest(network.FirstHop(ctx), apiUsersURL+s.login)
 	if err != nil {
 		return ErrStarUser
 	}
@@ -228,9 +228,38 @@ func (s *StarSource) resolveID(ctx context.Context) error {
 	if err = decodeAPI(res, &user); err != nil {
 		return err
 	}
-	if user.ID <= 0 || !strings.EqualFold(s.login, user.Login) {
+	if user.ID <= unsetID || !strings.EqualFold(s.login, user.Login) {
 		return ErrStarPage
 	}
 	s.id = user.ID
 	return nil
 }
+
+const (
+	apiBaseURL           = "https://api.github.com"
+	apiUsersURL          = "https://api.github.com/users/"
+	consecutiveHyphens   = "--"
+	errMsgStarLimit      = "Star preview limit reached"
+	errMsgStarPagination = "invalid Star pagination"
+	errMsgStarResponse   = "invalid GitHub Star response"
+	errMsgUsername       = "invalid GitHub username"
+	linkDelimiter        = ">;"
+	linkFirst            = `rel="first"`
+	linkLast             = `rel="last"`
+	linkPrevious         = `rel="prev"`
+	linkSeparator        = ","
+	linkStart            = "<"
+	maxStarPages         = 100
+	ownStarsPath         = "/user/starred"
+
+	querySeparator     = "?"
+	starLimitMiB       = 16
+	starMediaType      = "application/vnd.github.star+json"
+	starQueryFormat    = "per_page=100&page=%d&sort=created&direction=desc"
+	starTimeoutSeconds = 15
+	starredSuffix      = "/starred"
+	starsPerPage       = 100
+	userPath           = "/user/"
+	usernamePattern    = "^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$"
+	usersPath          = "/users/"
+)

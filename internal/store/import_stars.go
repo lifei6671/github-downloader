@@ -5,8 +5,29 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
+
+// RepositoryIdentities supplies the two lookup tables used by Star imports.
+func (s *Store) RepositoryIdentities(ctx context.Context) (map[int64]bool, map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, sqlRepositoryIdentities)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	ids, paths := make(map[int64]bool), make(map[string]int64)
+	for rows.Next() {
+		var id int64
+		var repo string
+		if err = rows.Scan(&id, &repo); err != nil {
+			return nil, nil, err
+		}
+		ids[id] = true
+		paths[strings.ToLower(repo)] = id
+	}
+	return ids, paths, rows.Err()
+}
 
 type StarEntry struct {
 	ID       int64
@@ -16,22 +37,22 @@ type StarEntry struct {
 }
 type ImportResult struct{ Added, Skipped, Conflicts, Failed, Canceled int }
 
-var ErrImportCategory = errors.New("import category no longer exists")
+var ErrImportCategory = errors.New(errMsgCategoryMissing)
 
 // ImportBatch rechecks identity and category in the same write transaction.
 // Existing subscriptions are read-only even when a repository has moved.
 func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int64, valid func() bool) (result ImportResult, returnErr error) {
-	if len(items) > 100 {
-		return result, errors.New("oversized import batch")
+	if len(items) > maxImportBatch {
+		return result, errors.New(errMsgBatchSize)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
 	}
 	defer rollback(tx, &returnErr)
-	if category != 0 {
+	if category != unsetID {
 		var exists bool
-		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM library_categories WHERE id=?)", category).Scan(&exists); err != nil {
+		if err = tx.QueryRowContext(ctx, sqlImportCategoryExists, category).Scan(&exists); err != nil {
 			return result, err
 		}
 		if !exists {
@@ -41,12 +62,13 @@ func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int
 	now := time.Now()
 	var batch ImportResult
 	for _, item := range items {
-		if item.ID <= 0 {
+		if item.ID <= unsetID {
 			return result, errors.New(errMsgMissingGitHubRepositoryID)
 		}
-		var removed sql.NullInt64
-		err = tx.QueryRowContext(ctx, "SELECT removed_at FROM library_entries WHERE repository_id=?", item.ID).Scan(&removed)
-		if err == nil && !removed.Valid {
+		var removed int64
+		err = tx.QueryRowContext(ctx, sqlImportRemovedAt, item.ID).Scan(&removed)
+		existing := err == nil
+		if existing && removed == noTimestamp {
 			batch.Skipped++
 			continue
 		}
@@ -54,7 +76,7 @@ func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int
 			return result, err
 		}
 		var conflict bool
-		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM library_entries WHERE repo=? AND repository_id<>?)", item.Repo, item.ID).Scan(&conflict); err != nil {
+		if err = tx.QueryRowContext(ctx, sqlImportAlreadyAdded, item.Repo, item.ID).Scan(&conflict); err != nil {
 			return result, err
 		}
 		if conflict {
@@ -64,11 +86,11 @@ func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int
 		// A provisional entry can already have downloads, preferences and a
 		// category. Bind its identity without replacing the user's settings.
 		var provisional int64
-		err = tx.QueryRowContext(ctx, "SELECT id FROM library_entries WHERE repo=? AND repository_id IS NULL AND removed_at IS NULL", item.Repo).Scan(&provisional)
+		err = tx.QueryRowContext(ctx, sqlImportEntryID, item.Repo).Scan(&provisional)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return result, err
 		}
-		if provisional > 0 && !removed.Valid {
+		if provisional > unsetID && !existing {
 			if _, err = tx.ExecContext(ctx, sqlDownloadEntryUpdateLibraryEntries, item.ID, item.Repo, provisional); err != nil {
 				return result, err
 			}
@@ -84,8 +106,8 @@ func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int
 			return result, err
 		}
 		// Keep a staggered fallback for failed anonymous first checks.
-		due := now.Add(5*time.Minute + time.Duration((id%86400)*7919%86400)*time.Second)
-		if _, err = tx.ExecContext(ctx, sqlSaveRefreshInsertRefreshState, id, "initial_release", timestamp(due), nil, nil, nil, 0, ""); err != nil {
+		due := now.Add(initialDelayMinutes*time.Minute + time.Duration((id%secondsPerDay)*scheduleMultiplier%secondsPerDay)*time.Second)
+		if _, err = tx.ExecContext(ctx, sqlSaveRefreshInsertRefreshState, id, initialReleaseKey, timestamp(due), noTimestamp, noTimestamp, noTimestamp, emptyCount, emptyString); err != nil {
 			return result, err
 		}
 		batch.Added++
@@ -98,3 +120,17 @@ func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int
 	}
 	return batch, nil
 }
+
+const (
+	errMsgBatchSize         = "oversized import batch"
+	errMsgCategoryMissing   = "import category no longer exists"
+	initialDelayMinutes     = 5
+	initialReleaseKey       = "initial_release"
+	maxImportBatch          = 100
+	scheduleMultiplier      = 7919
+	secondsPerDay           = 86400
+	sqlImportAlreadyAdded   = "SELECT EXISTS(SELECT 1 FROM library_entries WHERE repo=? AND repository_id>0 AND repository_id<>?)"
+	sqlImportCategoryExists = "SELECT EXISTS(SELECT 1 FROM library_categories WHERE id=?)"
+	sqlImportEntryID        = "SELECT id FROM active_library_entries WHERE repo=? AND repository_id=0"
+	sqlImportRemovedAt      = "SELECT removed_at FROM library_entries WHERE repository_id=? AND repository_id>0"
+)

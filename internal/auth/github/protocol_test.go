@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -19,38 +20,38 @@ type fixture struct {
 
 func (f *fixture) Token(_ context.Context, form url.Values) ([]byte, int, error) {
 	f.form = form
-	return []byte(f.response), 200, nil
+	return []byte(f.response), http.StatusOK, nil
 }
 func (f *fixture) User(context.Context, string) ([]byte, int, error) {
 	f.userCalls++
-	return []byte(f.identity), 200, nil
+	return []byte(f.identity), http.StatusOK, nil
 }
 
 func TestTokenContract(t *testing.T) {
-	cfg := Config{"test", "local-fixture"}
+	cfg := Config{sampleTest, sampleLocalFixture}
 	for _, test := range []struct {
 		body string
 		want error
 	}{
-		{"{", ErrToken},
-		{`{"error":"bad_refresh_token"}`, ErrRefresh},
-		{`{"error":"incorrect_client_credentials","error_description":"sensitive"}`, ErrClient},
-		{`{"error":"invalid_grant","error_description":"sensitive"}`, ErrToken},
-		{strings.Replace(tokenResponse, `"scope":""`, `"scope":"repo"`, 1), ErrScope},
-		{strings.Replace(tokenResponse, `"scope":""`, `"scope":null`, 1), ErrScope},
-		{strings.Replace(tokenResponse, `"refresh_token":"refresh",`, "", 1), ErrToken},
-		{strings.Replace(tokenResponse, `"refresh_token_expires_in":15897600`, `"unused":0`, 1), ErrToken},
-		{strings.Replace(tokenResponse, "28800", "0", 1), ErrToken},
-		{strings.Replace(tokenResponse, "28800", "999999999999", 1), ErrToken},
-		{strings.Replace(tokenResponse, "bearer", "basic", 1), ErrToken},
+		{jsonTokenContract, ErrToken},
+		{jsonTokenContractErrorBadRefresh, ErrRefresh},
+		{jsonTokenContractErrorIncorrectClient, ErrClient},
+		{jsonTokenContractErrorInvalidGrant, ErrToken},
+		{strings.Replace(tokenResponse, sampleScope, sampleScopeRepo, sampleCount1), ErrScope},
+		{strings.Replace(tokenResponse, sampleScope, sampleScopeNull, sampleCount1), ErrScope},
+		{strings.Replace(tokenResponse, sampleRefreshTokenRefresh, emptyString, sampleCount1), ErrToken},
+		{strings.Replace(tokenResponse, sampleRefreshTokenExpiresIn15897600, sampleUnused0, sampleCount1), ErrToken},
+		{strings.Replace(tokenResponse, text28800, text0, sampleCount1), ErrToken},
+		{strings.Replace(tokenResponse, text28800, text999999999999, sampleCount1), ErrToken},
+		{strings.Replace(tokenResponse, bearerType, sampleBasic, sampleCount1), ErrToken},
 	} {
 		f := &fixture{response: test.body}
 		_, err := cfg.Exchange(t.Context(), f, nil)
-		if !errors.Is(err, test.want) || strings.Contains(err.Error(), "sensitive") || f.userCalls != 0 {
-			t.Errorf("got %v, want %v without identity request", err, test.want)
+		if !errors.Is(err, test.want) || strings.Contains(err.Error(), sampleSensitive) || f.userCalls != wantCount0 {
+			t.Errorf(msgGotVWantVWithoutIdentityRequest, err, test.want)
 		}
 	}
-	for _, bad := range []string{`{"id":0,"login":"test"}`, `{"id":5,"login":"a/b"}`, `{"id":5}`} {
+	for _, bad := range []string{jsonTokenContractId0Login, jsonTokenContractId5Login, jsonTokenContractId5} {
 		_, err := cfg.Exchange(t.Context(), &fixture{response: tokenResponse, identity: bad}, nil)
 		if !errors.Is(err, ErrIdentity) {
 			t.Fatal(err)
@@ -59,25 +60,53 @@ func TestTokenContract(t *testing.T) {
 }
 
 func TestRotationChecksSubjectAndPair(t *testing.T) {
-	cfg := Config{"test", "local-fixture"}
-	f := &fixture{response: tokenResponse, identity: `{"id":5,"login":"example"}`}
-	old := Pair{ClientID: cfg.ID, AccountID: 5, Access: "old", Refresh: "previous", RefreshExpiresAt: time.Now().Add(time.Hour)}
+	cfg := Config{sampleTest, sampleLocalFixture}
+	f := &fixture{response: tokenResponse, identity: jsonRotationChecksSubjectAndPairId5Login}
+	old := Pair{ClientID: cfg.ID, AccountID: sampleID5, Access: sampleOld, Refresh: samplePrevious, RefreshExpiresAt: time.Now().Add(time.Hour)}
 	start := time.Now()
 	next, err := cfg.Rotate(t.Context(), f, old)
-	if err != nil || next.AccountID != 5 || next.Access != "access" || next.Refresh != "refresh" ||
-		next.ExpiresAt.Before(start.Add(8*time.Hour)) || next.RefreshExpiresAt.Before(start.Add(15897600*time.Second)) || f.form.Get("grant_type") != "refresh_token" || f.form.Get("refresh_token") != old.Refresh || f.form.Get("client_secret") != cfg.Secret {
-		t.Fatal("rotation failed", err)
+	if err != nil || next.AccountID != sampleID5 || next.Access != sampleAccess || next.Refresh != sampleRefresh ||
+		next.ExpiresAt.Before(start.Add(testHours8*time.Hour)) || next.RefreshExpiresAt.Before(start.Add(testSeconds15897600*time.Second)) || f.form.Get(paramGrantType) != paramRefreshToken || f.form.Get(paramRefreshToken) != old.Refresh || f.form.Get(paramClientSecret) != cfg.Secret {
+		t.Fatal(msgRotationFailed, err)
 	}
 	if _, err = cfg.Rotate(t.Context(), f, next); !errors.Is(err, ErrToken) {
-		t.Fatal("accepted unrotated pair")
+		t.Fatal(msgAcceptedUnrotatedPair)
 	}
-	old.AccountID = 6
+	old.AccountID = sampleID6
 	if _, err = cfg.Rotate(t.Context(), f, old); !errors.Is(err, ErrIdentity) {
-		t.Fatal("subject switched")
+		t.Fatal(msgSubjectSwitched)
 	}
 	old.RefreshExpiresAt = start
 	f.form = nil
 	if _, err = cfg.Rotate(t.Context(), f, old); !errors.Is(err, ErrRefresh) || f.form != nil {
-		t.Fatal("expired refresh sent")
+		t.Fatal(msgExpiredRefreshSent)
 	}
 }
+
+const (
+	jsonTokenContract                     = "{"
+	jsonTokenContractErrorBadRefresh      = `{"error":"bad_refresh_token"}`
+	jsonTokenContractErrorIncorrectClient = `{"error":"incorrect_client_credentials","error_description":"sensitive"}`
+	jsonTokenContractErrorInvalidGrant    = `{"error":"invalid_grant","error_description":"sensitive"}`
+	jsonTokenContractId0Login             = `{"id":0,"login":"test"}`
+	jsonTokenContractId5                  = `{"id":5}`
+	jsonTokenContractId5Login             = `{"id":5,"login":"a/b"}`
+	msgAcceptedUnrotatedPair              = "accepted unrotated pair"
+	msgExpiredRefreshSent                 = "expired refresh sent"
+	msgGotVWantVWithoutIdentityRequest    = "got %v, want %v without identity request"
+	msgRotationFailed                     = "rotation failed"
+	msgSubjectSwitched                    = "subject switched"
+	sampleBasic                           = "basic"
+	sampleLocalFixture                    = "local-fixture"
+	sampleRefreshTokenExpiresIn15897600   = `"refresh_token_expires_in":15897600`
+	sampleRefreshTokenRefresh             = `"refresh_token":"refresh",`
+	sampleScope                           = `"scope":""`
+	sampleScopeNull                       = `"scope":null`
+	sampleScopeRepo                       = `"scope":"repo"`
+	sampleSensitive                       = "sensitive"
+	sampleTest                            = "test"
+	sampleUnused0                         = `"unused":0`
+	text0                                 = "0"
+	text28800                             = "28800"
+	text999999999999                      = "999999999999"
+)

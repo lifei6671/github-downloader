@@ -19,7 +19,7 @@ func (a *App) PreviewStars(ctx context.Context, user string, mine bool) (*librar
 // The import context ends with the dialog and must not own release checks.
 func (a *App) ImportStars(ctx context.Context, preview *library.StarPreview, ids []int64, category int64) (store.ImportResult, error) {
 	result, err := a.Library.ImportStars(ctx, preview, ids, category)
-	if result.Added > 0 {
+	if result.Added > emptyCount {
 		a.Wake()
 	}
 	return result, err

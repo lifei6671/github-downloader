@@ -25,9 +25,9 @@ func (e *Engine) SetBytesPerSecond(n int64) {
 		return
 	}
 	var next *downloadRate
-	if n > 0 {
+	if n > firstIndex {
 		// Keep the read-ahead per stream small at low speeds.
-		chunk := int(min(max(1, n/32), 128<<10))
+		chunk := int(min(max(minChunkBytes, n/chunksPerSecond), transferBufferKiB<<kibShift))
 		next = &downloadRate{limiter: rate.NewLimiter(rate.Limit(n), chunk), changed: make(chan struct{})}
 		next.limiter.AllowN(time.Now(), chunk)
 	}
@@ -40,7 +40,7 @@ func (r *downloadRate) wait(ctx context.Context, n int) error {
 	now := time.Now()
 	res := r.limiter.ReserveN(now, n)
 	delay := res.DelayFrom(now)
-	if delay <= 0 {
+	if delay <= noDelay {
 		return ctx.Err()
 	}
 	timer := time.NewTimer(delay)
@@ -55,3 +55,9 @@ func (r *downloadRate) wait(ctx context.Context, n int) error {
 		return nil
 	}
 }
+
+const (
+	chunksPerSecond = 32
+	minChunkBytes   = 1
+	noDelay         = 0
+)

@@ -54,7 +54,16 @@ func (c *Client) rest(req *http.Request, a auth.Snapshot) (*http.Response, error
 // between authenticated and anonymous requests.
 func (c *Client) releaseREST(req *http.Request, a auth.Snapshot, owner, repo string) (*http.Response, error) {
 	if a.Active {
-		parent, err := c.Account.Get(req.Context(), a.Generation, repositoryAPIBase+owner+"/"+repo)
+		if check := currentCheck(req.Context()); check != nil {
+			p := c.previewFor(owner, repo, previewUnknownID, a)
+			c.mu.Lock()
+			confirmed := p.identityCheck == check
+			c.mu.Unlock()
+			if confirmed {
+				return c.rest(req, a)
+			}
+		}
+		parent, err := c.Account.Get(req.Context(), a.Generation, repositoryAPIBase+owner+slash+repo)
 		if err != nil {
 			return nil, err
 		}
@@ -63,9 +72,11 @@ func (c *Client) releaseREST(req *http.Request, a auth.Snapshot, owner, repo str
 		if err = decodeAPI(parent, &v); err != nil {
 			return nil, err
 		}
-		if !v.public() || v.ID <= 0 || !strings.EqualFold(v.FullName, owner+"/"+repo) {
+		if !v.public() || v.ID <= unsetID || !strings.EqualFold(v.FullName, owner+slash+repo) {
+			c.discardPreview(owner, repo)
 			return nil, errors.New(errMsgInvalidRepositoryMetadata)
 		}
+		c.verifiedParent(req.Context(), c.previewFor(owner, repo, v.ID, a))
 	}
 	return c.rest(req, a)
 }
@@ -77,7 +88,7 @@ type publicRepository struct {
 }
 
 func (r publicRepository) public() bool {
-	return r.Private != nil && !*r.Private && (r.Visibility == nil || string(r.Visibility) == `"public"`)
+	return r.Private != nil && !*r.Private && (r.Visibility == nil || string(r.Visibility) == publicVisibilityJSON)
 }
 
 func metadataFailure(a auth.Snapshot, err error) error {
@@ -86,3 +97,7 @@ func metadataFailure(a auth.Snapshot, err error) error {
 	}
 	return err
 }
+
+const (
+	publicVisibilityJSON = `"public"`
+)

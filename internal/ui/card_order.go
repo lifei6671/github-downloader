@@ -37,8 +37,8 @@ func newCardOrderPreview() *cardOrderPreview {
 }
 
 func (p *cardOrderPreview) motion(id int64) s.Attr {
-	anim := ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
-	offset := ui.AnimatedPose{X: ui.NewAnimated(0, anim), Y: ui.NewAnimated(0, anim)}
+	anim := ui.Animation{Duration: motionMillis180 * time.Millisecond, Ease: ui.EaseOut}
+	offset := ui.AnimatedPose{X: ui.NewAnimated(dip0, anim), Y: ui.NewAnimated(dip0, anim)}
 	p.offsets[id] = offset
 	ui.OnCleanup(func() {
 		if p.offsets[id] == offset {
@@ -78,8 +78,8 @@ func (p *cardOrderPreview) show(d appDrag, next []library.Card, cols int, step f
 		o := p.offsets[id]
 		o.X.Jump(o.X.Peek() + float32(i%cols-j%cols)*step)
 		o.Y.Jump(o.Y.Peek() + float32(i/cols-j/cols)*(appCellHeight+appCellGap))
-		o.X.Set(0)
-		o.Y.Set(0)
+		o.X.Set(dip0)
+		o.Y.Set(dip0)
 	}
 	p.items.Set(next)
 }
@@ -87,27 +87,26 @@ func (p *cardOrderPreview) show(d appDrag, next []library.Card, cols int, step f
 // Hit-test the original slots, never the moving cards. An item crossing
 // the pointer must not send the preview back the other way.
 func (d appDrag) insertion(at ui.Point, cols int, step float32) int {
-	const pitch = appCellHeight + appCellGap
-	row := max(0, int((at.Y+appCellGap/2)/pitch))
-	col := max(0, min(cols-1, int((at.X+appCellGap/2)/step)))
+	row := max(firstIndex, int((at.Y+appCellGap/centerDivisor)/appCellPitch))
+	col := max(firstIndex, min(cols-lastIndexOffset, int((at.X+appCellGap/centerDivisor)/step)))
 	cell := row*cols + col
 	to := min(cell, len(d.visible))
 	if cell < len(d.visible) {
 		if d.visible[cell].ID == d.sourceID {
-			return -1
+			return missingIndex
 		}
-		after := at.X >= float32(col)*step+(step-appCellGap)/2
-		if cols == 1 {
-			after = at.Y >= float32(row*pitch)+appCellHeight/2
+		after := at.X >= float32(col)*step+(step-appCellGap)/centerDivisor
+		if cols == singleColumn {
+			after = at.Y >= float32(row*appCellPitch)+appCellHeight/centerDivisor
 		}
 		if after {
 			to++
 		}
 	}
 	// Dropping anywhere inside a contiguous selection keeps its order.
-	first, end := d.rows[0], d.rows[len(d.rows)-1]+1
+	first, end := d.rows[firstIndex], d.rows[len(d.rows)-lastIndexOffset]+indexStep
 	if end-first == len(d.rows) && first <= to && to <= end {
-		return -1
+		return missingIndex
 	}
 	return to
 }
@@ -116,12 +115,12 @@ func (a *categoryUI) bindCardOrder(p *cardOrderPreview, scroll *ui.ScrollState, 
 	grid := a.grid
 	var drag appDrag
 	var pointer ui.Point
-	last := -1
+	last := missingIndex
 	update := func(d appDrag, at ui.Point, over bool) {
 		box := grid.LayoutBounds()
 		cols := columns()
 		step := (box.W - a.v.layout.Peek().margin + appCellGap) / float32(cols)
-		to := -1
+		to := missingIndex
 		if over {
 			to = d.insertion(ui.Point{X: at.X - box.X, Y: at.Y - box.Y + scroll.Y()}, cols, step)
 		}
@@ -130,13 +129,13 @@ func (a *categoryUI) bindCardOrder(p *cardOrderPreview, scroll *ui.ScrollState, 
 		}
 		last = to
 		var next []library.Card
-		if to >= 0 {
+		if to >= firstIndex {
 			next = ui.MoveItems(d.visible, d.rows, to)
 		}
 		p.show(d, next, cols, step)
 	}
 	ui.Watch(scroll.Y, func(_, _ float32) {
-		if drag.sourceID != 0 {
+		if drag.sourceID != unsetID {
 			update(drag, pointer, true)
 		}
 	})
@@ -146,7 +145,7 @@ func (a *categoryUI) bindCardOrder(p *cardOrderPreview, scroll *ui.ScrollState, 
 			update(d, pointer, false)
 		}
 	}).OnDragMove(func(d appDrag, at ui.Point) {
-		d.opacity.Set(1)
+		d.opacity.Set(fullOpacity)
 		drag, pointer = d, at
 		update(d, at, true)
 	}).OnDrop(func(d appDrag, at ui.Point) {
@@ -155,12 +154,12 @@ func (a *categoryUI) bindCardOrder(p *cardOrderPreview, scroll *ui.ScrollState, 
 		update(d, at, true)
 		next := p.items.Peek()
 		if next == nil {
-			last = -1
+			last = missingIndex
 			return
 		}
 		ids := a.reorderedApps(next)
 		v, order := a.v, a.sortBy.Peek()
-		if len(ids) == 0 || v.app == nil || a.busy.Peek() {
+		if len(ids) == emptyCount || v.app == nil || a.busy.Peek() {
 			update(d, at, false)
 			return
 		}
@@ -171,7 +170,7 @@ func (a *categoryUI) bindCardOrder(p *cardOrderPreview, scroll *ui.ScrollState, 
 				} else {
 					a.customOrder.Set(ids)
 				}
-				last = -1
+				last = missingIndex
 				p.items.Set(nil)
 			}, func(error) {
 				update(d, at, false)
@@ -188,7 +187,7 @@ func (a *categoryUI) reorderedApps(next []library.Card) []int64 {
 	// Only replace slots in the current view. Keep hidden apps in their
 	// previous custom positions, or in the starting sort on the first drag.
 	order := library.Filter{Order: a.sortBy.Peek(), CustomOrder: a.customOrder.Peek()}
-	if len(order.CustomOrder) != 0 {
+	if len(order.CustomOrder) != emptyCount {
 		order.Order = keyByCustom
 	}
 	all := order.Apply(a.v.cards.Peek())
@@ -196,11 +195,15 @@ func (a *categoryUI) reorderedApps(next []library.Card) []int64 {
 	for i, c := range all {
 		ids[i] = c.ID
 		if shown[c.ID] {
-			ids[i], next = next[0].ID, next[1:]
+			ids[i], next = next[firstIndex].ID, next[secondIndex:]
 		}
 	}
-	if len(next) != 0 {
+	if len(next) != emptyCount {
 		return nil // an app was removed during the drag
 	}
 	return ids
 }
+
+const (
+	singleColumn = 1
+)

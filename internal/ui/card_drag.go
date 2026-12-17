@@ -10,6 +10,8 @@ import (
 	"github.com/lifei6671/github-downloader/internal/library"
 )
 
+const dragOpacity = .9
+
 const desktopCardDrag = runtime.GOOS == systemWindows || runtime.GOOS == systemDarwin
 
 // Both the cursor and the native window use screen DIPs. Only the panel's
@@ -17,8 +19,8 @@ const desktopCardDrag = runtime.GOOS == systemWindows || runtime.GOOS == systemD
 func cardDragBounds(parent mygo.Rectangle, panel ui.Rect, zoom float32, press, cursor mygo.Point) mygo.Rectangle {
 	dip := func(x float32) int { return int(math.Round(float64(x * zoom))) }
 	w, h := dip(panel.W), dip(panel.H)
-	x := min(w, max(0, press.X-parent.X-dip(panel.X)))
-	y := min(h, max(0, press.Y-parent.Y-dip(panel.Y)))
+	x := min(w, max(dip0, press.X-parent.X-dip(panel.X)))
+	y := min(h, max(dip0, press.Y-parent.Y-dip(panel.Y)))
 	return mygo.Rectangle{X: cursor.X - x, Y: cursor.Y - y, Width: w, Height: h}
 }
 
@@ -38,11 +40,10 @@ func (a *categoryUI) previewCardDrag(c library.Card, panel ui.Rect, press mygo.P
 	if lease := v.artUsers[c.ID]; lease != nil {
 		m.icon = lease.image.Peek()
 	}
-	const alpha = .9
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Parent: parent, Hidden: true, Frameless: true, Transparent: true,
 		DisableFocus: true, DisableResize: true, DisableShadow: true, IgnoreMouseEvents: true,
-		SkipTaskbar: true, AlwaysOnTop: true, Opacity: alpha,
+		SkipTaskbar: true, AlwaysOnTop: true, Opacity: dragOpacity,
 		Position: &mygo.Point{X: box.X, Y: box.Y}, Width: box.Width, Height: box.Height,
 		Content: ui.View(func() { v.drawDragCard(m, all, zoom) }),
 	})
@@ -55,7 +56,7 @@ func (a *categoryUI) previewCardDrag(c library.Card, panel ui.Rect, press mygo.P
 		ready.Set(false)
 		w.Destroy()
 	})
-	lastAlpha := float64(alpha)
+	lastAlpha := float64(dragOpacity)
 	ui.OnFrame(func(ui.Frame) bool {
 		if w.IsDestroyed() {
 			ready.Set(false)
@@ -68,7 +69,7 @@ func (a *categoryUI) previewCardDrag(c library.Card, panel ui.Rect, press mygo.P
 		}
 		// DragMove stops firing outside the client. Do not carry the rail's
 		// reduced opacity onto the desktop.
-		next := float64(alpha)
+		next := float64(dragOpacity)
 		if pt.X >= client.X && pt.X < client.X+client.Width && pt.Y >= client.Y && pt.Y < client.Y+client.Height {
 			next *= float64(opacity.Peek())
 		}

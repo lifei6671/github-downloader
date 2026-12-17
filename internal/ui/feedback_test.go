@@ -20,11 +20,11 @@ func TestCopyFeedbackStaysOnItsButton(t *testing.T) {
 	label := v.tr(keyCopyReport)()
 	copied := v.tr(keyCopied)()
 	before, ok := tt.Find(label)
-	if !ok || before.Y+before.H > 840 {
+	if !ok || before.Y+before.H > testDIP840 {
 		t.Fatal(msgMissingReportButton, before)
 	}
 	click(t, tt, label)
-	tt.Advance(200 * time.Millisecond)
+	tt.Advance(testMilliseconds200 * time.Millisecond)
 	result, shown := tt.Find(copied)
 	after, _ := tt.Find(label)
 	if !shown || before != after || result.X < before.X || result.X+result.W > before.X+before.W || result.Y < before.Y || result.Y+result.H > before.Y+before.H {
@@ -33,7 +33,7 @@ func TestCopyFeedbackStaysOnItsButton(t *testing.T) {
 	if !strings.Contains(tt.Clipboard(), apiHost) || tt.HasText(v.tr(keyDismiss)()) {
 		t.Fatal(msgCopyDidNotWriteTheReportOrOpenedAToast)
 	}
-	tt.Advance(900 * time.Millisecond)
+	tt.Advance(testMilliseconds900 * time.Millisecond)
 	click(t, tt, label)
 	tt.Advance(time.Second)
 	if !tt.HasText(copied) {
@@ -45,9 +45,9 @@ func TestCopyFeedbackStaysOnItsButton(t *testing.T) {
 	}
 	click(t, tt, label)
 	click(t, tt, v.tr(keyCollapse)())
-	tt.Advance(300 * time.Millisecond)
+	tt.Advance(testMilliseconds300 * time.Millisecond)
 	click(t, tt, v.tr(keyExpand)())
-	tt.Advance(300 * time.Millisecond)
+	tt.Advance(testMilliseconds300 * time.Millisecond)
 	if tt.HasText(copied) {
 		t.Fatal(msgStaleResultAfterReopening)
 	}
@@ -68,20 +68,20 @@ func TestDiagnosticDisclosureFollowsGrowingContent(t *testing.T) {
 	}
 	start := y()
 	click(t, tt, v.tr(keyExpand)())
-	tt.Advance(45 * time.Millisecond)
+	tt.Advance(testMilliseconds45 * time.Millisecond)
 	opening := y()
-	tt.Advance(300 * time.Millisecond)
+	tt.Advance(testMilliseconds300 * time.Millisecond)
 	open := y()
 	if !(start > opening && opening > open) {
 		t.Fatalf(msgOpenMotion, start, opening, open)
 	}
-	if r, ok := tt.Find(v.tr(keyDiagCheckHost)()); !ok || r.Y+r.H > 840 {
+	if r, ok := tt.Find(v.tr(keyDiagCheckHost)()); !ok || r.Y+r.H > testDIP840 {
 		t.Fatal(msgDetailNotRevealed, r)
 	}
 	click(t, tt, v.tr(keyCollapse)())
-	tt.Advance(30 * time.Millisecond)
+	tt.Advance(testMilliseconds30 * time.Millisecond)
 	closing := y()
-	tt.Advance(300 * time.Millisecond)
+	tt.Advance(testMilliseconds300 * time.Millisecond)
 	if !(open < closing && closing < y()) || tt.HasText(v.tr(keyCopyReport)()) {
 		t.Fatal(msgCloseMotion, open, closing, y())
 	}
@@ -104,14 +104,14 @@ func TestTaskFoldAndReducedMotion(t *testing.T) {
 		}
 		start := y()
 		click(t, tt, v.tr(keyTaskDetails)())
-		tt.Advance(35 * time.Millisecond)
+		tt.Advance(testMilliseconds35 * time.Millisecond)
 		mid := y()
-		tt.Advance(300 * time.Millisecond)
+		tt.Advance(testMilliseconds300 * time.Millisecond)
 		if mid <= start || (mid == y()) != reduced {
 			t.Fatal(msgUnexpectedDisclosureProgress, reduced, start, mid, y())
 		}
 		click(t, tt, v.tr(keyTaskDetails)())
-		tt.Advance(300 * time.Millisecond)
+		tt.Advance(testMilliseconds300 * time.Millisecond)
 		if y() != start {
 			t.Fatal(msgTaskDidNotCollapse)
 		}
@@ -121,7 +121,7 @@ func TestTaskFoldAndReducedMotion(t *testing.T) {
 func TestDisclosureKeepsManualIPDraft(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	tt.Resize(1280, 1100)
+	tt.Resize(testDIP1280, testDIP1100)
 	v.openSettings(pageIPs)
 	tt.Frame()
 	click(t, tt, v.tr(keyIpEdit)())
@@ -129,12 +129,12 @@ func TestDisclosureKeepsManualIPDraft(t *testing.T) {
 	if !ok {
 		t.Fatal(msgMissingIPForm)
 	}
-	tt.ClickAt(ui.Point{X: r.X - 48, Y: r.Y + r.H/2})
+	tt.ClickAt(ui.Point{X: r.X - testDIP48, Y: r.Y + r.H/testDIP2})
 	tt.Type(test1920212)
 	tt.Frame()
 	click(t, tt, v.tr(keyCollapse)())
 	click(t, tt, v.tr(keyIpEdit)())
-	tt.ClickAt(ui.Point{X: r.X - 48, Y: r.Y + r.H/2})
+	tt.ClickAt(ui.Point{X: r.X - testDIP48, Y: r.Y + r.H/testDIP2})
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Cmd, ui.KeyC)
 	if got := tt.Clipboard(); got != test1920212 {
@@ -144,17 +144,17 @@ func TestDisclosureKeepsManualIPDraft(t *testing.T) {
 
 func TestDigestEditMenuLanguages(t *testing.T) {
 	tt, v := shellFixture(t)
-	tt.Resize(1180, 900)
+	tt.Resize(testDIP1180, testDIP900)
 	tt.SetSystemMenus(true)
 	t.Cleanup(func() { tt.SetLocale(emptyString) })
-	hash := strings.Repeat(testAb, 32)
+	hash := strings.Repeat(testAb, testDIP32)
 	v.tasks.Set([]downloader.Task{{ID: oneText, Path: testDownloadsToolExe, State: downloader.StateCompleted, FinalSHA256: hash}})
 	v.page.Set(pageDownloads)
 	tt.Frame()
 	click(t, tt, v.tr(keyTaskDetails)())
 	tt.Advance(time.Second)
 	for _, tc := range []struct{ lang, copyText, selectAll string }{
-		{languageChinese, "复制", "全选"}, {languageEnglish, "Copy", "Select All"},
+		{languageChinese, text复制, text全选}, {languageEnglish, sampleCopy, sampleSelectAll},
 	} {
 		v.language.Set(tc.lang)
 		tt.SetLocale(tc.lang)
@@ -178,9 +178,9 @@ func TestDigestEditMenuLanguages(t *testing.T) {
 
 func TestTaskDetailsAnchorSourceAndActions(t *testing.T) {
 	tt, v := shellFixture(t)
-	tt.Resize(1180, 900)
+	tt.Resize(testDIP1180, testDIP900)
 	v.page.Set(pageDownloads)
-	hash := strings.Repeat(testAb, 32)
+	hash := strings.Repeat(testAb, testDIP32)
 	task := downloader.Task{ID: oneText, Path: testDownloadsToolExe, State: downloader.StateCompleted, Source: testGhProxy, FinalSHA256: hash, Resource: downloader.Resource{Owner: testOrg, Repo: testTool, Tag: testV10, DigestSource: sourceOfficialAPI, SHA256: hash}}
 	v.tasks.Set([]downloader.Task{task})
 	tt.Frame()
@@ -195,7 +195,7 @@ func TestTaskDetailsAnchorSourceAndActions(t *testing.T) {
 	}
 	before, folder := find(keyTaskDetails), find(keyShowFile)
 	click(t, tt, v.tr(keyTaskDetails)())
-	for _, d := range []time.Duration{45 * time.Millisecond, time.Second} {
+	for _, d := range []time.Duration{testMilliseconds45 * time.Millisecond, time.Second} {
 		tt.Advance(d)
 		if find(keyTaskDetails) != before || find(keyShowFile) != folder {
 			t.Fatal(msgActionsMovedWithTheExpandingPanel)
@@ -223,9 +223,9 @@ func TestTaskDetailsAnchorSourceAndActions(t *testing.T) {
 func TestTaskSummaryTogglesDetailsWithoutStealingActions(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	tt.Resize(1180, 900)
+	tt.Resize(testDIP1180, testDIP900)
 	v.page.Set(pageDownloads)
-	active := downloader.Task{ID: testA, Path: testDownloadsToolZip, State: downloader.StateDownloading, Resource: downloader.Resource{Size: 4096}}
+	active := downloader.Task{ID: testA, Path: testDownloadsToolZip, State: downloader.StateDownloading, Resource: downloader.Resource{Size: sampleBytes4096}}
 	done := downloader.Task{ID: testB, Path: testDownloadsToolExe, State: downloader.StateCompleted}
 	v.tasks.Set([]downloader.Task{active, done})
 	tt.Frame()
@@ -234,7 +234,7 @@ func TestTaskSummaryTogglesDetailsWithoutStealingActions(t *testing.T) {
 		t.Helper()
 		r, ok := tt.Find(label)
 		if !ok {
-			t.Fatal("missing target", label)
+			t.Fatal(msgMissingTarget, label)
 		}
 		p := r.Center()
 		p.X += offset
@@ -245,42 +245,42 @@ func TestTaskSummaryTogglesDetailsWithoutStealingActions(t *testing.T) {
 		t.Helper()
 		for _, task := range []downloader.Task{active, done} {
 			if tt.HasExactText(task.Path) != (path == task.Path) {
-				t.Fatalf("expected expanded path %q, got %v", path, tt.Texts())
+				t.Fatalf(msgExpectedExpandedPathQGotV, path, tt.Texts())
 			}
 		}
 	}
 	// Blank space before the action buttons is part of the summary.
-	hit(v.tr(keyShowFile)(), -120)
+	hit(v.tr(keyShowFile)(), -testDIP120)
 	assertOpen(done.Path)
 	revealed := false
 	v.background = func(func()) { revealed = true }
 	click(t, tt, v.tr(keyShowFile)())
 	if !revealed {
-		t.Fatal("folder action did not run")
+		t.Fatal(msgFolderActionDidNotRun)
 	}
 	assertOpen(done.Path)
-	hit("tool.exe", 0)
+	hit(fileToolExe, sampleCount0)
 	assertOpen(emptyString)
-	hit("tool.zip", 0)
+	hit(testToolZip, sampleCount0)
 	assertOpen(active.Path)
 	var paused string
 	v.pause = func(id string) { paused = id }
 	click(t, tt, v.tr(keyPause)())
 	if paused != active.ID {
-		t.Fatal("wrong pause target", paused)
+		t.Fatal(msgWrongPauseTarget, paused)
 	}
 	assertOpen(active.Path)
-	hit("tool.exe", 0)
+	hit(fileToolExe, sampleCount0)
 	assertOpen(done.Path)
-	hit(v.tr(keyShowFile)(), -120)
+	hit(v.tr(keyShowFile)(), -testDIP120)
 	assertOpen(emptyString)
 }
 
 func TestTaskProgressPreservesRowInteraction(t *testing.T) {
 	tt, v := shellFixture(t)
-	tt.Resize(1180, 900)
+	tt.Resize(testDIP1180, testDIP900)
 	v.page.Set(pageDownloads)
-	task := downloader.Task{ID: oneText, Path: testDownloadsToolZip, State: downloader.StateDownloading, Source: sourceOfficial, Resource: downloader.Resource{Size: 4096}}
+	task := downloader.Task{ID: oneText, Path: testDownloadsToolZip, State: downloader.StateDownloading, Source: sourceOfficial, Resource: downloader.Resource{Size: sampleBytes4096}}
 	update := func() {
 		v.tasks.Set([]downloader.Task{task})
 		tt.Frame()
@@ -294,9 +294,9 @@ func TestTaskProgressPreservesRowInteraction(t *testing.T) {
 	if err := tt.Focus(details); err != nil {
 		t.Fatal(err)
 	}
-	task.Transferred, task.BytesPerSecond = 1024, 512
+	task.Transferred, task.BytesPerSecond = testDIP1024, testDIP512
 	update()
-	task.Committed, task.Transferred, task.PrefixSHA256 = 2048, 2048, testCheckpoint
+	task.Committed, task.Transferred, task.PrefixSHA256 = testDIP2048, testDIP2048, testCheckpoint
 	update()
 	rate := rateText(v.language.Peek(), task)
 	if !tt.Focused(details) || !tt.HasText(v.tr(keyCopied)()) || !tt.HasText(test50) || !tt.HasText(transferSize(task)) || !tt.HasExactText(rate) {
@@ -304,12 +304,12 @@ func TestTaskProgressPreservesRowInteraction(t *testing.T) {
 	}
 	task.State, task.Source = downloader.StateVerifying, testGhProxy
 	update()
-	task.VerifiedBytes = 3072
+	task.VerifiedBytes = sampleBytes3072
 	update()
 	if !tt.Focused(details) || !tt.HasText(test75) || !tt.HasText(transferSize(task)) || !tt.HasText(v.taskSource(task.Source)) || tt.HasExactText(rate) {
 		t.Fatal(msgVerificationSnapshotNotReflected, tt.Texts())
 	}
-	task.State, task.FinalSHA256 = downloader.StateCompleted, strings.Repeat(testAb, 32)
+	task.State, task.FinalSHA256 = downloader.StateCompleted, strings.Repeat(testAb, testDIP32)
 	update()
 	if _, shown := tt.Find(v.tr(keyShowFile)()); !tt.HasText(task.FinalSHA256) || !shown {
 		t.Fatal(msgCompletionNotReflected, tt.Texts())
@@ -319,12 +319,12 @@ func TestTaskProgressPreservesRowInteraction(t *testing.T) {
 func TestTaskBadgesShareFilenameRow(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.page.Set(pageDownloads)
-	tt.Resize(820, 620)
+	tt.Resize(testDIP820, testDIP620)
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		v.language.Set(lang)
 		for _, source := range []string{sourceOfficial, testGhProxy} {
-			hash := strings.Repeat(test12, 32)
-			task := downloader.Task{ID: oneText, State: downloader.StateCompleted, Path: strings.Repeat(testLongFilename, 10) + extExe, Source: source, FinalSHA256: hash, Resource: downloader.Resource{Owner: testOrg, Repo: testRepo, SHA256: hash, DigestSource: sourceOfficialAPI}}
+			hash := strings.Repeat(test12, testDIP32)
+			task := downloader.Task{ID: oneText, State: downloader.StateCompleted, Path: strings.Repeat(testLongFilename, sampleCount10) + extExe, Source: source, FinalSHA256: hash, Resource: downloader.Resource{Owner: testOrg, Repo: testRepo, SHA256: hash, DigestSource: sourceOfficialAPI}}
 			v.tasks.Set([]downloader.Task{task})
 			tt.Frame()
 			tt.Frame()
@@ -338,3 +338,15 @@ func TestTaskBadgesShareFilenameRow(t *testing.T) {
 		}
 	}
 }
+
+const (
+	fileToolExe                  = "tool.exe"
+	msgExpectedExpandedPathQGotV = "expected expanded path %q, got %v"
+	msgFolderActionDidNotRun     = "folder action did not run"
+	msgMissingTarget             = "missing target"
+	msgWrongPauseTarget          = "wrong pause target"
+	sampleCopy                   = "Copy"
+	sampleSelectAll              = "Select All"
+	text全选                       = "全选"
+	text复制                       = "复制"
+)

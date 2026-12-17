@@ -55,7 +55,7 @@ func (a *App) writeEvent(operation string, level slog.Level, code string) error 
 	a.logMu.Lock()
 	defer a.logMu.Unlock()
 	dir := a.LogDirectory()
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, privateDirMode); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, pathDesktopLog)
@@ -68,11 +68,11 @@ func (a *App) writeEvent(operation string, level slog.Level, code string) error 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, privateFileMode)
 	if err != nil {
 		return err
 	}
-	rec := slog.NewRecord(time.Now(), level, operation, 0)
+	rec := slog.NewRecord(time.Now(), level, operation, unknownCallerPC)
 	rec.Add(fieldResult, code)
 	return errors.Join(slog.NewJSONHandler(f, nil).Handle(context.Background(), rec), f.Close())
 }
@@ -93,7 +93,7 @@ type LocalUsage struct {
 // LocalUsage does not walk unrelated folders or follow symbolic links.
 func (a *App) LocalUsage(ctx context.Context) (LocalUsage, error) {
 	var result LocalUsage
-	entries, err := a.Store.Library(ctx)
+	paths, err := a.Store.HistoryPaths(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -121,11 +121,9 @@ func (a *App) LocalUsage(ctx context.Context) (LocalUsage, error) {
 		result.Files += info.Size()
 		return nil
 	}
-	for _, entry := range entries {
-		for _, item := range entry.History {
-			if err := count(item.Path); err != nil {
-				return result, err
-			}
+	for _, path := range paths {
+		if err := count(path); err != nil {
+			return result, err
 		}
 	}
 	for _, task := range a.Downloads.Tasks() {
@@ -140,3 +138,7 @@ func (a *App) LocalUsage(ctx context.Context) (LocalUsage, error) {
 	}
 	return result, err
 }
+
+const (
+	unknownCallerPC = 0
+)

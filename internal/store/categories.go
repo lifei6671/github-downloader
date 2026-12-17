@@ -5,15 +5,8 @@ import (
 	"database/sql"
 )
 
-const sqlCreateCategories = `CREATE TABLE library_categories (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- name TEXT NOT NULL COLLATE NOCASE UNIQUE,
- sort_order INTEGER NOT NULL
-);
-ALTER TABLE library_entries ADD COLUMN category_id INTEGER REFERENCES library_categories(id) ON DELETE SET NULL;`
-
-const sqlCategoryAppearance = `ALTER TABLE library_categories ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder';
-ALTER TABLE library_categories ADD COLUMN color TEXT;`
+const seededKey = "library_categories_seeded"
+const categorySeedVersion = "2"
 
 type Category struct {
 	ID                int64
@@ -29,41 +22,36 @@ func (s *Store) SeedCategories(ctx context.Context, defaults, legacy []Category)
 		return err
 	}
 	defer rollback(tx, &returnErr)
-	const seededKey = "library_categories_seeded"
-	const version = "2"
 	var marker []byte
 	switch err := tx.QueryRowContext(ctx, sqlGetSelectSettings, seededKey).Scan(&marker); err {
 	case nil:
 		// The original boolean marker predates preset artwork. Only fill in
 		// untouched folder icons, without re-adding removed or renamed presets.
-		if string(marker) != "true" {
+		if string(marker) != legacySeeded {
 			return tx.Commit()
 		}
 		for _, c := range legacy {
-			if _, err := tx.ExecContext(ctx, `UPDATE library_categories SET icon=?,color=NULLIF(?,'')
- WHERE name=? COLLATE BINARY AND icon='folder' AND color IS NULL`, c.Icon, c.Color, c.Name); err != nil {
+			if _, err := tx.ExecContext(ctx, sqlUpdateSeedAppearance, c.Icon, c.Color, c.Name); err != nil {
 				return err
 			}
 		}
 	case sql.ErrNoRows:
 		for _, c := range defaults {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO library_categories(name,icon,color,sort_order)
- VALUES(?,?,NULLIF(?,''),(SELECT COALESCE(MAX(sort_order),-1)+1 FROM library_categories))
- ON CONFLICT(name) DO NOTHING`, c.Name, c.Icon, c.Color); err != nil {
+			if _, err := tx.ExecContext(ctx, sqlSeedCategory, c.Name, c.Icon, c.Color); err != nil {
 				return err
 			}
 		}
 	default:
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, sqlPutInsertSettings, seededKey, []byte(version)); err != nil {
+	if _, err := tx.ExecContext(ctx, sqlPutInsertSettings, seededKey, []byte(categorySeedVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 func (s *Store) Categories(ctx context.Context) ([]Category, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,icon,COALESCE(color,''),sort_order FROM library_categories ORDER BY sort_order,id`)
+	rows, err := s.db.QueryContext(ctx, sqlListCategories)
 	if err != nil {
 		return nil, err
 	}
@@ -80,15 +68,14 @@ func (s *Store) Categories(ctx context.Context) ([]Category, error) {
 }
 
 func (s *Store) SaveCategory(ctx context.Context, c Category) (Category, error) {
-	if c.Icon == "" {
-		c.Icon = "folder"
+	if c.Icon == emptyString {
+		c.Icon = defaultCategoryIcon
 	}
-	if c.ID == 0 {
-		err := s.db.QueryRowContext(ctx, `INSERT INTO library_categories(name,icon,color,sort_order)
- SELECT ?,?,NULLIF(?,''),COALESCE(MAX(sort_order),-1)+1 FROM library_categories RETURNING id,sort_order`, c.Name, c.Icon, c.Color).Scan(&c.ID, &c.SortOrder)
+	if c.ID == unsetID {
+		err := s.db.QueryRowContext(ctx, sqlCreateCategory, c.Name, c.Icon, c.Color).Scan(&c.ID, &c.SortOrder)
 		return c, err
 	}
-	err := s.db.QueryRowContext(ctx, `UPDATE library_categories SET name=?,icon=?,color=NULLIF(?,'') WHERE id=? RETURNING sort_order`, c.Name, c.Icon, c.Color, c.ID).Scan(&c.SortOrder)
+	err := s.db.QueryRowContext(ctx, sqlUpdateCategory, c.Name, c.Icon, c.Color, c.ID).Scan(&c.SortOrder)
 	return c, err
 }
 
@@ -105,7 +92,7 @@ func (s *Store) DeleteCategory(ctx context.Context, id int64) (deleted CategoryD
 		return deleted, err
 	}
 	defer rollback(tx, &returnErr)
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM library_entries WHERE category_id=? AND removed_at IS NULL`, id)
+	rows, err := tx.QueryContext(ctx, sqlCategoryEntryIDs, id)
 	if err != nil {
 		return deleted, err
 	}
@@ -121,7 +108,7 @@ func (s *Store) DeleteCategory(ctx context.Context, id int64) (deleted CategoryD
 		return deleted, err
 	}
 	c := &deleted.Category
-	err = tx.QueryRowContext(ctx, `DELETE FROM library_categories WHERE id=? RETURNING id,name,icon,COALESCE(color,''),sort_order`, id).Scan(&c.ID, &c.Name, &c.Icon, &c.Color, &c.SortOrder)
+	err = tx.QueryRowContext(ctx, sqlDeleteCategory, id).Scan(&c.ID, &c.Name, &c.Icon, &c.Color, &c.SortOrder)
 	if err != nil {
 		return deleted, err
 	}
@@ -136,11 +123,11 @@ func (s *Store) RestoreCategory(ctx context.Context, deleted CategoryDeletion) (
 	}
 	defer rollback(tx, &returnErr)
 	c := deleted.Category
-	if _, err = tx.ExecContext(ctx, `INSERT INTO library_categories(id,name,icon,color,sort_order) VALUES(?,?,?,NULLIF(?,''),?)`, c.ID, c.Name, c.Icon, c.Color, c.SortOrder); err != nil {
+	if _, err = tx.ExecContext(ctx, sqlRestoreCategory, c.ID, c.Name, c.Icon, c.Color, c.SortOrder); err != nil {
 		return nil, err
 	}
 	for _, id := range deleted.entries {
-		result, err := tx.ExecContext(ctx, `UPDATE library_entries SET category_id=? WHERE id=? AND category_id IS NULL AND removed_at IS NULL`, c.ID, id)
+		result, err := tx.ExecContext(ctx, sqlRestoreCategoryEntry, c.ID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -148,7 +135,7 @@ func (s *Store) RestoreCategory(ctx context.Context, deleted CategoryDeletion) (
 		if err != nil {
 			return nil, err
 		}
-		if n == 1 {
+		if n == oneRow {
 			moves = append(moves, CategoryMove{EntryID: id, To: c.ID})
 		}
 	}
@@ -163,7 +150,7 @@ func (s *Store) OrderCategories(ctx context.Context, list []Category) (returnErr
 	defer rollback(tx, &returnErr)
 	for i, c := range list {
 		var id int64
-		if err := tx.QueryRowContext(ctx, `UPDATE library_categories SET sort_order=? WHERE id=? RETURNING id`, i, c.ID).Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, sqlSetCategoryOrder, i, c.ID).Scan(&id); err != nil {
 			return err
 		}
 	}
@@ -180,8 +167,7 @@ func (s *Store) MoveApps(ctx context.Context, moves []CategoryMove) (returnErr e
 	}
 	defer rollback(tx, &returnErr)
 	for _, m := range moves {
-		result, err := tx.ExecContext(ctx, `UPDATE library_entries SET category_id=NULLIF(?,0)
-   WHERE id=? AND removed_at IS NULL AND COALESCE(category_id,0)=?`, m.To, m.EntryID, m.From)
+		result, err := tx.ExecContext(ctx, sqlMoveEntry, m.To, m.EntryID, m.From)
 		if err != nil {
 			return err
 		}
@@ -189,9 +175,31 @@ func (s *Store) MoveApps(ctx context.Context, moves []CategoryMove) (returnErr e
 		if err != nil {
 			return err
 		}
-		if n != 1 {
+		if n != oneRow {
 			return sql.ErrNoRows
 		}
 	}
 	return tx.Commit()
 }
+
+const (
+	defaultCategoryIcon = "folder"
+	legacySeeded        = "true"
+
+	sqlCategoryEntryIDs = `SELECT id FROM active_library_entries WHERE category_id=?`
+	sqlMoveEntry        = `UPDATE library_entries SET category_id=?
+   WHERE id=? AND removed_at=-9223372036854775808 AND category_id=?`
+	sqlCreateCategory = `INSERT INTO library_categories(name,icon,color,sort_order)
+ SELECT ?,?,?,COALESCE(MAX(sort_order),-1)+1 FROM library_categories WHERE id>0 RETURNING id,sort_order`
+	sqlDeleteCategory       = `DELETE FROM library_categories WHERE id=? AND id>0 RETURNING id,name,icon,color,sort_order`
+	sqlListCategories       = `SELECT id,name,icon,color,sort_order FROM library_categories WHERE id>0 ORDER BY sort_order,id`
+	sqlRestoreCategory      = `INSERT INTO library_categories(id,name,icon,color,sort_order) VALUES(?,?,?,?,?)`
+	sqlRestoreCategoryEntry = `UPDATE library_entries SET category_id=? WHERE id=? AND category_id=0 AND removed_at=-9223372036854775808`
+	sqlSeedCategory         = `INSERT INTO library_categories(name,icon,color,sort_order)
+ VALUES(?,?,?,(SELECT COALESCE(MAX(sort_order),-1)+1 FROM library_categories WHERE id>0))
+ ON CONFLICT DO NOTHING`
+	sqlSetCategoryOrder     = `UPDATE library_categories SET sort_order=? WHERE id=? AND id>0 RETURNING id`
+	sqlUpdateCategory       = `UPDATE library_categories SET name=?,icon=?,color=? WHERE id=? AND id>0 RETURNING sort_order`
+	sqlUpdateSeedAppearance = `UPDATE library_categories SET icon=?,color=?
+ WHERE id>0 AND name=? COLLATE BINARY AND icon='folder' AND color=''`
+)

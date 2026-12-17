@@ -83,6 +83,7 @@ const (
 	pathTags                   = "tags/"
 	patternVarNamePattern      = `^[A-Za-z0-9_.-]+$`
 	releaseCachePrefix         = "release/"
+	mixedReleaseCachePrefix    = "release/mixed-first/"
 	releasesPath               = "/releases/"
 	releasesSegment            = "releases"
 	repositoryAPIBase          = "https://api.github.com/repos/"
@@ -118,4 +119,23 @@ const (
 	pathTag            = "tag/"
 	srcAttribute       = "src"
 	valueAttribute     = "value"
+)
+
+// Shared values
+const (
+	decimalBase = 10
+	emptyCount  = 0
+	firstIndex  = 0
+	firstPage   = 1
+	mibShift    = 20
+	secondIndex = 1
+	unsetID     = 0
+)
+
+const (
+	apiHost          = "api.github.com"
+	maxReleaseAssets = 1000
+	emptyBytes       = 0
+	unknownSize      = -1
+	pageStep         = 1
 )

@@ -69,7 +69,6 @@ const (
 
 // store_test.go
 const (
-	emptyString                            = ""
 	envStoreTESTExpect                     = "GHD_STORE_TEST_EXPECT="
 	envStoreTESTExpectStoreLockChild       = "GHD_STORE_TEST_EXPECT"
 	envStoreTESTPATH                       = "GHD_STORE_TEST_PATH="
@@ -83,4 +82,49 @@ const (
 	testOpen                               = "open"
 	testSample                             = "sample"
 	testTestRunTestStoreLockChild          = "-test.run=^TestStoreLockChild$"
+)
+
+// Shared values
+const (
+	fourthIndex = 3
+	secondIndex = 1
+	singleItem  = 1
+	thirdIndex  = 2
+)
+
+// Test inputs and expectations
+const (
+	sampleBytes42  = 42
+	sampleCount0   = 0
+	sampleCount1   = 1
+	sampleCount2   = 2
+	sampleCount3   = 3
+	sampleCount4   = 4
+	sampleCount5   = 5
+	sampleCount7   = 7
+	sampleCount8   = 8
+	sampleCount41  = 41
+	sampleCount42  = 42
+	sampleCount80  = 80
+	sampleCount99  = 99
+	sampleCount101 = 101
+	sampleCount102 = 102
+	sampleCount103 = 103
+	sampleCount123 = 123
+	sampleCount456 = 456
+	sampleID1      = 1
+	sampleID2      = 2
+	sampleID3      = 3
+	sampleID8      = 8
+	sampleID12     = 12
+	sampleID23     = 23
+	sampleID42     = 42
+	sampleID45     = 45
+	testHours2     = 2
+	wantCount0     = 0
+	wantCount1     = 1
+	wantCount2     = 2
+	wantCount4     = 4
+	wantCount5     = 5
+	wantCount7     = 7
 )
