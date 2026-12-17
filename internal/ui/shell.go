@@ -31,6 +31,7 @@ const (
 )
 
 type desktopShell struct {
+	catalog            *catalogUI
 	fallbackBusy       *ui.Signal[bool]
 	artUsers           map[int64]*artLease
 	navigation         uint64
@@ -226,7 +227,7 @@ func (v *desktopShell) render() {
 				v.releaseContent()
 			})
 			page(pageDownloads, func() { v.taskContent(filter) })
-			page(pageLibrary, v.applicationGrid)
+			page(pageLibrary, v.libraryViews)
 			page(pageDiagnostics, func() {
 				v.checkHeader(pageDiagnostics)
 				scrollView().Style(v.scrollArea(false)).Children(v.diagnostics)
