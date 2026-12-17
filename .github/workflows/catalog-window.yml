@@ -1,6 +1,9 @@
 name: Catalog windows
 on:
   workflow_dispatch:
+  push:
+    branches: [dev/catalog-acceptance]
+    paths: ['.github/workflows/catalog-window.yml']
   pull_request:
     paths:
       - 'internal/ui/catalog*.go'
@@ -12,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -25,7 +28,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 xvfb xauth dbus-x11 libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk libgtk-4-1 libwebkitgtk-6.0-4 xvfb xauth dbus-x11 libvulkan1 mesa-vulkan-drivers
+          fc-match :lang=zh-cn
       - shell: bash
         run: |
           set -euo pipefail
