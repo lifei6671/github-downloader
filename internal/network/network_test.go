@@ -26,7 +26,7 @@ func TestParseHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || len(entries[githubHost]) != 1 || entries[githubHost][0] != test8888 {
+	if len(entries) != singleItem || len(entries[githubHost]) != singleItem || entries[githubHost][firstIndex] != test8888 {
 		t.Fatalf(msgBadEntries, entries)
 	}
 	for _, input := range []string{emptyObject, emptyArray, test8888ParseHosts, test10001GithubCom, test19818022GithubCom} {
@@ -50,11 +50,11 @@ func TestURLBoundary(t *testing.T) {
 
 func testCertificate(t *testing.T, hosts ...string) (tls.Certificate, *x509.CertPool) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, sampleSize2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: testTest}, DNSNames: hosts, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	template := &x509.Certificate{SerialNumber: big.NewInt(sampleCount1), Subject: pkix.Name{CommonName: testTest}, DNSNames: hosts, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func testCertificate(t *testing.T, hosts ...string) (tls.Certificate, *x509.Cert
 func TestAssetRedirectDNSFallback(t *testing.T) {
 	t.Run(testMissingCDNMapping, func(t *testing.T) { testAssetRedirect(t, PreferredIP, nil) })
 	t.Run(testUnreachableCDNMapping, func(t *testing.T) { testAssetRedirect(t, PreferredIP, []string{test8844}) })
-	t.Run("DNS entry with mapped CDN", func(t *testing.T) { testAssetRedirect(t, SystemDNS, []string{test8888}) })
+	t.Run(sampleDNSEntryWithMappedCDN, func(t *testing.T) { testAssetRedirect(t, SystemDNS, []string{test8888}) })
 }
 
 // Report the selected address to httptrace while routing the socket to the test server.
@@ -83,16 +83,15 @@ type redirectTestConn struct {
 func (c redirectTestConn) RemoteAddr() net.Addr { return c.peer }
 
 func testAssetRedirect(t *testing.T, entryRoute AssetRoute, cdnIPs []string) {
-	const cdn = "release-assets.githubusercontent.com"
-	cert, pool := testCertificate(t, githubHost, cdn)
+	cert, pool := testCertificate(t, githubHost, releaseAssetsHost)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != r.TLS.ServerName {
 			t.Errorf(msgHostDiffersFromSNI, r.Host, r.TLS.ServerName)
 		}
 		switch r.Host {
 		case githubHost:
-			http.Redirect(w, r, httpsPrefix+cdn+testFile, http.StatusFound)
-		case cdn:
+			http.Redirect(w, r, httpsPrefix+releaseAssetsHost+testFile, http.StatusFound)
+		case releaseAssetsHost:
 			if r.Header.Get(headerRange) == testBytes3 {
 				w.Header().Set(headerContentRange, testBytes356)
 				w.WriteHeader(http.StatusPartialContent)
@@ -111,18 +110,18 @@ func testAssetRedirect(t *testing.T, entryRoute AssetRoute, cdnIPs []string) {
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	server.StartTLS()
 	defer server.Close()
-	entries := map[string][]string{cdn: cdnIPs}
+	entries := map[string][]string{releaseAssetsHost: cdnIPs}
 	dnsHost := githubHost
 	if entryRoute == PreferredIP {
 		entries[githubHost] = []string{test8888}
-		dnsHost = cdn
+		dnsHost = releaseAssetsHost
 	}
 	s := New(&Hosts{snapshot: HostsSnapshot{ConfirmedAt: time.Now(), Entries: entries}}, false)
 	defer s.Close()
 	s.transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	s.lookup = func(_ context.Context, _, host string) ([]netip.Addr, error) {
 		if host != dnsHost {
-			return nil, errors.New("host requires its mapping: " + host)
+			return nil, errors.New(sampleHostRequiresItsMapping + host)
 		}
 		return []netip.Addr{netip.MustParseAddr(test1111)}, nil
 	}
@@ -159,8 +158,8 @@ func testAssetRedirect(t *testing.T, entryRoute AssetRoute, cdnIPs []string) {
 			}
 			if entryRoute == SystemDNS {
 				last := s.Observations()
-				if got := last[len(last)-1]; got.Host != cdn || got.IP != test8888 || got.Route != sourceOfficialMapping {
-					t.Fatalf("unexpected CDN observation: %+v", got)
+				if got := last[len(last)-lastIndexOffset]; got.Host != releaseAssetsHost || got.IP != test8888 || got.Route != sourceOfficialMapping {
+					t.Fatalf(msgUnexpectedCDNObservationV, got)
 				}
 			}
 		}
@@ -171,29 +170,29 @@ func TestLatencyWindowSurvivesDiagnosticBursts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := New(nil, true)
 		defer s.Close()
-		s.record(Observation{Route: sourceOfficialMapping, Status: 200, Duration: time.Second})
+		s.record(Observation{Route: sourceOfficialMapping, Status: http.StatusOK, Duration: time.Second})
 		time.Sleep(time.Minute)
-		for range 101 {
-			s.record(Observation{Route: sourceSystemDNS, Status: 200})
+		for range sampleCount101 {
+			s.record(Observation{Route: sourceSystemDNS, Status: http.StatusOK})
 		}
-		for range 100 {
+		for range sampleCount100 {
 			s.record(Observation{Route: connectionAttemptKey})
 		}
-		if len(s.Observations()) != 100 {
-			t.Fatal("diagnostic history exceeded its limit")
+		if len(s.Observations()) != wantCount100 {
+			t.Fatal(msgDiagnosticHistoryExceededItsLimit)
 		}
-		time.Sleep(29 * time.Minute)
+		time.Sleep(testMinutes29 * time.Minute)
 		items := s.LatencyObservations()
-		if len(items) != 102 || items[0].Duration != time.Second {
-			t.Fatalf("lost in-window samples: %d", len(items))
+		if len(items) != wantCount102 || items[firstIndex].Duration != time.Second {
+			t.Fatalf(msgLostInWindowSamplesD, len(items))
 		}
 		time.Sleep(time.Second)
-		if got := len(s.LatencyObservations()); got != 101 {
-			t.Fatalf("expired samples retained: %d", got)
+		if got := len(s.LatencyObservations()); got != wantCount101 {
+			t.Fatalf(msgExpiredSamplesRetainedD, got)
 		}
 		time.Sleep(time.Minute)
-		if got := len(s.LatencyObservations()); got != 0 {
-			t.Fatalf("idle window still contains %d samples", got)
+		if got := len(s.LatencyObservations()); got != wantCount0 {
+			t.Fatalf(msgIdleWindowStillContainsDSamples, got)
 		}
 	})
 }
@@ -240,7 +239,7 @@ func TestOfficialHostAndTLSArePreserved(t *testing.T) {
 	if err != nil || string(data) != testOk {
 		t.Fatalf(msgOfficialHostAndTLSArePreserved, data, err)
 	}
-	if len(s.Observations()) != 1 || s.Observations()[0].Status != 200 {
+	if len(s.Observations()) != singleItem || s.Observations()[firstIndex].Status != http.StatusOK {
 		t.Fatal(s.Observations())
 	}
 	s.transport.CloseIdleConnections()
@@ -269,7 +268,7 @@ func TestOfficialHostAndTLSArePreserved(t *testing.T) {
 		tun.dialSocket = func(ctx context.Context, network, address string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 		}
-		if check := tun.CompareEndpoint(t.Context(), githubHost); !check.SyntheticDNS || check.Status != 200 || check.Error != emptyString {
+		if check := tun.CompareEndpoint(t.Context(), githubHost); !check.SyntheticDNS || check.Status != http.StatusOK || check.Error != emptyString {
 			t.Fatal(check)
 		}
 		asset, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
@@ -327,7 +326,7 @@ func TestOfficialHostAndTLSArePreserved(t *testing.T) {
 	if err := res.Body.Close(); err != nil {
 		t.Error(err)
 	}
-	if len(attempts) != 2 || attempts[1] != test1111443 {
+	if len(attempts) != wantCount2 || attempts[secondIndex] != test1111443 {
 		t.Fatalf(msgTLSFallbackSkipped, attempts)
 	}
 	// Comparison must not reuse the connection above or modify user's preferences.
@@ -336,16 +335,16 @@ func TestOfficialHostAndTLSArePreserved(t *testing.T) {
 	}
 	check := fallback.CompareEndpoint(context.Background(), githubHost)
 	// A loopback stage may finish within a single clock tick.
-	if check.Status != 200 || check.IP == emptyString || check.Route != sourceOfficialMapping || check.TLSVersion == emptyString || check.Issuer != testTest || check.Reused {
+	if check.Status != http.StatusOK || check.IP == emptyString || check.Route != sourceOfficialMapping || check.TLSVersion == emptyString || check.Issuer != testTest || check.Reused {
 		t.Fatalf(msgIncompleteComparison, check)
 	}
-	if check.Baseline == nil || check.Baseline.Status != 200 || check.Baseline.Route != sourceSystemDNS || check.Baseline.Reused || !fallback.MappingEnabled() || len(attempts) != 4 || attempts[3] != test8844443 {
+	if check.Baseline == nil || check.Baseline.Status != http.StatusOK || check.Baseline.Route != sourceSystemDNS || check.Baseline.Reused || !fallback.MappingEnabled() || len(attempts) != wantCount4 || attempts[fourthIndex] != test8844443 {
 		t.Fatalf(msgComparisonFailedToIsolateSystemDNSAttempts, check.Baseline, attempts)
 	}
 	if _, _, err := fallback.sampleLocal(t.Context(), githubHost, test8888); err == nil {
 		t.Fatal(msgAcceptedBadCertificateInLocalSelection)
 	}
-	if elapsed, status, err := fallback.sampleLocal(t.Context(), githubHost, test1111); err != nil || status != 200 || elapsed <= 0 {
+	if elapsed, status, err := fallback.sampleLocal(t.Context(), githubHost, test1111); err != nil || status != http.StatusOK || elapsed <= wantCount0 {
 		t.Fatal(elapsed, status, err)
 	}
 }
@@ -362,15 +361,15 @@ func TestSystemTUNRouteIsRestrictedAndPublicFirst(t *testing.T) {
 		return nil, offline
 	}
 	check := s.CompareEndpoint(t.Context(), githubHost)
-	if !check.SyntheticDNS || check.Error == emptyString || len(calls) != 2 {
+	if !check.SyntheticDNS || check.Error == emptyString || len(calls) != wantCount2 {
 		t.Fatal(check, calls)
 	}
 	addresses = append(addresses, netip.MustParseAddr(test127001), netip.MustParseAddr(test19216801), netip.MustParseAddr(test8844))
 	calls = nil
-	if _, err := s.dial(t.Context(), transportTCP, testGithubCom443); !errors.Is(err, ErrSyntheticDNS) || !errors.Is(err, offline) || len(calls) != 3 || calls[0] != test8844443 {
+	if _, err := s.dial(t.Context(), transportTCP, testGithubCom443); !errors.Is(err, ErrSyntheticDNS) || !errors.Is(err, offline) || len(calls) != wantCount3 || calls[firstIndex] != test8844443 {
 		t.Fatal(err, calls)
 	}
-	addresses = addresses[:1]
+	addresses = addresses[:sampleCount1]
 	calls = nil
 	for _, target := range []string{testGithubCom80, test19818022443, testExampleOrg443, RelayHost + httpsPortSuffix} {
 		if _, err := s.dial(t.Context(), transportTCP, target); err == nil {
@@ -379,19 +378,29 @@ func TestSystemTUNRouteIsRestrictedAndPublicFirst(t *testing.T) {
 	}
 	s.SetFallbackEnabled(true)
 	choices := DefaultRelays()
-	choices[0].Enabled = false
+	choices[firstIndex].Enabled = false
 	s.SetRelayChoices(choices)
 	if _, err := s.dial(t.Context(), transportTCP, RelayHost+httpsPortSuffix); err == nil {
 		t.Fatal(msgUnexpectedSuccessfulDial)
 	}
-	if len(calls) != 0 {
+	if len(calls) != emptyCount {
 		t.Fatal(msgUnauthorizedTUNDial, calls)
 	}
 	s.SetRelayChoices(DefaultRelays())
 	if _, err := s.dial(t.Context(), transportTCP, RelayHost+httpsPortSuffix); !errors.Is(err, offline) {
 		t.Fatal(err)
 	}
-	if len(calls) != 1 || calls[0] != test19818022443 {
+	if len(calls) != singleItem || calls[firstIndex] != test19818022443 {
 		t.Fatal(calls)
 	}
 }
+
+const (
+	msgDiagnosticHistoryExceededItsLimit = "diagnostic history exceeded its limit"
+	msgExpiredSamplesRetainedD           = "expired samples retained: %d"
+	msgIdleWindowStillContainsDSamples   = "idle window still contains %d samples"
+	msgLostInWindowSamplesD              = "lost in-window samples: %d"
+	msgUnexpectedCDNObservationV         = "unexpected CDN observation: %+v"
+	sampleDNSEntryWithMappedCDN          = "DNS entry with mapped CDN"
+	sampleHostRequiresItsMapping         = "host requires its mapping: "
+)

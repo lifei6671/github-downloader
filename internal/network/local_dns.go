@@ -28,15 +28,15 @@ const (
 type dohProvider struct{ name, host, endpoint string }
 
 var providers = map[string]dohProvider{
-	DoHAli:        {DoHAli, "dns.alidns.com", aliDNSEndpoint},
-	DoHCloudflare: {DoHCloudflare, "cloudflare-dns.com", "1.1.1.1:443"},
-	DoHGoogle:     {DoHGoogle, "dns.google", "8.8.8.8:443"},
+	DoHAli:        {DoHAli, aliDNSHost, aliDNSEndpoint},
+	DoHCloudflare: {DoHCloudflare, cloudflareDNSHost, cloudflareDNSEndpoint},
+	DoHGoogle:     {DoHGoogle, googleDNSHost, googleDNSEndpoint},
 }
 
 // DoHSelection uses the stable provider order below in saved preferences.
-type DoHSelection [3]bool
+type DoHSelection [dohProviderCount]bool
 
-func DoHProviders() [3]string { return [...]string{DoHAli, DoHCloudflare, DoHGoogle} }
+func DoHProviders() [dohProviderCount]string { return [...]string{DoHAli, DoHCloudflare, DoHGoogle} }
 
 type dohResolver struct {
 	dohProvider
@@ -55,7 +55,7 @@ func (p dohProvider) newClient() *http.Client {
 				return d.DialContext(ctx, network, p.endpoint)
 			},
 			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
-			ForceAttemptHTTP2: true, MaxConnsPerHost: 2, MaxResponseHeaderBytes: 8192, DisableCompression: true,
+			ForceAttemptHTTP2: true, MaxConnsPerHost: dohHostConnections, MaxResponseHeaderBytes: dohHeaderLimit, DisableCompression: true,
 		},
 	}
 }
@@ -81,24 +81,24 @@ func (s *Service) queryFamilies(ctx context.Context, host string, doh []*dohReso
 				query, cancel := context.WithTimeout(ctx, dohTimeout)
 				defer cancel()
 				answers, err := s.lookupDoH(query, d, host, typ)
-				q := DoHLookup{Provider: d.name, Family: "IPv4", Duration: time.Since(start), Answers: len(answers)}
+				q := DoHLookup{Provider: d.name, Family: FamilyIPv4, Duration: time.Since(start), Answers: len(answers)}
 				if typ == dnsmessage.TypeAAAA {
-					q.Family = "IPv6"
+					q.Family = FamilyIPv6
 				}
 				var status *StatusError
 				switch {
 				case errors.As(err, &status):
 					q.Status, q.Reason = status.Status, localHTTPReason(status.Status)
 				case errors.Is(err, ErrBudget):
-					q.Reason = "local_cooldown"
+					q.Reason = reasonCooldown
 				case errors.Is(err, errAnswer):
-					q.Reason = "local_dns_failed"
+					q.Reason = reasonDNSFailed
 				case err != nil:
 					q.Reason = localFailure(err)
 				}
 				if err != nil {
 					answers = nil
-					q.Answers = 0
+					q.Answers = emptyCount
 				}
 				results[i*len(types)+j] = dohResult{q, answers}
 			})
@@ -126,7 +126,7 @@ func (d *dohResolver) query(ctx context.Context, host string, typ dnsmessage.Typ
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpsPrefix+d.host+"/dns-query", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpsPrefix+d.host+dohPath, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
@@ -142,31 +142,31 @@ func (d *dohResolver) query(ctx context.Context, host string, typ dnsmessage.Typ
 			returnErr = errors.Join(returnErr, closeErr)
 		}
 	}()
-	if res.StatusCode != 200 {
+	if res.StatusCode != http.StatusOK {
 		return nil, &StatusError{Status: res.StatusCode, RetryAfter: res.Header.Get(headerRetryAfter)}
 	}
 	kind, _, err := mime.ParseMediaType(res.Header.Get(headerContentType))
 	if err != nil || kind != dnsMediaType {
 		return nil, errAnswer
 	}
-	data, err = io.ReadAll(io.LimitReader(res.Body, 16385))
+	data, err = io.ReadAll(io.LimitReader(res.Body, dohReadLimit))
 	if err != nil {
 		return nil, err
 	}
 	var reply dnsmessage.Message
-	if len(data) > 16384 || reply.Unpack(data) != nil {
+	if len(data) > dohBodyLimit || reply.Unpack(data) != nil {
 		return nil, errAnswer
 	}
 	return answerCandidates(reply, q, started, d.name)
 }
 
 func answerCandidates(m dnsmessage.Message, q dnsmessage.Question, now time.Time, source string) ([]localCandidate, error) {
-	if !m.Response || m.Truncated || m.ID != 0 || m.OpCode != 0 || m.RCode != dnsmessage.RCodeSuccess || len(m.Questions) != 1 || m.Questions[0] != q {
+	if !m.Response || m.Truncated || m.ID != unsetID || m.OpCode != dnsQueryOpcode || m.RCode != dnsmessage.RCodeSuccess || len(m.Questions) != singleItem || m.Questions[firstIndex] != q {
 		return nil, errAnswer
 	}
 	name := q.Name.String()
-	expiry := now.Add(30 * time.Minute)
-	for depth := 0; depth <= 5; depth++ {
+	expiry := now.Add(dnsCacheMinutes * time.Minute)
+	for depth := initialDepth; depth <= maxCNAMEDepth; depth++ {
 		var out []localCandidate
 		alias := emptyString
 		for _, rr := range m.Answers {
@@ -181,7 +181,7 @@ func answerCandidates(m dnsmessage.Message, q dnsmessage.Question, now time.Time
 			var ip netip.Addr
 			switch a := rr.Body.(type) {
 			case *dnsmessage.CNAMEResource:
-				if alias != emptyString || h.TTL == 0 {
+				if alias != emptyString || h.TTL == expiredTTL {
 					return nil, errAnswer
 				}
 				alias = a.CNAME.String()
@@ -200,14 +200,14 @@ func answerCandidates(m dnsmessage.Message, q dnsmessage.Question, now time.Time
 			default:
 				continue
 			}
-			if h.TTL > 0 && publicIP(ip) {
+			if h.TTL > expiredTTL && publicIP(ip) {
 				out = append(out, localCandidate{ip.String(), source, until})
 			}
 		}
 		if alias == emptyString {
 			return out, nil
 		}
-		if len(out) > 0 {
+		if len(out) > emptyCount {
 			return nil, errAnswer
 		}
 		name = alias
@@ -235,10 +235,29 @@ func (s *Service) lookupDoH(ctx context.Context, d *dohResolver, host string, ty
 	}
 	out, err := d.query(ctx, host, typ)
 	var status *StatusError
-	if errors.As(err, &status) && (status.Status == 429 || status.Status == 503 || status.Status == 403) {
+	if errors.As(err, &status) && (status.Status == http.StatusTooManyRequests || status.Status == http.StatusServiceUnavailable || status.Status == http.StatusForbidden) {
 		h := http.Header{}
 		h.Set(headerRetryAfter, status.RetryAfter)
-		s.budget.observe(resolver, &http.Response{StatusCode: 429, Header: h}, time.Now())
+		s.budget.observe(resolver, &http.Response{StatusCode: http.StatusTooManyRequests, Header: h}, time.Now())
 	}
 	return out, err
 }
+
+const (
+	aliDNSHost            = "dns.alidns.com"
+	cloudflareDNSEndpoint = "1.1.1.1:443"
+	cloudflareDNSHost     = "cloudflare-dns.com"
+	dnsCacheMinutes       = 30
+	dnsQueryOpcode        = 0
+	dohBodyLimit          = 16384
+	dohHeaderLimit        = 8192
+	dohHostConnections    = 2
+	dohPath               = "/dns-query"
+	dohProviderCount      = 3
+	dohReadLimit          = 16385
+	expiredTTL            = 0
+	googleDNSEndpoint     = "8.8.8.8:443"
+	googleDNSHost         = "dns.google"
+	initialDepth          = 0
+	maxCNAMEDepth         = 5
+)

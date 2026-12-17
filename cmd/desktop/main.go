@@ -22,7 +22,7 @@ func main() {
 			mygo.App.Quit()
 		})
 		if runErr := mygo.App.Run(); runErr != nil {
-			log.Printf("startup: %T", runErr)
+			log.Printf(startupErrorFormat, runErr)
 		}
 		return
 	}
@@ -30,9 +30,15 @@ func main() {
 	err = ui.Run(a)
 	closeErr := a.Close()
 	if err != nil {
-		log.Printf("desktop: %T", err)
+		log.Printf(desktopErrorFormat, err)
 	}
 	if closeErr != nil {
-		log.Printf("shutdown: %T", closeErr)
+		log.Printf(shutdownErrorFormat, closeErr)
 	}
 }
+
+const (
+	desktopErrorFormat  = "desktop: %T"
+	shutdownErrorFormat = "shutdown: %T"
+	startupErrorFormat  = "startup: %T"
+)

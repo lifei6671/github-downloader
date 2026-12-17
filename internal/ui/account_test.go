@@ -20,65 +20,73 @@ import (
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
+const accountLoginPreview = "account-login"
+
 func TestAccountAndStarScreens(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)
 		tt.SetReduceMotion(true)
-		theme := "light"
+		theme := testLight
 		if dark {
-			theme = "dark"
-			tt.Resize(820, 600)
+			theme = testDarkStitchScreens
+			tt.Resize(testDIP820, testDIP600)
 			v.language.Set(languageEnglish)
 		}
 		v.openSettings(accountTab)
 		capture := func(name string) {
 			tt.Frame()
 			tt.Frame()
-			if dir := os.Getenv(testStitchPreview); dir != "" {
-				savePreview(t, filepath.Join(dir, name+"-"+theme+".png"), tt.Image())
+			if dir := os.Getenv(testStitchPreview); dir != emptyString {
+				savePreview(t, filepath.Join(dir, name+hyphen+theme+extPng), tt.Image())
 			}
 		}
-		v.account.state.Set(auth.Snapshot{Status: auth.Connected, ID: 1, Login: "octocat", Active: true, Persistent: true})
-		v.account.quota.Set(network.Quota{Limit: 5000, Remaining: 4628, Reset: time.Date(2026, 12, 15, 17, 30, 0, 0, time.Local)})
+		v.account.state.Set(auth.Snapshot{Status: auth.Disconnected})
+		capture(accountLoginPreview)
+		v.account.state.Set(auth.Snapshot{Status: auth.Connected, ID: sampleID1, Login: sampleOctocat, Active: true, Persistent: true})
+		v.account.quota.Set(network.Quota{Limit: testDIP5000, Remaining: testDIP4628, Reset: time.Date(timeField2026, timeField12, timeField15, timeField17, timeField30, timeField0, timeField0, time.Local)})
 		tt.Frame()
-		if !tt.HasExactText("O") {
-			t.Fatal("missing avatar fallback")
+		if !tt.HasExactText(sampleO) {
+			t.Fatal(msgMissingAvatarFallback)
 		}
-		data, err := os.ReadFile(filepath.Join("..", "..", "resources", "icon.png"))
+		data, err := os.ReadFile(filepath.Join(parentDir, parentDir, sampleResources, fileIconPng))
 		if err != nil {
 			t.Fatal(err)
 		}
-		pic, err := ui.DecodeBitmapScaled(data, 96)
+		pic, err := ui.DecodeBitmapScaled(data, testDIP96)
 		if err != nil {
 			t.Fatal(err)
 		}
 		v.account.avatar.Set(pic)
-		capture("account")
-		if tt.HasExactText("O") {
-			t.Fatal("avatar did not replace initials")
+		capture(sampleAccount)
+		if tt.HasExactText(sampleO) {
+			t.Fatal(msgAvatarDidNotReplaceInitials)
 		}
-		click(t, tt, v.tr("stars_import")())
+		if tt.HasText(v.tr(keyStarsImport)()) {
+			t.Fatal(tt.Texts())
+		}
+		v.page.Set(pageLibrary)
+		tt.Frame()
+		click(t, tt, v.tr(keyStarsImport)())
 		d := v.account.source.Peek()
-		if d == nil || !d.mine.Peek() || v.account.dialog.Peek() != nil || !tt.HasText(v.tr("stars_preview")()) {
-			t.Fatal("connected import did not default to self")
+		if d == nil || !d.mine.Peek() || v.account.dialog.Peek() != nil || !tt.HasText(v.tr(keyStarsPreview)()) {
+			t.Fatal(msgConnectedImportDidNotDefaultToSelf)
 		}
-		capture("account-source")
-		click(t, tt, v.tr("stars_preview")())
-		if v.account.dialog.Peek() != d || !d.personal || d.source != "octocat" {
-			t.Fatal("account settings did not open the personal preview")
+		click(t, tt, v.tr(keyStarsPreview)())
+		if v.account.dialog.Peek() != d || !d.personal || d.source != sampleOctocat {
+			t.Fatal(tt.Texts())
 		}
-		d.page.Set(100)
-		rows := make([]library.StarRow, 10000)
-		langs := []string{"Go", "TypeScript", "", "Rust", "Python", "C++", "Java", "JavaScript", "Python", "Ruby", "Go", "Swift"}
+		d.page.Set(testDIP100)
+		rows := make([]library.StarRow, testDIP10000)
+		langs := []string{testGo, sampleTypeScript, emptyString, sampleRust, samplePython, sampleC, sampleJava, sampleJavaScript, samplePython, sampleRuby, testGo, sampleSwift}
 		for i := range rows {
-			rows[i] = library.StarRow{ID: int64(i + 1), Name: fmt.Sprintf("example/project-%05d", i+1), Description: "A sample public repository", Language: langs[i%len(langs)]}
+			rows[i] = library.StarRow{ID: int64(i + indexStep), Name: fmt.Sprintf(formatExampleProject05D, i+indexStep), Description: sampleASamplePublicRepository, Language: langs[i%len(langs)]}
 		}
-		rows[0].Name, rows[0].Description = "example/atlas", "Offline maps and route planning"
-		rows[1].Name, rows[1].Existing = "example/studio", true
-		rows[2].Name, rows[2].Archived = "example/archive", true
-		rows[3].Name, rows[3].Fork = "example/reader", true
-		rows[4].Name, rows[4].Conflict = "example/notes", true
-		for i, n := range []int64{12840, 953, 0, 124890, 7240, 85, 721, 4200, 17, 602} {
+		rows[firstIndex].Name, rows[firstIndex].Description = sampleExampleAtlas, sampleOfflineMapsAndRoutePlanning
+		rows[secondIndex].Name, rows[secondIndex].Existing = sampleExampleStudio, true
+		rows[thirdIndex].Name, rows[thirdIndex].Archived = sampleExampleArchive, true
+		rows[fourthIndex].Name, rows[fourthIndex].Fork = sampleExampleReader, true
+		rows[fifthIndex].Name, rows[fifthIndex].Conflict = sampleExampleNotes, true
+		for i, n := range []int64{testDIP12840, testDIP953, sampleCount0, testDIP124890, testDIP7240, testDIP85, testDIP721, testDIP4200, sampleCount17, testDIP602} {
 			rows[i].Stars = &n
 		}
 		var before, after runtime.MemStats
@@ -88,108 +96,109 @@ func TestAccountAndStarScreens(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		runtime.ReadMemStats(&after)
-		t.Logf("10000 rows first layout %v, allocated %d KiB", time.Since(start), (after.TotalAlloc-before.TotalAlloc)/1024)
-		if d.selected.PeekLen() != 9997 || !tt.HasText(rows[0].Name) {
-			t.Fatal("bad default selection or virtual list")
+		t.Logf(msg10000RowsFirstLayoutVAllocatedD, time.Since(start), (after.TotalAlloc-before.TotalAlloc)/testDIP1024)
+		if d.selected.PeekLen() != wantCount9997 || !tt.HasText(rows[firstIndex].Name) {
+			t.Fatal(msgBadDefaultSelectionOrVirtualList)
 		}
-		capture("import")
+		capture(sampleImport)
 		for _, busy := range []*ui.Signal[bool]{d.loading, d.saving} {
 			stopped := false
 			d.cancel = func() { stopped = true }
 			busy.Set(true)
 			tt.Frame()
-			if tt.HasText(v.tr("stars_back")()) {
-				t.Fatal("back is unavailable during import and should be hidden")
+			if tt.HasText(v.tr(keyStarsBack)()) {
+				t.Fatal(msgBackIsUnavailableDuringImportAndShould)
 			}
 			if busy == d.loading {
-				capture("loading")
+				capture(sampleLoading)
 			}
-			click(t, tt, v.tr("stars_stop")())
+			click(t, tt, v.tr(keyStarsStop)())
 			if !stopped {
-				t.Fatal("stop button did not cancel the active task")
+				t.Fatal(msgStopButtonDidNotCancelTheActive)
 			}
 			d.cancel = nil
 			busy.Set(false)
 			tt.Frame()
-			if !tt.HasText(v.tr("stars_back")()) || tt.HasText(v.tr("stars_stop")()) {
-				t.Fatal("back should replace stop when idle")
+			if !tt.HasText(v.tr(keyStarsBack)()) || tt.HasText(v.tr(keyStarsStop)()) {
+				t.Fatal(msgBackShouldReplaceStopWhenIdle)
 			}
 		}
 		click(t, tt, v.tr(keyAll)())
-		capture("filters")
-		tt.Key(0, ui.KeyEscape)
+		capture(sampleFilters)
+		tt.Key(noModifiers, ui.KeyEscape)
 		tt.Frame()
-		click(t, tt, v.tr("stars_languages")())
-		click(t, tt, "Go")
-		click(t, tt, "Python")
-		capture("languages")
-		if d.languages.PeekLen() != 2 || d.selected.PeekLen() != 9997 {
-			t.Fatal("filter should combine languages without replacing selection")
+		click(t, tt, v.tr(keyStarsLanguages)())
+		click(t, tt, testGo)
+		click(t, tt, samplePython)
+		capture(sampleLanguages)
+		if d.languages.PeekLen() != wantCount2 || d.selected.PeekLen() != wantCount9997 {
+			t.Fatal(msgFilterShouldCombineLanguagesWithoutReplacingSele)
 		}
-		click(t, tt, v.tr("stars_languages_reset")())
-		tt.Key(0, ui.KeyEscape)
+		click(t, tt, v.tr(keyStarsLanguagesReset)())
+		tt.Key(noModifiers, ui.KeyEscape)
 		tt.Frame()
 		click(t, tt, v.tr(keySortOrder)())
 		click(t, tt, v.tr(starsDescending)())
 		tt.Frame()
-		first, firstOK := tt.Find(rows[3].Name)
-		second, secondOK := tt.Find(rows[0].Name)
-		if !firstOK || !secondOK || first.Y >= second.Y || !tt.HasText(starCount(rows[3].Stars)) {
-			t.Fatal("expected highest Star count at top of preview", first, second)
+		first, firstOK := tt.Find(rows[fourthIndex].Name)
+		second, secondOK := tt.Find(rows[firstIndex].Name)
+		if !firstOK || !secondOK || first.Y >= second.Y || !tt.HasText(starCount(rows[fourthIndex].Stars)) {
+			t.Fatal(msgExpectedHighestStarCountAtTopOf, first, second)
 		}
-		for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, scale := range []float32{sampleCount1, testRatio1p25, testRatio1p5, sampleCount2} {
 			tt.SetScale(scale)
 			for _, size := range windowSizes {
-				w, h := float32(size[0]), float32(size[1])
+				w, h := float32(size[firstIndex]), float32(size[secondIndex])
 				tt.Resize(w, h)
 				tt.Frame()
 				tt.Frame()
-				for _, label := range []string{v.tr("stars_search")(), v.tr("stars_back")(), fmt.Sprintf(v.tr("stars_submit")(), 9997)} {
+				for _, label := range []string{v.tr(keyStarsSearch)(), v.tr(keyStarsBack)(), fmt.Sprintf(v.tr(keyStarsSubmit)(), testDIP9997)} {
 					rect, ok := tt.Find(label)
-					if !ok || rect.X < 0 || rect.Y < 0 || rect.X+rect.W > w || rect.Y+rect.H > h {
-						t.Fatalf("%s %v at %v, control %q outside viewport %v", theme, size, scale, label, rect)
+					if !ok || rect.X < testDIP0 || rect.Y < testDIP0 || rect.X+rect.W > w || rect.Y+rect.H > h {
+						t.Fatalf(msgSVAtVControlQOutside, theme, size, scale, label, rect)
 					}
 				}
 			}
 		}
-		tt.Resize(820, 600)
-		tt.SetScale(1.5)
+		tt.Resize(testDIP820, testDIP600)
+		tt.SetScale(testRatio1p5)
 		tt.Frame()
-		click(t, tt, v.tr("stars_clear")())
-		d.query.Set("atlas")
+		click(t, tt, v.tr(keyStarsClear)())
+		d.query.Set(sampleAtlas)
 		tt.Frame()
-		click(t, tt, v.tr("stars_pick_matches")())
-		if d.selected.PeekLen() != 1 || !d.selected.PeekHas(1) {
-			t.Fatal("selection includes unfiltered rows")
+		click(t, tt, v.tr(keyStarsPickMatches)())
+		if d.selected.PeekLen() != wantCount1 || !d.selected.PeekHas(sampleCount1) {
+			t.Fatal(msgSelectionIncludesUnfilteredRows)
 		}
-		tt.Key(0, ui.KeyEscape)
+		tt.Key(noModifiers, ui.KeyEscape)
 		tt.Frame()
 		tt.Frame()
-		if v.account.dialog.Peek() != nil || !tt.Focused(v.tr("stars_import")()) {
-			t.Fatal("lost focus after Escape")
+		if v.account.dialog.Peek() != nil || !tt.Focused(v.tr(keyStarsImport)()) {
+			t.Fatal(msgLostFocusAfterEscape)
 		}
-		v.starImportToast(store.ImportResult{Added: 5, Skipped: 2, Conflicts: 1}, 0)
+		v.starImportToast(store.ImportResult{Added: sampleCount5, Skipped: sampleCount2, Conflicts: sampleCount1}, sampleCount0)
 		tt.Frame()
-		tt.Advance(250 * time.Millisecond)
-		capture("result")
-		title := fmt.Sprintf(v.tr("stars_result")(), 5) + fmt.Sprintf(v.tr("stars_skipped")(), 2) + fmt.Sprintf(v.tr("stars_conflicts")(), 1)
-		if !tt.HasText(title) || !tt.HasText(v.tr("stars_view")()) {
-			t.Fatal("missing import summary or category action")
+		tt.Advance(testMilliseconds250 * time.Millisecond)
+		capture(keyResult)
+		title := fmt.Sprintf(v.tr(keyStarsResult)(), sampleCount5) + fmt.Sprintf(v.tr(keyStarsSkipped)(), sampleCount2) + fmt.Sprintf(v.tr(keyStarsConflicts)(), sampleCount1)
+		if !tt.HasText(title) || !tt.HasText(v.tr(keyStarsView)()) {
+			t.Fatal(msgMissingImportSummaryOrCategoryAction)
 		}
+		v.openSettings(accountTab)
 		v.account.state.Set(auth.Snapshot{Status: auth.Authorizing, CanReopen: true})
 		tt.Frame()
-		if !tt.HasText(v.tr("account_reopen")()) || !tt.HasText(v.tr(keyCancel)()) {
-			t.Fatal("no recovery during authorization")
+		if !tt.HasText(v.tr(keyAccountReopen)()) || !tt.HasText(v.tr(keyCancel)()) {
+			t.Fatal(msgNoRecoveryDuringAuthorization)
 		}
-		v.account.state.Set(auth.Snapshot{Status: auth.StorageError, PendingLogin: "octocat"})
+		v.account.state.Set(auth.Snapshot{Status: auth.StorageError, PendingLogin: sampleOctocat})
 		tt.Frame()
-		if !tt.HasText(v.tr("account_once")()) {
-			t.Fatal("no explicit session choice")
+		if !tt.HasText(v.tr(keyAccountOnce)()) {
+			t.Fatal(msgNoExplicitSessionChoice)
 		}
 		v.account.state.Set(auth.Snapshot{Status: auth.Disconnected})
 		tt.Frame()
-		if !tt.HasText(v.tr("account_connect")()) || tt.HasText(v.tr("account_disconnect")()) {
-			t.Fatal("disconnected account controls")
+		if !tt.HasText(v.tr(keyAccountConnect)()) || tt.HasText(v.tr(keyStarsImport)()) || tt.HasText(v.tr(keyAccountDisconnect)()) {
+			t.Fatal(msgDisconnectedAccountControls)
 		}
 	}
 }
@@ -197,68 +206,68 @@ func TestAccountAndStarScreens(t *testing.T) {
 func TestStarRowAndLanguageSelection(t *testing.T) {
 	tt, v := shellWithTheme(t, false)
 	tt.SetReduceMotion(true)
-	tt.Resize(820, 600)
+	tt.Resize(testDIP820, testDIP600)
 	v.openStars(ui.Element{})
 	d := v.account.source.Peek()
 	d.appendRows([]library.StarRow{
-		{ID: 1, Name: "sample/go", Description: "Go library", Language: "Go", Stars: new(int64(123))},
-		{ID: 2, Name: "sample/java", Language: "Java", Existing: true},
-		{ID: 3, Name: "sample/conflict", Language: "Go", Conflict: true},
-		{ID: 4, Name: "sample/docs"},
-		{ID: 5, Name: "sample/js", Description: "Java", Language: "JavaScript"},
+		{ID: sampleID1, Name: sampleSampleGo, Description: sampleGoLibrary, Language: testGo, Stars: new(int64(testDIP123))},
+		{ID: sampleID2, Name: sampleSampleJava, Language: sampleJava, Existing: true},
+		{ID: sampleID3, Name: sampleSampleConflict, Language: testGo, Conflict: true},
+		{ID: sampleID4, Name: sampleSampleDocs},
+		{ID: sampleID5, Name: sampleSampleJs, Description: sampleJava, Language: sampleJavaScript},
 	})
 	d.showPreview()
 	d.selectRows(nil)
 	tt.Frame()
 	tt.Frame()
-	row, ok := tt.Find("sample/go")
-	if !ok || row.W < 500 {
-		t.Fatal("checkbox does not span the row", row)
+	row, ok := tt.Find(sampleSampleGo)
+	if !ok || row.W < testDIP500 {
+		t.Fatal(msgCheckboxDoesNotSpanTheRow, row)
 	}
-	for i, x := range []float32{row.X + 60, row.X + 16, row.Center().X, row.X + row.W - 40} {
+	for i, x := range []float32{row.X + testDIP60, row.X + testDIP16, row.Center().X, row.X + row.W - testDIP40} {
 		tt.ClickAt(ui.Point{X: x, Y: row.Center().Y})
 		tt.Frame()
-		if d.selected.PeekHas(1) != (i%2 == 0) {
-			t.Fatal("row did not toggle exactly once", i)
+		if d.selected.PeekHas(sampleCount1) != (i%sampleCount2 == wantCount0) {
+			t.Fatal(msgRowDidNotToggleExactlyOnce, i)
 		}
 	}
-	for _, label := range []string{"sample/java", "sample/conflict"} {
+	for _, label := range []string{sampleSampleJava, sampleSampleConflict} {
 		box, ok := tt.Find(label)
 		if !ok {
-			t.Fatal("missing disabled row")
+			t.Fatal(msgMissingDisabledRow)
 		}
 		tt.ClickAt(box.Center())
 		tt.Frame()
 	}
-	if d.selected.PeekLen() != 0 {
-		t.Fatal("disabled rows toggled")
+	if d.selected.PeekLen() != wantCount0 {
+		t.Fatal(msgDisabledRowsToggled)
 	}
-	if err := tt.Focus("sample/go"); err != nil {
+	if err := tt.Focus(sampleSampleGo); err != nil {
 		t.Fatal(err)
 	}
-	tt.Key(0, ui.KeySpace)
+	tt.Key(noModifiers, ui.KeySpace)
 	tt.Frame()
-	if !d.selected.PeekHas(1) {
-		t.Fatal("keyboard selection failed")
+	if !d.selected.PeekHas(sampleCount1) {
+		t.Fatal(msgKeyboardSelectionFailed)
 	}
-	click(t, tt, v.tr("stars_languages")())
-	click(t, tt, "Java")
-	click(t, tt, "Go")
-	d.appendRows([]library.StarRow{{ID: 6, Name: "sample/new", Language: "Java"}})
+	click(t, tt, v.tr(keyStarsLanguages)())
+	click(t, tt, sampleJava)
+	click(t, tt, testGo)
+	d.appendRows([]library.StarRow{{ID: sampleID6, Name: sampleSampleNew, Language: sampleJava}})
 	tt.Frame()
-	if len(d.filtered()) != 4 || d.selected.PeekLen() != 1 {
-		t.Fatal("language filter must use exact primary languages across pages")
+	if len(d.filtered()) != wantCount4 || d.selected.PeekLen() != singleItem {
+		t.Fatal(msgLanguageFilterMustUseExactPrimaryLanguages)
 	}
-	click(t, tt, v.tr("stars_pick_matches")())
-	if d.selected.PeekLen() != 2 || !d.selected.PeekHas(1) || !d.selected.PeekHas(6) {
-		t.Fatal("wrong language selection", d.selected.PeekKeys())
+	click(t, tt, v.tr(keyStarsPickMatches)())
+	if d.selected.PeekLen() != wantCount2 || !d.selected.PeekHas(sampleCount1) || !d.selected.PeekHas(sampleCount6) {
+		t.Fatal(msgWrongLanguageSelection, d.selected.PeekKeys())
 	}
-	click(t, tt, v.tr("stars_languages")())
-	click(t, tt, v.tr("stars_languages_reset")())
-	click(t, tt, v.tr("stars_no_language")())
-	click(t, tt, v.tr("stars_pick_matches")())
-	if d.selected.PeekLen() != 1 || !d.selected.PeekHas(4) {
-		t.Fatal("unknown language selection")
+	click(t, tt, v.tr(keyStarsLanguages)())
+	click(t, tt, v.tr(keyStarsLanguagesReset)())
+	click(t, tt, v.tr(keyStarsNoLanguage)())
+	click(t, tt, v.tr(keyStarsPickMatches)())
+	if d.selected.PeekLen() != wantCount1 || !d.selected.PeekHas(sampleCount4) {
+		t.Fatal(msgUnknownLanguageSelection)
 	}
 }
 
@@ -268,143 +277,143 @@ func TestStarSortAcrossPages(t *testing.T) {
 	v.openStars(ui.Element{})
 	d := v.account.source.Peek()
 	d.appendRows([]library.StarRow{
-		{ID: 1, Name: "example/unknown"},
-		{ID: 2, Name: "example/zero", Stars: new(int64(0))},
-		{ID: 3, Name: "example/first", Stars: new(int64(80)), Fork: true},
+		{ID: sampleID1, Name: sampleExampleUnknown},
+		{ID: sampleID2, Name: sampleExampleZero, Stars: new(int64(sampleCount0))},
+		{ID: sampleID3, Name: sampleExampleFirst, Stars: new(int64(testDIP80)), Fork: true},
 	})
 	d.showPreview()
-	d.selectRows(d.rows.Peek()[1:2])
+	d.selectRows(d.rows.Peek()[secondIndex:sampleCount2])
 	d.order.Set(starsDescending)
 	tt.Frame()
 	d.appendRows([]library.StarRow{
-		{ID: 4, Name: "example/tied", Stars: new(int64(80)), Fork: true},
-		{ID: 5, Name: "example/popular", Stars: new(int64(200)), Fork: true},
+		{ID: sampleID4, Name: sampleExampleTied, Stars: new(int64(testDIP80)), Fork: true},
+		{ID: sampleID5, Name: sampleExamplePopular, Stars: new(int64(testDIP200)), Fork: true},
 	})
 	check := func(want ...int64) {
 		t.Helper()
 		tt.Frame()
 		got := d.filtered()
 		if len(got) != len(want) {
-			t.Fatal("unexpected result length", len(got))
+			t.Fatal(msgUnexpectedResultLength, len(got))
 		}
 		for i, id := range want {
 			if got[i].ID != id {
-				t.Fatalf("row %d got %d, want %d", i, got[i].ID, id)
+				t.Fatalf(msgRowDGotDWantD, i, got[i].ID, id)
 			}
 		}
-		if d.selected.PeekLen() != 1 || !d.selected.PeekHas(2) {
-			t.Fatal("sort changed selection")
+		if d.selected.PeekLen() != wantCount1 || !d.selected.PeekHas(sampleCount2) {
+			t.Fatal(msgSortChangedSelection)
 		}
 	}
-	check(5, 3, 4, 2, 1)
+	check(sampleCount5, sampleCount3, sampleCount4, sampleCount2, sampleCount1)
 	d.order.Set(starsAscending)
-	check(2, 3, 4, 5, 1)
-	d.filter.Set("stars_fork")
-	check(3, 4, 5)
-	d.query.Set("popular")
-	check(5)
+	check(sampleCount2, sampleCount3, sampleCount4, sampleCount5, sampleCount1)
+	d.filter.Set(keyStarsFork)
+	check(sampleCount3, sampleCount4, sampleCount5)
+	d.query.Set(samplePopular)
+	check(sampleCount5)
 	d.filter.Set(keyAll)
-	d.query.Set("")
+	d.query.Set(emptyString)
 	d.order.Set(starsRecent)
-	check(1, 2, 3, 4, 5)
+	check(sampleCount1, sampleCount2, sampleCount3, sampleCount4, sampleCount5)
 }
 
 type starFixture struct{ calls int }
 
 func (f *starFixture) Do(r *http.Request) (*http.Response, error) {
 	f.calls++
-	if r.URL.Path != "/users/sample/starred" || r.Header.Get("Authorization") != "" {
-		return nil, fmt.Errorf("unexpected request")
+	if r.URL.Path != pathUsersSampleStarred || r.Header.Get(sampleAuthorization) != emptyString {
+		return nil, fmt.Errorf(msgUnexpectedRequestAccount)
 	}
 	h := http.Header{}
-	if f.calls == 1 {
-		h.Set("Link", `<https://api.github.com/users/sample/starred?per_page=100&page=2&sort=created&direction=desc>; rel="next"`)
+	if f.calls == wantCount1 {
+		h.Set(sampleLink, htmlDoHttpsApiGithub)
 	}
-	if f.calls == 2 {
+	if f.calls == wantCount2 {
 		return nil, io.ErrUnexpectedEOF
 	}
-	data := fmt.Sprintf(`[{"starred_at":"2026-12-10T00:00:00Z","repo":{"private":false,"id":%d,"full_name":"sample/tool%d","description":"中文"}}]`, f.calls, f.calls)
-	return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(data))}, nil
+	data := fmt.Sprintf(jsonDoStarredAt2026, f.calls, f.calls)
+	return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader(data))}, nil
 }
 
 func TestStarInlineSource(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := categoryFixture(t, dark)
 		tt.SetReduceMotion(dark)
-		theme := "light"
-		tt.Resize(1200, 800)
+		theme := testLight
+		tt.Resize(testDIP1200, testDIP800)
 		if dark {
-			theme = "dark"
+			theme = testDarkStitchScreens
 			v.language.Set(languageEnglish)
-			tt.Resize(820, 600)
+			tt.Resize(testDIP820, testDIP600)
 		}
 		capture := func(name string) {
 			tt.Frame()
-			tt.Advance(300 * time.Millisecond)
-			if dir := os.Getenv(testStitchPreview); dir != "" {
-				savePreview(t, filepath.Join(dir, name+"-"+theme+".png"), tt.Image())
+			tt.Advance(testMilliseconds300 * time.Millisecond)
+			if dir := os.Getenv(testStitchPreview); dir != emptyString {
+				savePreview(t, filepath.Join(dir, name+hyphen+theme+extPng), tt.Image())
 			}
 		}
 		v.account.state.Set(auth.Snapshot{Status: auth.Disconnected})
 		tt.Frame()
 		tt.Advance(time.Second)
 		card, _ := tt.Find(testMotrix)
-		label := v.tr("stars_import")()
-		field := v.tr("stars_username")()
+		label := v.tr(keyStarsImport)()
+		field := v.tr(keyStarsUsername)()
 		click(t, tt, label)
-		capture("source")
-		if v.account.dialog.Peek() != nil || !tt.Focused(field) || tt.HasText(v.tr(keyAddApp)()) || !tt.HasText(v.tr("account_connect")()) {
-			t.Fatal("expected inline username and connect action", theme)
+		capture(sampleSource)
+		if v.account.dialog.Peek() != nil || !tt.Focused(field) || tt.HasText(v.tr(keyAddApp)()) || !tt.HasText(v.tr(keyAccountConnect)()) {
+			t.Fatal(msgExpectedInlineUsernameAndConnectAction, theme)
 		}
 		if grid, ok := tt.Find(testMotrix); !ok || grid != card {
-			t.Fatal("inline source moved the grid", card, grid)
+			t.Fatal(msgInlineSourceMovedTheGrid, card, grid)
 		}
-		tt.Type("bad/name")
-		tt.Key(0, ui.KeyEnter)
-		capture("invalid")
-		if !tt.HasText(v.tr("stars_invalid")()) || v.account.dialog.Peek() != nil {
-			t.Fatal("invalid input should stay in the header")
+		tt.Type(sampleBadName)
+		tt.Key(noModifiers, ui.KeyEnter)
+		capture(sampleInvalid)
+		if !tt.HasText(v.tr(keyStarsInvalid)()) || v.account.dialog.Peek() != nil {
+			t.Fatal(msgInvalidInputShouldStayInTheHeader)
 		}
-		tt.Key(0, ui.KeyEscape)
+		tt.Key(noModifiers, ui.KeyEscape)
 		tt.Frame()
-		tt.Advance(300 * time.Millisecond)
+		tt.Advance(testMilliseconds300 * time.Millisecond)
 		if v.account.source.Peek() != nil || !tt.Focused(label) {
-			t.Fatal("escape did not restore focus", theme, v.account.source.Peek() != nil, tt.Focused(label))
+			t.Fatal(msgEscapeDidNotRestoreFocus, theme, v.account.source.Peek() != nil, tt.Focused(label))
 		}
 		click(t, tt, label)
-		if v.account.source.Peek().user.Peek() != "bad/name" {
-			t.Fatal("lost draft after Escape")
+		if v.account.source.Peek().user.Peek() != sampleBadName {
+			t.Fatal(msgLostDraftAfterEscape)
 		}
 		click(t, tt, v.tr(keyCancel)())
-		tt.Advance(300 * time.Millisecond)
-		v.account.state.Set(auth.Snapshot{Active: true, Status: auth.Connected, Login: "octocat"})
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		v.account.state.Set(auth.Snapshot{Active: true, Status: auth.Connected, Login: sampleOctocat})
 		click(t, tt, label)
-		capture("mine")
+		capture(sampleMine)
 		d := v.account.source.Peek()
-		if d == nil || !d.mine.Peek() || d.user.Peek() != "" || !tt.HasText(v.tr("stars_mine")()) {
-			t.Fatal("signed-in source or cancellation did not reset")
+		if d == nil || !d.mine.Peek() || d.user.Peek() != emptyString || !tt.HasText(v.tr(keyStarsMine)()) {
+			t.Fatal(msgSignedInSourceOrCancellationDidNot)
 		}
-		click(t, tt, v.tr("stars_mine")())
+		click(t, tt, v.tr(keyStarsMine)())
 		tt.Frame()
 		if !tt.Focused(field) || d.mine.Peek() {
-			t.Fatal("expected public username after clearing my stars")
+			t.Fatal(msgExpectedPublicUsernameAfterClearingMyStars)
 		}
-		tt.Type("sample")
-		tt.Key(0, ui.KeyEnter)
+		tt.Type(sampleSample)
+		tt.Key(noModifiers, ui.KeyEnter)
 		tt.Frame()
-		tt.Advance(300 * time.Millisecond)
-		if v.account.dialog.Peek() != d || v.account.source.Peek() != nil || d.source != "sample" || d.personal {
-			t.Fatal("Enter should open a public preview")
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		if v.account.dialog.Peek() != d || v.account.source.Peek() != nil || d.source != sampleSample || d.personal {
+			t.Fatal(msgEnterShouldOpenAPublicPreview)
 		}
-		click(t, tt, v.tr("stars_back")())
-		tt.Advance(300 * time.Millisecond)
+		click(t, tt, v.tr(keyStarsBack)())
+		tt.Advance(testMilliseconds300 * time.Millisecond)
 		if v.account.source.Peek() != d || v.account.dialog.Peek() != nil || !tt.Focused(field) {
-			t.Fatal("back should restore the inline field and focus")
+			t.Fatal(msgBackShouldRestoreTheInlineFieldAnd)
 		}
-		tt.ClickAt(ui.Point{X: 20, Y: 145})
+		tt.ClickAt(ui.Point{X: testDIP20, Y: testDIP145})
 		tt.Frame()
 		if v.account.source.Peek() != nil {
-			t.Fatal("outside click should collapse the source")
+			t.Fatal(msgOutsideClickShouldCollapseTheSource)
 		}
 	}
 }
@@ -412,15 +421,15 @@ func TestStarInlineSource(t *testing.T) {
 func TestStarDialogImport(t *testing.T) {
 	tt, v := shellWithTheme(t, false)
 	tt.SetReduceMotion(true)
-	tt.Resize(820, 600)
+	tt.Resize(testDIP820, testDIP600)
 	v.page.Set(pageLibrary)
 	tt.Frame()
-	click(t, tt, v.tr("stars_import")())
+	click(t, tt, v.tr(keyStarsImport)())
 	d := v.account.source.Peek()
 	if d == nil || d.mine.Peek() {
-		t.Fatal("expected anonymous source")
+		t.Fatal(msgExpectedAnonymousSource)
 	}
-	db, err := store.Open(filepath.Join(t.TempDir(), "app.db"))
+	db, err := store.Open(filepath.Join(t.TempDir(), sampleAppDb))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,55 +440,162 @@ func TestStarDialogImport(t *testing.T) {
 	v.ctx = t.Context()
 	v.background = func(fn func()) { fn() }
 	v.post = func(fn func()) { fn() }
-	if err := tt.Focus(v.tr("stars_username")()); err != nil {
+	if err := tt.Focus(v.tr(keyStarsUsername)()); err != nil {
 		t.Fatal(err)
 	}
-	tt.Compose("zhong", 5)
-	tt.KeyPress(0, ui.KeyEnter)
-	tt.KeyRelease(0, ui.KeyEnter)
+	tt.Compose(sampleZhong, sampleCount5)
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
+	tt.KeyRelease(sampleCount0, ui.KeyEnter)
 	tt.Frame()
-	if v.account.source.Peek() != d || v.account.dialog.Peek() != nil || f.calls != 0 || d.message.Peek() != "" {
-		t.Fatal("IME submitted the form")
+	if v.account.source.Peek() != d || v.account.dialog.Peek() != nil || f.calls != wantCount0 || d.message.Peek() != emptyString {
+		t.Fatal(msgIMESubmittedTheForm)
 	}
-	tt.Type("中")
-	d.user.Set("sample")
+	tt.Type(text中)
+	d.user.Set(sampleSample)
 	tt.Frame()
-	click(t, tt, v.tr("stars_preview")())
-	if !d.more.Peek() || d.selected.PeekLen() != 1 || d.message.Peek() != "stars_failed" {
-		t.Fatal("lost partial page", f.calls, d.message.Peek())
+	click(t, tt, v.tr(keyStarsPreview)())
+	if !d.more.Peek() || d.selected.PeekLen() != wantCount1 || d.message.Peek() != keyStarsFailed {
+		t.Fatal(msgLostPartialPage, f.calls, d.message.Peek())
 	}
-	click(t, tt, v.tr("stars_resume")())
-	if d.more.Peek() || d.selected.PeekLen() != 2 {
-		t.Fatal("resume failed")
+	click(t, tt, v.tr(keyStarsResume)())
+	if d.more.Peek() || d.selected.PeekLen() != wantCount2 {
+		t.Fatal(msgResumeFailed)
 	}
-	click(t, tt, "sample/tool1")
-	d.query.Set("中文")
-	click(t, tt, v.tr("stars_back")())
-	click(t, tt, v.tr("stars_preview")())
-	if f.calls != 3 || d.selected.PeekLen() != 1 || d.query.Peek() != "中文" {
-		t.Fatal("lost filter or selection", f.calls, d.selected.PeekLen())
+	click(t, tt, sampleSampleTool1)
+	d.query.Set(text中文)
+	click(t, tt, v.tr(keyStarsBack)())
+	click(t, tt, v.tr(keyStarsPreview)())
+	if f.calls != wantCount3 || d.selected.PeekLen() != wantCount1 || d.query.Peek() != text中文 {
+		t.Fatal(msgLostFilterOrSelection, f.calls, d.selected.PeekLen())
 	}
-	submit := fmt.Sprintf(v.tr("stars_submit")(), 1)
-	d.category.Set(999)
+	submit := fmt.Sprintf(v.tr(keyStarsSubmit)(), sampleCount1)
+	d.category.Set(testDIP999)
 	click(t, tt, submit)
-	if v.account.dialog.Peek() != d || d.category.Peek() != 0 || d.selected.PeekLen() != 1 || !tt.HasText(v.tr("stars_category_lost")()) {
-		t.Fatal("failed import should keep the preview and selection for retry")
+	if v.account.dialog.Peek() != d || d.category.Peek() != wantCount0 || d.selected.PeekLen() != wantCount1 || !tt.HasText(v.tr(keyStarsCategoryLost)()) {
+		t.Fatal(msgFailedImportShouldKeepThePreviewAnd)
 	}
 	before := v.categories.active.Peek()
 	click(t, tt, submit)
 	tt.Frame()
-	if v.account.dialog.Peek() != nil || !tt.HasText(fmt.Sprintf(v.tr("stars_result")(), 1)) || v.categories.active.Peek() != before {
-		t.Fatal("expected an import toast without changing the current category")
+	if v.account.dialog.Peek() != nil || !tt.HasText(fmt.Sprintf(v.tr(keyStarsResult)(), sampleCount1)) || v.categories.active.Peek() != before {
+		t.Fatal(msgExpectedAnImportToastWithoutChangingThe)
 	}
 	entries, err := db.Library(t.Context())
-	if err != nil || len(entries) != 1 || entries[0].RepositoryID != 3 {
-		t.Fatal("incorrect import", err)
+	if err != nil || len(entries) != singleItem || entries[firstIndex].RepositoryID != sampleID3 {
+		t.Fatal(msgIncorrectImport, err)
 	}
-	if !tt.Focused(v.tr("stars_import")()) {
-		t.Fatal("import button focus not restored")
+	if !tt.Focused(v.tr(keyStarsImport)()) {
+		t.Fatal(msgImportButtonFocusNotRestored)
 	}
-	click(t, tt, v.tr("stars_view")())
-	if v.categories.active.Peek() != 0 {
-		t.Fatal("toast action did not open the import category")
+	click(t, tt, v.tr(keyStarsView)())
+	if v.categories.active.Peek() != wantCount0 {
+		t.Fatal(msgToastActionDidNotOpenTheImport)
 	}
 }
+
+const (
+	fileIconPng                                         = "icon.png"
+	formatExampleProject05D                             = "example/project-%05d"
+	htmlDoHttpsApiGithub                                = `<https://api.github.com/users/sample/starred?per_page=100&page=2&sort=created&direction=desc>; rel="next"`
+	jsonDoStarredAt2026                                 = `[{"starred_at":"2026-12-10T00:00:00Z","repo":{"private":false,"id":%d,"full_name":"sample/tool%d","description":"中文"}}]`
+	msg10000RowsFirstLayoutVAllocatedD                  = "10000 rows first layout %v, allocated %d KiB"
+	msgAvatarDidNotReplaceInitials                      = "avatar did not replace initials"
+	msgBackIsUnavailableDuringImportAndShould           = "back is unavailable during import and should be hidden"
+	msgBackShouldReplaceStopWhenIdle                    = "back should replace stop when idle"
+	msgBackShouldRestoreTheInlineFieldAnd               = "back should restore the inline field and focus"
+	msgBadDefaultSelectionOrVirtualList                 = "bad default selection or virtual list"
+	msgCheckboxDoesNotSpanTheRow                        = "checkbox does not span the row"
+	msgConnectedImportDidNotDefaultToSelf               = "connected import did not default to self"
+	msgDisabledRowsToggled                              = "disabled rows toggled"
+	msgDisconnectedAccountControls                      = "disconnected account controls"
+	msgEnterShouldOpenAPublicPreview                    = "Enter should open a public preview"
+	msgEscapeDidNotRestoreFocus                         = "escape did not restore focus"
+	msgExpectedAnImportToastWithoutChangingThe          = "expected an import toast without changing the current category"
+	msgExpectedAnonymousSource                          = "expected anonymous source"
+	msgExpectedHighestStarCountAtTopOf                  = "expected highest Star count at top of preview"
+	msgExpectedInlineUsernameAndConnectAction           = "expected inline username and connect action"
+	msgExpectedPublicUsernameAfterClearingMyStars       = "expected public username after clearing my stars"
+	msgFailedImportShouldKeepThePreviewAnd              = "failed import should keep the preview and selection for retry"
+	msgFilterShouldCombineLanguagesWithoutReplacingSele = "filter should combine languages without replacing selection"
+	msgIMESubmittedTheForm                              = "IME submitted the form"
+	msgImportButtonFocusNotRestored                     = "import button focus not restored"
+	msgIncorrectImport                                  = "incorrect import"
+	msgInlineSourceMovedTheGrid                         = "inline source moved the grid"
+	msgInvalidInputShouldStayInTheHeader                = "invalid input should stay in the header"
+	msgKeyboardSelectionFailed                          = "keyboard selection failed"
+	msgLanguageFilterMustUseExactPrimaryLanguages       = "language filter must use exact primary languages across pages"
+	msgLostDraftAfterEscape                             = "lost draft after Escape"
+	msgLostFilterOrSelection                            = "lost filter or selection"
+	msgLostFocusAfterEscape                             = "lost focus after Escape"
+	msgLostPartialPage                                  = "lost partial page"
+	msgMissingAvatarFallback                            = "missing avatar fallback"
+	msgMissingDisabledRow                               = "missing disabled row"
+	msgMissingImportSummaryOrCategoryAction             = "missing import summary or category action"
+	msgNoExplicitSessionChoice                          = "no explicit session choice"
+	msgNoRecoveryDuringAuthorization                    = "no recovery during authorization"
+	msgOutsideClickShouldCollapseTheSource              = "outside click should collapse the source"
+	msgResumeFailed                                     = "resume failed"
+	msgRowDGotDWantD                                    = "row %d got %d, want %d"
+	msgRowDidNotToggleExactlyOnce                       = "row did not toggle exactly once"
+	msgSVAtVControlQOutside                             = "%s %v at %v, control %q outside viewport %v"
+	msgSelectionIncludesUnfilteredRows                  = "selection includes unfiltered rows"
+	msgSignedInSourceOrCancellationDidNot               = "signed-in source or cancellation did not reset"
+	msgSortChangedSelection                             = "sort changed selection"
+	msgStopButtonDidNotCancelTheActive                  = "stop button did not cancel the active task"
+	msgToastActionDidNotOpenTheImport                   = "toast action did not open the import category"
+	msgUnexpectedRequestAccount                         = "unexpected request"
+	msgUnexpectedResultLength                           = "unexpected result length"
+	msgUnknownLanguageSelection                         = "unknown language selection"
+	msgWrongLanguageSelection                           = "wrong language selection"
+	pathUsersSampleStarred                              = "/users/sample/starred"
+	sampleASamplePublicRepository                       = "A sample public repository"
+	sampleAccount                                       = "account"
+	sampleAtlas                                         = "atlas"
+	sampleAuthorization                                 = "Authorization"
+	sampleBadName                                       = "bad/name"
+	sampleC                                             = "C++"
+	sampleExampleArchive                                = "example/archive"
+	sampleExampleAtlas                                  = "example/atlas"
+	sampleExampleFirst                                  = "example/first"
+	sampleExampleNotes                                  = "example/notes"
+	sampleExamplePopular                                = "example/popular"
+	sampleExampleReader                                 = "example/reader"
+	sampleExampleStudio                                 = "example/studio"
+	sampleExampleTied                                   = "example/tied"
+	sampleExampleUnknown                                = "example/unknown"
+	sampleExampleZero                                   = "example/zero"
+	sampleFilters                                       = "filters"
+	sampleGoLibrary                                     = "Go library"
+	sampleImport                                        = "import"
+	sampleJava                                          = "Java"
+	sampleJavaScript                                    = "JavaScript"
+	sampleLanguages                                     = "languages"
+	sampleLink                                          = "Link"
+	sampleLoading                                       = "loading"
+	sampleMine                                          = "mine"
+	sampleO                                             = "O"
+	sampleOctocat                                       = "octocat"
+	sampleOfflineMapsAndRoutePlanning                   = "Offline maps and route planning"
+	samplePopular                                       = "popular"
+	samplePython                                        = "Python"
+	sampleResources                                     = "resources"
+	sampleRuby                                          = "Ruby"
+	sampleSample                                        = "sample"
+	sampleSampleConflict                                = "sample/conflict"
+	sampleSampleDocs                                    = "sample/docs"
+	sampleSampleGo                                      = "sample/go"
+	sampleSampleJava                                    = "sample/java"
+	sampleSampleJs                                      = "sample/js"
+	sampleSampleNew                                     = "sample/new"
+	sampleSampleTool1                                   = "sample/tool1"
+	sampleSource                                        = "source"
+	sampleSwift                                         = "Swift"
+	sampleTypeScript                                    = "TypeScript"
+	text中文                                              = "中文"
+	timeField0                                          = 0
+	timeField12                                         = 12
+	timeField15                                         = 15
+	timeField17                                         = 17
+	timeField30                                         = 30
+	timeField2026                                       = 2026
+)

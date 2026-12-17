@@ -14,30 +14,30 @@ import (
 
 var categoryIcons = []struct{ name, label string }{
 	{iconFolder, keyCatFolder}, {iconStar, keyCatStar}, {iconBox3, keyCatBox}, {iconCheckboxCircle, keyCatCheck},
-	{iconFileText, keyCatFile}, {"book-open", keyCatBook}, {"calendar-schedule", keyCatCalendar}, {iconTime, keyCatClock},
-	{iconCodeSSlash, keyCatCode}, {iconTerminal, keyCatTerminal}, {"git-branch", keyCatGit}, {"github", keyCatGitHub},
-	{"bug", keyCatBug}, {"database-2", keyCatDatabase}, {iconServer, keyCatServer}, {"robot-2", keyCatAI},
-	{iconRouter, keyCatRouter}, {"global", keyCatBrowser}, {"wifi", keyCatWiFi}, {"cloud", keyCatCloud},
-	{keyDownload, keyCatDownload}, {"arrow-left-right", keyCatTransfer}, {"chat-3", keyCatChat}, {"mail", keyCatMail},
-	{iconSettings3, keyCatSettings}, {"tools", keyCatTools}, {"computer", keyCatComputer}, {"cpu", keyCatCPU},
-	{"hard-drive-2", keyCatDisk}, {"speed-up", keyCatPerformance}, {iconShieldCheck, keyCatShield}, {"key-2", keyCatPassword},
-	{iconFocus3, keyCatFocus}, {iconPalette, keyCatPalette}, {"image", keyCatImage}, {"camera", keyCatCamera},
-	{"movie-2", keyCatMovie}, {iconPlay, keyCatPlay}, {"music-2", keyCatMusic}, {"gamepad", keyCatGames},
-	{"file-zip", keyCatArchive}, {"file-pdf-2", keyCatPDF}, {iconClipboard, keyCatClipboard}, {iconSearch, keyCatSearch},
-	{"windows", keyCatWindows}, {"apple", keyCatApple}, {"android", keyCatAndroid}, {"ubuntu", keyCatUbuntu},
+	{iconFileText, keyCatFile}, {iconBookOpen, keyCatBook}, {iconCalendarSchedule, keyCatCalendar}, {iconTime, keyCatClock},
+	{iconCodeSSlash, keyCatCode}, {iconTerminal, keyCatTerminal}, {iconGitBranch, keyCatGit}, {iconGitHub, keyCatGitHub},
+	{iconBug, keyCatBug}, {iconDatabase2, keyCatDatabase}, {iconServer, keyCatServer}, {iconRobot2, keyCatAI},
+	{iconRouter, keyCatRouter}, {iconGlobal, keyCatBrowser}, {iconWifi, keyCatWiFi}, {iconCloud, keyCatCloud},
+	{keyDownload, keyCatDownload}, {iconArrowLeftRight, keyCatTransfer}, {iconChat3, keyCatChat}, {iconMail, keyCatMail},
+	{iconSettings3, keyCatSettings}, {iconTools, keyCatTools}, {iconComputer, keyCatComputer}, {iconCPU, keyCatCPU},
+	{iconHardDrive2, keyCatDisk}, {iconSpeedUp, keyCatPerformance}, {iconShieldCheck, keyCatShield}, {iconKey2, keyCatPassword},
+	{iconFocus3, keyCatFocus}, {iconPalette, keyCatPalette}, {iconImage, keyCatImage}, {iconCamera, keyCatCamera},
+	{iconMovie2, keyCatMovie}, {iconPlay, keyCatPlay}, {iconMusic2, keyCatMusic}, {iconGamepad, keyCatGames},
+	{iconFileZip, keyCatArchive}, {iconFilePDF2, keyCatPDF}, {iconClipboard, keyCatClipboard}, {iconSearch, keyCatSearch},
+	{iconWindows, keyCatWindows}, {iconApple, keyCatApple}, {iconAndroid, keyCatAndroid}, {iconUbuntu, keyCatUbuntu},
 }
 
 var categoryColors = []struct {
 	name, label string
 	ink         s.Color
 }{
-	{"", keyCategoryDefault, s.Palette.TextMuted},
-	{"blue", keyCategoryBlue, accentText},
-	{"teal", keyCategoryTeal, pair("#0D8D82", "#0BD8B6")},
-	{"green", keyCategoryGreen, pair("#218358", "#3DD68C")},
-	{"orange", keyCategoryOrange, pair("#C24E00", "#FFA057")},
-	{"pink", keyCategoryPink, pair("#CD1D8D", "#FF8DCC")},
-	{"purple", keyCategoryPurple, pair("#8145B5", "#D19DFF")},
+	{emptyString, keyCategoryDefault, s.Palette.TextMuted},
+	{colorBlue, keyCategoryBlue, accentText},
+	{colorTeal, keyCategoryTeal, pair(tealLightHex, tealDarkHex)},
+	{colorGreen, keyCategoryGreen, pair(greenLightHex, greenDarkHex)},
+	{colorOrange, keyCategoryOrange, pair(orangeLightHex, orangeDarkHex)},
+	{colorPink, keyCategoryPink, pair(pinkLightHex, pinkDarkHex)},
+	{colorPurple, keyCategoryPurple, pair(purpleLightHex, purpleDarkHex)},
 }
 
 // Only resolve local assets that the picker offers, even for older databases.
@@ -51,8 +51,8 @@ func categorySymbol(name string) string {
 }
 
 func categoryInk(name string) s.Color {
-	if strings.HasPrefix(name, "#") {
-		if ink, err := s.ParseHex(name); err == nil && ink.A > 0 {
+	if strings.HasPrefix(name, hashSign) {
+		if ink, err := s.ParseHex(name); err == nil && ink.A > transparentAlpha {
 			return ink
 		}
 	}
@@ -68,20 +68,20 @@ func categoryInk(name string) s.Color {
 // Adjust the displayed glyph only, keeping the user's swatch and saved value.
 func categoryGlyph(t *ui.Theme, color s.Color) s.Color {
 	ink := t.Resolve(color)
-	alpha := float32(ink.A) / 255
-	ink.A = 255
-	if alpha < 1 {
+	alpha := float32(ink.A) / colorChannelMax
+	ink.A = colorChannelMax
+	if alpha < fullOpacity {
 		ink = t.Surface.Mix(ink, alpha)
 	}
 	pressed, selected := categoryLuminance(t.SurfacePressed), categoryLuminance(t.Resolve(navSelectionColor))
-	base := min(pressed, selected) + .05
+	base := min(pressed, selected) + contrastOffset
 	if t.Dark {
-		base = max(pressed, selected) + .05
+		base = max(pressed, selected) + contrastOffset
 	}
-	for i := 0; i < 10; i++ {
-		candidate := ink.Mix(t.Text, float32(i)/10)
-		ratio := (categoryLuminance(candidate) + .05) / base
-		if ratio >= 3 || ratio <= 1.0/3 {
+	for i := firstIndex; i < contrastSteps; i++ {
+		candidate := ink.Mix(t.Text, float32(i)/contrastSteps)
+		ratio := (categoryLuminance(candidate) + contrastOffset) / base
+		if ratio >= minimumContrast || ratio <= fullLuminance/minimumContrast {
 			return candidate
 		}
 	}
@@ -90,13 +90,13 @@ func categoryGlyph(t *ui.Theme, color s.Color) s.Color {
 
 func categoryLuminance(color s.Color) float64 {
 	linear := func(n uint8) float64 {
-		c := float64(n) / 255
-		if c <= .04045 {
-			return c / 12.92
+		c := float64(n) / colorChannelMax
+		if c <= srgbThreshold {
+			return c / srgbLinearScale
 		}
-		return math.Pow((c+.055)/1.055, 2.4)
+		return math.Pow((c+srgbOffset)/srgbScale, srgbExponent)
 	}
-	return .2126*linear(color.R) + .7152*linear(color.G) + .0722*linear(color.B)
+	return redWeight*linear(color.R) + greenWeight*linear(color.G) + blueWeight*linear(color.B)
 }
 
 func (a *categoryUI) iconInk(ink s.Color) s.Attr {
@@ -113,17 +113,17 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 		}
 		return fmt.Sprintf(v.tr(keyCategoryEditIcon)(), current().Name)
 	}
-	anchor := iconControl(label, func() { open.Set(!open.Peek()) }).Style(s.Width(28), s.Height(28), s.Radius(8), s.Padding(5), s.Dynamic(func() s.Attr {
+	anchor := iconControl(label, func() { open.Set(!open.Peek()) }).Style(s.Width(dip28), s.Height(dip28), s.Radius(dip8), s.Padding(dip5), s.Dynamic(func() s.Attr {
 		style := a.iconInk(categoryInk(current().Color))
 		if open.Get() {
 			return s.Of(s.Background(navSelectionColor), style)
 		}
 		return style
 	})).Children(func() {
-		ui.Icon(func() *ui.SVG { return icons.Must(categorySymbol(current().Icon)) }).Style(s.Width(17), s.Height(17))
+		ui.Icon(func() *ui.SVG { return icons.Must(categorySymbol(current().Icon)) }).Style(s.Width(dip17), s.Height(dip17))
 	})
 	ui.Popover(anchor, open, func(panel ui.Element) {
-		panel.Style(s.Width(309), s.Padding(10, 12), s.Gap(4), hairline, s.Radius(14), s.Background(s.Palette.Surface))
+		panel.Style(s.Width(dip309), s.Padding(dip10, dip12), s.Gap(dip4), hairline, s.Radius(dip14), s.Background(s.Palette.Surface))
 		failed := ui.NewSignal(false)
 		apply := func(c store.Category) {
 			if draft != nil {
@@ -148,9 +148,9 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 			})
 		}
 		symbol := ui.NewMemo(func() string { return categorySymbol(current().Icon) })
-		ui.Text(v.tr(keyCategoryIcon)).Style(captionStyle, s.Margin(0, 4))
-		for row := range slices.Chunk(categoryIcons, 8) {
-			ui.Row().Style(rowStyle, s.Gap(4)).Children(func() {
+		ui.Text(v.tr(keyCategoryIcon)).Style(captionStyle, s.Margin(dip0, dip4))
+		for row := range slices.Chunk(categoryIcons, dip8) {
+			ui.Row().Style(rowStyle, s.Gap(dip4)).Children(func() {
 				for _, icon := range row {
 					active := func() bool { return symbol.Get() == icon.name }
 					iconButton(icon.name, v.tr(icon.label), func() {
@@ -160,7 +160,7 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 						c := current()
 						c.Icon = icon.name
 						apply(c)
-					}).Style(s.Width(32), s.Height(30), s.Padding(6), s.Radius(8), selected(active), s.Dynamic(func() s.Attr {
+					}).Style(s.Width(dip32), s.Height(dip30), s.Padding(dip6), s.Radius(dip8), selected(active), s.Dynamic(func() s.Attr {
 						if !active() {
 							return s.TextColor(s.Palette.TextMuted)
 						}
@@ -169,8 +169,8 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 				}
 			})
 		}
-		ui.Text(v.tr(keyCategoryColor)).Style(captionStyle, s.Margin(4, 4, 0))
-		ui.Row().Style(rowStyle, s.Gap(4)).Children(func() {
+		ui.Text(v.tr(keyCategoryColor)).Style(captionStyle, s.Margin(dip4, dip4, dip0))
+		ui.Row().Style(rowStyle, s.Gap(dip4)).Children(func() {
 			for _, opt := range categoryColors {
 				active := func() bool { return current().Color == opt.name }
 				iconControl(v.tr(opt.label), func() {
@@ -180,14 +180,14 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 					c := current()
 					c.Color = opt.name
 					apply(c)
-				}).Style(s.Width(32), s.Height(30), s.Padding(5), s.Radius(8), selected(active)).Disabled(a.busy).Children(func() {
-					ui.Box().Style(s.Width(17), s.Height(17), s.Radius(9), s.Background(opt.ink))
+				}).Style(s.Width(dip32), s.Height(dip30), s.Padding(dip5), s.Radius(dip8), selected(active)).Disabled(a.busy).Children(func() {
+					ui.Box().Style(s.Width(dip17), s.Height(dip17), s.Radius(dip9), s.Background(opt.ink))
 				})
 			}
-			a.customColor(current, apply, selected(func() bool { return strings.HasPrefix(current().Color, "#") }))
+			a.customColor(current, apply, selected(func() bool { return strings.HasPrefix(current().Color, hashSign) }))
 		})
 		ui.Show(failed.Get, func() { ui.Text(v.tr(keyCategoryFailed)).Style(captionStyle, s.TextColor(s.Palette.Danger)) })
-	}, ui.Placement{Side: ui.SideBottom, Offset: 5})
+	}, ui.Placement{Side: ui.SideBottom, Offset: dip5})
 }
 
 // The picker edits a temporary color. Only Apply writes to the category,
@@ -196,21 +196,23 @@ func (a *categoryUI) customColor(current func() store.Category, apply func(store
 	v := a.v
 	open := ui.NewSignal(false)
 	trigger := iconControl(v.tr(keyCategoryCustomColor), func() { open.Set(!open.Peek()) }).Style(
-		s.Width(32), s.Height(30), s.Padding(4), s.Radius(8), selected,
+		s.Width(dip32), s.Height(dip30), s.Padding(dip4), s.Radius(dip8), selected,
 	).Disabled(a.busy).Children(func() {
-		ui.Box().Style(s.Width(20), s.Height(20), s.Radius(10), ui.GradientFill(categoryColorWheel), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(14), s.Height(14), s.Radius(7), s.Background(s.Palette.Surface), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Show(func() bool { return strings.HasPrefix(current().Color, "#") }, func() {
-					ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Dynamic(func() s.Attr { return s.Background(categoryInk(current().Color)) }))
-				}, func() { ui.Icon(icons.Must(iconAdd)).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Text)) })
+		ui.Box().Style(s.Width(dip20), s.Height(dip20), s.Radius(dip10), ui.GradientFill(categoryColorWheel), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(dip14), s.Height(dip14), s.Radius(dip7), s.Background(s.Palette.Surface), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Show(func() bool { return strings.HasPrefix(current().Color, hashSign) }, func() {
+					ui.Box().Style(s.Width(dip12), s.Height(dip12), s.Radius(dip6), s.Dynamic(func() s.Attr { return s.Background(categoryInk(current().Color)) }))
+				}, func() {
+					ui.Icon(icons.Must(iconAdd)).Style(s.Width(dip12), s.Height(dip12), s.TextColor(s.Palette.Text))
+				})
 			})
 		})
 	})
 	ui.Popover(trigger, open, func(panel ui.Element) {
-		panel.Style(s.Width(265), s.Padding(12), s.Gap(10), hairline, s.Radius(14), s.Background(s.Palette.Surface))
+		panel.Style(s.Width(dip265), s.Padding(dip12), s.Gap(dip10), hairline, s.Radius(dip14), s.Background(s.Palette.Surface))
 		color := ui.NewSignal(v.window.Theme().Resolve(categoryInk(current().Color)))
 		line(func() {
-			ui.Icon(icons.Must(categorySymbol(current().Icon))).Style(s.Width(20), s.Height(20), s.Radius(4), s.Dynamic(func() s.Attr { return a.iconInk(color.Get()) }))
+			ui.Icon(icons.Must(categorySymbol(current().Icon))).Style(s.Width(dip20), s.Height(dip20), s.Radius(dip4), s.Dynamic(func() s.Attr { return a.iconInk(color.Get()) }))
 			ui.Text(v.tr(keyCategoryCustomColor)).Style(labelStyle)
 		})
 		ui.ColorPicker(color)
@@ -219,12 +221,12 @@ func (a *categoryUI) customColor(current func() store.Category, apply func(store
 			dialogActions(func() {
 				ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(func() { open.Set(false) })
 			}, func() {
-				ui.Button(v.tr(keyCategoryApplyColor)).Style(primaryStyle).Disabled(func() bool { return a.busy.Get() || color.Get().A == 0 }).OnClick(func() {
+				ui.Button(v.tr(keyCategoryApplyColor)).Style(primaryStyle).Disabled(func() bool { return a.busy.Get() || color.Get().A == transparentAlpha }).OnClick(func() {
 					c := current()
 					ink := color.Peek()
-					c.Color = fmt.Sprintf("#%02X%02X%02X", ink.R, ink.G, ink.B)
-					if ink.A != 255 {
-						c.Color += fmt.Sprintf("%02X", ink.A)
+					c.Color = fmt.Sprintf(rgbFormat, ink.R, ink.G, ink.B)
+					if ink.A != colorChannelMax {
+						c.Color += fmt.Sprintf(hexByteFormat, ink.A)
 					}
 					open.Set(false)
 					if c.Color != current().Color {
@@ -233,13 +235,86 @@ func (a *categoryUI) customColor(current func() store.Category, apply func(store
 				})
 			})
 		})
-	}, ui.Placement{Side: ui.SideRight, Align: s.Center, Offset: 20})
+	}, ui.Placement{Side: ui.SideRight, Align: s.Center, Offset: dip20})
 }
 
 var categoryColorWheel = ui.ConicGradient{Stops: []ui.GradientStop{
-	{Color: s.Hex("#E5484D"), At: 0}, {Color: s.Hex("#F76B15"), At: .13},
-	{Color: s.Hex("#FFE629"), At: .25}, {Color: s.Hex("#30A46C"), At: .4},
-	{Color: s.Hex("#00A2C7"), At: .55}, {Color: s.Hex("#0090FF"), At: .65},
-	{Color: s.Hex("#8E4EC6"), At: .8}, {Color: s.Hex("#D6409F"), At: .9},
-	{Color: s.Hex("#E5484D"), At: 1},
+	{Color: s.Hex(hueRedHex), At: gradientStart}, {Color: s.Hex(hueOrangeHex), At: ratio0p13},
+	{Color: s.Hex(hueYellowHex), At: ratio0p25}, {Color: s.Hex(hueGreenHex), At: ratio0p4},
+	{Color: s.Hex(hueCyanHex), At: ratio0p55}, {Color: s.Hex(hueBlueHex), At: ratio0p65},
+	{Color: s.Hex(hueVioletHex), At: ratio0p8}, {Color: s.Hex(huePinkHex), At: ratio0p9},
+	{Color: s.Hex(hueRedHex), At: gradientEnd},
 }}
+
+const (
+	blueWeight           = .0722
+	colorBlue            = "blue"
+	colorChannelMax      = 255
+	colorGreen           = "green"
+	colorOrange          = "orange"
+	colorPink            = "pink"
+	colorPurple          = "purple"
+	colorTeal            = "teal"
+	contrastOffset       = .05
+	contrastSteps        = 10
+	fullLuminance        = 1.0
+	gradientEnd          = 1
+	gradientStart        = 0
+	greenDarkHex         = "#3DD68C"
+	greenLightHex        = "#218358"
+	greenWeight          = .7152
+	hexByteFormat        = "%02X"
+	hueBlueHex           = "#0090FF"
+	hueCyanHex           = "#00A2C7"
+	hueGreenHex          = "#30A46C"
+	hueOrangeHex         = "#F76B15"
+	huePinkHex           = "#D6409F"
+	hueRedHex            = "#E5484D"
+	hueVioletHex         = "#8E4EC6"
+	hueYellowHex         = "#FFE629"
+	iconAndroid          = "android"
+	iconApple            = "apple"
+	iconArrowLeftRight   = "arrow-left-right"
+	iconBookOpen         = "book-open"
+	iconBug              = "bug"
+	iconCPU              = "cpu"
+	iconCalendarSchedule = "calendar-schedule"
+	iconCamera           = "camera"
+	iconChat3            = "chat-3"
+	iconCloud            = "cloud"
+	iconComputer         = "computer"
+	iconDatabase2        = "database-2"
+	iconFilePDF2         = "file-pdf-2"
+	iconFileZip          = "file-zip"
+	iconGamepad          = "gamepad"
+	iconGitBranch        = "git-branch"
+	iconGlobal           = "global"
+	iconHardDrive2       = "hard-drive-2"
+	iconImage            = "image"
+	iconKey2             = "key-2"
+	iconMail             = "mail"
+	iconMovie2           = "movie-2"
+	iconMusic2           = "music-2"
+	iconRobot2           = "robot-2"
+	iconSpeedUp          = "speed-up"
+	iconTools            = "tools"
+	iconUbuntu           = "ubuntu"
+	iconWifi             = "wifi"
+	iconWindows          = "windows"
+	minimumContrast      = 3
+	orangeDarkHex        = "#FFA057"
+	orangeLightHex       = "#C24E00"
+	pinkDarkHex          = "#FF8DCC"
+	pinkLightHex         = "#CD1D8D"
+	purpleDarkHex        = "#D19DFF"
+	purpleLightHex       = "#8145B5"
+	redWeight            = .2126
+	rgbFormat            = "#%02X%02X%02X"
+	srgbExponent         = 2.4
+	srgbLinearScale      = 12.92
+	srgbOffset           = .055
+	srgbScale            = 1.055
+	srgbThreshold        = .04045
+	tealDarkHex          = "#0BD8B6"
+	tealLightHex         = "#0D8D82"
+)

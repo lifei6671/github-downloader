@@ -11,17 +11,17 @@ import (
 	"github.com/lifei6671/github-downloader/locales"
 )
 
-const traySupported = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+const traySupported = runtime.GOOS == systemWindows || runtime.GOOS == systemDarwin
 
 func mainWindowOptions(lang string, openedAtLogin, canHideToTray bool) mygo.WindowOptions {
 	opts := mygo.WindowOptions{
-		StateKey: "main",
-		Title:    locales.T(lang, keyTitle), Width: 1180, Height: 840, MinWidth: 820, MinHeight: 600,
-		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 36,
+		StateKey: mainWindowKey,
+		Title:    locales.T(lang, keyTitle), Width: defaultWindowWidth, Height: defaultWindowHeight, MinWidth: minimumWindowWidth, MinHeight: minimumWindowHeight,
+		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: titleBarHeight,
 		Hidden: openedAtLogin && canHideToTray,
 	}
 	if runtime.GOOS == systemDarwin {
-		opts.TrafficLightPosition = &mygo.Point{X: 18, Y: 25}
+		opts.TrafficLightPosition = &mygo.Point{X: trafficLightX, Y: trafficLightY}
 	}
 	return opts
 }
@@ -31,7 +31,7 @@ func (v *desktopShell) macMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleAbout}, mygo.Separator(),
-			{Label: v.tr(keyMenuSettings)(), Accelerator: "Cmd+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: v.tr(keyMenuSettings)(), Accelerator: settingsShortcut, Click: func(*mygo.MenuItem, *mygo.Window) {
 				v.controls.show()
 				v.openSettings(keyAppearance)
 			}},
@@ -99,7 +99,7 @@ func (c *windowControls) bind(w *mygo.Window, hasWork func() bool) {
 func (v *desktopShell) quitDialog(c *windowControls, quit func()) {
 	c.prompt = ui.NewSignal(false)
 	ui.Dialog(c.prompt, func(panel ui.Element) {
-		panel.Style(detailMotion, s.Width(400), s.Padding(22), s.Gap(14), hairline, s.Background(s.Palette.Surface), s.Radius(20))
+		panel.Style(detailMotion, s.Width(compactWindowWidth), s.Padding(windowInset), s.Gap(windowGap), hairline, s.Background(s.Palette.Surface), s.Radius(windowPadding))
 		ui.Text(v.tr(keyQuitDownloads)).Style(dialogTitleStyle)
 		ui.Text(v.tr(keyQuitResume)).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
 		line(func() {
@@ -179,11 +179,6 @@ func dialogActions(cancel, accept func()) {
 	accept()
 }
 
-func resetBounds(area mygo.Rectangle, defaults mygo.WindowOptions) mygo.Rectangle {
-	w := max(defaults.MinWidth, min(area.Width, defaults.Width))
-	h := max(defaults.MinHeight, min(area.Height, defaults.Height))
-	return mygo.Rectangle{X: area.X + max(0, (area.Width-w)/2), Y: area.Y + max(0, (area.Height-h)/2), Width: w, Height: h}
-}
 func (v *desktopShell) windowSettings() {
 	ui.Column().Style(panelStyle).Children(func() {
 		v.settingsHeading(keyStartup)
@@ -197,29 +192,6 @@ func (v *desktopShell) windowSettings() {
 			p := v.prefs.Peek()
 			p.RestoreWorkspace = restore.Peek()
 			v.savePreferences(p)
-		})
-		preferenceDivider()
-		ui.Row().Style(preferenceStyle).Children(func() {
-			ui.Button(v.tr(keyResetWindow)).Style(settingsAction).OnClick(func() {
-				if v.win == nil || *v.win == nil {
-					return
-				}
-				w := *v.win
-				area := mygo.Screen.DisplayMatching(w.Bounds()).WorkArea
-				if w.IsFullScreen() {
-					w.SetFullScreen(false)
-				}
-				if w.IsMaximized() {
-					w.Unmaximize()
-				}
-				defaults := mainWindowOptions(v.language.Peek(), false, false)
-				if area.Width > 0 && area.Height > 0 {
-					w.SetBounds(resetBounds(area, defaults))
-				} else {
-					w.SetSize(defaults.Width, defaults.Height)
-					w.Center()
-				}
-			})
 		})
 		v.switchRow(keyLogin, func() string {
 			if v.trayOn.Get() {
@@ -254,3 +226,19 @@ func (v *desktopShell) setLogin(want bool) {
 		})
 	})
 }
+
+const (
+	compactWindowWidth  = 400
+	defaultWindowHeight = 840
+	defaultWindowWidth  = 1180
+	mainWindowKey       = "main"
+	minimumWindowHeight = 600
+	minimumWindowWidth  = 820
+	settingsShortcut    = "Cmd+,"
+	titleBarHeight      = 36
+	trafficLightX       = 18
+	trafficLightY       = 25
+	windowGap           = 14
+	windowInset         = 22
+	windowPadding       = 20
+)

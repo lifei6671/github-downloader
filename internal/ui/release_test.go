@@ -22,33 +22,33 @@ import (
 func TestReleaseProgressStaysOnTrigger(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)
-		tt.SetTitleBar(ui.TitleBar{Height: 64, Left: 78})
+		tt.SetTitleBar(ui.TitleBar{Height: testDIP64, Left: testDIP78})
 		var finish func()
 		v.background = func(f func()) { finish = f }
 		v.post = func(f func()) { f() }
 		v.query = func() {
 			if !v.beginQuery() {
-				t.Fatal("query unexpectedly blocked")
+				t.Fatal(msgQueryUnexpectedlyBlocked)
 			}
 			v.work(func() { v.querying.Set(false) })
 		}
 		v.requery = v.query
 		for _, name := range []string{wantQuery, wantRefreshPage} {
 			click(t, tt, name)
-			tt.Advance(300 * time.Millisecond)
+			tt.Advance(testMilliseconds300 * time.Millisecond)
 			if tt.HasText(v.tr(keyWorking)()) {
-				t.Fatal("duplicate query status in header")
+				t.Fatal(msgDuplicateQueryStatusInHeader)
 			}
 			for _, label := range []string{wantQuery, wantRefreshPage} {
 				button, ok := tt.AccessNamed(label)
 				if !ok || !button.Disabled || button.Busy != (label == name) {
-					t.Fatalf("clicked %q, got %+v", name, button)
+					t.Fatalf(msgClickedQGotV, name, button)
 				}
 			}
 			spinner, ok := tt.Find(v.tr(keyWaitingIo)())
 			button, _ := tt.Find(name)
 			if !ok || !button.Contains(spinner.Center()) {
-				t.Fatalf("spinner %v outside %q %v", spinner, name, button)
+				t.Fatalf(msgSpinnerVOutsideQV, spinner, name, button)
 			}
 			finish()
 			tt.Frame()
@@ -59,10 +59,10 @@ func TestReleaseProgressStaysOnTrigger(t *testing.T) {
 		v.queryRelease(v.input.Peek())
 		tt.Frame()
 		if !tt.HasText(v.tr(keyWorking)()) {
-			t.Fatal("missing status for a query without a button")
+			t.Fatal(msgMissingStatusForAQueryWithoutA)
 		}
 		if _, ok := tt.Find(v.tr(keyWaitingIo)()); ok {
-			t.Fatal("unexpected spinner next to Refresh")
+			t.Fatal(msgUnexpectedSpinnerNextToRefresh)
 		}
 		finish()
 	}
@@ -71,7 +71,7 @@ func TestReleaseProgressStaysOnTrigger(t *testing.T) {
 func TestReleaseRefreshNeverSubmitsAssetURL(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)
-		queries, refreshes := 0, 0
+		queries, refreshes := sampleCount0, sampleCount0
 		v.query = func() { queries++ }
 		v.requery = func() { refreshes++ }
 		v.input.Set(urlGithubComORReleasesDownloadV1AppZip)
@@ -80,16 +80,16 @@ func TestReleaseRefreshNeverSubmitsAssetURL(t *testing.T) {
 		if !ok {
 			t.Fatal(msgMissingReleaseRefreshControl)
 		}
-		tt.ClickAt(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
+		tt.ClickAt(ui.Point{X: button.X + button.W/testDIP2, Y: button.Y + button.H/testDIP2})
 		tt.Frame()
-		if queries != 0 || refreshes != 0 {
+		if queries != wantCount0 || refreshes != wantCount0 {
 			t.Fatal(msgRefreshSubmittedADirectDownload)
 		}
 		click(t, tt, wantQuery)
 		v.input.Set(testORReleasesTagV1)
 		tt.Frame()
 		click(t, tt, wantRefreshPage)
-		if queries != 1 || refreshes != 1 {
+		if queries != wantCount1 || refreshes != wantCount1 {
 			t.Fatalf(msgQueriesRefreshes, queries, refreshes)
 		}
 	}
@@ -97,11 +97,11 @@ func TestReleaseRefreshNeverSubmitsAssetURL(t *testing.T) {
 
 func TestDownloadPreservesOfficialPrereleaseFlag(t *testing.T) {
 	_, v := shellFixture(t)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV300, ID: 8, Provider: sourceOfficialAPI, Prerelease: true})
+	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV300, ID: sampleID8, Provider: sourceOfficialAPI, Prerelease: true})
 	var got downloader.Resource
 	v.download = func(res downloader.Resource, _ string) { got = res }
-	v.downloadRelease(v.release.Peek(), github.Asset{ID: 12, Name: testAppZip})
-	if !got.Prerelease || got.ReleaseID != 8 || got.AssetID != 12 {
+	v.downloadRelease(v.release.Peek(), github.Asset{ID: sampleID12, Name: testAppZip})
+	if !got.Prerelease || got.ReleaseID != sampleID8 || got.AssetID != sampleID12 {
 		t.Fatal(got)
 	}
 }
@@ -118,7 +118,7 @@ func TestReleaseRecommendations(t *testing.T) {
 		{testSampleWinX64DebugZip, systemWindows, archAmd64, false},
 		{testSampleWin32X86Exe, systemWindows, systemOther, false},
 	} {
-		row := assetmatch.Rank(github.Release{Assets: []github.Asset{{Name: tc.name}}}, tc.system, tc.arch)[0]
+		row := assetmatch.Rank(github.Release{Assets: []github.Asset{{Name: tc.name}}}, tc.system, tc.arch)[firstIndex]
 		if row.System != tc.system || row.Arch != tc.arch || row.Recommended != tc.recommend {
 			t.Errorf(msgReleaseRecommendations, tc.name, row)
 		}
@@ -127,11 +127,11 @@ func TestReleaseRecommendations(t *testing.T) {
 
 func TestReleaseActionsWithFilters(t *testing.T) {
 	tt, v := shellFixture(t)
-	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: 8, URL: urlExampleOrg, Body: fixtureReleaseActionsWithFilters, Provider: sourceOfficialAPI, Assets: []github.Asset{
-		{ID: 1, Name: testLinuxX64Zip}, {ID: 2, Name: testWinArm64Zip}, {ID: 3, Name: testWinX64Zip},
+	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, URL: urlExampleOrg, Body: fixtureReleaseActionsWithFilters, Provider: sourceOfficialAPI, Assets: []github.Asset{
+		{ID: sampleID1, Name: testLinuxX64Zip}, {ID: sampleID2, Name: testWinArm64Zip}, {ID: sampleID3, Name: testWinX64Zip},
 	}}
 	v.release.Set(r)
-	v.cards.Set([]library.Card{{Entry: store.Entry{Repo: testORReleaseActionsWithFilters, RepositoryID: 9}}})
+	v.cards.Set([]library.Card{{Entry: store.Entry{Repo: testORReleaseActionsWithFilters, RepositoryID: sampleID9}}})
 	v.recent.Set([]string{testOtherRepo})
 	var link, query string
 	v.query = func() { query = v.input.Peek() }
@@ -147,7 +147,7 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 		t.Fatalf(msgUnexpectedFilteredRows, tt.Texts())
 	}
 	click(t, tt, wantDownload)
-	if got.AssetID != 3 || got.RepositoryID != 9 || got.ReleaseID != 8 || got.Tag != testV2 || got.Owner != testO || got.Repo != testR || got.DigestSource != sourceOfficialAPI {
+	if got.AssetID != sampleID3 || got.RepositoryID != sampleID9 || got.ReleaseID != sampleID8 || got.Tag != testV2 || got.Owner != testO || got.Repo != testR || got.DigestSource != sourceOfficialAPI {
 		t.Fatalf(msgUnexpectedDownload, got)
 	}
 	click(t, tt, wantReleaseNotes)
@@ -169,9 +169,9 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 	if !tt.HasText(wantReleaseNoMatches) {
 		t.Fatal(msgUnmatchedFileRemained)
 	}
-	click(t, tt, "显示全部 5 个文件")
+	click(t, tt, text显示全部5个文件)
 	if !tt.HasText(testLinuxX64Zip) || !tt.HasText(testWinArm64Zip) || !tt.HasText(testWinX64Zip) || tt.HasText(testOtherRepo) {
-		t.Fatalf("show all should clear both filters and keep history collapsed: %v", tt.Texts())
+		t.Fatalf(msgShowAllShouldClearBothFiltersAnd, tt.Texts())
 	}
 	tt.SetClipboard(testExampleTool)
 	click(t, tt, wantPaste)
@@ -179,7 +179,7 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 		t.Fatal(msgPasteMissedEditor)
 	}
 	click(t, tt, v.tr(keyReleaseRecent)())
-	tt.Advance(300 * time.Millisecond)
+	tt.Advance(testMilliseconds300 * time.Millisecond)
 	click(t, tt, testOtherRepo)
 	if query != testOtherRepo {
 		t.Fatal(msgHistoryDidNotRerunQuery)
@@ -201,17 +201,17 @@ func TestAddAppErrorKeepsLayout(t *testing.T) {
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		tt, v := shellWithTheme(t, lang == languageEnglish)
 		tt.SetReduceMotion(true)
-		tt.Resize(820, 600)
-		tt.SetScale(1.5)
+		tt.Resize(testDIP820, testDIP600)
+		tt.SetScale(testRatio1p5)
 		v.ctx = t.Context()
 		v.language.Set(lang)
 		v.page.Set(pageLibrary)
 		tt.Frame()
 		click(t, tt, v.tr(keyAddApp)())
-		tt.Type("invalid")
+		tt.Type(sampleInvalid)
 		tt.Frame()
-		positions := func() [4]ui.Rect {
-			var result [4]ui.Rect
+		positions := func() [repositoryDialogFieldCount]ui.Rect {
+			var result [repositoryDialogFieldCount]ui.Rect
 			for i, key := range []string{keyRepoInput, keyAppCategory, keyCancel, keyAddRepo} {
 				r, ok := tt.Find(v.tr(key)())
 				if !ok {
@@ -226,18 +226,18 @@ func TestAddAppErrorKeepsLayout(t *testing.T) {
 		if !tt.HasText(v.tr(keyInvalidRepo)()) {
 			t.Fatal(tt.Texts())
 		}
-		if dir := os.Getenv(testStitchPreview); dir != "" {
-			savePreview(t, filepath.Join(dir, "repo-error-"+lang+".png"), tt.Image())
+		if dir := os.Getenv(testStitchPreview); dir != emptyString {
+			savePreview(t, filepath.Join(dir, sampleRepoError+lang+extPng), tt.Image())
 		}
 		if after := positions(); before != after {
-			t.Errorf("%s: changed on error: %v -> %v", lang, before, after)
+			t.Errorf(msgSChangedOnErrorVV, lang, before, after)
 		}
 		click(t, tt, v.tr(keyRepoInput)())
 		tt.Key(ui.Cmd, ui.KeyA)
-		tt.Type("https://github.com/gelenmedya/rustyfiles/issues")
+		tt.Type(urlGithubComGelenmedyaRustyfilesIssues)
 		tt.Frame()
 		if tt.HasText(v.tr(keyInvalidRepo)()) || before != positions() {
-			t.Errorf("%s: stale error or layout shift after editing", lang)
+			t.Errorf(msgSStaleErrorOrLayoutShiftAfter, lang)
 		}
 	}
 }
@@ -246,22 +246,22 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	v.ctx = t.Context()
-	existing := sampleCards(100)
+	existing := sampleCards(cardCount100)
 	for i := range existing {
-		existing[i].ID += 100
+		existing[i].ID += testDIP100
 	}
 	v.cards.Set(existing)
 	v.page.Set(pageLibrary)
 	tt.Frame()
-	first, ok := tt.Find(existing[0].Repo)
+	first, ok := tt.Find(existing[firstIndex].Repo)
 	if !ok {
 		t.Fatal(msgFirstGridRowMissing)
 	}
-	tt.Scroll(first.Center(), 0, 8*(appCellHeight+appCellGap))
+	tt.Scroll(first.Center(), testDIP0, testDIP8*(appCellHeight+appCellGap))
 	tt.Frame()
 	tt.Frame()
-	if r, ok := tt.Find(existing[0].Repo); ok && r.Y > 0 {
-		t.Fatal("grid did not scroll", r)
+	if r, ok := tt.Find(existing[firstIndex].Repo); ok && r.Y > testDIP0 {
+		t.Fatal(msgGridDidNotScroll, r)
 	}
 	dir := t.TempDir()
 	a, err := app.Open(v.ctx, dir, true)
@@ -277,22 +277,22 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 	v.post = func(fn func()) { fn() }
 	v.background = v.post
 	v.report = func(err error) { t.Error(err) }
-	calls := 0
+	calls := sampleCount0
 	a.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		var body string
-		if req.URL.RawQuery != "" || req.URL.Fragment != "" {
-			t.Fatalf("page parameters leaked: %s", req.URL)
+		if req.URL.RawQuery != emptyString || req.URL.Fragment != emptyString {
+			t.Fatalf(msgPageParametersLeakedS, req.URL)
 		}
 		switch req.URL.Path {
-		case "/repos/o/r":
-			body = `{"id":101,"full_name":"o/r"}`
-		case "/repos/o/r/releases/latest":
-			body = `{"id":12,"tag_name":"v2","body":"Cached changes","assets":[{"id":21,"name":"win-x64.zip","size":123,"browser_download_url":"https://github.com/o/r/releases/download/v2/win-x64.zip"}]}`
+		case pathReposOR:
+			body = jsonAddAppAndReadReleaseAfterRestartId101Full
+		case pathReposORReleasesLatest:
+			body = jsonAddAppAndReadReleaseAfterRestartId12Tag
 		default:
-			t.Fatalf("unexpected request %s", req.URL)
+			t.Fatalf(msgUnexpectedRequest, req.URL)
 		}
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	add := func(input string) {
 		click(t, tt, v.tr(keyAddApp)())
@@ -300,30 +300,30 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 		tt.Type(input)
 		click(t, tt, v.tr(keyAddRepo)())
 	}
-	add("invalid")
-	if calls != 0 || !tt.HasText(v.tr(keyInvalidRepo)()) {
+	add(sampleInvalid)
+	if calls != wantCount0 || !tt.HasText(v.tr(keyInvalidRepo)()) {
 		t.Fatal(tt.Texts(), calls)
 	}
 	click(t, tt, v.tr(keyCancel)())
-	add("https://github.com/o/r/issues/17?q=is%3Aopen#issuecomment-2")
-	if calls != 2 || v.page.Peek() != pageLibrary || tt.HasText(v.tr(keyRepoInput)()) {
+	add(urlGithubComORIssues17)
+	if calls != wantCount2 || v.page.Peek() != pageLibrary || tt.HasText(v.tr(keyRepoInput)()) {
 		t.Fatal(tt.Texts(), calls)
 	}
-	add("O/R")
-	if calls != 2 || !tt.HasText(v.tr(keyAppExists)()) {
+	add(testORReleaseActionsWithFilters)
+	if calls != wantCount2 || !tt.HasText(v.tr(keyAppExists)()) {
 		t.Fatal(tt.Texts(), calls)
 	}
 	click(t, tt, v.tr(keyCancel)())
 	v.app = nil
 	added, err := a.Library.Cards(v.ctx, a.Preferences().Library)
-	if err != nil || len(added) != 1 {
+	if err != nil || len(added) != singleItem {
 		t.Fatal(added, err)
 	}
 	v.cards.Set(append(existing, added...))
 	tt.Frame()
 	tt.Frame()
-	if r, ok := tt.Find(added[0].Repo); !ok || r.Y < 0 || r.Y > 840 {
-		t.Fatal("new app was not revealed", r)
+	if r, ok := tt.Find(added[firstIndex].Repo); !ok || r.Y < testDIP0 || r.Y > testDIP840 {
+		t.Fatal(msgNewAppWasNotRevealed, r)
 	}
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
@@ -333,11 +333,11 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
-		t.Fatalf("reading the library went online: %s", req.URL)
+		t.Fatalf(msgReadingTheLibraryWentOnlineS, req.URL)
 		return nil, nil
 	})
 	cards, err := a.Library.Cards(v.ctx, a.Preferences().Library)
-	if err != nil || len(cards) != 1 || len(cards[0].History) != 0 || !cards[0].Latest.Cached {
+	if err != nil || len(cards) != singleItem || len(cards[firstIndex].History) != emptyCount || !cards[firstIndex].Latest.Cached {
 		t.Fatal(cards, err)
 	}
 	v.cards.Set(cards)
@@ -348,14 +348,15 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 	}
 	for _, entry := range []string{keySeeVersions, keyAppDetails} {
 		click(t, tt, v.tr(entry)())
-		if entry == keyAppDetails {
-			click(t, tt, v.tr(keyReleaseNotes)())
+		if entry == keySeeVersions && !tt.HasText(testWinX64Zip) {
+			t.Fatal(tt.Texts())
 		}
-		if !tt.HasText("Cached changes") {
+		click(t, tt, v.tr(keyReleaseNotes)())
+		if !tt.HasText(sampleCachedChanges) {
 			t.Fatal(tt.Texts())
 		}
 		click(t, tt, v.tr(keyReleaseAssets)())
-		if !tt.HasText("win-x64.zip") || v.page.Peek() != pageLibrary {
+		if !tt.HasText(testWinX64Zip) || v.page.Peek() != pageLibrary {
 			t.Fatal(tt.Texts())
 		}
 		click(t, tt, wantDismiss)
@@ -376,29 +377,30 @@ func TestReleasePickerFetchesOnlyOnDemand(t *testing.T) {
 			t.Fatalf(msgUnexpectedRequest, r.URL)
 		}
 		body := fixtureReleasePickerFetchesOnlyOnDemand
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}}
 	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV1})
 	tt.Frame()
-	if len(jobs) != 0 {
+	if len(jobs) != emptyCount {
 		t.Fatal(msgRenderingStartedANetworkCall)
 	}
 	click(t, tt, wantReleaseVersions)
-	if len(jobs) != 1 {
+	if len(jobs) != singleItem {
 		t.Fatalf(msgOpenQueuedJobs, len(jobs))
 	}
-	jobs[0]()
+	jobs[firstIndex]()
 	tt.Frame()
-	current, ok := tt.Find(testV1)
-	stable, ok2 := tt.Find(testV2)
-	preview, ok3 := tt.Find(testV3Beta1)
-	if !ok || !ok2 || !ok3 || current.Y >= stable.Y || stable.Y >= preview.Y {
-		t.Fatal(msgReleasePickerOrder, current, stable, preview)
+	first, firstOK := tt.Find(testOlderRelease)
+	preview, previewOK := tt.Find(testV3Beta1)
+	stable, stableOK := tt.Find(testV2)
+	current, currentOK := tt.Find(testV1)
+	if !firstOK || !previewOK || !stableOK || !currentOK || first.Y >= preview.Y || preview.Y >= stable.Y || stable.Y >= current.Y {
+		t.Fatal(msgReleasePickerOrder, first, preview, stable, current)
 	}
 	tt.MoveTo(stable.Center())
 	tt.Frame()
 	trailingCheck(t, tt, ui.RoleButton, testV1)
-	menuPreview(t, tt, "release-options")
+	menuPreview(t, tt, sampleReleaseOptions)
 	click(t, tt, testOlderRelease)
 	if query != urlGithubComORReleasesTagOlderRelease {
 		t.Fatalf(msgUnexpectedTagQuery, query)
@@ -412,11 +414,11 @@ func TestAppReleasePicker(t *testing.T) {
 			tt.SetReduceMotion(true)
 			v.language.Set(lang)
 			if lang == languageEnglish {
-				tt.Resize(820, 600)
-				tt.SetScale(1.5)
+				tt.Resize(testDIP820, testDIP600)
+				tt.SetScale(testRatio1p5)
 			}
 			v.ctx = t.Context()
-			db, err := store.Open(filepath.Join(t.TempDir(), "app.db"))
+			db, err := store.Open(filepath.Join(t.TempDir(), sampleAppDb))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -426,15 +428,15 @@ func TestAppReleasePicker(t *testing.T) {
 				calls = append(calls, req.URL.Path)
 				body := fixtureReleasePickerFetchesOnlyOnDemand
 				switch req.URL.Path {
-				case "/repos/o/r/releases":
-				case "/repos/o/r/releases/tags/older/release":
-					body = `{"tag_name":"older/release","id":2,"prerelease":true,"published_at":"2024-12-01T12:00:00Z","body":"## Changes\n- Fixed export","assets":[{"id":7,"name":"win-x64.zip","size":123,"browser_download_url":"https://github.com/o/r/releases/download/older%2Frelease/win-x64.zip"}]}`
-				case "/repos/o/r/releases/tags/v2":
-					body = `{"tag_name":"v2","id":4}`
+				case testReposORReleases:
+				case pathReposORReleasesTagsOlder:
+					body = jsonAppReleasePickerTagNameOlder
+				case pathReposORReleasesTagsV2:
+					body = jsonAppReleasePickerTagNameV2
 				default:
-					return &http.Response{StatusCode: 404, Header: make(http.Header), Body: http.NoBody}, nil
+					return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: http.NoBody}, nil
 				}
-				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}
 			v.post = func(f func()) { f() }
 			var reported error
@@ -443,27 +445,27 @@ func TestAppReleasePicker(t *testing.T) {
 			v.openPolicy = func(url string) { link = url }
 			var got downloader.Resource
 			v.download = func(res downloader.Resource, _ string) { got = res }
-			cards := sampleCards(1)
-			cards[0].Repo, cards[0].RepositoryID = "o/r", 42
-			cards[0].State, cards[0].History[0].Tag = keyDownloadedLatest, testV1
-			cards[0].Latest = github.Release{Owner: "o", Repo: "r", ID: 1, Tag: "v1", Body: "Current notes"}
-			cards[0].Checked = v.clock.Peek()
+			cards := sampleCards(cardCount1)
+			cards[firstIndex].Repo, cards[firstIndex].RepositoryID = testOR, testDIP42
+			cards[firstIndex].State, cards[firstIndex].History[firstIndex].Tag = keyDownloadedLatest, testV1
+			cards[firstIndex].Latest = github.Release{Owner: testO, Repo: testR, ID: sampleID1, Tag: testV1, Body: sampleCurrentNotes}
+			cards[firstIndex].Checked = v.clock.Peek()
 			// Keep icon discovery out of the queue of user requests.
-			v.artUsers[1] = &artLease{users: 1, image: ui.NewSignal[*ui.Bitmap](nil)}
+			v.artUsers[secondIndex] = &artLease{users: sampleCount1, image: ui.NewSignal[*ui.Bitmap](nil)}
 			var jobs []func()
 			v.background = func(f func()) { jobs = append(jobs, f) }
 			run := func() {
 				t.Helper()
-				if len(jobs) != 1 {
-					t.Fatalf("expected one request, got %d: %v", len(jobs), tt.Texts())
+				if len(jobs) != singleItem {
+					t.Fatalf(msgExpectedOneRequestGotDV, len(jobs), tt.Texts())
 				}
-				job := jobs[0]
+				job := jobs[firstIndex]
 				jobs = nil
 				job()
 				tt.Frame()
 			}
 			v.cards.Set(cards)
-			v.release.Set(github.Release{ID: 123})
+			v.release.Set(github.Release{ID: sampleID123})
 			v.page.Set(pageLibrary)
 			tt.Frame()
 			v.app = &app.App{Store: db, GitHub: client}
@@ -471,8 +473,8 @@ func TestAppReleasePicker(t *testing.T) {
 			clickKey(keyAppDetails)
 			clickKey(keyReleaseNotes)
 			clickKey(keyAppDetails)
-			if len(jobs) != 0 {
-				t.Fatal("opening details or changing tabs queried releases")
+			if len(jobs) != emptyCount {
+				t.Fatal(msgOpeningDetailsOrChangingTabsQueriedReleases)
 			}
 			open := func() {
 				t.Helper()
@@ -480,21 +482,21 @@ func TestAppReleasePicker(t *testing.T) {
 				run()
 			}
 			open()
-			trailingCheck(t, tt, ui.RoleButton, "v1")
-			menuPreview(t, tt, "app-versions-"+lang)
+			trailingCheck(t, tt, ui.RoleButton, testV1)
+			menuPreview(t, tt, sampleAppVersions+lang)
 			click(t, tt, testOlderRelease)
-			tt.Advance(250 * time.Millisecond)
+			tt.Advance(testMilliseconds250 * time.Millisecond)
 			run()
-			if reported != nil || !tt.HasText("Fixed export") || !tt.HasText(v.tr(keyReleasePreview)()+doubleSpace+testOlderRelease) || !tt.HasText("2024") {
+			if reported != nil || !tt.HasText(sampleFixedExport) || !tt.HasText(v.tr(keyReleasePreview)()+doubleSpace+testOlderRelease) || !tt.HasText(text2024) {
 				t.Fatal(reported, calls, tt.Texts())
 			}
-			menuPreview(t, tt, "app-changes-"+lang)
+			menuPreview(t, tt, sampleAppChanges+lang)
 			updated := append([]library.Card(nil), cards...)
-			updated[0].Latest.Body = "Refreshed notes"
+			updated[firstIndex].Latest.Body = sampleRefreshedNotes
 			v.cards.Set(updated)
 			tt.Frame()
-			if !tt.HasText("Fixed export") {
-				t.Fatal("background refresh replaced the chosen version", tt.Texts())
+			if !tt.HasText(sampleFixedExport) {
+				t.Fatal(msgBackgroundRefreshReplacedTheChosenVersion, tt.Texts())
 			}
 			clickKey(keyReleaseGithub)
 			if link != urlGithubComORReleasesTagOlderRelease {
@@ -504,26 +506,26 @@ func TestAppReleasePicker(t *testing.T) {
 			trailingCheck(t, tt, ui.RoleButton, testOlderRelease)
 			click(t, tt, testV3Beta1)
 			run()
-			if reported == nil || !tt.HasText("Fixed export") {
-				t.Fatal("failed switch lost displayed release", reported, tt.Texts())
+			if reported == nil || !tt.HasText(sampleFixedExport) {
+				t.Fatal(msgFailedSwitchLostDisplayedRelease, reported, tt.Texts())
 			}
 			reported = nil
 			clickKey(keyReleaseAssets)
 			clickKey(keyDownload)
-			if got.AssetID != 7 || got.ReleaseID != 2 || got.RepositoryID != 42 || got.Tag != testOlderRelease || !got.Prerelease {
+			if got.AssetID != sampleID7 || got.ReleaseID != sampleID2 || got.RepositoryID != sampleID42 || got.Tag != testOlderRelease || !got.Prerelease {
 				t.Fatal(got)
 			}
 			open()
 			click(t, tt, testV1)
 			clickKey(keyReleaseNotes)
-			if !tt.HasText("Refreshed notes") || len(jobs) != 0 {
-				t.Fatal("did not return to the tracked snapshot", tt.Texts())
+			if !tt.HasText(sampleRefreshedNotes) || len(jobs) != emptyCount {
+				t.Fatal(msgDidNotReturnToTheTrackedSnapshot, tt.Texts())
 			}
 			open()
 			click(t, tt, testV2)
 			run()
 			if !tt.HasText(v.tr(keyReleaseStable)()+doubleSpace+testV2) || tt.HasText(v.tr(keyReleaseNotes)()) || !tt.HasText(v.tr(keyReleaseSources)()) {
-				t.Fatal("release without notes should show its assets", tt.Texts())
+				t.Fatal(msgReleaseWithoutNotesShouldShowItsAssets, tt.Texts())
 			}
 			open()
 			click(t, tt, testOlderRelease)
@@ -535,24 +537,28 @@ func TestAppReleasePicker(t *testing.T) {
 			clickKey(keySeeVersions)
 			late()
 			tt.Frame()
-			if reported != nil || !tt.HasText("Refreshed notes") || v.cards.Peek()[0].Latest.ID != 1 || v.page.Peek() != pageLibrary || v.input.Peek() != testJqlangJq || v.release.Peek().ID != 123 {
-				t.Fatal("closed dialog changed the new view or query", reported, tt.Texts())
+			if !tt.HasText(v.tr(keyReleaseSources)()) {
+				t.Fatal(tt.Texts())
+			}
+			clickKey(keyReleaseNotes)
+			if reported != nil || !tt.HasText(sampleRefreshedNotes) || v.cards.Peek()[firstIndex].Latest.ID != sampleID1 || v.page.Peek() != pageLibrary || v.input.Peek() != testJqlangJq || v.release.Peek().ID != sampleID123 {
+				t.Fatal(msgClosedDialogChangedTheNewViewOr, reported, tt.Texts())
 			}
 			open()
 			click(t, tt, testOlderRelease)
 			run()
-			if !tt.HasText("Fixed export") || !tt.HasText(v.tr(keyCached)()) || len(calls) != 4 {
-				t.Fatal("expected a cached tag lookup", calls, tt.Texts())
+			if !tt.HasText(sampleFixedExport) || !tt.HasText(v.tr(keyCached)()) || len(calls) != wantCount4 {
+				t.Fatal(msgExpectedACachedTagLookup, calls, tt.Texts())
 			}
 			changed := append([]library.Card(nil), updated...)
-			changed[0].Problem = keyIdentityChanged
+			changed[firstIndex].Problem = keyIdentityChanged
 			v.cards.Set(changed)
 			tt.Frame()
-			if tt.HasText("Fixed export") || tt.HasText(v.tr(keyReleaseVersions)()) || tt.HasText(v.tr(keyReleaseGithub)()) {
-				t.Fatal("release actions survived repository identity change", tt.Texts())
+			if tt.HasText(sampleFixedExport) || tt.HasText(v.tr(keyReleaseVersions)()) || tt.HasText(v.tr(keyReleaseGithub)()) {
+				t.Fatal(msgReleaseActionsSurvivedRepositoryIdentityChange, tt.Texts())
 			}
-			if recent, err := v.app.Recent(v.ctx); err != nil || len(recent) != 0 {
-				t.Fatal("viewing an app changed recent searches", recent, err)
+			if recent, err := v.app.Recent(v.ctx); err != nil || len(recent) != emptyCount {
+				t.Fatal(msgViewingAnAppChangedRecentSearches, recent, err)
 			}
 		})
 	}
@@ -567,7 +573,7 @@ func TestNativeFiltersWithUnmarkedWindowsInstaller(t *testing.T) {
 	for _, cpu := range []string{archAmd64, archArm64} {
 		rows := assetmatch.Rank(r, systemWindows, cpu)
 		system, arch := nativeFilters(rows)
-		if system != keyReleaseWindows || arch != prefixRelease+cpu || rows[0].Inferred != (cpu == archAmd64) {
+		if system != keyReleaseWindows || arch != prefixRelease+cpu || rows[firstIndex].Inferred != (cpu == archAmd64) {
 			t.Fatalf(msgIncorrectDefaultFor, cpu, system, arch, rows)
 		}
 	}
@@ -575,12 +581,12 @@ func TestNativeFiltersWithUnmarkedWindowsInstaller(t *testing.T) {
 
 func TestNativeReleaseSelection(t *testing.T) {
 	editions := assetmatch.Rank(github.Release{Assets: []github.Asset{{Name: testAppCliWindowsAmd64Exe}, {Name: testAppWindowsAmd64Exe}}}, systemWindows, archAmd64)
-	if editions[0].Name != testAppWindowsAmd64Exe || !editions[0].Recommended || editions[1].Recommended {
+	if editions[firstIndex].Name != testAppWindowsAmd64Exe || !editions[firstIndex].Recommended || editions[secondIndex].Recommended {
 		t.Fatal(editions)
 	}
 	assets := []github.Asset{{Name: testToolLinuxArm64}, {Name: testToolWinX64MsiSig}, {Name: testToolWinAmd64Zip}, {Name: testToolWindowsX8664Msi}}
 	rows := assetmatch.Rank(github.Release{Assets: assets}, systemWindows, archAmd64)
-	if os, cpu := nativeFilters(rows); os != keyReleaseWindows || cpu != keyReleaseAmd64 || rows[0].Name != assets[3].Name || rows[3].Recommended {
+	if os, cpu := nativeFilters(rows); os != keyReleaseWindows || cpu != keyReleaseAmd64 || rows[firstIndex].Name != assets[fourthIndex].Name || rows[fourthIndex].Recommended {
 		t.Fatal(os, cpu, rows)
 	}
 	rows = assetmatch.Rank(github.Release{Assets: assets}, systemLinux, archArm64)
@@ -590,7 +596,7 @@ func TestNativeReleaseSelection(t *testing.T) {
 	for _, test := range []struct {
 		os, arch string
 		items    []github.Asset
-	}{{systemDarwin, archArm64, assets}, {systemWindows, archAmd64, assets[:2]}, {systemWindows, archArm64, assets}} {
+	}{{systemDarwin, archArm64, assets}, {systemWindows, archAmd64, assets[:sampleCount2]}, {systemWindows, archArm64, assets}} {
 		if os, cpu := nativeFilters(assetmatch.Rank(github.Release{Assets: test.items}, test.os, test.arch)); os != keyReleasePlatform || cpu != keyReleaseArch {
 			t.Fatal(os, cpu)
 		}
@@ -605,10 +611,10 @@ func TestSourceOnlyRelease(t *testing.T) {
 	v.download = func(r downloader.Resource, n string) { got, name = r, n }
 	tt.Frame()
 	click(t, tt, wantDownload)
-	if got.URL != urlGithubComORArchiveRefsTagsV1Zip || got.SHA256 != emptyString || got.Size != -1 || name != testRV1Zip {
+	if got.URL != urlGithubComORArchiveRefsTagsV1Zip || got.SHA256 != emptyString || got.Size != -unitStep || name != testRV1Zip {
 		t.Fatal(got, name)
 	}
-	if len(sourceArchives(github.Release{Owner: testO, Repo: testR, Tag: testOutside})) != 0 {
+	if len(sourceArchives(github.Release{Owner: testO, Repo: testR, Tag: testOutside})) != emptyCount {
 		t.Fatal(msgUnsafeTag)
 	}
 }
@@ -634,11 +640,11 @@ func TestAuxiliaryGroupsAndLibraryMatch(t *testing.T) {
 		t.Skip(msgNoNativeTargetInThePlatformTabs)
 	}
 	tt, v := shellFixture(t)
-	tt.Resize(1280, 980)
+	tt.Resize(testDIP1280, testDIP980)
 	tt.SetReduceMotion(true)
 	name := testMotrix2 + runtime.GOOS + hyphen + runtime.GOARCH + extZip
 	patch := testMotrix2 + runtime.GOOS + hyphen + runtime.GOARCH + testDeltaZip
-	r := github.Release{Owner: testOwner0, Repo: testMotrix, Tag: testV200, Assets: []github.Asset{{ID: 11, Name: patch}, {ID: 12, Name: name}, {ID: 13, Name: name + extSha256}, {ID: 14, Name: testSha256SumsTxt}}}
+	r := github.Release{Owner: testOwner0, Repo: testMotrix, Tag: testV200, Assets: []github.Asset{{ID: sampleID11, Name: patch}, {ID: sampleID12, Name: name}, {ID: sampleID13, Name: name + extSha256}, {ID: sampleID14, Name: testSha256SumsTxt}}}
 	v.release.Set(r)
 	tt.Frame()
 	if !tt.HasText(name) || tt.HasText(patch) || tt.HasText(name+extSha256) || !tt.HasText(wantReleaseCompanion) {
@@ -659,15 +665,15 @@ func TestAuxiliaryGroupsAndLibraryMatch(t *testing.T) {
 	if tt.HasText(patch) {
 		t.Fatal(msgGroupFailedToCollapse)
 	}
-	cards := sampleCards(1)
-	cards[0].Latest = r
+	cards := sampleCards(cardCount1)
+	cards[firstIndex].Latest = r
 	v.cards.Set(cards)
 	click(t, tt, wantMyApps)
 	click(t, tt, testOwner0Motrix)
 	if !tt.HasText(wantHistory) || tt.HasText(patch) {
 		t.Fatal(tt.Texts())
 	}
-	v.query = func() { t.Fatal("unexpected release query") }
+	v.query = func() { t.Fatal(msgUnexpectedReleaseQuery) }
 	click(t, tt, wantReleaseAssets)
 	if v.page.Peek() != pageLibrary || !tt.HasText(name) || tt.HasText(patch) || tt.HasText(wantHistory) {
 		t.Fatal(tt.Texts())
@@ -681,23 +687,78 @@ func TestAuxiliaryGroupsAndLibraryMatch(t *testing.T) {
 func TestInstallerAliasesExpand(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	digest := "sha256:" + strings.Repeat("a", 64)
-	r := github.Release{Owner: "example", Repo: "desktop", Tag: "v1.2.3", Assets: []github.Asset{
-		{ID: 1, Name: "App-Setup.exe", Digest: digest},
-		{ID: 2, Name: "App-Setup-1.2.3.exe", Digest: digest},
+	digest := sampleSha256 + strings.Repeat(testA, testDIP64)
+	r := github.Release{Owner: sampleExample, Repo: sampleDesktop, Tag: sampleV123, Assets: []github.Asset{
+		{ID: sampleID1, Name: fileAppSetupExe, Digest: digest},
+		{ID: sampleID2, Name: fileAppSetup123Exe, Digest: digest},
 	}}
-	if os, cpu := nativeFilters(assetmatch.Rank(r, "windows", "amd64")); os != keyReleaseWindows || cpu != keyReleaseArch {
+	if os, cpu := nativeFilters(assetmatch.Rank(r, systemWindows, ruleValueAMD64)); os != keyReleaseWindows || cpu != keyReleaseArch {
 		t.Fatal(os, cpu)
 	}
 	v.release.Set(r)
 	tt.Frame()
 	tt.Frame()
-	if tt.HasText(r.Assets[0].Name) || !tt.HasText(r.Assets[1].Name) {
-		t.Fatal("expected versioned installer only")
+	if tt.HasText(r.Assets[firstIndex].Name) || !tt.HasText(r.Assets[secondIndex].Name) {
+		t.Fatal(msgExpectedVersionedInstallerOnly)
 	}
 	click(t, tt, v.tr(keyReleaseAliases)())
 	tt.Frame()
-	if !tt.HasText(r.Assets[0].Name) {
-		t.Fatal("missing alternate installer")
+	if !tt.HasText(r.Assets[firstIndex].Name) {
+		t.Fatal(msgMissingAlternateInstaller)
 	}
 }
+
+const (
+	fileAppSetup123Exe                                = "App-Setup-1.2.3.exe"
+	fileAppSetupExe                                   = "App-Setup.exe"
+	jsonAddAppAndReadReleaseAfterRestartId12Tag       = `{"id":12,"tag_name":"v2","body":"Cached changes","assets":[{"id":21,"name":"win-x64.zip","size":123,"browser_download_url":"https://github.com/o/r/releases/download/v2/win-x64.zip"}]}`
+	jsonAddAppAndReadReleaseAfterRestartId101Full     = `{"id":101,"full_name":"o/r"}`
+	jsonAppReleasePickerTagNameOlder                  = `{"tag_name":"older/release","id":2,"prerelease":true,"published_at":"2024-12-01T12:00:00Z","body":"## Changes\n- Fixed export","assets":[{"id":7,"name":"win-x64.zip","size":123,"browser_download_url":"https://github.com/o/r/releases/download/older%2Frelease/win-x64.zip"}]}`
+	jsonAppReleasePickerTagNameV2                     = `{"tag_name":"v2","id":4}`
+	msgBackgroundRefreshReplacedTheChosenVersion      = "background refresh replaced the chosen version"
+	msgClickedQGotV                                   = "clicked %q, got %+v"
+	msgClosedDialogChangedTheNewViewOr                = "closed dialog changed the new view or query"
+	msgDidNotReturnToTheTrackedSnapshot               = "did not return to the tracked snapshot"
+	msgDuplicateQueryStatusInHeader                   = "duplicate query status in header"
+	msgExpectedACachedTagLookup                       = "expected a cached tag lookup"
+	msgExpectedOneRequestGotDV                        = "expected one request, got %d: %v"
+	msgExpectedVersionedInstallerOnly                 = "expected versioned installer only"
+	msgFailedSwitchLostDisplayedRelease               = "failed switch lost displayed release"
+	msgGridDidNotScroll                               = "grid did not scroll"
+	msgMissingAlternateInstaller                      = "missing alternate installer"
+	msgMissingStatusForAQueryWithoutA                 = "missing status for a query without a button"
+	msgNewAppWasNotRevealed                           = "new app was not revealed"
+	msgOpeningDetailsOrChangingTabsQueriedReleases    = "opening details or changing tabs queried releases"
+	msgPageParametersLeakedS                          = "page parameters leaked: %s"
+	msgQueryUnexpectedlyBlocked                       = "query unexpectedly blocked"
+	msgReadingTheLibraryWentOnlineS                   = "reading the library went online: %s"
+	msgReleaseActionsSurvivedRepositoryIdentityChange = "release actions survived repository identity change"
+	msgReleaseWithoutNotesShouldShowItsAssets         = "release without notes should show its assets"
+	msgSChangedOnErrorVV                              = "%s: changed on error: %v -> %v"
+	msgSStaleErrorOrLayoutShiftAfter                  = "%s: stale error or layout shift after editing"
+	msgShowAllShouldClearBothFiltersAnd               = "show all should clear both filters and keep history collapsed: %v"
+	msgSpinnerVOutsideQV                              = "spinner %v outside %q %v"
+	msgUnexpectedReleaseQuery                         = "unexpected release query"
+	msgUnexpectedSpinnerNextToRefresh                 = "unexpected spinner next to Refresh"
+	msgViewingAnAppChangedRecentSearches              = "viewing an app changed recent searches"
+	pathReposOR                                       = "/repos/o/r"
+	pathReposORReleasesLatest                         = "/repos/o/r/releases/latest"
+	pathReposORReleasesTagsOlder                      = "/repos/o/r/releases/tags/older/release"
+	pathReposORReleasesTagsV2                         = "/repos/o/r/releases/tags/v2"
+	sampleAppChanges                                  = "app-changes-"
+	sampleAppVersions                                 = "app-versions-"
+	sampleCachedChanges                               = "Cached changes"
+	sampleCurrentNotes                                = "Current notes"
+	sampleDesktop                                     = "desktop"
+	sampleExample                                     = "example"
+	sampleFixedExport                                 = "Fixed export"
+	sampleRefreshedNotes                              = "Refreshed notes"
+	sampleReleaseOptions                              = "release-options"
+	sampleRepoError                                   = "repo-error-"
+	text2024                                          = "2024"
+	text显示全部5个文件                                      = "显示全部 5 个文件"
+	urlGithubComGelenmedyaRustyfilesIssues            = "https://github.com/gelenmedya/rustyfiles/issues"
+	urlGithubComORIssues17                            = "https://github.com/o/r/issues/17?q=is%3Aopen#issuecomment-2"
+)
+
+const repositoryDialogFieldCount = 4

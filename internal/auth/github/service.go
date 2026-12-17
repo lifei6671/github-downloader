@@ -15,12 +15,12 @@ import (
 var clientID, clientSecret string
 
 var (
-	ErrStorage   = errors.New("system credential storage unavailable")
-	ErrCleanup   = errors.New("credential cleanup failed")
-	ErrSwitch    = errors.New("confirm account change")
-	ErrReconnect = errors.New("GitHub reconnection required")
-	ErrChanged   = errors.New("account generation changed")
-	ErrActive    = errors.New("operation already in progress")
+	ErrStorage   = errors.New(errMsgStorage)
+	ErrCleanup   = errors.New(errMsgCleanup)
+	ErrSwitch    = errors.New(errMsgConfirmChange)
+	ErrReconnect = errors.New(errMsgReconnect)
+	ErrChanged   = errors.New(errMsgGenerationChanged)
+	ErrActive    = errors.New(errMsgBusy)
 )
 
 type Status string
@@ -78,7 +78,7 @@ func NewDesktop(ctx context.Context, db settings, n *network.Service) *Service {
 
 func newService(ctx context.Context, c Config, db settings, v vault, n transport) *Service {
 	life, cancel := context.WithCancel(context.Background())
-	s := &Service{cfg: c, db: db, vault: v, net: n, writer: make(chan struct{}, 1), life: life, cancel: cancel, status: Disconnected, generation: 1}
+	s := &Service{cfg: c, db: db, vault: v, net: n, writer: make(chan struct{}, signalBuffer), life: life, cancel: cancel, status: Disconnected, generation: initialGeneration}
 	if !c.Valid() {
 		s.status = Unconfigured
 	} else {
@@ -94,18 +94,18 @@ func (s *Service) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id, login := s.pair.AccountID, s.pair.Login
-	if id == 0 {
+	if id == unsetID {
 		id, login = s.ref.ID, s.ref.Login
 	}
 	return Snapshot{Status: s.status, ID: id, Login: login, PendingLogin: s.candidate.Login, Generation: s.generation, ExpiresAt: s.pair.ExpiresAt,
-		Persistent: s.ref.Key != "" && !s.ref.Invalid, Active: s.pair.Access != "" && !s.closed, CanReopen: s.browserURL != "", CleanupFailed: s.cleanupFailed}
+		Persistent: s.ref.Key != emptyString && !s.ref.Invalid, Active: s.pair.Access != emptyString && !s.closed, CanReopen: s.browserURL != emptyString, CleanupFailed: s.cleanupFailed}
 }
 
 func (s *Service) Manage(open func(string) error) error {
 	if !s.cfg.Valid() {
 		return ErrConfig
 	}
-	if open("https://github.com/settings/connections/applications/"+s.cfg.ID) != nil {
+	if open(connectionsURL+s.cfg.ID) != nil {
 		return ErrBrowser
 	}
 	return nil
@@ -115,7 +115,7 @@ func (s *Service) Reopen(open func(string) error) error {
 	s.mu.Lock()
 	target := s.browserURL
 	s.mu.Unlock()
-	if target == "" {
+	if target == emptyString {
 		return ErrChanged
 	}
 	if open(target) != nil {
@@ -135,13 +135,13 @@ func (s *Service) Cancel() {
 	}
 }
 func (s *Service) idle() Status {
-	if s.pair.Access != "" {
-		if s.ref.Key == "" || s.ref.Invalid {
+	if s.pair.Access != emptyString {
+		if s.ref.Key == emptyString || s.ref.Invalid {
 			return SessionOnly
 		}
 		return Connected
 	}
-	if s.ref.ID > 0 {
+	if s.ref.ID > unsetID {
 		return ReauthRequired
 	}
 	return Disconnected
@@ -153,12 +153,12 @@ func (s *Service) Connect(ctx context.Context, language string, open func(string
 		s.mu.Unlock()
 		return ErrConfig
 	}
-	if s.closed || s.loginCancel != nil || s.flight != nil || s.candidate.Access != "" {
+	if s.closed || s.loginCancel != nil || s.flight != nil || s.candidate.Access != emptyString {
 		s.mu.Unlock()
 		return ErrActive
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s.workers.Add(1)
+	s.workers.Add(singleWorker)
 	s.loginCancel = cancel
 	gen := s.generation
 	s.status = Authorizing
@@ -167,7 +167,7 @@ func (s *Service) Connect(ctx context.Context, language string, open func(string
 	defer cancel()
 	defer func() {
 		s.mu.Lock()
-		s.browserURL = ""
+		s.browserURL = emptyString
 		s.loginCancel = nil
 		if s.status == Authorizing || s.status == Exchanging {
 			s.status = s.idle()
@@ -189,7 +189,7 @@ func (s *Service) Connect(ctx context.Context, language string, open func(string
 			s.mu.Unlock()
 			return ErrChanged
 		}
-		s.browserURL = ""
+		s.browserURL = emptyString
 		s.status = Exchanging
 		s.mu.Unlock()
 		p, err := s.cfg.Exchange(ctx, s.net, form)
@@ -203,11 +203,11 @@ func (s *Service) Connect(ctx context.Context, language string, open func(string
 		}
 		s.candidate = p
 		current := s.pair.AccountID
-		if current == 0 {
+		if current == unsetID {
 			current = s.ref.ID
 		}
 		s.mu.Unlock()
-		if current != 0 && current != p.AccountID {
+		if current != unsetID && current != p.AccountID {
 			return ErrSwitch
 		}
 		return s.accept(ctx, gen, false)
@@ -223,10 +223,10 @@ func (s *Service) accept(ctx context.Context, gen uint64, session bool) error {
 	defer func() { <-s.writer }()
 	s.mu.Lock()
 	p, old := s.candidate, s.ref
-	if p.Access == "" && s.status == SessionOnly {
+	if p.Access == emptyString && s.status == SessionOnly {
 		p = s.pair
 	}
-	if s.closed || gen != s.generation || p.Access == "" || ctx.Err() != nil || s.flight != nil {
+	if s.closed || gen != s.generation || p.Access == emptyString || ctx.Err() != nil || s.flight != nil {
 		s.mu.Unlock()
 		return ErrChanged
 	}
@@ -237,7 +237,7 @@ func (s *Service) accept(ctx context.Context, gen uint64, session bool) error {
 	}
 	var ref pointer
 	var err error
-	if !session || old.Key != "" || old.ID > 0 {
+	if !session || old.Key != emptyString || old.ID > unsetID {
 		ref, err = s.persist(ctx, old, saved)
 	}
 	s.mu.Lock()
@@ -250,7 +250,7 @@ func (s *Service) accept(ctx context.Context, gen uint64, session bool) error {
 		return err
 	}
 	s.ref = ref
-	s.cleanupFailed = ref.Cleanup != ""
+	s.cleanupFailed = ref.Cleanup != emptyString
 	if gen != s.generation || s.closed {
 		return ErrChanged
 	}
@@ -294,16 +294,16 @@ func (s *Service) Disconnect(ctx context.Context) error {
 	cleared := pointer{Client: s.cfg.ID, Cleanup: old.Key}
 	err := s.db.Put(ctx, settingsKey, cleared)
 	cleared = s.cleanup(ctx, cleared)
-	if old.Cleanup != "" && s.vault.remove(old.Cleanup) != nil {
+	if old.Cleanup != emptyString && s.vault.remove(old.Cleanup) != nil {
 		err = ErrCleanup
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if gen == s.generation {
 		s.ref = cleared
-		s.cleanupFailed = err != nil || cleared.Cleanup != ""
+		s.cleanupFailed = err != nil || cleared.Cleanup != emptyString
 	}
-	if err != nil || cleared.Cleanup != "" {
+	if err != nil || cleared.Cleanup != emptyString {
 		return ErrCleanup
 	}
 	return nil
@@ -326,3 +326,14 @@ func (s *Service) Close() {
 	s.writer <- struct{}{}
 	<-s.writer
 }
+
+const (
+	connectionsURL          = "https://github.com/settings/connections/applications/"
+	errMsgBusy              = "operation already in progress"
+	errMsgCleanup           = "credential cleanup failed"
+	errMsgConfirmChange     = "confirm account change"
+	errMsgGenerationChanged = "account generation changed"
+	errMsgReconnect         = "GitHub reconnection required"
+	errMsgStorage           = "system credential storage unavailable"
+	initialGeneration       = 1
+)

@@ -43,17 +43,17 @@ func TestDiagnosticUsesOfficialRequestAndPreservesHTTPStatus(t *testing.T) {
 		if r.Method != http.MethodHead || r.URL.String() != urlReleaseAssetsGithubusercontentCom {
 			t.Fatalf(msgUnexpectedRequest, r.Method, r.URL)
 		}
-		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > 8*time.Second {
+		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > testSeconds8*time.Second {
 			t.Fatal(msgMissingEndpointBudget)
 		}
-		return &http.Response{StatusCode: 404, Header: make(http.Header), Body: body, Request: r}, nil
+		return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: body, Request: r}, nil
 	})
 	check := s.CheckEndpoint(context.Background(), releaseAssetsHost)
-	if check.Error != emptyString || check.Status != 404 || check.At.IsZero() || !body.closed {
+	if check.Error != emptyString || check.Status != http.StatusNotFound || check.At.IsZero() || !body.closed {
 		t.Fatalf(msgLostResponseOrBodyClosed, check, body.closed)
 	}
 	items := s.Observations()
-	if len(items) != 1 || items[0].Status != 404 || items[0].At.IsZero() {
+	if len(items) != singleItem || items[firstIndex].Status != http.StatusNotFound || items[firstIndex].At.IsZero() {
 		t.Fatalf(msgMissingActualObservation, items)
 	}
 }
@@ -61,13 +61,13 @@ func TestDiagnosticUsesOfficialRequestAndPreservesHTTPStatus(t *testing.T) {
 func TestDiagnosticCancellationAndHostBoundary(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	calls := 0
+	calls := sampleCount0
 	s.client.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	})
-	if result := s.CheckEndpoint(context.Background(), testExampleCom); result.Error == emptyString || calls != 0 {
+	if result := s.CheckEndpoint(context.Background(), testExampleCom); result.Error == emptyString || calls != wantCount0 {
 		t.Fatal(msgAcceptedUnsupportedProbeTarget)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -87,7 +87,7 @@ func TestAPIDiagnosticUsesDocumentedGET(t *testing.T) {
 		}
 		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(emptyObject)), Request: r}, nil
 	})
-	if result := s.CheckEndpoint(context.Background(), apiHost); result.Status != 200 || result.Error != emptyString {
+	if result := s.CheckEndpoint(context.Background(), apiHost); result.Status != http.StatusOK || result.Error != emptyString {
 		t.Fatalf(msgAPIDiagnosticRejected, result)
 	}
 }
@@ -96,24 +96,24 @@ func TestMappingSwitchChangesCandidatesWithoutRaces(t *testing.T) {
 	h := &Hosts{snapshot: HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{githubHost: {test8888}}}}
 	s := New(h, false)
 	defer s.Close()
-	if len(s.candidates(githubHost)) != 1 {
+	if len(s.candidates(githubHost)) != singleItem {
 		t.Fatal(msgMappingMissing)
 	}
 	s.SetMappingEnabled(false)
-	if s.MappingEnabled() || len(s.candidates(githubHost)) != 0 {
+	if s.MappingEnabled() || len(s.candidates(githubHost)) != emptyCount {
 		t.Fatal(msgMappingSwitchDidNotAffectRouting)
 	}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(sampleCount2)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 100; i++ {
-			s.SetMappingEnabled(i%2 == 0)
+		for i := firstIndex; i < wantCount100; i++ {
+			s.SetMappingEnabled(i%sampleCount2 == wantCount0)
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 100; i++ {
+		for i := firstIndex; i < wantCount100; i++ {
 			s.candidates(githubHost)
 			s.MappingEnabled()
 		}
@@ -124,13 +124,13 @@ func TestMappingSwitchChangesCandidatesWithoutRaces(t *testing.T) {
 func TestObservedResponseDurationExcludesRetryWait(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	calls := 0
+	calls := sampleCount0
 	s.client.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		status := 200
+		status := http.StatusOK
 		header := make(http.Header)
-		if calls == 1 {
-			status = 500
+		if calls == wantCount1 {
+			status = http.StatusInternalServerError
 			header.Set(headerRetryAfter, oneText)
 		}
 		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(emptyString)), Request: r}, nil
@@ -147,10 +147,10 @@ func TestObservedResponseDurationExcludesRetryWait(t *testing.T) {
 		t.Error(err)
 	}
 	items := s.Observations()
-	if len(items) != 2 || items[0].Status != 500 || items[1].Status != 200 {
+	if len(items) != wantCount2 || items[firstIndex].Status != http.StatusInternalServerError || items[secondIndex].Status != http.StatusOK {
 		t.Fatalf(msgMissingRetryObservations, items)
 	}
-	if items[1].Duration >= 500*time.Millisecond {
-		t.Fatalf(msgResponseDurationIncludes1sRetryWait, items[1].Duration)
+	if items[secondIndex].Duration >= testMilliseconds500*time.Millisecond {
+		t.Fatalf(msgResponseDurationIncludes1sRetryWait, items[secondIndex].Duration)
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const assetRequestTimeout = 12 * time.Second
+
 // AssetOrder is only used for downloads. Metadata, diagnostics and relay
 // host resolution have their own routing and trust rules.
 type AssetRoute string
@@ -21,7 +23,7 @@ const (
 	ThirdParty  AssetRoute = "third-party"
 )
 
-type AssetOrder [3]AssetRoute
+type AssetOrder [assetRouteCount]AssetRoute
 
 func DefaultAssetOrder() AssetOrder { return AssetOrder{PreferredIP, SystemDNS, ThirdParty} }
 func (order AssetOrder) Valid() bool {
@@ -56,7 +58,7 @@ type assetSetup struct {
 }
 
 // ErrNoRange signals that a resume request received a whole file instead.
-var ErrNoRange = errors.New("download route does not support resuming")
+var ErrNoRange = errors.New(errMsgResumeUnsupported)
 
 func (a *assetSetup) attempting() {
 	if a.attempted && a.onSwitch != nil {
@@ -68,12 +70,12 @@ func (a *assetSetup) attempting() {
 // Only skip whole responses if the checkpoint has an independent identity.
 // A changed If-Range validator without a digest requires a fresh generation.
 func skipWholeFile(req *http.Request, res *http.Response, digest string) bool {
-	if res.StatusCode != http.StatusOK || req.Header.Get(headerRange) == "" {
+	if res.StatusCode != http.StatusOK || req.Header.Get(headerRange) == emptyString {
 		return false
 	}
 	tag := req.Header.Get(headerIfRange)
 	sum, err := hex.DecodeString(digest)
-	return err == nil && len(sum) == sha256.Size || strings.HasPrefix(tag, `"`) && tag == res.Header.Get(headerETag)
+	return err == nil && len(sum) == sha256.Size || strings.HasPrefix(tag, quote) && tag == res.Header.Get(headerETag)
 }
 
 func pauseAssetSetup(ctx context.Context) func() {
@@ -114,7 +116,7 @@ func AssetResponseRoute(res *http.Response) AssetRoute {
 
 func relayEligible(req *http.Request, digest string) bool {
 	for name := range req.Header {
-		if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, "Proxy-Authorization") {
+		if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, headerProxyAuthorization) {
 			return false
 		}
 	}
@@ -141,9 +143,8 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	if err := validateRequest(req); err != nil {
 		return nil, sourceOfficial, err
 	}
-	const timeout = 12 * time.Second
 	ctx, cancel := context.WithCancel(req.Context())
-	setup := &assetSetup{deadline: time.Now().Add(timeout), timer: time.AfterFunc(timeout, cancel), onSwitch: policy.OnSwitch}
+	setup := &assetSetup{deadline: time.Now().Add(assetRequestTimeout), timer: time.AfterFunc(assetRequestTimeout, cancel), onSwitch: policy.OnSwitch}
 	res, source, err := s.doAsset(req.WithContext(context.WithValue(ctx, setupKey{}, setup)), policy)
 	stopped := setup.timer.Stop()
 	if err != nil || !stopped || ctx.Err() != nil {
@@ -186,9 +187,9 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			s.mu.Unlock()
 			// Resume at the same group, skipping the failed endpoint.
 			routes = routes[slices.Index(routes, ThirdParty):]
-		} else if i := slices.Index(routes, failed); i >= 0 {
+		} else if i := slices.Index(routes, failed); i >= firstIndex {
 			// An empty tail retries the last official route without wrapping.
-			routes = routes[i+1:]
+			routes = routes[i+indexStep:]
 		} else if failed == emptyString && eligible {
 			// Callers without per-route information already exhausted official paths.
 			routes = []AssetRoute{ThirdParty}
@@ -216,7 +217,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			source, lastErr = id, err
 			continue
 		}
-		if officialExhausted || route == PreferredIP && len(s.candidates(req.URL.Hostname())) == 0 {
+		if officialExhausted || route == PreferredIP && len(s.candidates(req.URL.Hostname())) == emptyCount {
 			continue
 		}
 		source = sourceOfficial
@@ -262,3 +263,10 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	}
 	return nil, source, lastErr
 }
+
+const (
+	assetRouteCount          = 3
+	errMsgResumeUnsupported  = "download route does not support resuming"
+	headerProxyAuthorization = "Proxy-Authorization"
+	quote                    = `"`
+)

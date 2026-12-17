@@ -70,7 +70,7 @@ func (v *desktopShell) watchTray() {
 		}
 		interval := trayPollInterval
 		if !c.preview.entered.IsZero() || !c.preview.left.IsZero() {
-			interval = 50 * time.Millisecond
+			interval = delayMillis50 * time.Millisecond
 		}
 		stop = v.window.After(interval, poll)
 	}
@@ -91,10 +91,10 @@ func (v *desktopShell) updateTrayHover(pt mygo.Point) {
 	}
 	if p.panel == nil {
 		p.panel = mygo.NewFlyout(mygo.FlyoutOptions{
-			Tray: c.tray, Placement: mygo.PlacementBottom, Gap: 8,
-			Width: trayPreviewWidth, Height: 164, FitContent: true,
+			Tray: c.tray, Placement: mygo.PlacementBottom, Gap: dip8,
+			Width: trayPreviewWidth, Height: dip164, FitContent: true,
 			MinWidth: trayPreviewWidth, MaxWidth: trayPreviewWidth,
-			Shadow: true, CornerRadius: 12, Content: ui.View(v.trayPanel),
+			Shadow: true, CornerRadius: dip12, Content: ui.View(v.trayPanel),
 		})
 	}
 }
@@ -105,7 +105,7 @@ func (p *trayPreview) previewVisible(now time.Time, pt mygo.Point, icon mygo.Rec
 		p.left = time.Time{}
 		return true
 	}
-	if p.panel == nil || icon.Width <= 0 || icon.Height <= 0 || p.suppressed {
+	if p.panel == nil || icon.Width <= dip0 || icon.Height <= dip0 || p.suppressed {
 		p.left = time.Time{}
 		return false
 	}
@@ -135,7 +135,7 @@ func previewDownloads(tasks []downloader.Task) trayDownloads {
 		switch {
 		case taskMatches(t.State, keyActive):
 			d.active++
-			if len(d.rows) < 3 {
+			if len(d.rows) < previewDownloadsCount3 {
 				d.rows = append(d.rows, *t)
 			}
 		case taskMatches(t.State, keyWaiting):
@@ -152,25 +152,25 @@ func (v *desktopShell) trayPanel() {
 	ui.Effect(func() { c.SetTheme(v.window.Theme()) })
 	c.Root().Style(s.Background(s.Palette.Surface))
 	downloads := ui.NewMemoFunc(func() trayDownloads { return previewDownloads(v.tasks.Get()) }, nil)
-	active := func() bool { return downloads.Get().active > 0 }
-	fade := ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}})
-	ui.Column().Style(s.Width(s.Fill), s.Padding(13), s.Gap(10), fade, s.Enter(s.Opacity(0))).Children(func() {
+	active := func() bool { return downloads.Get().active > emptyCount }
+	fade := ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: motionMillis120 * time.Millisecond, Ease: ui.EaseOut}})
+	ui.Column().Style(s.Width(s.Fill), s.Padding(dip13), s.Gap(dip10), fade, s.Enter(s.Opacity(dip0))).Children(func() {
 		line(func() {
-			brandIcon(20)
+			brandIcon(dip20)
 			ui.Text(v.tr(keyTitle)).Style(headingStyle)
 		})
 		ui.Show(active, func() {
 			line(func() {
 				ui.Text(v.tr(keyTaskRate)).Style(captionStyle)
 				space()
-				ui.Text(func() string { return size(speed(v.tasks.Get())) + perSecondSuffix }).Style(s.Font(monospaceFont), s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(accentText), s.SingleLine(true))
+				ui.Text(func() string { return size(speed(v.tasks.Get())) + perSecondSuffix }).Style(s.Font(monospaceFont), s.FontSize(fontSize14), s.FontWeight(s.Medium), s.TextColor(accentText), s.SingleLine(true))
 			})
 		})
 		ui.ForStore(func() []downloader.Task { return downloads.Get().rows }, func(t downloader.Task) string { return t.ID }, v.trayTask)
 		ui.Show(func() bool { return !active() }, v.trayIdle)
 		ui.Show(func() bool {
 			d := downloads.Get()
-			return d.active+d.waiting+d.failed > 0
+			return d.active+d.waiting+d.failed > emptyCount
 		}, func() {
 			line(func() {
 				counter := func(key string, n func() int) {
@@ -183,7 +183,7 @@ func (v *desktopShell) trayPanel() {
 				counter(keyFailed, func() int { return downloads.Get().failed })
 			})
 		})
-		ui.Box().Style(s.Width(s.Fill), s.Height(float32(.5)), s.Background(separatorColor))
+		ui.Box().Style(s.Width(s.Fill), s.Height(float32(ratio0p5)), s.Background(separatorColor))
 		line(func() {
 			ui.Text(v.tr(keyTrayOpen)).Style(captionStyle)
 			space()
@@ -193,9 +193,9 @@ func (v *desktopShell) trayPanel() {
 }
 
 func (v *desktopShell) trayTask(item *ui.Store[downloader.Task]) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(dip6)).Children(func() {
 		line(func() {
-			ui.Text(func() string { return filepath.Base(item.Get().Path) }).TruncateMiddle().Style(flexible, s.SingleLine(true), s.FontSize(13))
+			ui.Text(func() string { return filepath.Base(item.Get().Path) }).TruncateMiddle().Style(flexible, s.SingleLine(true), s.FontSize(fontSize13))
 			ui.Text(func() string {
 				t := item.Get()
 				label := v.tr(t.State)()
@@ -218,10 +218,10 @@ func (v *desktopShell) trayTask(item *ui.Store[downloader.Task]) {
 
 func trayInfoRow(icon string, label, value func() string, ink s.Attr) {
 	line(func() {
-		ui.Icon(icons.Must(icon)).Style(s.Width(16), s.Height(16), s.TextColor(accentText))
-		ui.Text(label).Style(flexible, s.SingleLine(true), s.FontSize(13))
+		ui.Icon(icons.Must(icon)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(accentText))
+		ui.Text(label).Style(flexible, s.SingleLine(true), s.FontSize(fontSize13))
 		if value != nil {
-			ui.Text(value).Style(s.Font(monospaceFont), s.FontWeight(s.Medium), s.FontSize(13), ink)
+			ui.Text(value).Style(s.Font(monospaceFont), s.FontWeight(s.Medium), s.FontSize(fontSize13), ink)
 		}
 	})
 }
@@ -230,7 +230,7 @@ func (v *desktopShell) trayIdle() {
 	v.trayLatency()
 	trayInfoRow(keyDownload, v.tr(keyTrayIdle), nil, s.Of())
 	trayInfoRow(iconApps2, v.tr(keyTrayUpdates), func() string {
-		n := 0
+		n := firstIndex
 		for _, card := range v.cards.Get() {
 			if card.State == keyUpdateAvailable {
 				n++
@@ -243,20 +243,24 @@ func (v *desktopShell) trayIdle() {
 func (v *desktopShell) trayLatency() {
 	latency := ui.NewMemo(func() time.Duration {
 		_, stats := latencySeries(v.clock.Get(), v.observations.Get())
-		if stats.responded == 0 || v.checking.Get() || countPassed(v.checks.Get(), false) < len(v.checks.Get()) {
-			return 0
+		if stats.responded == emptyCount || v.checking.Get() || countPassed(v.checks.Get(), false) < len(v.checks.Get()) {
+			return noProgress
 		}
 		return stats.average
 	})
 	trayInfoRow(iconRouter, func() string {
-		if latency.Get() > 0 {
+		if latency.Get() > emptyCount {
 			return v.tr(keyTrayLatency)()
 		}
 		return v.conclusion()
 	}, func() string {
-		if latency.Get() <= 0 {
+		if latency.Get() <= emptyCount {
 			return emptyString
 		}
 		return fmt.Sprintf(millisecondFormat, float64(latency.Get())/float64(time.Millisecond))
 	}, s.Dynamic(func() s.Attr { return s.TextColor(latencyInk.color(latency.Get(), false)) }))
 }
+
+const (
+	previewDownloadsCount3 = 3
+)

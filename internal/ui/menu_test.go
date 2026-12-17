@@ -10,7 +10,7 @@ import (
 
 func trailingCheck(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string) ui.Point {
 	t.Helper()
-	mark, ok := tt.Find("✓")
+	mark, ok := tt.Find(checkMark)
 	var current ui.Rect
 	for _, n := range tt.Access().Nodes {
 		if n.Role == role && n.Label == label {
@@ -19,14 +19,18 @@ func trailingCheck(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string
 		}
 	}
 	if !ok || !current.Contains(mark.Center()) || mark.Center().X <= current.Center().X {
-		t.Fatal("expected a trailing check on the selected item", label, mark, current)
+		t.Fatal(msgExpectedATrailingCheckOnTheSelected, label, mark, current)
 	}
 	return mark.Center()
 }
 
 func menuPreview(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, name+".png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, name+extPng), tt.Image())
 	}
 }
+
+const (
+	msgExpectedATrailingCheckOnTheSelected = "expected a trailing check on the selected item"
+)

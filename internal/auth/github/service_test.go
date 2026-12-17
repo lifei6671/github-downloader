@@ -50,41 +50,41 @@ type mockAPI struct {
 }
 
 func (n *mockAPI) Token(ctx context.Context, form url.Values) ([]byte, int, error) {
-	if n.rotations.Add(1) == 1 && n.started != nil {
+	if n.rotations.Add(singleIncrement) == singleIncrement && n.started != nil {
 		close(n.started)
 		<-n.finish
 	}
-	return []byte(tokenResponse), 200, n.failure
+	return []byte(tokenResponse), http.StatusOK, n.failure
 }
 func (n *mockAPI) User(context.Context, string) ([]byte, int, error) {
 	if n.otherAccount {
-		return []byte(`{"id":6,"login":"second"}`), 200, nil
+		return []byte(jsonUserId6Login), http.StatusOK, nil
 	}
-	return []byte(`{"id":5,"login":"example"}`), 200, nil
+	return []byte(jsonRotationChecksSubjectAndPairId5Login), http.StatusOK, nil
 }
 func (n *mockAPI) API(ctx context.Context, id int64, url, access string) (*http.Response, error) {
-	n.gets.Add(1)
+	n.gets.Add(singleIncrement)
 	status := n.status
-	if status == 0 {
-		status = 200
-		if access == "old" {
-			status = 401
+	if status == noHTTPStatus {
+		status = http.StatusOK
+		if access == sampleOld {
+			status = http.StatusUnauthorized
 		}
 	}
 	return &http.Response{StatusCode: status, Body: http.NoBody}, nil
 }
 func accountFixture(t *testing.T) (*Service, *memoryVault, *mockAPI) {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	db, err := store.Open(filepath.Join(t.TempDir(), sampleADb))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 	v := &memoryVault{data: map[string]Pair{}}
 	n := &mockAPI{}
-	s := newService(t.Context(), Config{"app", "fixture"}, db, v, n)
+	s := newService(t.Context(), Config{sampleApp, sampleFixture}, db, v, n)
 	t.Cleanup(s.Close)
-	s.candidate = Pair{Version: 1, ClientID: "app", AccountID: 5, Login: "example", Access: "old", Refresh: "previous", ExpiresAt: time.Now().Add(time.Hour), RefreshExpiresAt: time.Now().Add(24 * time.Hour)}
+	s.candidate = Pair{Version: sampleCount1, ClientID: sampleApp, AccountID: sampleID5, Login: sampleExample, Access: sampleOld, Refresh: samplePrevious, ExpiresAt: time.Now().Add(time.Hour), RefreshExpiresAt: time.Now().Add(testHours24 * time.Hour)}
 	if err = s.Accept(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
@@ -97,28 +97,28 @@ func TestSwitchRequiresConfirmation(t *testing.T) {
 	old, stop := s.Bind(t.Context(), generation)
 	defer stop()
 	for _, accept := range []bool{false, true} {
-		err := s.Connect(t.Context(), "en", func(target string) error {
+		err := s.Connect(t.Context(), sampleEn, func(target string) error {
 			u, _ := url.Parse(target)
 			q := u.Query()
-			client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-			res, err := client.Get(q.Get("redirect_uri") + "?state=" + q.Get("state") + "&code=fixture")
+			client := &http.Client{Timeout: testSeconds3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+			res, err := client.Get(q.Get(paramRedirectURI) + sampleState + q.Get(paramState) + sampleCodeFixture)
 			if err != nil {
 				return ErrBrowser
 			}
 			res.Body.Close()
 			if res.StatusCode != http.StatusAccepted {
-				t.Error("pending switch reported as final")
+				t.Error(msgPendingSwitchReportedAsFinal)
 			}
 			return nil
 		})
 		snapshot := s.Snapshot()
-		if !errors.Is(err, ErrSwitch) || snapshot.ID != 5 || snapshot.PendingLogin != "second" || snapshot.Generation != generation || old.Err() != nil {
-			t.Fatal("unconfirmed account change", err)
+		if !errors.Is(err, ErrSwitch) || snapshot.ID != sampleID5 || snapshot.PendingLogin != sampleSecond || snapshot.Generation != generation || old.Err() != nil {
+			t.Fatal(msgUnconfirmedAccountChange, err)
 		}
 		if !accept {
 			s.Cancel()
-			if s.Snapshot().PendingLogin != "" || s.Snapshot().ID != 5 {
-				t.Fatal("cancel changed account")
+			if s.Snapshot().PendingLogin != emptyString || s.Snapshot().ID != sampleID5 {
+				t.Fatal(msgCancelChangedAccount)
 			}
 			continue
 		}
@@ -128,10 +128,10 @@ func TestSwitchRequiresConfirmation(t *testing.T) {
 		select {
 		case <-old.Done():
 		case <-time.After(time.Second):
-			t.Fatal("previous account still active")
+			t.Fatal(msgPreviousAccountStillActive)
 		}
-		if s.Snapshot().ID != 6 || len(v.data) != 1 || s.Snapshot().Generation == generation {
-			t.Fatal("switch not committed")
+		if s.Snapshot().ID != sampleID6 || len(v.data) != singleItem || s.Snapshot().Generation == generation {
+			t.Fatal(msgSwitchNotCommitted)
 		}
 	}
 }
@@ -141,94 +141,94 @@ func TestConcurrentRefresh(t *testing.T) {
 	n.started, n.finish = make(chan struct{}), make(chan struct{})
 	gen := s.Snapshot().Generation
 	ctx, cancel := context.WithCancel(t.Context())
-	wait := make(chan error, 1)
-	go func() { _, err := s.Get(ctx, gen, ""); wait <- err }()
+	wait := make(chan error, signalBuffer)
+	go func() { _, err := s.Get(ctx, gen, emptyString); wait <- err }()
 	<-n.started
 	var group sync.WaitGroup
-	for range 32 {
+	for range sampleCount32 {
 		group.Go(func() {
-			r, err := s.Get(t.Context(), gen, "")
-			if err != nil || r.StatusCode != 200 {
+			r, err := s.Get(t.Context(), gen, emptyString)
+			if err != nil || r.StatusCode != http.StatusOK {
 				t.Error(err)
 			}
 		})
 	}
 	cancel()
 	if !errors.Is(<-wait, context.Canceled) {
-		t.Fatal("waiter did not cancel")
+		t.Fatal(msgWaiterDidNotCancel)
 	}
 	close(n.finish)
 	group.Wait()
-	if n.rotations.Load() != 1 || v.data[s.ref.Key].Refresh != "refresh" {
-		t.Fatal("rotation not shared")
+	if n.rotations.Load() != singleIncrement || v.data[s.ref.Key].Refresh != sampleRefresh {
+		t.Fatal(msgRotationNotShared)
 	}
 	restarted := newService(t.Context(), s.cfg, s.db, v, n)
 	defer restarted.Close()
-	if !restarted.Snapshot().Active || restarted.pair.Access != "access" {
-		t.Fatal("restore")
+	if !restarted.Snapshot().Active || restarted.pair.Access != sampleAccess {
+		t.Fatal(msgRestore)
 	}
 }
 func TestDisconnectDuringRefresh(t *testing.T) {
 	s, v, n := accountFixture(t)
 	n.started, n.finish = make(chan struct{}), make(chan struct{})
 	gen := s.Snapshot().Generation
-	result := make(chan error, 1)
-	go func() { _, err := s.Get(t.Context(), gen, ""); result <- err }()
+	result := make(chan error, signalBuffer)
+	go func() { _, err := s.Get(t.Context(), gen, emptyString); result <- err }()
 	<-n.started
 	if err := s.Disconnect(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	close(n.finish)
 	if <-result == nil {
-		t.Fatal("late success")
+		t.Fatal(msgLateSuccess)
 	}
 	s.Close()
-	if len(v.data) != 0 || s.Snapshot().Active {
-		t.Fatal("resurrected credentials")
+	if len(v.data) != emptyCount || s.Snapshot().Active {
+		t.Fatal(msgResurrectedCredentials)
 	}
 }
 func TestFailedRotationAndRecovery(t *testing.T) {
-	for _, mode := range []string{"lost", "locked", "expired", "401", "403", "429", "unsent"} {
+	for _, mode := range []string{sampleLost, sampleLocked, sampleExpired, text401, text403, text429, sampleUnsent} {
 		t.Run(mode, func(t *testing.T) {
 			s, v, n := accountFixture(t)
 			switch mode {
-			case "lost":
+			case sampleLost:
 				n.failure = network.ErrOAuthTransport
-			case "locked":
+			case sampleLocked:
 				v.locked = true
-			case "expired":
+			case sampleExpired:
 				s.pair.RefreshExpiresAt = time.Now()
-			case "401":
-				n.status = 401
-			case "403":
-				n.status = 403
-			case "429":
-				n.status = 429
-			case "unsent":
+			case text401:
+				n.status = http.StatusUnauthorized
+			case text403:
+				n.status = http.StatusForbidden
+			case text429:
+				n.status = http.StatusTooManyRequests
+			case sampleUnsent:
 				n.failure = network.ErrNotSent
 			}
-			r, err := s.Get(t.Context(), s.Snapshot().Generation, "")
-			if n.status > 401 {
-				if err != nil || r.StatusCode != n.status || n.rotations.Load() != 0 {
-					t.Fatal("unexpected refresh")
+			r, err := s.Get(t.Context(), s.Snapshot().Generation, emptyString)
+			if n.status > http.StatusUnauthorized {
+				if err != nil || r.StatusCode != n.status || n.rotations.Load() != wantCount0 {
+					t.Fatal(msgUnexpectedRefresh)
 				}
 				return
 			}
-			if mode == "unsent" {
+			if mode == sampleUnsent {
 				if !errors.Is(err, network.ErrNotSent) || !s.Snapshot().Active {
-					t.Fatal("lost active account")
+					t.Fatal(msgLostActiveAccount)
 				}
 				return
 			}
-			if err == nil || s.Snapshot().Active || n.gets.Load() > 2 || n.rotations.Load() > 1 {
-				t.Fatal("wrong retry or state")
+			if err == nil || s.Snapshot().Active || n.gets.Load() > wantCount2 || n.rotations.Load() > singleIncrement {
+				t.Fatal(msgWrongRetryOrState)
 			}
 			restart := newService(t.Context(), s.cfg, s.db, v, n)
 			defer restart.Close()
 			if restart.Snapshot().Active {
-				t.Fatal("restored old pair")
+				t.Fatal(msgRestoredOldPair)
 			}
-			if mode == "locked" {
+			if mode == sampleLocked {
 				if err = s.Accept(t.Context(), true); err != nil || s.Snapshot().Status != SessionOnly {
 					t.Fatal(err)
 				}
@@ -244,14 +244,47 @@ func TestFailedDeleteCannotRestore(t *testing.T) {
 	s, v, n := accountFixture(t)
 	v.failDelete = true
 	if !errors.Is(s.Disconnect(t.Context()), ErrCleanup) {
-		t.Fatal("cleanup failure hidden")
+		t.Fatal(msgCleanupFailureHidden)
 	}
 	again := newService(t.Context(), s.cfg, s.db, v, n)
 	defer again.Close()
 	if again.Snapshot().Active || !again.Snapshot().CleanupFailed {
-		t.Fatal("restored leftover")
+		t.Fatal(msgRestoredLeftover)
 	}
 	if newService(t.Context(), Config{}, s.db, v, n).Snapshot().Status != Unconfigured {
-		t.Fatal("missing config")
+		t.Fatal(msgMissingConfig)
 	}
 }
+
+const (
+	jsonUserId6Login                = `{"id":6,"login":"second"}`
+	msgCancelChangedAccount         = "cancel changed account"
+	msgCleanupFailureHidden         = "cleanup failure hidden"
+	msgLateSuccess                  = "late success"
+	msgLostActiveAccount            = "lost active account"
+	msgMissingConfig                = "missing config"
+	msgPendingSwitchReportedAsFinal = "pending switch reported as final"
+	msgPreviousAccountStillActive   = "previous account still active"
+	msgRestore                      = "restore"
+	msgRestoredLeftover             = "restored leftover"
+	msgRestoredOldPair              = "restored old pair"
+	msgResurrectedCredentials       = "resurrected credentials"
+	msgRotationNotShared            = "rotation not shared"
+	msgSwitchNotCommitted           = "switch not committed"
+	msgUnconfirmedAccountChange     = "unconfirmed account change"
+	msgUnexpectedRefresh            = "unexpected refresh"
+	msgWaiterDidNotCancel           = "waiter did not cancel"
+	msgWrongRetryOrState            = "wrong retry or state"
+	sampleADb                       = "a.db"
+	sampleApp                       = "app"
+	sampleCodeFixture               = "&code=fixture"
+	sampleExample                   = "example"
+	sampleExpired                   = "expired"
+	sampleLocked                    = "locked"
+	sampleLost                      = "lost"
+	sampleSecond                    = "second"
+	sampleUnsent                    = "unsent"
+	text401                         = "401"
+	text403                         = "403"
+	text429                         = "429"
+)

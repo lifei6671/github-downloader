@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -18,40 +19,40 @@ func TestCheckRingSeparatesFailedAndPending(t *testing.T) {
 			v.checks = ui.NewSignalFunc([]network.Check{}, nil)
 			v.checking = ui.NewSignal(false)
 			ui.Column().Style(pageFill).Children(v.checkRing)
-		}, 200, 200)
+		}, testDIP200, testDIP200)
 		t.Cleanup(tt.Close)
 		for _, tc := range []struct {
 			checked, passed int
 			want            string
 		}{
-			{0, 0, "----"}, {2, 1, "BR--"}, {4, 2, "BBRR"}, {4, 0, "RRRR"}, {4, 4, "BBBB"},
+			{sampleCount0, sampleCount0, sampleTestCheckRingSeparatesFailedAndPending}, {sampleCount2, sampleCount1, sampleBR}, {sampleCount4, sampleCount2, sampleBBRR}, {sampleCount4, sampleCount0, sampleRRRR}, {sampleCount4, sampleCount4, sampleBBBB},
 		} {
 			var checks []network.Check
 			for i, host := range network.DiagnosticHosts()[:tc.checked] {
-				c := network.Check{Host: host, Status: 200}
+				c := network.Check{Host: host, Status: http.StatusOK}
 				if i >= tc.passed {
 					c.Error = codeConnectionFailed
 				}
 				checks = append(checks, c)
 			}
-			v.checking.Set(tc.checked > 0 && tc.checked < 4)
+			v.checking.Set(tc.checked > wantCount0 && tc.checked < wantCount4)
 			v.checks.Set(checks)
 			tt.Frame()
 			img := tt.Image()
 			// Scan each quadrant diagonally, away from text and segment joins.
-			got := []byte("----")
-			for i, dir := range [][2]int{{1, -1}, {1, 1}, {-1, 1}, {-1, -1}} {
-				for d := 36; d < 65; d++ {
-					c := img.RGBAAt(100+dir[0]*d, 100+dir[1]*d)
-					if int(c.R)-int(c.B) > 40 {
-						got[i] = 'R'
-					} else if int(c.B)-int(c.R) > 40 {
-						got[i] = 'B'
+			got := []byte(sampleTestCheckRingSeparatesFailedAndPending)
+			for i, dir := range [][pairLength]int{{sampleCount1, -unitStep}, {sampleCount1, sampleCount1}, {-unitStep, sampleCount1}, {-unitStep, -unitStep}} {
+				for d := testDIP36; d < wantCount65; d++ {
+					c := img.RGBAAt(testDIP100+dir[firstIndex]*d, testDIP100+dir[secondIndex]*d)
+					if int(c.R)-int(c.B) > wantCount40 {
+						got[i] = sampleR
+					} else if int(c.B)-int(c.R) > wantCount40 {
+						got[i] = sampleB
 					}
 				}
 			}
 			if string(got) != tc.want {
-				t.Errorf("%d checked, %d passed: ring %s, want %s", tc.checked, tc.passed, got, tc.want)
+				t.Errorf(msgDCheckedDPassedRingSWant, tc.checked, tc.passed, got, tc.want)
 			}
 		}
 	}
@@ -76,7 +77,7 @@ func TestOverviewNavigationAndRealActions(t *testing.T) {
 	if enabled || v.mapping.Peek() {
 		t.Fatal(msgMappingToggleDidNotDispatchItsNewValue)
 	}
-	v.checks.Set([]network.Check{{Host: apiHost, Status: 200, Duration: 134 * time.Millisecond, At: time.Now()}})
+	v.checks.Set([]network.Check{{Host: apiHost, Status: http.StatusOK, Duration: testMilliseconds134 * time.Millisecond, At: time.Now()}})
 	tt.Frame()
 	click(t, tt, wantDiagnostics)
 	if !tt.HasText(wantDiagNormal) {
@@ -97,7 +98,7 @@ func TestOverviewNavigationAndRealActions(t *testing.T) {
 		t.Fatal(msgProxyPageLostReviewedService)
 	}
 	// The settings categories and main navigation remain reachable.
-	tt.Resize(820, 600)
+	tt.Resize(testDIP820, testDIP600)
 	tt.Frame()
 	click(t, tt, wantAbout)
 	if v.settingsTab.Peek() != keyAbout {
@@ -115,7 +116,7 @@ func TestUncheckedStatusAndSingleDiagnosticAction(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.page.Set(pageOverview)
 	tt.Frame()
-	if !tt.HasText(wantNotChecked) || tt.HasExactText("0/4") {
+	if !tt.HasText(wantNotChecked) || tt.HasExactText(sample04) {
 		t.Fatal(tt.Texts())
 	}
 	v.page.Set(pageDiagnostics)
@@ -134,7 +135,7 @@ func TestUncheckedStatusAndSingleDiagnosticAction(t *testing.T) {
 	}
 	v.page.Set(pageOverview)
 	tt.Frame()
-	if !tt.HasExactText("0/4") {
+	if !tt.HasExactText(sample04) {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -142,26 +143,26 @@ func TestUncheckedStatusAndSingleDiagnosticAction(t *testing.T) {
 func TestLatencyWindowAndDiagnosticComparison(t *testing.T) {
 	now := time.Now()
 	pts, summary := latencySeries(now, []network.Observation{
-		{Route: sourceSystemDNS, At: now.Add(-31 * time.Minute), Status: 200, Duration: time.Second},
-		{Route: sourceSystemDNS, At: now.Add(-time.Minute), Status: 200, Duration: 20 * time.Millisecond},
+		{Route: sourceSystemDNS, At: now.Add(-testMinutes31 * time.Minute), Status: http.StatusOK, Duration: time.Second},
+		{Route: sourceSystemDNS, At: now.Add(-time.Minute), Status: http.StatusOK, Duration: testMilliseconds20 * time.Millisecond},
 		{Route: sourceOfficialMapping, At: now, Error: testConnectTimeout},
-		{Route: sourceOfficialRedirect, At: now, Status: 302},
+		{Route: sourceOfficialRedirect, At: now, Status: http.StatusFound},
 	})
-	if len(pts) != 1 || pts[0].value != 20 || summary.total != 2 || summary.success != 1 {
+	if len(pts) != singleItem || pts[firstIndex].value != wantCount20 || summary.total != wantCount2 || summary.success != wantCount1 {
 		t.Fatal(pts, summary)
 	}
-	c := network.Check{Status: 200, Duration: 40 * time.Millisecond}
+	c := network.Check{Status: http.StatusOK, Duration: testMilliseconds40 * time.Millisecond}
 	if comparison([]network.Check{c}).value != emDash {
 		t.Fatal(msgImprovementWithoutBaseline)
 	}
-	c.Baseline = &network.Check{Status: 200, Duration: 100 * time.Millisecond}
+	c.Baseline = &network.Check{Status: http.StatusOK, Duration: testMilliseconds100 * time.Millisecond}
 	for _, tc := range []struct {
 		ms   int
 		want latencyComparison
 	}{
-		{40, latencyComparison{keyImprovement, test60, 1}},
-		{100, latencyComparison{keyLatencyChange, zeroPercent, 1}},
-		{447, latencyComparison{keyLatencyIncrease, test347, 1}},
+		{testDIP40, latencyComparison{keyImprovement, test60, sampleCount1}},
+		{testDIP100, latencyComparison{keyLatencyChange, zeroPercent, sampleCount1}},
+		{testDIP447, latencyComparison{keyLatencyIncrease, test347, sampleCount1}},
 	} {
 		c.Duration = time.Duration(tc.ms) * time.Millisecond
 		if got := comparison([]network.Check{c}); got != tc.want {
@@ -177,15 +178,15 @@ func TestLatencyWindowAndDiagnosticComparison(t *testing.T) {
 func TestRequestMetricsExcludeConnectionHopsAndDoNotCallTimeoutsResponses(t *testing.T) {
 	stats := requestStats([]network.Observation{
 		{Route: testConnectionAttempt, Error: testConnectOrTlsFailed},
-		{Route: sourceOfficialRedirect, Status: 302},
-		{Route: sourceOfficialMapping, Status: 200, Duration: 10 * time.Millisecond},
-		{Route: sourceSystemDNS, Status: 500, Duration: 30 * time.Millisecond},
-		{Route: sourceSystemDNS, Error: testRequestFailed, Duration: 8 * time.Second},
+		{Route: sourceOfficialRedirect, Status: http.StatusFound},
+		{Route: sourceOfficialMapping, Status: http.StatusOK, Duration: testMilliseconds10 * time.Millisecond},
+		{Route: sourceSystemDNS, Status: http.StatusInternalServerError, Duration: testMilliseconds30 * time.Millisecond},
+		{Route: sourceSystemDNS, Error: testRequestFailed, Duration: testSeconds8 * time.Second},
 	})
-	if stats.total != 3 || stats.success != 1 || stats.responded != 2 || stats.average != 20*time.Millisecond {
+	if stats.total != wantCount3 || stats.success != wantCount1 || stats.responded != wantCount2 || stats.average != testMilliseconds20*time.Millisecond {
 		t.Fatalf(msgMisleadingMetrics, stats)
 	}
-	if empty := requestStats(nil); empty.total != 0 || empty.responded != 0 {
+	if empty := requestStats(nil); empty.total != wantCount0 || empty.responded != wantCount0 {
 		t.Fatal(msgEmptyHistoryFabricatedSamples)
 	}
 }
@@ -200,7 +201,7 @@ func TestSourceValidityExpiresWithoutChangingSnapshot(t *testing.T) {
 	if !tt.HasText(wantSourceValid) {
 		t.Fatal(msgFreshSnapshotWasNotCurrent)
 	}
-	v.clock.Set(now.Add(2 * time.Hour))
+	v.clock.Set(now.Add(testHours2 * time.Hour))
 	tt.Frame()
 	if !tt.HasText(wantSourceStale) || tt.HasText(wantSourceValid) {
 		t.Fatal(msgSourceStateRemainedCurrentAfterExpiry)
@@ -239,12 +240,12 @@ func TestRelayRowsShowRealCheckAndCooldownWithoutEnablingFallback(t *testing.T) 
 	}
 	now := time.Now()
 	v.clock.Set(now)
-	v.relays.Set([]network.RelayStatus{{RelaySource: network.RelaySources()[0], RangeReadable: true}, {RelaySource: network.RelaySources()[1], CoolingUntil: now.Add(time.Minute)}})
+	v.relays.Set([]network.RelayStatus{{RelaySource: network.RelaySources()[firstIndex], RangeReadable: true}, {RelaySource: network.RelaySources()[secondIndex], CoolingUntil: now.Add(time.Minute)}})
 	tt.Frame()
 	if !tt.HasText(wantRelayRangeReadable) || v.relayStatusText(testGhProxyCdn) != testRelayRowsShowRealCheckAndCooldownWithoutEnablingFallback+now.Add(time.Minute).Format(clockSecondsLayout) {
 		t.Fatal(msgRealStatusNotRendered)
 	}
-	v.clock.Set(now.Add(2 * time.Minute))
+	v.clock.Set(now.Add(testMinutes2 * time.Minute))
 	tt.Frame()
 	if v.relayStatusText(testGhProxyCdn) != wantNotChecked {
 		t.Fatal(msgCooldownDidNotExpire)
@@ -252,21 +253,21 @@ func TestRelayRowsShowRealCheckAndCooldownWithoutEnablingFallback(t *testing.T) 
 }
 
 func TestSparseLatencySeries(t *testing.T) {
-	now := time.Date(2026, 12, 12, 17, 40, 0, 0, time.Local)
+	now := time.Date(timeField2026, timeField12, timeField12, timeField17, timeField40, timeField0, timeField0, time.Local)
 	obs := []network.Observation{
-		{At: now, Route: sourceSystemDNS, Status: 200, Duration: 80 * time.Millisecond},
-		{At: now.Add(-30 * time.Minute), Route: sourceOfficialMapping, Status: 200, Duration: 20 * time.Millisecond},
-		{At: now.Add(-30*time.Minute + time.Second), Route: sourceLocalPreference, Status: 200, Duration: 50 * time.Millisecond},
-		{At: now.Add(-10 * time.Minute), Route: sourceSystemDNS, Error: testRequestFailed},
-		{At: now.Add(time.Second), Route: sourceSystemDNS, Status: 200, Duration: time.Second},
+		{At: now, Route: sourceSystemDNS, Status: http.StatusOK, Duration: testMilliseconds80 * time.Millisecond},
+		{At: now.Add(-testMinutes30 * time.Minute), Route: sourceOfficialMapping, Status: http.StatusOK, Duration: testMilliseconds20 * time.Millisecond},
+		{At: now.Add(-testMinutes30*time.Minute + time.Second), Route: sourceLocalPreference, Status: http.StatusOK, Duration: testMilliseconds50 * time.Millisecond},
+		{At: now.Add(-testMinutes10 * time.Minute), Route: sourceSystemDNS, Error: testRequestFailed},
+		{At: now.Add(time.Second), Route: sourceSystemDNS, Status: http.StatusOK, Duration: time.Second},
 	}
 	pts, stats := latencySeries(now, obs)
-	if len(pts) != 2 || pts[0].value != 35 || pts[1].value != 80 || !pts[1].at.Equal(now) || stats.average != 50*time.Millisecond || stats.preferred != 2 || stats.total != 4 {
+	if len(pts) != wantCount2 || pts[firstIndex].value != wantCount35 || pts[secondIndex].value != wantCount80 || !pts[secondIndex].at.Equal(now) || stats.average != testMilliseconds50*time.Millisecond || stats.preferred != wantCount2 || stats.total != wantCount4 {
 		t.Fatal(pts, stats)
 	}
-	for _, values := range [][]sample{pts, {{value: 0.2}}, {{value: 34}, {value: 45}}, {{value: 28}, {value: 5473}}} {
+	for _, values := range [][]sample{pts, {{value: testRatio0p2}}, {{value: testDIP34}, {value: testDIP45}}, {{value: sampleCount28}, {value: testDIP5473}}} {
 		axis := chartRange(values, true)
-		if axis.low < 0 || axis.high <= axis.low || axis.low > values[0].value || axis.high < values[len(values)-1].value {
+		if axis.low < wantCount0 || axis.high <= axis.low || axis.low > values[firstIndex].value || axis.high < values[len(values)-lastIndexOffset].value {
 			t.Fatal(values, axis)
 		}
 	}
@@ -286,27 +287,27 @@ func TestOverviewUsesMeasuredRoutesAndConfiguredRelays(t *testing.T) {
 	tt.Frame()
 	populateSamples(v)
 	tt.Frame()
-	if got := v.domainRows(true); len(got) != 4 || got[0].origin != wantRouteBaseline || got[1].value != emDash || got[1].status != emDash {
+	if got := v.domainRows(true); len(got) != wantCount4 || got[firstIndex].origin != wantRouteBaseline || got[secondIndex].value != emDash || got[secondIndex].status != emDash {
 		t.Fatal(got)
 	}
 	checks := append([]network.Check(nil), v.checks.Peek()...)
-	checks[0].Route = sourceLocalPreference
-	checks[2].Route = sourceSystemDNS
-	checks[2].SyntheticDNS = true
-	checks[3].Route = sourceSystemDNS
-	checks[3].Error = testRequestFailed
+	checks[firstIndex].Route = sourceLocalPreference
+	checks[thirdIndex].Route = sourceSystemDNS
+	checks[thirdIndex].SyntheticDNS = true
+	checks[fourthIndex].Route = sourceSystemDNS
+	checks[fourthIndex].Error = testRequestFailed
 	v.checks.Set(checks)
 	tt.Frame()
-	if got := v.domainRows(false); len(got) != 4 || got[0].origin != wantLocalLive || got[1].origin != textHelloGitHub || got[2].status != emDash || got[3].status != emDash {
+	if got := v.domainRows(false); len(got) != wantCount4 || got[firstIndex].origin != wantLocalLive || got[secondIndex].origin != textHelloGitHub || got[thirdIndex].status != emDash || got[fourthIndex].status != emDash {
 		t.Fatal(got)
 	}
-	if got := v.domainRows(true); len(got) != 4 || got[0].origin != wantRouteBaseline || got[2].value != textTUNFakeIP || got[3].status != wantCheckFailed {
+	if got := v.domainRows(true); len(got) != wantCount4 || got[firstIndex].origin != wantRouteBaseline || got[thirdIndex].value != textTUNFakeIP || got[fourthIndex].status != wantCheckFailed {
 		t.Fatal(got)
 	}
 	if !tt.HasText(textTUNFakeIP) || !tt.HasText(wantRouteBaseline) {
 		t.Fatal(tt.Texts())
 	}
-	if got := v.relayRows(); len(got) != len(v.prefs.Peek().Relays) || got[0].status != wantFallbackDisabled {
+	if got := v.relayRows(); len(got) != len(v.prefs.Peek().Relays) || got[firstIndex].status != wantFallbackDisabled {
 		t.Fatal(got)
 	}
 	click(t, tt, network.RelayHost)
@@ -322,16 +323,16 @@ func TestSparseRouteGroupsAndRecheck(t *testing.T) {
 	v.page.Set(pageOverview)
 	v.checks.Set(nil)
 	hosts := v.hosts.Peek()
-	delete(hosts.Entries, network.DiagnosticHosts()[2])
+	delete(hosts.Entries, network.DiagnosticHosts()[thirdIndex])
 	v.hosts.Set(hosts)
-	tt.Resize(1280, 900)
+	tt.Resize(testDIP1280, testDIP900)
 	tt.Frame()
 	tt.Frame()
 	primary, p := tt.Find(v.tr(keyRoutePreferred)())
 	dns, d := tt.Find(v.tr(keyRouteDirect)())
 	relay, r := tt.Find(v.tr(keyDiagRelays)())
 	ipRows, dnsRows := v.domainRows(false), v.domainRows(true)
-	if len(ipRows) != 4 || len(dnsRows) != 4 || ipRows[2].value != emDash || ipRows[0].value == emDash {
+	if len(ipRows) != wantCount4 || len(dnsRows) != wantCount4 || ipRows[thirdIndex].value != emDash || ipRows[firstIndex].value == emDash {
 		t.Fatal(ipRows, dnsRows)
 	}
 	for i, host := range network.DiagnosticHosts() {
@@ -342,19 +343,32 @@ func TestSparseRouteGroupsAndRecheck(t *testing.T) {
 	if !p || !d || !r || dns.Y != primary.Y || relay.Y != primary.Y || dns.X <= primary.X || relay.X <= dns.X {
 		t.Fatal(primary, dns, relay)
 	}
-	current := original[2]
+	current := original[thirdIndex]
 	current.Route = sourceSystemDNS
 	current.Baseline = nil
 	updated := withCheck(original, current)
-	if len(updated) != 4 || original[2].Route == current.Route || updated[2] != current || updated[0] != original[0] {
+	if len(updated) != wantCount4 || original[thirdIndex].Route == current.Route || updated[thirdIndex] != current || updated[firstIndex] != original[firstIndex] {
 		t.Fatal(updated)
 	}
-	v.checks.Set(withCheck(updated, network.Check{Host: network.ArchiveHost, Status: 200, At: v.clock.Peek()}))
-	v.clock.Set(v.clock.Peek().Add(24 * time.Hour))
+	v.checks.Set(withCheck(updated, network.Check{Host: network.ArchiveHost, Status: http.StatusOK, At: v.clock.Peek()}))
+	v.clock.Set(v.clock.Peek().Add(testHours24 * time.Hour))
 	tt.Frame()
 	tt.Frame()
 	after, _ := tt.Find(v.tr(keyRouteDirect)())
-	if after.X != dns.X || after.Y != dns.Y || !tt.HasText(test44) || !tt.HasText(date(current.At)) || len(v.domainRows(true)) != 4 {
+	if after.X != dns.X || after.Y != dns.Y || !tt.HasText(test44) || !tt.HasText(date(current.At)) || len(v.domainRows(true)) != wantCount4 {
 		t.Fatal(dns, tt.Texts())
 	}
 }
+
+const (
+	msgDCheckedDPassedRingSWant                  = "%d checked, %d passed: ring %s, want %s"
+	sample04                                     = "0/4"
+	sampleB                                      = 'B'
+	sampleBBBB                                   = "BBBB"
+	sampleBBRR                                   = "BBRR"
+	sampleBR                                     = "BR--"
+	sampleR                                      = 'R'
+	sampleRRRR                                   = "RRRR"
+	sampleTestCheckRingSeparatesFailedAndPending = "----"
+	timeField40                                  = 40
+)

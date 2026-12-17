@@ -14,12 +14,12 @@ func TestPersistenceAndProcessExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Put(context.Background(), testSample, map[string]int{testN: 7}); err != nil {
+	if err = db.Put(context.Background(), testSample, map[string]int{testN: sampleCount7}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(expected string) {
 		t.Helper()
-		cmd := exec.Command(os.Args[0], testTestRunTestStoreLockChild)
+		cmd := exec.Command(os.Args[firstIndex], testTestRunTestStoreLockChild)
 		cmd.Env = append(os.Environ(), envStoreTESTPATH+path, envStoreTESTExpect+expected)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf(msgChild, output, err)
@@ -40,7 +40,7 @@ func TestPersistenceAndProcessExclusion(t *testing.T) {
 		}
 	}()
 	var value map[string]int
-	if err = db.Get(context.Background(), testSample, &value); err != nil || value[testN] != 7 {
+	if err = db.Get(context.Background(), testSample, &value); err != nil || value[testN] != wantCount7 {
 		t.Fatalf(msgLostDurableSetting, value, err)
 	}
 }

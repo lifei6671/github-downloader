@@ -6,7 +6,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
@@ -49,10 +48,11 @@ func (a *App) Recent(ctx context.Context) ([]string, error) {
 func (a *App) LookupRelease(ctx context.Context, q github.Query, refresh bool) (github.Release, error) {
 	if !refresh {
 		cached, ok := a.GitHub.CachedRelease(ctx, q)
-		age := time.Since(cached.FetchedAt)
-		if ok && cached.ID > 0 && age >= 0 && age < 15*time.Minute {
+		if ok && cached.ID > unsetID && a.GitHub.PreviewFresh(ctx, q.Owner, q.Repo, cached.FetchedAt) {
 			return cached, nil
 		}
+	} else if err := a.GitHub.InvalidateReleasePreview(ctx, q.Owner, q.Repo); err != nil {
+		return github.Release{}, err
 	}
 	return a.GitHub.Fetch(ctx, q)
 }
@@ -70,5 +70,9 @@ func (a *App) Query(ctx context.Context, q github.Query, refresh bool) (github.R
 	path := q.Owner + slash + q.Repo
 	list = slices.DeleteFunc(list, func(v string) bool { return strings.EqualFold(v, path) })
 	list = append([]string{path}, list...)
-	return r, a.Store.Put(ctx, recentQueriesKey, list[:min(len(list), 6)])
+	return r, a.Store.Put(ctx, recentQueriesKey, list[:min(len(list), recentQueryLimit)])
 }
+
+const (
+	recentQueryLimit = 6
+)

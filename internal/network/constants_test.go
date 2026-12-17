@@ -293,3 +293,84 @@ const (
 	testShouldNotRestartKnownFailedStream                         = "should not restart known failed stream"
 	testXTest                                                     = "X-Test"
 )
+
+// Shared fixtures
+const (
+	sampleGET = "GET"
+	sampleX   = "x"
+	text5000  = "5000"
+)
+
+// Shared values
+const (
+	fourthIndex = 3
+	thirdIndex  = 2
+	unitStep    = 1
+)
+
+// Test inputs and expectations
+const (
+	sampleCount0 = 0
+	sampleCount1 = 1
+	sampleCount2 = 2
+	sampleCount3 = 3
+	sampleCount5 = 5
+	sampleCount6 = 6
+
+	sampleCount12 = 12
+
+	sampleCount27  = 27
+	sampleCount30  = 30
+	sampleCount45  = 45
+	sampleCount60  = 60
+	sampleCount64  = 64
+	sampleCount77  = 77
+	sampleCount100 = 100
+	sampleCount101 = 101
+	sampleCount123 = 123
+	sampleCount150 = 150
+
+	sampleCount234       = 234
+	sampleCount300       = 300
+	sampleSize512        = 512
+	sampleSize2048       = 2048
+	sampleSize16384      = 16384
+	sampleSize65537      = 65537
+	sampleSize1700000000 = 1700000000
+	testMilliseconds2    = 2
+	testMilliseconds10   = 10
+	testMilliseconds20   = 20
+	testMilliseconds40   = 40
+	testMilliseconds50   = 50
+	testMilliseconds80   = 80
+	testMilliseconds81   = 81
+	testMilliseconds90   = 90
+	testMilliseconds100  = 100
+	testMilliseconds500  = 500
+	testMinutes2         = 2
+	testMinutes3         = 3
+	testMinutes29        = 29
+	testMinutes30        = 30
+	testSeconds5         = 5
+	testSeconds8         = 8
+	testSeconds27        = 27
+	testSeconds30        = 30
+	testSeconds45        = 45
+	testSeconds55        = 55
+	testSeconds90        = 90
+	testSeconds120       = 120
+	wantCount0           = 0
+	wantCount1           = 1
+	wantCount2           = 2
+	wantCount3           = 3
+	wantCount4           = 4
+	wantCount5           = 5
+	wantCount6           = 6
+	wantCount7           = 7
+	wantCount15          = 15
+	wantCount100         = 100
+	wantCount101         = 101
+	wantCount102         = 102
+	wantCount129         = 129
+	wantCount250         = 250
+)

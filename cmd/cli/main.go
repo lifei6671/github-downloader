@@ -19,11 +19,11 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+	if err := run(os.Args[secondIndex:], os.Stdout, os.Stderr); err != nil {
 		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
-			os.Exit(2)
+			os.Exit(usageExitCode)
 		}
-		os.Exit(1)
+		os.Exit(failureExitCode)
 	}
 }
 
@@ -37,7 +37,7 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 		return err
 	}
 	args = flags.Args()
-	if len(args) == 0 {
+	if len(args) == emptyCount {
 		return errors.New(tr(keyCliUsage))
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -49,43 +49,43 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 	defer func() { result = errors.Join(result, a.Close()) }()
 	jsonOut := json.NewEncoder(out)
 	jsonOut.SetIndent(emptyString, doubleSpace)
-	if args[0] == commandHosts {
+	if args[commandIndex] == commandHosts {
 		if err := a.Hosts.Refresh(ctx); err != nil {
 			return err
 		}
 		return jsonOut.Encode(a.Hosts.Snapshot())
 	}
-	if args[0] == commandTasks {
+	if args[commandIndex] == commandTasks {
 		return jsonOut.Encode(a.Downloads.Tasks())
 	}
-	if args[0] == commandFallback {
-		if len(args) == 2 && (args[1] == optionOn || args[1] == optionOff) {
-			if err := a.SetFallback(ctx, args[1] == optionOn); err != nil {
+	if args[commandIndex] == commandFallback {
+		if len(args) == singleArgCount && (args[firstArgIndex] == optionOn || args[firstArgIndex] == optionOff) {
+			if err := a.SetFallback(ctx, args[firstArgIndex] == optionOn); err != nil {
 				return err
 			}
-		} else if len(args) != 1 {
+		} else if len(args) != singleItem {
 			return errors.New(tr(keyCliFallbackArgs))
 		}
 		return jsonOut.Encode(map[string]any{fieldID: network.RelayID, fieldEnabled: a.Network.FallbackEnabled(), fieldCapability: capabilityReleaseAsset, fieldRequiresSHA256: true, fieldPolicyURL: network.RelayPolicyURL, fieldSources: a.Network.RelayStatuses()})
 	}
-	if args[0] == commandRelayTest {
-		if len(args) != 2 {
+	if args[commandIndex] == commandRelayTest {
+		if len(args) != singleArgCount {
 			return errors.New(tr(keyCliRelayTestArgs))
 		}
-		err := a.Network.ProbeRelay(ctx, args[1])
+		err := a.Network.ProbeRelay(ctx, args[firstArgIndex])
 		if outputErr := jsonOut.Encode(a.Network.RelayStatuses()); outputErr != nil {
 			return errors.Join(err, outputErr)
 		}
 		return err
 	}
-	if args[0] == commandCandidate {
-		if len(args) < 3 {
+	if args[commandIndex] == commandCandidate {
+		if len(args) < overrideMinArgs {
 			return errors.New(tr(keyCliCandidateArgs))
 		}
-		if err := a.Hosts.Override(ctx, args[1], args[2:]); err != nil {
+		if err := a.Hosts.Override(ctx, args[firstArgIndex], args[overrideIPsIndex:]); err != nil {
 			return err
 		}
-		return jsonOut.Encode(map[string]any{fieldHost: args[1], fieldIPs: args[2:], fieldExpiresIn: candidateLifetime})
+		return jsonOut.Encode(map[string]any{fieldHost: args[firstArgIndex], fieldIPs: args[overrideIPsIndex:], fieldExpiresIn: candidateLifetime})
 	}
 	if a.MappingDue() {
 		if err := a.Hosts.Refresh(ctx); err != nil {
@@ -94,12 +94,12 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 			}
 		}
 	}
-	switch args[0] {
+	switch args[commandIndex] {
 	case commandRelease:
-		if len(args) != 2 {
+		if len(args) != singleArgCount {
 			return errors.New(tr(keyCliReleaseArgs))
 		}
-		q, err := github.Parse(args[1])
+		q, err := github.Parse(args[firstArgIndex])
 		if err != nil {
 			return err
 		}
@@ -109,18 +109,18 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 		}
 		return jsonOut.Encode(release)
 	case commandDownload:
-		if len(args) < 3 || len(args) > 4 {
+		if len(args) < downloadMinArgs || len(args) > downloadMaxArgs {
 			return errors.New(tr(keyCliDownloadArgs))
 		}
-		q, err := github.Parse(args[1])
+		q, err := github.Parse(args[firstArgIndex])
 		if err != nil || q.AssetURL == emptyString {
 			return errors.New(tr(keyCliAssetUrl))
 		}
-		r := downloader.Resource{URL: q.AssetURL, Size: -1}
-		if len(args) == 4 {
-			r.SHA256 = strings.TrimPrefix(args[3], sha256Prefix)
+		r := downloader.Resource{URL: q.AssetURL, Size: unknownSize}
+		if len(args) == downloadMaxArgs {
+			r.SHA256 = strings.TrimPrefix(args[digestArgIndex], sha256Prefix)
 		}
-		task, err := a.Downloads.Enqueue(ctx, r, args[2])
+		task, err := a.Downloads.Enqueue(ctx, r, args[directoryArgIndex])
 		if err != nil {
 			return err
 		}
@@ -134,20 +134,35 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 			return err
 		}
 	case commandResume:
-		if len(args) != 2 {
+		if len(args) != singleArgCount {
 			return errors.New(tr(keyCliResumeArgs))
 		}
-		if err := a.Downloads.Run(ctx, args[1], nil); err != nil {
+		if err := a.Downloads.Run(ctx, args[firstArgIndex], nil); err != nil {
 			return err
 		}
-		if err := a.FinishDownload(ctx, args[1]); err != nil {
+		if err := a.FinishDownload(ctx, args[firstArgIndex]); err != nil {
 			return err
 		}
 	default:
-		return errors.New(tr(keyCliUnknown) + space + args[0])
+		return errors.New(tr(keyCliUnknown) + space + args[commandIndex])
 	}
 	return jsonOut.Encode(struct {
 		Tasks       []downloader.Task `json:"tasks"`
 		Diagnostics any               `json:"diagnostics"`
 	}{a.Downloads.Tasks(), a.Network.Observations()})
 }
+
+const (
+	commandIndex      = 0
+	digestArgIndex    = 3
+	directoryArgIndex = 2
+	downloadMaxArgs   = 4
+	downloadMinArgs   = 3
+	failureExitCode   = 1
+	firstArgIndex     = 1
+	overrideIPsIndex  = 2
+	overrideMinArgs   = 3
+	singleArgCount    = 2
+	unknownSize       = -1
+	usageExitCode     = 2
+)

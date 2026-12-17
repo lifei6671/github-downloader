@@ -13,6 +13,10 @@ var raiseSans []byte
 // Register once before any window measures text, including the tray preview.
 func init() {
 	if err := ui.RegisterFont(raiseSans, raiseSansFamily); err != nil {
-		log.Printf("register Raise Sans, using system fonts: %v", err)
+		log.Printf(fontRegistrationErrorFormat, err)
 	}
 }
+
+const (
+	fontRegistrationErrorFormat = "register Raise Sans, using system fonts: %v"
+)

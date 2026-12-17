@@ -32,59 +32,59 @@ func (s *Service) NewAccountTransport() *AccountTransport {
 		DisableKeepAlives:      true,
 		Protocols:              new(http.Protocols),
 		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout:    5 * time.Second,
-		ResponseHeaderTimeout:  10 * time.Second,
-		MaxResponseHeaderBytes: 64 << 10,
+		TLSHandshakeTimeout:    handshakeSeconds * time.Second,
+		ResponseHeaderTimeout:  responseHeaderSeconds * time.Second,
+		MaxResponseHeaderBytes: headerLimitKiB << kibShift,
 	}
 	t.Protocols.SetHTTP1(true)
 	return &AccountTransport{s, t}
 }
 
-var ErrOAuthTransport = errors.New("OAuth request failed or result unknown")
+var ErrOAuthTransport = errors.New(errMsgOAuthRequest)
 
 func (p *AccountTransport) Token(ctx context.Context, form url.Values) ([]byte, int, error) {
-	return p.send(ctx, "https://github.com/login/oauth/access_token", form, "", "application/json", 64<<10, nil)
+	return p.send(ctx, tokenURL, form, emptyString, jsonMediaType, accountLimitKiB<<kibShift, nil)
 }
 
 func (p *AccountTransport) User(ctx context.Context, token string) ([]byte, int, error) {
 	// Before /user there is no trusted account ID. Keep this response out
 	// of the anonymous allowance, then associate it with the verified ID.
 	h := make(http.Header)
-	data, status, err := p.send(context.WithValue(ctx, principalKey{}, int64(-1)), "https://api.github.com/user", nil, token, "application/vnd.github+json", 64<<10, h)
+	data, status, err := p.send(context.WithValue(ctx, principalKey{}, int64(unknownPrincipal)), userURL, nil, token, accountJSON, accountLimitKiB<<kibShift, h)
 	var user struct{ ID int64 }
-	if err == nil && status == 200 && json.Unmarshal(data, &user) == nil && user.ID > 0 {
+	if err == nil && status == http.StatusOK && json.Unmarshal(data, &user) == nil && user.ID > unsetID {
 		p.service.budget.observeFor(user.ID, apiHost, &http.Response{Header: h, StatusCode: status}, time.Now())
 	}
 	return data, status, err
 }
 
 func (p *AccountTransport) StarSample(ctx context.Context, token string) ([]byte, int, error) {
-	return p.send(context.WithValue(ctx, principalKey{}, int64(-1)), "https://api.github.com/user/starred?per_page=100&page=1&sort=created&direction=desc", nil, token, "application/vnd.github.star+json", 16<<20, nil)
+	return p.send(context.WithValue(ctx, principalKey{}, int64(unknownPrincipal)), starURL, nil, token, starredJSON, starLimitMiB<<mibShift, nil)
 }
 
-func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.Values, token, accept string, limit int64, out http.Header) ([]byte, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.Values, token string, accept accountMediaType, limit int64, out http.Header) ([]byte, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, accountTimeoutSeconds*time.Second)
 	defer cancel()
 	method := http.MethodGet
 	var body io.Reader
 	if form != nil {
 		method = http.MethodPost
 		body = strings.NewReader(form.Encode())
-	} else if token == "" {
-		return nil, 0, ErrOAuthTransport
+	} else if token == emptyString {
+		return nil, noHTTPStatus, ErrOAuthTransport
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return nil, 0, ErrOAuthTransport
+		return nil, noHTTPStatus, ErrOAuthTransport
 	}
 	req.GetBody = nil
-	req.Header.Set(headerAccept, accept)
+	req.Header.Set(headerAccept, string(accept))
 	req.Header.Set(headerUserAgent, userAgent)
 	if method == http.MethodPost {
-		req.Header.Set(headerContentType, "application/x-www-form-urlencoded")
+		req.Header.Set(headerContentType, formMediaType)
 	} else {
-		req.Header.Set(headerAuthorization, "Bearer "+token)
-		req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
+		req.Header.Set(headerAuthorization, bearerPrefix+token)
+		req.Header.Set(headerAPIVersion, githubAPIVersion)
 	}
 	var connected atomic.Bool
 	if form != nil {
@@ -94,37 +94,73 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	if err != nil {
 		if errors.Is(err, ErrBudget) {
 			if errors.Is(err, ErrBackgroundBudget) {
-				return nil, 0, backgroundLimit(RetryAt(err))
+				return nil, noHTTPStatus, backgroundLimit(RetryAt(err))
 			}
-			return nil, 0, &budgetError{RetryAt(err)}
+			return nil, noHTTPStatus, &budgetError{RetryAt(err)}
 		}
 		if form != nil && !connected.Load() {
-			return nil, 0, ErrNotSent
+			return nil, noHTTPStatus, ErrNotSent
 		}
 		if ctx.Err() != nil {
-			return nil, 0, ctx.Err()
+			return nil, noHTTPStatus, ctx.Err()
 		}
-		return nil, 0, ErrOAuthTransport
+		return nil, noHTTPStatus, ErrOAuthTransport
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if res.Body.Close() != nil || err != nil || int64(len(data)) > limit {
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit+overflowByte))
+	if res.Body.Close() != nil || err != nil {
 		return nil, res.StatusCode, ErrOAuthTransport
 	}
-	if res.StatusCode/100 == 3 {
+	if int64(len(data)) > limit {
+		if ctx.Value(subscriptionRequest{}) != nil && res.StatusCode == http.StatusOK {
+			return nil, res.StatusCode, ErrSubscriptionPageSize
+		}
+		return nil, res.StatusCode, ErrOAuthTransport
+	}
+	if res.StatusCode/statusClassDivisor == redirectClass {
 		return nil, res.StatusCode, ErrAccountEndpoint
 	}
-	if method == http.MethodGet && res.StatusCode == 200 && res.Header.Get("X-GitHub-Api-Version-Selected") != "2026-03-10" {
-		return nil, res.StatusCode, errors.New("unexpected GitHub API version")
+	if method == http.MethodGet && res.StatusCode == http.StatusOK && res.Header.Get(headerSelectedVersion) != githubAPIVersion {
+		return nil, res.StatusCode, errors.New(errMsgAPIVersion)
 	}
-	if scope := res.Header.Get("X-OAuth-Scopes"); scope != "" && scope != "offline_access" {
-		return nil, res.StatusCode, errors.New("unexpected account scopes")
+	if scope := res.Header.Get(headerScopes); scope != emptyString && scope != offlineScope {
+		return nil, res.StatusCode, errors.New(errMsgScopes)
 	}
 	if out != nil {
-		for _, k := range []string{"Link", "Retry-After", "X-RateLimit-Remaining", "X-RateLimit-Limit", "X-RateLimit-Used", "X-RateLimit-Reset", "X-RateLimit-Resource"} {
-			if v := res.Header.Values(k); len(v) > 0 {
+		for _, k := range []string{headerLink, headerRetryAfter, headerXRateLimitRemaining, headerXRateLimitLimit, headerXRateLimitUsed, headerXRateLimitReset, headerXRateLimitResource} {
+			if v := res.Header.Values(k); len(v) > emptyCount {
 				out[http.CanonicalHeaderKey(k)] = v
 			}
 		}
 	}
 	return data, res.StatusCode, nil
 }
+
+const (
+	accountLimitKiB       = 64
+	accountTimeoutSeconds = 15
+	bearerPrefix          = "Bearer "
+	errMsgAPIVersion      = "unexpected GitHub API version"
+	errMsgOAuthRequest    = "OAuth request failed or result unknown"
+	errMsgScopes          = "unexpected account scopes"
+	formMediaType         = "application/x-www-form-urlencoded"
+	githubAPIVersion      = "2026-03-10"
+
+	headerAPIVersion = "X-GitHub-Api-Version"
+
+	headerLink                                = "Link"
+	headerScopes                              = "X-OAuth-Scopes"
+	headerSelectedVersion                     = "X-GitHub-Api-Version-Selected"
+	headerXRateLimitLimit                     = "X-RateLimit-Limit"
+	headerXRateLimitResource                  = "X-RateLimit-Resource"
+	headerXRateLimitUsed                      = "X-RateLimit-Used"
+	jsonMediaType            accountMediaType = "application/json"
+	offlineScope                              = "offline_access"
+	redirectClass                             = 3
+
+	starLimitMiB       = 16
+	starURL            = "https://api.github.com/user/starred?per_page=100&page=1&sort=created&direction=desc"
+	statusClassDivisor = 100
+	tokenURL           = "https://github.com/login/oauth/access_token"
+	unknownPrincipal   = -1
+	userURL            = "https://api.github.com/user"
+)

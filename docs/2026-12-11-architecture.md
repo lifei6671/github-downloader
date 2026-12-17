@@ -115,7 +115,7 @@ HelloGitHub 为固定默认映射数据源，由独立 HTTPS 客户端刷新；�
 
 ## 7. 应用库扩展
 
-「我的应用」使用 App 组装的共享 Store、GitHub Client、NetworkService 和下载完成记录。新增仓库级历史视图与统一元数据刷新调度；以现有 settings/tasks JSON 存储为迁移基线，按实际查询需求新增表，不改变连续前缀检查点协议。仓库 ID 优先去重，未知字段允许为空。应用库后台刷新采用官方 latest 网页轻量检查、低频 REST 核对、缓存优先及共享请求预算，当前附件回退服务不承担元数据请求。生命周期、迁移、版本状态及接口见 [我的应用](2026-12-12-application-library.md)。
+「我的应用」使用 App 组装的共享 Store、GitHub Client、NetworkService 和下载完成记录。新增仓库级历史视图与统一元数据刷新调度；以现有 settings/tasks JSON 存储为迁移基线，按实际查询需求新增表，不改变连续前缀检查点协议。仓库 ID 优先去重。SQLite v7 的业务表全部采用非空列，未知值编码见[数据盘点](2026-12-12-ui-data-inventory.md#storage)。应用库后台刷新采用官方 latest 网页轻量检查、低频 REST 核对、缓存优先及共享请求预算，当前附件回退服务不承担元数据请求。生命周期、迁移、版本状态及接口见 [我的应用](2026-12-12-application-library.md)。
 
 ### 可选 GitHub 账号与收藏导入
 
@@ -132,3 +132,9 @@ HelloGitHub 为固定默认映射数据源，由独立 HTTPS 客户端刷新；�
 - https://pkg.go.dev/net/http
 - https://www.rfc-editor.org/rfc/rfc9110
 - https://sqlite.org/wal.html
+
+## 2026-12-15 发行版订阅与自动下载
+
+`internal/assetmatch` 负责纯本地匹配，`internal/github` 通过共享网络层核实公开仓库、发行版与附件分页。`internal/app` 在应用库的检查锁内调度订阅和已批准的历史作业，按 SQLite 游标继续。`internal/downloader` 统一处理手动与自动任务，`internal/store` 在入队事务中复核授权并绑定任务。界面只接收结果和发起操作。
+
+详见[技术方案](2026-12-15-release-subscription-auto-download.md)和[执行计划与验收记录](2026-12-15-release-subscription-auto-download-plan.md#records)。

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -25,22 +26,22 @@ import (
 
 const service = "com.lifei6671.githubdownloader.oauth-probe"
 
-var errStore = errors.New("credential storage check failed")
-var errCleanup = errors.New("remove temporary OAuth probe credential from system keyring")
+var errStore = errors.New(errMsgStorageCheck)
+var errCleanup = errors.New(errMsgCleanup)
 
 func main() {
-	live := flag.Bool("live", false, "run two interactive authorizations and verify manual revocation")
-	storage := flag.Bool("storage", false, "check the OS keyring with synthetic records only")
+	live := flag.Bool(flagLive, false, helpLive)
+	storage := flag.Bool(flagStorage, false, helpStorage)
 	flag.Parse()
 	if *live == *storage {
 		flag.Usage()
-		os.Exit(2)
+		os.Exit(usageExitCode)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var err error
 	if *live {
-		result := make(chan error, 1)
+		result := make(chan error, signalBuffer)
 		mygo.App.WhenReady(func() {
 			go func() {
 				result <- run(ctx, true)
@@ -61,8 +62,8 @@ func main() {
 		err = run(ctx, false)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "FAIL:", err)
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, failPrefix, err)
+		os.Exit(failureExitCode)
 	}
 }
 
@@ -70,11 +71,11 @@ func run(ctx context.Context, live bool) error {
 	if err := checkStorage(); err != nil {
 		return err
 	}
-	fmt.Println("PASS native keyring write, replace, read and delete")
+	fmt.Println(passStorage)
 	if !live {
 		return nil
 	}
-	data, err := os.ReadFile(".github-oauth.local.json")
+	data, err := os.ReadFile(oauthFile)
 	var cfg auth.Config
 	if err != nil || json.Unmarshal(data, &cfg) != nil || !cfg.Valid() {
 		return auth.ErrConfig
@@ -84,19 +85,19 @@ func run(ctx context.Context, live bool) error {
 	p := s.NewAccountTransport()
 	var pair auth.Pair
 	var previous string
-	for round := 1; round <= 2; round++ {
-		fmt.Printf("Waiting for browser authorization %d/2\n", round)
-		err = cfg.Authorize(ctx, "zh-Hans", mygo.Shell.OpenExternal, func(ctx context.Context, form url.Values) error {
-			redirect := form.Get("redirect_uri")
+	for round := firstRound; round <= authorizationRounds; round++ {
+		fmt.Printf(waitingFormat, round)
+		err = cfg.Authorize(ctx, languageChinese, mygo.Shell.OpenExternal, func(ctx context.Context, form url.Values) error {
+			redirect := form.Get(paramRedirectURI)
 			if redirect == previous {
-				return errors.New("callback port reused")
+				return errors.New(errMsgPortReused)
 			}
 			previous = redirect
 			next, err := cfg.Exchange(ctx, p, form)
 			if err != nil {
-				return fmt.Errorf("exchange: %w", err)
+				return fmt.Errorf(exchangeErrorFormat, err)
 			}
-			if pair.AccountID != 0 && next.AccountID != pair.AccountID {
+			if pair.AccountID != unsetID && next.AccountID != pair.AccountID {
 				return auth.ErrIdentity
 			}
 			if err = checkPair(next); err != nil {
@@ -108,52 +109,52 @@ func run(ctx context.Context, live bool) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("PASS %d/2 user, PKCE, no business scopes, expiry %s / %s, keyring round trip\n", round, time.Until(pair.ExpiresAt).Round(time.Minute), time.Until(pair.RefreshExpiresAt).Round(time.Hour))
-		if round == 1 {
+		fmt.Printf(passExchangeFormat, round, time.Until(pair.ExpiresAt).Round(time.Minute), time.Until(pair.RefreshExpiresAt).Round(time.Hour))
+		if round == firstRound {
 			if err = stars(ctx, p, pair.Access); err != nil {
 				return err
 			}
 			next, err := cfg.Rotate(ctx, p, pair)
 			if err != nil {
-				return fmt.Errorf("rotation: %w", err)
+				return fmt.Errorf(rotationErrorFormat, err)
 			}
 			if err = checkPair(next); err != nil {
 				return err
 			}
-			if _, status, err := p.User(ctx, pair.Access); err != nil || status != 401 {
-				return fmt.Errorf("previous access token: expected HTTP 401, got %d", status)
+			if _, status, err := p.User(ctx, pair.Access); err != nil || status != http.StatusUnauthorized {
+				return fmt.Errorf(previousTokenErrorFormat, status)
 			}
 			pair = next
-			fmt.Println("PASS rotated pair, same account, previous access rejected")
+			fmt.Println(passRotation)
 		}
 	}
-	fmt.Println("PASS distinct ports. Revoke only the test grant in the GitHub settings tab within 5 minutes.")
-	if mygo.Shell.OpenExternal("https://github.com/settings/connections/applications/"+cfg.ID) != nil {
+	fmt.Println(revokePrompt)
+	if mygo.Shell.OpenExternal(connectionsURL+cfg.ID) != nil {
 		return auth.ErrBrowser
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, revokeWaitMinutes*time.Minute)
 	defer cancel()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(15 * time.Second):
+		case <-time.After(revokePollSeconds * time.Second):
 		}
 		_, status, err := p.User(ctx, pair.Access)
 		if err != nil {
 			return err
 		}
-		if status == 200 {
+		if status == http.StatusOK {
 			continue
 		}
-		if status != 401 {
-			return fmt.Errorf("revocation: unexpected HTTP %d", status)
+		if status != http.StatusUnauthorized {
+			return fmt.Errorf(revocationErrorFormat, status)
 		}
 		_, err = cfg.Rotate(ctx, p, pair)
 		if !errors.Is(err, auth.ErrRefresh) {
-			return errors.New("revoked refresh token rejection not confirmed")
+			return errors.New(errMsgRefreshRejection)
 		}
-		fmt.Println("PASS revoked access HTTP 401 and refresh rejected")
+		fmt.Println(passRevoke)
 		return nil
 	}
 }
@@ -171,19 +172,19 @@ func stars(ctx context.Context, p *network.AccountTransport, token string) error
 			Visibility string
 		}
 	}
-	if status != 200 || json.Unmarshal(data, &items) != nil || items == nil || len(items) > 100 {
-		return fmt.Errorf("star sample: invalid response (HTTP %d)", status)
+	if status != http.StatusOK || json.Unmarshal(data, &items) != nil || items == nil || len(items) > starPageSize {
+		return fmt.Errorf(starErrorFormat, status)
 	}
 	public := false
 	for _, v := range items {
-		if v.Repo.ID > 0 && v.Repo.Private != nil && !*v.Repo.Private && v.Repo.Visibility == "public" && !v.At.IsZero() {
+		if v.Repo.ID > unsetID && v.Repo.Private != nil && !*v.Repo.Private && v.Repo.Visibility == publicVisibility && !v.At.IsZero() {
 			public = true
 		}
 	}
 	if !public {
-		return errors.New("no verified public star in sample")
+		return errors.New(errMsgNoPublicStar)
 	}
-	fmt.Println("PASS API 2026-03-10 and authenticated public Star sample")
+	fmt.Println(passStar)
 	return nil
 }
 
@@ -192,17 +193,17 @@ func checkPair(pair auth.Pair) error {
 	if err != nil {
 		return errStore
 	}
-	key := fmt.Sprintf("%s:%d:%s", pair.ClientID, pair.AccountID, rand.Text())
+	key := fmt.Sprintf(credentialKeyFormat, pair.ClientID, pair.AccountID, rand.Text())
 	return roundTrip(key, []string{string(data)})
 }
 
 func checkStorage() error {
 	key := rand.Text()
-	if err := roundTrip(key, []string{rand.Text(), strings.Repeat("x", 2560)}); err != nil {
+	if err := roundTrip(key, []string{rand.Text(), strings.Repeat(padding, windowsCredentialLimit)}); err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
-		err := keyring.Set(service, key, strings.Repeat("x", 2561))
+	if runtime.GOOS == systemWindows {
+		err := keyring.Set(service, key, strings.Repeat(padding, oversizedCredentialLength))
 		if err == nil {
 			if keyring.Delete(service, key) != nil {
 				return errCleanup
@@ -220,7 +221,7 @@ func roundTrip(key string, values []string) (result error) {
 		if keyring.Set(service, key, value) != nil {
 			return errStore
 		}
-		if i == 0 {
+		if i == firstIndex {
 			defer func() {
 				if keyring.Delete(service, key) != nil {
 					result = errCleanup
@@ -238,3 +239,45 @@ func roundTrip(key string, values []string) (result error) {
 	}
 	return nil
 }
+
+const (
+	authorizationRounds       = 2
+	connectionsURL            = "https://github.com/settings/connections/applications/"
+	credentialKeyFormat       = "%s:%d:%s"
+	errMsgCleanup             = "remove temporary OAuth probe credential from system keyring"
+	errMsgNoPublicStar        = "no verified public star in sample"
+	errMsgPortReused          = "callback port reused"
+	errMsgRefreshRejection    = "revoked refresh token rejection not confirmed"
+	errMsgStorageCheck        = "credential storage check failed"
+	exchangeErrorFormat       = "exchange: %w"
+	failPrefix                = "FAIL:"
+	failureExitCode           = 1
+	firstRound                = 1
+	flagLive                  = "live"
+	flagStorage               = "storage"
+	helpLive                  = "run two interactive authorizations and verify manual revocation"
+	helpStorage               = "check the OS keyring with synthetic records only"
+	languageChinese           = "zh-Hans"
+	oauthFile                 = ".github-oauth.local.json"
+	oversizedCredentialLength = 2561
+	padding                   = "x"
+	paramRedirectURI          = "redirect_uri"
+	passExchangeFormat        = "PASS %d/2 user, PKCE, no business scopes, expiry %s / %s, keyring round trip\n"
+	passRevoke                = "PASS revoked access HTTP 401 and refresh rejected"
+	passRotation              = "PASS rotated pair, same account, previous access rejected"
+	passStar                  = "PASS API 2026-03-10 and authenticated public Star sample"
+	passStorage               = "PASS native keyring write, replace, read and delete"
+	previousTokenErrorFormat  = "previous access token: expected HTTP 401, got %d"
+	publicVisibility          = "public"
+	revocationErrorFormat     = "revocation: unexpected HTTP %d"
+	revokePollSeconds         = 15
+	revokePrompt              = "PASS distinct ports. Revoke only the test grant in the GitHub settings tab within 5 minutes."
+	revokeWaitMinutes         = 5
+	rotationErrorFormat       = "rotation: %w"
+	starErrorFormat           = "star sample: invalid response (HTTP %d)"
+	starPageSize              = 100
+	systemWindows             = "windows"
+	usageExitCode             = 2
+	waitingFormat             = "Waiting for browser authorization %d/2\n"
+	windowsCredentialLimit    = 2560
+)

@@ -76,15 +76,15 @@ type RelayChoice struct {
 	Enabled bool
 }
 
-func DefaultRelays() [4]RelayChoice {
-	var result [4]RelayChoice
+func DefaultRelays() [RelayCount]RelayChoice {
+	var result [RelayCount]RelayChoice
 	for i, src := range RelaySources() {
 		result[i] = RelayChoice{src.ID, true}
 	}
 	return result
 }
 
-func (s *Service) SetRelayChoices(choices [4]RelayChoice) {
+func (s *Service) SetRelayChoices(choices [RelayCount]RelayChoice) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for rank, choice := range choices {
@@ -98,7 +98,7 @@ func (s *Service) SetRelayChoices(choices [4]RelayChoice) {
 func (s *Service) RelayStatuses() []RelayStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result := make([]RelayStatus, 0, len(s.relays))
+	result := make([]RelayStatus, emptyCount, len(s.relays))
 	for _, source := range RelaySources() {
 		state := s.relays[source.ID]
 		item := state.status
@@ -115,7 +115,7 @@ func (s *Service) initRelay() {
 	s.relays = make(map[string]*relayState)
 	s.relayWake = make(chan struct{})
 	for _, source := range RelaySources() {
-		slot := make(chan struct{}, 1)
+		slot := make(chan struct{}, signalBuffer)
 		if group := s.relays[source.Group]; group != nil {
 			slot = group.slot
 		}
@@ -126,14 +126,14 @@ func (s *Service) initRelay() {
 	t.DialContext = s.dial
 	t.DialTLSContext = nil
 	t.DisableCompression = true
-	t.TLSHandshakeTimeout = 5 * time.Second
-	t.ResponseHeaderTimeout = 10 * time.Second
-	t.MaxConnsPerHost = 1
-	t.MaxIdleConns = 4
-	t.MaxResponseHeaderBytes = 64 << 10
+	t.TLSHandshakeTimeout = handshakeSeconds * time.Second
+	t.ResponseHeaderTimeout = responseHeaderSeconds * time.Second
+	t.MaxConnsPerHost = relayIdlePerHost
+	t.MaxIdleConns = relayIdleConnections
+	t.MaxResponseHeaderBytes = headerLimitKiB << kibShift
 	s.relayTransport = t
 	s.relayClient = &http.Client{Transport: t, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 3 || validateRelayURL(req.URL) != nil || req.URL.Host != via[0].URL.Host || req.URL.EscapedPath() != via[0].URL.EscapedPath() {
+		if len(via) >= relayRedirectLimit || validateRelayURL(req.URL) != nil || req.URL.Host != via[firstIndex].URL.Host || req.URL.EscapedPath() != via[firstIndex].URL.EscapedPath() {
 			return errors.New(errMsgRelayRedirectRefused)
 		}
 		return nil
@@ -155,7 +155,7 @@ func validateOriginalAsset(u *url.URL) error {
 		return errors.New(errMsgExpectedOriginalPublicAssetURL)
 	}
 	p := strings.Split(strings.Trim(u.Path, slash), slash)
-	if len(p) < 6 || p[0] == emptyString || p[1] == emptyString || p[2] != releasesSegment || p[3] != downloadSegment || p[len(p)-1] == emptyString {
+	if len(p) < minDownloadParts || p[firstIndex] == emptyString || p[secondIndex] == emptyString || p[releasesIndex] != releasesSegment || p[downloadIndex] != downloadSegment || p[len(p)-lastIndexOffset] == emptyString {
 		return errors.New(errMsgNotAReleaseAssetPath)
 	}
 	return nil
@@ -195,12 +195,12 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 	s.mu.Unlock()
 	for i, source := range sources {
 		if source.ID == preferred {
-			sources = append([]RelaySource{source}, append(sources[:i], sources[i+1:]...)...)
+			sources = append([]RelaySource{source}, append(sources[:i], sources[i+indexStep:]...)...)
 			break
 		}
 	}
 	lastSource := sourceOfficial
-	for len(sources) > 0 {
+	for len(sources) > emptyCount {
 		s.mu.Lock()
 		wake := s.relayWake
 		s.mu.Unlock()
@@ -231,25 +231,25 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 				continue
 			}
 			// Relay eligibility already requires a trusted full SHA-256.
-			if res.StatusCode == http.StatusOK && req.Header.Get(headerRange) != "" {
+			if res.StatusCode == http.StatusOK && req.Header.Get(headerRange) != emptyString {
 				if err := res.Body.Close(); err != nil {
 					return nil, source.ID, err
 				}
 				err = ErrNoRange
 				continue
 			}
-			if res.StatusCode == 200 || res.StatusCode == 206 {
+			if res.StatusCode == http.StatusOK || res.StatusCode == http.StatusPartialContent {
 				return res, source.ID, nil
 			}
 			// A missing resource only rejects this endpoint. Limits and access denials
 			// stop all aliases of that operator, while independent operators remain usable.
-			if res.StatusCode == 404 || res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 429 || (&StatusError{Status: res.StatusCode}).Retryable() {
+			if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests || (&StatusError{Status: res.StatusCode}).Retryable() {
 				err = errors.Join(&StatusError{Status: res.StatusCode}, res.Body.Close())
 				continue
 			}
 			return res, source.ID, nil
 		}
-		if len(pending) == 0 {
+		if len(pending) == emptyCount {
 			break
 		}
 		resume := pauseAssetSetup(req.Context())
@@ -304,7 +304,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	}
 	ctx, cancel := context.WithCancel(req.Context())
 	if probe {
-		timer := time.AfterFunc(12*time.Second, cancel)
+		timer := time.AfterFunc(requestSeconds*time.Second, cancel)
 		defer timer.Stop()
 	}
 	proxyReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), nil)
@@ -335,7 +335,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	state.status.CheckedAt = time.Now()
 	state.status.RangeReadable = false
 	state.status.Error = emptyString
-	state.status.Status = 0
+	state.status.Status = noHTTPStatus
 	if err != nil {
 		state.status.Error = codeRequestFailed
 		if req.Context().Err() == nil {
@@ -344,7 +344,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	} else {
 		state.status.Status = res.StatusCode
 		o.Status = res.StatusCode
-		if res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 429 || res.StatusCode == 503 {
+		if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
 			group.cooling = retryAfter(res.Header.Get(headerRetryAfter))
 		} else if (&StatusError{Status: res.StatusCode}).Retryable() {
 			state.status.CoolingUntil = time.Now().Add(time.Minute)
@@ -360,7 +360,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	}
 	s.record(o)
 	res.Body = &relayBody{ReadCloser: res.Body, done: func() { cancel(); release() }, complete: func() {
-		if probe || (res.StatusCode != 200 && res.StatusCode != 206) {
+		if probe || (res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent) {
 			return
 		}
 		s.mu.Lock()
@@ -386,7 +386,7 @@ func retryAfter(value string) time.Time {
 func (s *Service) ProbeRelay(ctx context.Context, id string) error {
 	for _, source := range RelaySources() {
 		if source.ID == id {
-			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, relayProbeSeconds*time.Second)
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
 			if err != nil {
@@ -395,13 +395,13 @@ func (s *Service) ProbeRelay(ctx context.Context, id string) error {
 			req.Header.Set(headerRange, probeRange)
 			res, err := s.requestRelay(req, source, true, true)
 			if err == nil {
-				if res.StatusCode != 206 || res.Header.Get(headerContentRange) != probeContentRange {
+				if res.StatusCode != http.StatusPartialContent || res.Header.Get(headerContentRange) != probeContentRange {
 					err = errors.New(errMsgRelayRangeCheckFailed)
 				} else {
 					var data []byte
-					data, err = io.ReadAll(io.LimitReader(res.Body, 16385))
+					data, err = io.ReadAll(io.LimitReader(res.Body, probeReadLimit))
 					sum := sha256.Sum256(data)
-					if err == nil && (len(data) != 16384 || hex.EncodeToString(sum[:]) != probeSHA256) {
+					if err == nil && (len(data) != probeByteCount || hex.EncodeToString(sum[:]) != probeSHA256) {
 						err = errors.New(errMsgRelayRangeContentMismatch)
 					}
 				}
@@ -435,3 +435,16 @@ func (b *relayBody) Read(p []byte) (int, error) {
 	return n, err
 }
 func (b *relayBody) Close() error { err := b.ReadCloser.Close(); b.once.Do(b.done); return err }
+
+const (
+	RelayCount           = 4
+	downloadIndex        = 3
+	minDownloadParts     = 6
+	probeByteCount       = 16384
+	probeReadLimit       = 16385
+	relayIdleConnections = 4
+	relayIdlePerHost     = 1
+	relayProbeSeconds    = 20
+	relayRedirectLimit   = 3
+	releasesIndex        = 2
+)

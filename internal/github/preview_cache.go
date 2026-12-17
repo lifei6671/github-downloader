@@ -1,0 +1,309 @@
+package github
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	auth "github.com/lifei6671/github-downloader/internal/auth/github"
+)
+
+const (
+	ReleasePreviewTTL         = 15 * time.Minute
+	pickerPageTTL             = 5 * time.Minute
+	previewRepoLimit          = 16
+	previewPageLimit          = 5
+	previewReleaseLimit       = 64
+	previewAssetLimit         = 2048
+	previewFirstPage          = 1
+	previewUnknownID          = 0
+	previewInvalidationPrefix = "release-preview-refresh/"
+	previewLinkHeader         = "Link"
+	previewNoRows             = 0
+	emptyAssetBytes           = 0
+	previewMinAge             = time.Duration(0)
+	assetUploaded             = "uploaded"
+)
+
+// A bucket belongs to a single path, repository and account generation.
+// Replacing it detaches in-flight writes. Client.mu guards all bucket fields.
+// Picker summaries may arrive before the repository has been identified.
+type previewRepository struct {
+	repositoryID     int64
+	accountID        int64
+	generation       uint64
+	active, verified bool
+	started          time.Time
+	pages            map[int]previewPage
+	assets           map[int64]previewAssets
+	identityCheck    *releaseCheck
+	tagCheck         *releaseCheck
+	tag              string
+	latestCheck      *releaseCheck
+	latest           Release
+	mixedCheck       *releaseCheck
+	mixed            Release
+}
+
+type previewPage struct {
+	reduced bool // only a size-limit retry may shrink the menu's first page
+	size    int
+	rows    []Release
+	more    bool
+	at      time.Time
+	// Anonymous picker responses may use a numeric repository link before
+	// the subscription source has confirmed that ID. Validate it on use.
+	pickerLinks []string
+	rawCount    int
+}
+
+type previewAssets struct {
+	tag  string
+	rows []Asset
+	at   time.Time
+}
+
+func previewPath(owner, repo string) string { return strings.ToLower(owner + slash + repo) }
+
+type releaseCheckKey struct{}
+type releaseCheck struct{ started time.Time }
+
+// WithReleaseCheck scopes live facts to a single library + subscription pass.
+// Preview data from a previous pass can never authorize a download.
+func WithReleaseCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, releaseCheckKey{}, &releaseCheck{started: time.Now()})
+}
+
+func currentCheck(ctx context.Context) *releaseCheck {
+	check, _ := ctx.Value(releaseCheckKey{}).(*releaseCheck)
+	if check != nil && freshPreview(check.started, time.Minute) {
+		return check
+	}
+	return nil
+}
+
+func (c *Client) verifiedParent(ctx context.Context, p *previewRepository) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p.verified = true
+	p.identityCheck = currentCheck(ctx)
+}
+
+// ProbeSubscriptionHead can skip work for a settled subscription, never
+// authorize a download. An empty result requires normal REST discovery.
+func (c *Client) ProbeSubscriptionHead(ctx context.Context, owner, repo string, id int64, mixed bool) (Release, error) {
+	a := c.account()
+	if check := currentCheck(ctx); check != nil {
+		p := c.previewFor(owner, repo, id, a)
+		c.mu.Lock()
+		var head Release
+		switch {
+		case mixed && p.mixedCheck == check:
+			head = p.mixed
+		case !mixed && p.latestCheck == check:
+			head = p.latest
+		case !mixed && !a.Active && p.tagCheck == check:
+			head.Tag = p.tag
+		}
+		c.mu.Unlock()
+		if head.Tag != emptyString {
+			return head, ctx.Err()
+		}
+	}
+	if mixed || a.Active {
+		return Release{}, nil
+	}
+	tag, err := c.CheckLatest(ctx, owner, repo)
+	return Release{Tag: tag}, err
+}
+
+// Only a live library result from this same check can replace discovery.
+// A picker page or a previous check cannot authorize a download.
+func (s *SubscriptionSource) CheckedMixedLatest(ctx context.Context) (Release, bool) {
+	check := currentCheck(ctx)
+	if check == nil || s.preview == nil || ctx.Err() != nil || !s.Valid() {
+		return Release{}, false
+	}
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	return s.preview.mixed, s.preview.mixedCheck == check
+}
+
+// A fresh preview may have negotiated a smaller page for large releases.
+func (s *SubscriptionSource) ReleasePageSize() int {
+	if s.foreground && s.preview != nil {
+		if first, ok := s.client.previewPage(s.preview, previewFirstPage, ReleasePreviewTTL); ok {
+			return first.size
+		}
+	}
+	return ReleasesPageSize
+}
+
+// A picker response can supply a preview only if its pagination and release
+// identities pass the same checks as a subscription page.
+func (c *Client) rememberPickerPage(p *previewRepository, saved ReleaseListPage) {
+	for _, r := range saved.Items {
+		if r.ID <= previewUnknownID || r.PublishedAt.IsZero() {
+			return
+		}
+	}
+	c.savePreviewPage(p, saved.Number, previewPage{size: saved.Size, rows: saved.Items, at: saved.FetchedAt, pickerLinks: saved.links, rawCount: saved.rawCount, more: saved.More, reduced: saved.reduced})
+}
+
+func freshPreview(at time.Time, ttl time.Duration) bool {
+	age := time.Since(at)
+	return age >= previewMinAge && age < ttl
+}
+
+func (c *Client) previewFor(owner, repo string, id int64, a auth.Snapshot) *previewRepository {
+	path := previewPath(owner, repo)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.previews == nil {
+		c.previews = make(map[string]*previewRepository)
+	}
+	if p := c.previews[path]; p != nil && p.accountID == a.ID && p.generation == a.Generation && p.active == a.Active &&
+		(id == previewUnknownID || p.repositoryID == previewUnknownID || id == p.repositoryID) && freshPreview(p.started, ReleasePreviewTTL) {
+		if id != previewUnknownID {
+			p.repositoryID = id
+		}
+		return p
+	}
+	if len(c.previews) >= previewRepoLimit {
+		var oldest string
+		for key, p := range c.previews {
+			if oldest == emptyString || p.started.Before(c.previews[oldest].started) {
+				oldest = key
+			}
+		}
+		delete(c.previews, oldest)
+	}
+	p := &previewRepository{repositoryID: id, accountID: a.ID, generation: a.Generation, active: a.Active, started: time.Now(),
+		pages: make(map[int]previewPage), assets: make(map[int64]previewAssets)}
+	c.previews[path] = p
+	return p
+}
+
+func (c *Client) discardPreview(owner, repo string) {
+	c.mu.Lock()
+	delete(c.previews, previewPath(owner, repo))
+	c.mu.Unlock()
+}
+
+// Explicit refresh bypasses both in-memory previews and pre-refresh picker
+// results. Keep the validators and the last known tracked version for 304s.
+func (c *Client) InvalidateReleasePreview(ctx context.Context, owner, repo string) error {
+	c.discardPreview(owner, repo)
+	if c.Store == nil {
+		return nil
+	}
+	return c.Store.Put(ctx, previewInvalidationPrefix+previewPath(owner, repo), time.Now().UTC())
+}
+
+func (c *Client) PreviewFresh(ctx context.Context, owner, repo string, at time.Time) bool {
+	if !freshPreview(at, ReleasePreviewTTL) {
+		return false
+	}
+	var refresh time.Time
+	return c.Store == nil || !c.loadCache(ctx, previewInvalidationPrefix+previewPath(owner, repo), &refresh) || !at.Before(refresh)
+}
+
+func (c *Client) previewPage(p *previewRepository, page int, ttl time.Duration) (previewPage, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := p.pages[page]
+	if !ok || !freshPreview(v.at, ttl) {
+		return previewPage{}, false
+	}
+	v.rows = slices.Clone(v.rows)
+	return v, true
+}
+
+func (c *Client) savePreviewPage(p *previewRepository, page int, v previewPage) {
+	if page > previewPageLimit {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if page == previewFirstPage {
+		clear(p.pages)
+	}
+	v.rows = slices.Clone(v.rows)
+	p.pages[page] = v
+}
+
+// A live response can corroborate a complete scan, never establish
+// completeness by itself. Compare every field, including upload state.
+func (c *Client) confirmAssets(p *previewRepository, r *Release) {
+	r.confirmedAssetsAt = time.Time{}
+	if p == nil || len(r.Assets) == previewNoRows {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := p.assets[r.ID]
+	// Embedded JSON decodes an omitted size as zero. Recheck zero-byte
+	// files through the paginated endpoint, which checks field presence.
+	if ok && v.tag == r.Tag && freshPreview(v.at, ReleasePreviewTTL) && slices.Equal(v.rows, r.Assets) &&
+		!slices.ContainsFunc(v.rows, func(a Asset) bool { return a.Size == emptyAssetBytes }) {
+		r.confirmedAssetsAt = v.at
+	}
+}
+
+// CheckedAssets is restricted to the exact scan verified by this live
+// release response. Refresh, eviction and account changes revoke the proof.
+func (s *SubscriptionSource) CheckedAssets(ctx context.Context, r Release) ([]Asset, bool) {
+	if s.preview == nil || r.confirmedAssetsAt.IsZero() || ctx.Err() != nil || !s.Valid() {
+		return nil, false
+	}
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	v, ok := s.preview.assets[r.ID]
+	if !ok || s.client.previews[previewPath(s.owner, s.repo)] != s.preview || v.tag != r.Tag || !v.at.Equal(r.confirmedAssetsAt) || !freshPreview(v.at, ReleasePreviewTTL) {
+		return nil, false
+	}
+	return slices.Clone(v.rows), true
+}
+
+// Only complete official asset scans feed this preview cache.
+func (s *SubscriptionSource) CachedAssets(ctx context.Context, r Release) (Release, bool) {
+	if !s.foreground || s.preview == nil || ctx.Err() != nil || !s.Valid() {
+		return Release{}, false
+	}
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	v, ok := s.preview.assets[r.ID]
+	if !ok || v.tag != r.Tag || !freshPreview(v.at, ReleasePreviewTTL) {
+		return Release{}, false
+	}
+	r.Assets = slices.Clone(v.rows)
+	r.Provider = sourceOfficialAPI
+	r.Cached = true
+	r.FetchedAt = v.at
+	return r, true
+}
+
+func (s *SubscriptionSource) rememberAssets(scan *AssetScan) {
+	if s.preview == nil {
+		return
+	}
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	p := s.preview
+	if prior, ok := p.assets[scan.ReleaseID]; ok && prior.at.After(scan.StartedAt) {
+		return
+	}
+	delete(p.assets, scan.ReleaseID)
+	if scan.Status != AssetsComplete || !freshPreview(scan.StartedAt, ReleasePreviewTTL) || scan.StartedAt.Before(p.started) || len(scan.Assets) > previewAssetLimit {
+		return
+	}
+	count := len(scan.Assets)
+	for _, saved := range p.assets {
+		count += len(saved.rows)
+	}
+	if count > previewAssetLimit || len(p.assets) >= previewReleaseLimit {
+		clear(p.assets)
+	}
+	p.assets[scan.ReleaseID] = previewAssets{tag: scan.Tag, rows: slices.Clone(scan.Assets), at: scan.StartedAt}
+}

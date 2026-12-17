@@ -16,6 +16,8 @@ import (
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
+const htmlAttachmentBody = "<html><body>legitimate release document</body></html>"
+
 type retryClient struct {
 	*http.Client
 	relayData string
@@ -36,7 +38,7 @@ func (c *retryClient) DoAsset(req *http.Request, p network.AssetPolicy) (*http.R
 		return nil, sourceOfficial, c.err
 	}
 	data, source := testGood, sourceOfficial
-	if !p.OfficialOnly && p.Order[0] == network.ThirdParty {
+	if !p.OfficialOnly && p.Order[firstIndex] == network.ThirdParty {
 		data, source = testOops, network.RelayID
 		if c.relayData != emptyString {
 			data = c.relayData
@@ -44,9 +46,9 @@ func (c *retryClient) DoAsset(req *http.Request, p network.AssetPolicy) (*http.R
 	}
 	length := int64(len(data))
 	if source == network.RelayID && c.chunked {
-		length = -1
+		length = -unitStep
 	}
-	return &http.Response{Request: req, StatusCode: 200, Body: io.NopCloser(strings.NewReader(data)), ContentLength: length}, source, nil
+	return &http.Response{Request: req, StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(data)), ContentLength: length}, source, nil
 }
 
 func TestRejectedRelayLengthDiscardedOnOfficialRetry(t *testing.T) {
@@ -56,9 +58,9 @@ func TestRejectedRelayLengthDiscardedOnOfficialRetry(t *testing.T) {
 		chunked        bool
 		wantHash       string
 	}{
-		{testWrongContentLength, sourceOfficialAPI, 4, false, emptyString},
-		{testOversizedStream, sourceOfficialAPI, 4, true, emptyString},
-		{testInferredLengthAndWrongDigest, sourceOfficialWeb, -1, false, digest(testErrorPage)},
+		{testWrongContentLength, sourceOfficialAPI, sampleCount4, false, emptyString},
+		{testOversizedStream, sourceOfficialAPI, sampleCount4, true, emptyString},
+		{testInferredLengthAndWrongDigest, sourceOfficialWeb, -unitStep, false, digest(testErrorPage)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, s, path := fixture(t, nil)
@@ -71,8 +73,8 @@ func TestRejectedRelayLengthDiscardedOnOfficialRetry(t *testing.T) {
 			if err := e.RunQueued(t.Context(), task.ID, nil); err == nil {
 				t.Fatal(msgAcceptedInvalidRelayData)
 			}
-			failed := e.Tasks()[0]
-			if failed.State != StateFailed || failed.Source != network.RelayID || failed.FinalSHA256 != tc.wantHash || failed.Generation != 1 {
+			failed := e.Tasks()[firstIndex]
+			if failed.State != StateFailed || failed.Source != network.RelayID || failed.FinalSHA256 != tc.wantHash || failed.Generation != sampleRevision1 {
 				t.Fatalf(msgLostRejectedSourceOrPrematurelyResetTask, failed)
 			}
 			reopened, err := New(t.Context(), e.db, client)
@@ -83,8 +85,8 @@ func TestRejectedRelayLengthDiscardedOnOfficialRetry(t *testing.T) {
 			if err := reopened.RunQueued(t.Context(), task.ID, nil); err != nil {
 				t.Fatal(err)
 			}
-			got := reopened.Tasks()[0]
-			if got.Generation != 2 || !got.Verified() || got.Resource.Size != 4 || got.Source != sourceOfficial || client.calls != 2 || !client.policy.OfficialOnly || client.policy.Order != client.AssetOrder() {
+			got := reopened.Tasks()[firstIndex]
+			if got.Generation != sampleRevision2 || !got.Verified() || got.Resource.Size != sampleBytes4 || got.Source != sourceOfficial || client.calls != wantCount2 || !client.policy.OfficialOnly || client.policy.Order != client.AssetOrder() {
 				t.Fatal(got, client.policy)
 			}
 		})
@@ -96,8 +98,8 @@ func TestResetPreservesAPILengthAndDiscardsLegacyRelayLength(t *testing.T) {
 	for _, tc := range []struct {
 		provider string
 		want     int64
-	}{{sourceOfficialAPI, 10}, {sourceOfficialWeb, -1}} {
-		task, err := e.Enqueue(t.Context(), Resource{URL: s.URL, Size: 10, DigestSource: tc.provider}, path)
+	}{{sourceOfficialAPI, sampleCount10}, {sourceOfficialWeb, -unitStep}} {
+		task, err := e.Enqueue(t.Context(), Resource{URL: s.URL, Size: sampleBytes10, DigestSource: tc.provider}, path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,13 +112,13 @@ func TestResetPreservesAPILengthAndDiscardsLegacyRelayLength(t *testing.T) {
 
 func TestAssetOpenDoesNotReplayExhaustedRoutes(t *testing.T) {
 	e, s, path := fixture(t, nil)
-	client := &retryClient{Client: s.Client(), err: &network.StatusError{Status: 500}}
+	client := &retryClient{Client: s.Client(), err: &network.StatusError{Status: http.StatusInternalServerError}}
 	e.http = client
-	task, err := e.Enqueue(t.Context(), Resource{URL: s.URL, Size: -1}, path)
+	task, err := e.Enqueue(t.Context(), Resource{URL: s.URL, Size: -unitStep}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = e.RunQueued(t.Context(), task.ID, nil); !errors.Is(err, client.err) || client.calls != 1 {
+	if err = e.RunQueued(t.Context(), task.ID, nil); !errors.Is(err, client.err) || client.calls != wantCount1 {
 		t.Fatalf(msgCallsErr, client.calls, err)
 	}
 }
@@ -125,17 +127,17 @@ func TestDigestMismatchRetryStartsFreshOnOfficial(t *testing.T) {
 	e, s, path := fixture(t, nil)
 	client := &retryClient{Client: s.Client()}
 	e.http = client
-	task, err := e.Enqueue(t.Context(), Resource{URL: urlGithubComORReleasesDownloadV1Data, Size: 4, SHA256: digest(testGood), DigestSource: sourceOfficialAPI}, path)
+	task, err := e.Enqueue(t.Context(), Resource{URL: urlGithubComORReleasesDownloadV1Data, Size: sampleBytes4, SHA256: digest(testGood), DigestSource: sourceOfficialAPI}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = e.RunQueued(t.Context(), task.ID, nil); err == nil || e.Tasks()[0].FinalSHA256 != digest(testOops) {
+	if err = e.RunQueued(t.Context(), task.ID, nil); err == nil || e.Tasks()[firstIndex].FinalSHA256 != digest(testOops) {
 		t.Fatal(msgExpectedRejectedRelayData, err)
 	}
 	if err = e.RunQueued(t.Context(), task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.Tasks()[0]; got.Generation != 2 || !got.Verified() || got.Source != sourceOfficial || client.calls != 2 || !client.policy.OfficialOnly || client.policy.Order != client.AssetOrder() {
+	if got := e.Tasks()[firstIndex]; got.Generation != sampleRevision2 || !got.Verified() || got.Source != sourceOfficial || client.calls != wantCount2 || !client.policy.OfficialOnly || client.policy.Order != client.AssetOrder() {
 		t.Fatal(got, client.calls, client.policy)
 	}
 }
@@ -149,27 +151,27 @@ func TestRetainPrefixUntilExplicitRestart(t *testing.T) {
 	e, s, path := fixture(t, nil)
 	client := &retryClient{Client: s.Client(), err: network.ErrNoRange, relayData: testGood}
 	e.http = client
-	task, err := e.Enqueue(t.Context(), Resource{URL: s.URL, Size: 4, SHA256: digest(testGood)}, path)
+	task, err := e.Enqueue(t.Context(), Resource{URL: s.URL, Size: sampleBytes4, SHA256: digest(testGood)}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	task.State = StatePaused
-	task.Committed = 2
-	task.PrefixSHA256 = digest(testGood[:2])
-	if err := os.WriteFile(task.TempPath, []byte(testGood[:2]), 0600); err != nil {
+	task.Committed = sampleBytes2
+	task.PrefixSHA256 = digest(testGood[:sampleCount2])
+	if err := os.WriteFile(task.TempPath, []byte(testGood[:sampleCount2]), privateFileMode); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.save(t.Context(), task); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
+	for range sampleCount2 {
 		seen := map[TransferStep]bool{}
 		err := e.RunQueued(t.Context(), task.ID, func(t Task) { seen[t.Step] = true })
-		saved := e.Tasks()[0]
-		if !errors.Is(err, network.ErrNoRange) || !seen[CheckingPrefix] || !seen[Resuming] || saved.Generation != 1 || saved.Committed != 2 || saved.Step != 0 || saved.State != StateFailed {
+		saved := e.Tasks()[firstIndex]
+		if !errors.Is(err, network.ErrNoRange) || !seen[CheckingPrefix] || !seen[Resuming] || saved.Generation != sampleRevision1 || saved.Committed != sampleBytes2 || saved.Step != wantCount0 || saved.State != StateFailed {
 			t.Fatal(saved, seen, err)
 		}
-		if b, err := os.ReadFile(task.TempPath); err != nil || string(b) != testGood[:2] {
+		if b, err := os.ReadFile(task.TempPath); err != nil || string(b) != testGood[:sampleCount2] {
 			t.Fatal(b, err)
 		}
 	}
@@ -177,7 +179,7 @@ func TestRetainPrefixUntilExplicitRestart(t *testing.T) {
 	if err := e.PrepareRestartQueued(t.Context(), task.ID, nil)(); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.Tasks()[0]; got.Generation != 2 || got.State != StateCompleted || got.FinalSHA256 != digest(testGood) {
+	if got := e.Tasks()[firstIndex]; got.Generation != sampleRevision2 || got.State != StateCompleted || got.FinalSHA256 != digest(testGood) {
 		t.Fatal(got)
 	}
 }
@@ -193,7 +195,7 @@ func (c *sourceClient) DoAsset(req *http.Request, policy network.AssetPolicy) (*
 func TestSourceSwitchResumeStillRequiresFullDigest(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
 		t.Run(fmt.Sprint(corrupt), func(t *testing.T) {
-			data := strings.Repeat(testAbcdef, 40000)
+			data := strings.Repeat(testAbcdef, sampleSize40000)
 			dir := t.TempDir()
 			db, err := store.Open(filepath.Join(dir, databaseFilename))
 			if err != nil {
@@ -205,15 +207,15 @@ func TestSourceSwitchResumeStillRequiresFullDigest(t *testing.T) {
 				}
 			}()
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				start := 0
+				start := firstIndex
 				body := data
 				if r.Header.Get(headerRange) != emptyString {
 					if _, err := fmt.Sscanf(r.Header.Get(headerRange), rangeFormat, &start); err != nil {
 						t.Error(err)
 						return
 					}
-					w.Header().Set(headerContentRange, fmt.Sprintf(contentRangeFormat, start, len(data)-1, len(data)))
-					w.WriteHeader(206)
+					w.Header().Set(headerContentRange, fmt.Sprintf(contentRangeFormat, start, len(data)-lastIndexOffset, len(data)))
+					w.WriteHeader(http.StatusPartialContent)
 					if corrupt {
 						body = strings.Repeat(testX2, len(data))
 					}
@@ -236,7 +238,7 @@ func TestSourceSwitchResumeStillRequiresFullDigest(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			err = e.Run(ctx, task.ID, func(task Task) {
-				if task.Committed > 0 {
+				if task.Committed > sampleBytes0 {
 					cancel()
 				}
 			})
@@ -258,7 +260,7 @@ func TestSourceSwitchResumeStillRequiresFullDigest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			completed := e.Tasks()[0]
+			completed := e.Tasks()[firstIndex]
 			if completed.Source != testGhProxy || completed.FinalSHA256 != client.expected || completed.State != StateCompleted {
 				t.Fatalf(msgWrongProvenanceOrDigest, completed)
 			}
@@ -267,23 +269,22 @@ func TestSourceSwitchResumeStillRequiresFullDigest(t *testing.T) {
 }
 
 func TestHTMLAttachmentUsesDigestInsteadOfMIMEGuess(t *testing.T) {
-	const expected = "<html><body>legitimate release document</body></html>"
-	for _, body := range []string{expected, fixtureHTMLAttachmentUsesDigestInsteadOfMIMEGuess} {
-		t.Run(fmt.Sprint(body == expected), func(t *testing.T) {
+	for _, body := range []string{htmlAttachmentBody, fixtureHTMLAttachmentUsesDigestInsteadOfMIMEGuess} {
+		t.Run(fmt.Sprint(body == htmlAttachmentBody), func(t *testing.T) {
 			e, server, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set(headerContentType, htmlMediaType)
 				if _, err := fmt.Fprint(w, body); err != nil {
 					t.Error(err)
 				}
 			})
-			e.http = &sourceClient{Client: server.Client(), source: testGhProxy, expected: digest(expected)}
-			task, err := e.Enqueue(context.Background(), Resource{URL: server.URL, Size: -1, SHA256: digest(expected)}, path)
+			e.http = &sourceClient{Client: server.Client(), source: testGhProxy, expected: digest(htmlAttachmentBody)}
+			task, err := e.Enqueue(context.Background(), Resource{URL: server.URL, Size: -unitStep, SHA256: digest(htmlAttachmentBody)}, path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			err = e.Run(context.Background(), task.ID, nil)
-			if body == expected {
-				if err != nil || e.Tasks()[0].State != StateCompleted {
+			if body == htmlAttachmentBody {
+				if err != nil || e.Tasks()[firstIndex].State != StateCompleted {
 					t.Fatalf(msgLegitimateHTMLRejected, err)
 				}
 				return
@@ -305,7 +306,7 @@ type failedRelayClient struct {
 }
 
 func (c *failedRelayClient) AssetOrder() network.AssetOrder {
-	if c.calls > 0 {
+	if c.calls > wantCount0 {
 		return network.DefaultAssetOrder()
 	}
 	return network.AssetOrder{network.ThirdParty, network.SystemDNS, network.PreferredIP}
@@ -319,11 +320,11 @@ func (c *failedRelayClient) DoAsset(req *http.Request, p network.AssetPolicy) (*
 	if p.Order != (network.AssetOrder{network.ThirdParty, network.SystemDNS, network.PreferredIP}) {
 		c.t.Fatal(msgRouteChangesMustNotReorderARunningTask, p.Order)
 	}
-	status := 200
+	status := http.StatusOK
 	source := testGhProxy
 	header := make(http.Header)
 	var body io.ReadCloser
-	if c.calls == 1 {
+	if c.calls == wantCount1 {
 		if p.AfterBodyFailure || p.FailedSource != emptyString {
 			c.t.Fatal(msgNewTaskInheritedAStreamFailure)
 		}
@@ -332,21 +333,21 @@ func (c *failedRelayClient) DoAsset(req *http.Request, p network.AssetPolicy) (*
 		if !p.AfterBodyFailure || p.FailedSource != testGhProxy || req.Header.Get(headerRange) != testBytes3 {
 			c.t.Fatal(msgFailedEndpointOrCheckpointNotPropagated, p, req.Header)
 		}
-		status = 206
+		status = http.StatusPartialContent
 		source = testGhproxyNet
 		header.Set(headerContentRange, testBytes356)
 		body = io.NopCloser(strings.NewReader(testDef))
 	}
-	length := int64(6)
-	if status == 206 {
-		length = 3
+	length := int64(sampleCount6)
+	if status == http.StatusPartialContent {
+		length = sampleCount3
 	}
 	return &http.Response{StatusCode: status, Header: header, Body: body, ContentLength: length, Request: req}, source, nil
 }
 
 type readError struct{}
 
-func (readError) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+func (readError) Read([]byte) (int, error) { return sampleCount0, io.ErrUnexpectedEOF }
 
 type interruptedOfficial struct {
 	*http.Client
@@ -362,22 +363,22 @@ func (c *interruptedOfficial) DoAsset(req *http.Request, p network.AssetPolicy) 
 	if !p.AfterBodyFailure || p.FailedSource != sourceOfficial {
 		body = io.MultiReader(strings.NewReader(testBad), readError{})
 	}
-	return &http.Response{Request: req, StatusCode: 200, ContentLength: 6, Body: io.NopCloser(body)}, sourceOfficial, nil
+	return &http.Response{Request: req, StatusCode: http.StatusOK, ContentLength: sampleBytes6, Body: io.NopCloser(body)}, sourceOfficial, nil
 }
 
 func TestRestartWithoutValidatorKeepsFailedSource(t *testing.T) {
 	e, server, path := fixture(t, nil)
 	client := &interruptedOfficial{Client: server.Client()}
 	e.http = client
-	task, err := e.Enqueue(t.Context(), Resource{URL: server.URL, Size: 6}, path)
+	task, err := e.Enqueue(t.Context(), Resource{URL: server.URL, Size: sampleBytes6}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := e.RunQueued(t.Context(), task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	got := e.Tasks()[0]
-	if client.calls != 2 || got.Generation != 2 || got.State != StateCompleted || got.FinalSHA256 != digest(testAbcdef) {
+	got := e.Tasks()[firstIndex]
+	if client.calls != wantCount2 || got.Generation != sampleRevision2 || got.State != StateCompleted || got.FinalSHA256 != digest(testAbcdef) {
 		t.Fatalf(msgRequestsTask, client.calls, got)
 	}
 }
@@ -399,15 +400,19 @@ func TestBodyFailureCarriesSourceAndSafeOffsetToNextEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Shutdown()
-	task, err := e.Enqueue(context.Background(), Resource{URL: urlGithubComABReleasesDownloadV1A, Size: 6, SHA256: digest(testAbcdef)}, filepath.Join(dir, testA2))
+	task, err := e.Enqueue(context.Background(), Resource{URL: urlGithubComABReleasesDownloadV1A, Size: sampleBytes6, SHA256: digest(testAbcdef)}, filepath.Join(dir, testA2))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = e.Run(context.Background(), task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	task = e.Tasks()[0]
-	if task.Source != testGhproxyNet || task.FinalSHA256 != digest(testAbcdef) || client.calls != 2 {
+	task = e.Tasks()[firstIndex]
+	if task.Source != testGhproxyNet || task.FinalSHA256 != digest(testAbcdef) || client.calls != wantCount2 {
 		t.Fatal(task, client.calls)
 	}
 }
+
+const (
+	sampleRevision1 = 1
+)

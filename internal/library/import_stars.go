@@ -30,16 +30,11 @@ type StarPreview struct {
 }
 
 func (l *Library) PreviewStars(ctx context.Context, source *github.StarSource) (*StarPreview, error) {
-	entries, err := l.db.Library(ctx)
+	ids, paths, err := l.db.RepositoryIdentities(ctx)
 	if err != nil {
 		return nil, err
 	}
-	p := &StarPreview{source: source, library: l, known: map[int64]bool{}, paths: map[string]int64{}, byID: map[int64]github.Star{}}
-	for _, e := range entries {
-		p.known[e.RepositoryID] = true
-		p.paths[strings.ToLower(e.Repo)] = e.RepositoryID
-	}
-	return p, nil
+	return &StarPreview{source: source, library: l, known: ids, paths: paths, byID: map[int64]github.Star{}}, nil
 }
 
 func (p *StarPreview) Valid() bool { return p.source.Valid() }
@@ -58,7 +53,7 @@ func (p *StarPreview) Next(ctx context.Context) ([]StarRow, bool, error) {
 	if p.done {
 		return nil, false, nil
 	}
-	items, more, err := p.source.Page(ctx, p.page+1)
+	items, more, err := p.source.Page(ctx, p.page+pageStep)
 	if !p.Valid() {
 		clear(p.byID)
 		return nil, false, auth.ErrChanged
@@ -66,20 +61,20 @@ func (p *StarPreview) Next(ctx context.Context) ([]StarRow, bool, error) {
 	if ctx.Err() != nil {
 		return nil, true, ctx.Err()
 	}
-	rows := make([]StarRow, 0, len(items))
+	rows := make([]StarRow, emptyCount, len(items))
 	for _, r := range items {
 		if _, ok := p.byID[r.ID]; ok {
 			continue
 		}
-		if len(p.byID) >= 10000 {
+		if len(p.byID) >= maxStarPreview {
 			err = github.ErrStarLimit
 			break
 		}
 		key := strings.ToLower(r.FullName)
 		id := p.paths[key]
-		conflict := !p.known[r.ID] && id != 0 && id != r.ID
+		conflict := !p.known[r.ID] && id != unsetID && id != r.ID
 		p.byID[r.ID] = r
-		if id == 0 {
+		if id == unsetID {
 			p.paths[key] = r.ID
 		}
 		row := StarRow{ID: r.ID, Name: r.FullName, Description: r.Description, Language: r.Language, Archived: r.Archived, Fork: r.Fork, Existing: p.known[r.ID], Conflict: conflict}
@@ -97,7 +92,7 @@ func (p *StarPreview) Next(ctx context.Context) ([]StarRow, bool, error) {
 	return rows, !p.done, err
 }
 
-var ErrSelection = errors.New("selection is not in this Star preview")
+var ErrSelection = errors.New(errMsgUnknownSelection)
 
 func (l *Library) ImportStars(ctx context.Context, p *StarPreview, ids []int64, category int64) (result store.ImportResult, err error) {
 	if p == nil || p.library != l {
@@ -121,13 +116,13 @@ func (l *Library) ImportStars(ctx context.Context, p *StarPreview, ids []int64, 
 		seen[id] = true
 	}
 	defer func() {
-		if result.Added > 0 {
+		if result.Added > emptyCount {
 			l.Notify()
 		}
 	}()
-	for len(ids) > 0 {
-		n := min(len(ids), 100)
-		batch := make([]store.StarEntry, 0, n)
+	for len(ids) > emptyCount {
+		n := min(len(ids), importBatchSize)
+		batch := make([]store.StarEntry, emptyCount, n)
 		for _, id := range ids[:n] {
 			r := p.byID[id]
 			batch = append(batch, store.StarEntry{ID: id, Repo: r.FullName, Metadata: r.Repository, Fetched: r.FetchedAt})
@@ -149,3 +144,10 @@ func (l *Library) ImportStars(ctx context.Context, p *StarPreview, ids []int64, 
 	}
 	return result, nil
 }
+
+const (
+	errMsgUnknownSelection = "selection is not in this Star preview"
+	importBatchSize        = 100
+	maxStarPreview         = 10000
+	pageStep               = 1
+)

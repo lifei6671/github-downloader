@@ -10,6 +10,9 @@ import (
 	"github.com/lifei6671/github-downloader/internal/github"
 )
 
+const systemMatch, cpuMatch, standalone = 40, 30, 20
+const familySeparators = "-_ "
+
 // Rank keeps every original attachment. Only the highest scoring native
 // program moves to the front. Prefer the release tag over a generic alias on ties.
 func Rank(r github.Release, os, arch string) []Match {
@@ -47,8 +50,8 @@ func RankForLanguage(r github.Release, os, arch, language string) []Match {
 		}
 	}
 	hints := noteHints(r.Body, names, rows)
-	best, highest := -1, 0
-	bestLocale := -1
+	best, highest := missingIndex, noScore
+	bestLocale := missingPriority
 	tag := strings.TrimPrefix(strings.ToLower(r.Tag), versionPrefix)
 	for i := range rows {
 		m := &rows[i]
@@ -74,8 +77,8 @@ func RankForLanguage(r github.Release, os, arch, language string) []Match {
 				peers := variants[windowsVariantKey(*m)]
 				// A lone ARM64 sibling is evidence of an unmarked x64 default.
 				// A matching digest instead indicates an alias of the ARM file.
-				if len(peers) == 1 && rows[peers[0]].Arch == archArm64 {
-					if digest := m.SHA256(); digest == emptyString || digest != rows[peers[0]].SHA256() {
+				if len(peers) == singleItem && rows[peers[firstIndex]].Arch == archArm64 {
+					if digest := m.SHA256(); digest == emptyString || digest != rows[peers[firstIndex]].SHA256() {
 						m.Arch = archAmd64
 					}
 				}
@@ -97,14 +100,14 @@ func RankForLanguage(r github.Release, os, arch, language string) []Match {
 	var windowsInstallers []int
 	for i := range rows {
 		m := &rows[i]
-		if !m.Program() || m.AliasOf != "" || m.Preview && !wantsPreview {
+		if !m.Program() || m.AliasOf != emptyString || m.Preview && !wantsPreview {
 			continue
 		}
 		if m.System == systemWindows && (m.Kind == Installer || m.Kind == Offline) {
 			windowsInstallers = append(windowsInstallers, i)
 		}
 		score := m.score(repo, os, arch)
-		if score == 0 {
+		if score == noScore {
 			continue
 		}
 		if tag != emptyString && hasTag(m.Name, tag) {
@@ -112,18 +115,18 @@ func RankForLanguage(r github.Release, os, arch, language string) []Match {
 		}
 		priority := localePriority(m.Locale, language)
 		if wantsPreview && m.Preview {
-			priority += 3
+			priority += previewPriority
 		}
 		if priority > bestLocale || priority == bestLocale && score > highest {
 			best, highest, bestLocale = i, score, priority
 		}
 	}
 	// A single unmarked Windows setup is useful, but not an architecture match.
-	if best < 0 && os == systemWindows && len(windowsInstallers) == 1 {
-		i := windowsInstallers[0]
+	if best < firstIndex && os == systemWindows && len(windowsInstallers) == singleItem {
+		i := windowsInstallers[firstIndex]
 		m := &rows[i]
 		h := hints[i]
-		m.Candidate = m.Arch == "" && !m.CLI && strings.EqualFold(path.Ext(m.Name), extExe) && h.cpu == "" && (h.os == "" || h.os == systemWindows)
+		m.Candidate = m.Arch == emptyString && !m.CLI && strings.EqualFold(path.Ext(m.Name), extExe) && h.cpu == emptyString && (h.os == emptyString || h.os == systemWindows)
 	}
 	// Follow the exact basename even for inferred platforms. No content is
 	// fetched or used as trust evidence.
@@ -145,20 +148,20 @@ func RankForLanguage(r github.Release, os, arch, language string) []Match {
 			rows[i].Arch = systemOther
 		}
 	}
-	if best >= 0 {
+	if best >= firstIndex {
 		rows[best].Recommended = true
 	}
 	// Keep all files available for manual selection, including preview builds.
-	order := func(m Match) int {
+	order := func(m Match) matchRank {
 		if m.Recommended || m.Candidate {
-			return 0
+			return recommendedRank
 		}
 		if m.Preview == wantsPreview {
-			return 1
+			return matchingChannelRank
 		}
-		return 2
+		return otherChannelRank
 	}
-	slices.SortStableFunc(rows, func(a, b Match) int { return order(a) - order(b) })
+	slices.SortStableFunc(rows, func(a, b Match) int { return int(order(a) - order(b)) })
 	return rows
 }
 
@@ -177,7 +180,7 @@ func installerAliases(rows []Match, tag string) map[int]int {
 			continue
 		}
 		digest := m.SHA256()
-		if digest == "" {
+		if digest == emptyString {
 			continue
 		}
 		k := key{digest, strings.ToLower(path.Ext(m.Name)), m.System, m.Arch, m.Locale, m.Size, m.Kind, m.Preview}
@@ -185,12 +188,12 @@ func installerAliases(rows []Match, tag string) map[int]int {
 	}
 	aliases := map[int]int{}
 	for _, ids := range groups {
-		if len(ids) < 2 {
+		if len(ids) < minVariants {
 			continue
 		}
-		primary := ids[0]
-		for _, i := range ids[1:] {
-			if tag != "" && hasTag(rows[i].Name, tag) && !hasTag(rows[primary].Name, tag) {
+		primary := ids[firstIndex]
+		for _, i := range ids[secondIndex:] {
+			if tag != emptyString && hasTag(rows[i].Name, tag) && !hasTag(rows[primary].Name, tag) {
 				primary = i
 			}
 		}
@@ -207,7 +210,7 @@ func installerAliases(rows []Match, tag string) map[int]int {
 // Only a matching, versioned pair with distinct payloads supports this
 // inference. An unmarked DMG alone may be Intel or universal.
 func inferMacPair(rows []Match, tag string, hints map[int]platform) {
-	if tag == "" {
+	if tag == emptyString {
 		return
 	}
 	var pair []int
@@ -218,10 +221,10 @@ func inferMacPair(rows []Match, tag string, hints map[int]platform) {
 		}
 		// An alias shares the payload, so its notes can contradict the pair.
 		h := hints[i]
-		if h.os != "" && h.os != systemDarwin || h.cpu != "" && h.cpu != m.Arch {
+		if h.os != emptyString && h.os != systemDarwin || h.cpu != emptyString && h.cpu != m.Arch {
 			return
 		}
-		if m.AliasOf != "" {
+		if m.AliasOf != emptyString {
 			continue
 		}
 		if !hasTag(m.Name, tag) {
@@ -229,59 +232,58 @@ func inferMacPair(rows []Match, tag string, hints map[int]platform) {
 		}
 		pair = append(pair, i)
 	}
-	if len(pair) != 2 {
+	if len(pair) != pairLength {
 		return
 	}
-	a, b := pair[0], pair[1]
-	if rows[a].Arch != "" {
+	a, b := pair[firstIndex], pair[secondIndex]
+	if rows[a].Arch != emptyString {
 		a, b = b, a
 	}
 	plain, intel := &rows[a], rows[b]
-	if plain.Arch != "" || intel.Arch != archAmd64 || plain.SHA256() == "" || intel.SHA256() == "" || plain.SHA256() == intel.SHA256() {
+	if plain.Arch != emptyString || intel.Arch != archAmd64 || plain.SHA256() == emptyString || intel.SHA256() == emptyString || plain.SHA256() == intel.SHA256() {
 		return
 	}
 	words := tokens(intel.Name)
-	if i := slices.Index(words, "intel"); i > 0 && slices.Equal(slices.Delete(words, i, i+1), tokens(plain.Name)) {
+	if i := slices.Index(words, tokenIntel); i > firstIndex && slices.Equal(slices.Delete(words, i, i+indexStep), tokens(plain.Name)) {
 		plain.Arch, plain.Inferred = archArm64, true
 	}
 }
 
 func localePriority(locale, language string) int {
 	if locale == emptyString {
-		return 1
+		return neutralLocalePriority
 	}
 	if language == languageChinese && (locale == tokenZh || locale == languageChinese || locale == tokenZhCN || locale == tokenZhSG) || language == languageEnglish && (locale == languageEnglish || strings.HasPrefix(locale, tokenEn)) {
-		return 2
+		return preferredLocalePriority
 	}
-	return 0
+	return otherLocalePriority
 }
 
 func (m Match) score(repo, os, arch string) int {
 	if (os != systemWindows && os != systemLinux && os != systemDarwin) || (arch != archAmd64 && arch != archArm64) || m.System != os || m.Arch != arch {
-		return 0
+		return noScore
 	}
 	// A complete platform match is mandatory; bonuses cannot buy compatibility.
-	const systemMatch, cpuMatch, standalone = 40, 30, 20
 	score := systemMatch + cpuMatch + standalone
 	if m.Inferred {
-		score -= 10
+		score -= inferredPenalty
 	}
 	switch m.Kind {
 	case Installer:
-		score += 15
+		score += installerBonus
 	case Offline:
-		score += 14
+		score += offlineBonus
 	case Portable:
-		score += 10
+		score += portableBonus
 	}
 	if m.CLI {
-		score -= 10
+		score -= cliPenalty
 	}
 	if repo != emptyString && strings.HasPrefix(strings.ToLower(m.Name), repo) {
-		score += 10
+		score += repoBonus
 	}
 	if m.SHA256() != emptyString {
-		score += 5
+		score += digestBonus
 	}
 	return score
 }
@@ -289,18 +291,17 @@ func (m Match) score(repo, os, arch string) int {
 func hasTag(name, tag string) bool {
 	// Check the complete tag at each boundary. A hyphen can also be part
 	// of a release version, as in v1.2.3-beta.1.
-	const separators = "-_ "
 	stem := noExtension(strings.ToLower(name))
-	for stem != "" {
+	for stem != emptyString {
 		rest, ok := strings.CutPrefix(strings.TrimPrefix(stem, versionPrefix), tag)
-		if ok && (rest == "" || strings.ContainsRune(separators, rune(rest[0]))) {
+		if ok && (rest == emptyString || strings.ContainsRune(familySeparators, rune(rest[firstIndex]))) {
 			return true
 		}
-		i := strings.IndexAny(stem, separators)
-		if i < 0 {
+		i := strings.IndexAny(stem, familySeparators)
+		if i < firstIndex {
 			break
 		}
-		stem = stem[i+1:]
+		stem = stem[i+indexStep:]
 	}
 	return false
 }
@@ -318,7 +319,7 @@ func windowsVariantKey(m Match) string {
 		return emptyString
 	}
 	words := tokens(m.Name)
-	key := words[:0]
+	key := words[:firstValue]
 	for _, word := range words {
 		p := detect([]string{word})
 		if p.cpu != emptyString && p.os == emptyString {
@@ -326,7 +327,7 @@ func windowsVariantKey(m Match) string {
 		}
 		key = append(key, word)
 	}
-	if len(key) < 2 {
+	if len(key) < minKeyLength {
 		return emptyString
 	}
 	return strings.Join(key, slash)
@@ -338,7 +339,11 @@ func noExtension(name string) string {
 			return strings.TrimSuffix(name, ext)
 		}
 	}
-	return strings.TrimSuffix(name, path.Ext(name))
+	ext := path.Ext(name)
+	if versionedBinarySuffix(ext) {
+		return name
+	}
+	return strings.TrimSuffix(name, ext)
 }
 
 func hasWhole(name string, names map[string]int) bool {
@@ -372,7 +377,7 @@ func family(m Match) string {
 			continue
 		}
 		n := strings.TrimPrefix(w, versionPrefix)
-		if len(n) > 0 && n[0] >= '0' && n[0] <= '9' {
+		if len(n) > emptyCount && n[firstIndex] >= firstDigit && n[firstIndex] <= lastDigit {
 			version = true
 		} else {
 			named = true
@@ -393,15 +398,15 @@ const (
 	noteBareURL     = `https?://(?:[^\s<>()\]|]|\([^()]*\))+`
 )
 
-var noteLink = regexp.MustCompile(`(?i)\]\(\s*` + noteDestination + `(?:\s+` + noteTitle + `)?\s*\)|` + noteBareURL)
+var noteLink = regexp.MustCompile(linkStartPattern + noteDestination + linkSpacePattern + noteTitle + linkEndPattern + noteBareURL)
 
 func noteAttachment(line string, names map[string]int) (int, string) {
-	match := -1
+	match := missingIndex
 	ambiguous := false
 	identify := func(name string) bool {
 		i, ok := names[name]
 		if ok {
-			if match >= 0 && match != i {
+			if match >= firstValue && match != i {
 				ambiguous = true
 			}
 			match = i
@@ -409,33 +414,33 @@ func noteAttachment(line string, names map[string]int) (int, string) {
 		return ok
 	}
 	var text strings.Builder
-	start := 0
-	for _, link := range noteLink.FindAllStringSubmatchIndex(line, -1) {
-		text.WriteString(line[start:link[0]])
-		text.WriteByte(' ')
-		target := line[link[0]:link[1]]
-		if link[2] >= 0 {
-			target = line[link[2]:link[3]]
+	start := firstIndex
+	for _, link := range noteLink.FindAllStringSubmatchIndex(line, allMatches) {
+		text.WriteString(line[start:link[firstIndex]])
+		text.WriteByte(spaceRune)
+		target := line[link[firstIndex]:link[secondIndex]]
+		if link[linkTargetStart] >= firstValue {
+			target = line[link[linkTargetStart]:link[linkTargetEnd]]
 		}
-		if u, err := url.Parse(target); err == nil && !strings.HasSuffix(u.Path, "/") {
+		if u, err := url.Parse(target); err == nil && !strings.HasSuffix(u.Path, slash) {
 			identify(path.Base(u.Path))
 		}
-		start = link[1]
+		start = link[secondIndex]
 	}
-	if start > 0 {
+	if start > firstIndex {
 		text.WriteString(line[start:])
 		line = text.String()
 	}
 	words := strings.FieldsFunc(line, func(c rune) bool { return strings.ContainsRune(tokenDelimiters, c) })
 	for j, word := range words {
 		if identify(word) {
-			words[j] = ""
+			words[j] = emptyString
 		}
 	}
-	if ambiguous || match < 0 {
-		return -1, ""
+	if ambiguous || match < firstValue {
+		return missingIndex, emptyString
 	}
-	return match, strings.Join(words, " ")
+	return match, strings.Join(words, space)
 }
 
 // Accept only a line explicitly naming one attachment (e.g. a Markdown
@@ -452,14 +457,14 @@ func noteHints(body string, names map[string]int, rows []Match) map[int]platform
 			continue
 		}
 		if strings.HasPrefix(line, backtickFence) || strings.HasPrefix(line, tildeFence) {
-			fence = line[:3]
+			fence = line[:fenceLength]
 			continue
 		}
 		if strings.Contains(line, commentStart) {
 			continue
 		}
 		match, label := noteAttachment(line, names)
-		if match < 0 {
+		if match < firstValue {
 			continue
 		}
 		p := hints[match]
@@ -468,3 +473,37 @@ func noteHints(body string, names map[string]int, rows []Match) map[int]platform
 	}
 	return hints
 }
+
+type matchRank int
+
+const (
+	matchingChannelRank matchRank = 1
+	otherChannelRank    matchRank = 2
+	recommendedRank     matchRank = 0
+)
+
+const (
+	cliPenalty              = 10
+	digestBonus             = 5
+	fenceLength             = 3
+	inferredPenalty         = 10
+	installerBonus          = 15
+	linkEndPattern          = `)?\s*\)|`
+	linkSpacePattern        = `(?:\s+`
+	linkStartPattern        = `(?i)\]\(\s*`
+	linkTargetEnd           = 3
+	linkTargetStart         = 2
+	minKeyLength            = 2
+	minVariants             = 2
+	missingPriority         = -1
+	neutralLocalePriority   = 1
+	noScore                 = 0
+	offlineBonus            = 14
+	otherLocalePriority     = 0
+	pairLength              = 2
+	portableBonus           = 10
+	preferredLocalePriority = 2
+	previewPriority         = 3
+	repoBonus               = 10
+	spaceRune               = ' '
+)

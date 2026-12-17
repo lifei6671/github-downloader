@@ -77,8 +77,8 @@ type CandidateOverride struct {
 }
 
 func NewHosts(ctx context.Context, db *store.Store) (*Hosts, error) {
-	h := &Hosts{store: db, client: &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: 3 * time.Second}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 3 || req.URL.Scheme != httpsScheme || req.URL.Host != mappingHost {
+	h := &Hosts{store: db, client: &http.Client{Timeout: mappingTimeoutSeconds * time.Second, Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: mappingHandshakeSeconds * time.Second}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= mappingRedirectLimit || req.URL.Scheme != httpsScheme || req.URL.Host != mappingHost {
 			return errors.New(errMsgMappingRedirectRefused)
 		}
 		return nil
@@ -101,7 +101,7 @@ func CandidateHosts() []string { return append(DiagnosticHosts(), iconHost) }
 
 // Override explicitly installs public candidates for one hour; TLS still verifies the host.
 func (h *Hosts) Override(ctx context.Context, host string, ips []string) error {
-	if (!officialHosts[host] && host != iconHost && !relayHost(host)) || len(ips) == 0 || len(ips) > 8 {
+	if (!officialHosts[host] && host != iconHost && !relayHost(host)) || len(ips) == emptyCount || len(ips) > maxCandidates {
 		return errors.New(errMsgInvalidCandidateHostOrCount)
 	}
 	for _, value := range ips {
@@ -112,7 +112,7 @@ func (h *Hosts) Override(ctx context.Context, host string, ips []string) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	next := make(map[string]CandidateOverride, len(h.overrides)+1)
+	next := make(map[string]CandidateOverride, len(h.overrides)+indexStep)
 	for key, value := range h.overrides {
 		next[key] = value
 	}
@@ -134,7 +134,7 @@ func (h *Hosts) candidates(host, local string) []string {
 	if local != emptyString && !slices.Contains(result, local) {
 		result = append(result, local)
 	}
-	if !h.snapshot.ConfirmedAt.IsZero() && time.Since(h.snapshot.ConfirmedAt) <= 2*time.Hour {
+	if !h.snapshot.ConfirmedAt.IsZero() && time.Since(h.snapshot.ConfirmedAt) <= mappingFreshHours*time.Hour {
 		for _, ip := range h.snapshot.Entries[host] {
 			if !slices.Contains(result, ip) {
 				result = append(result, ip)
@@ -146,26 +146,26 @@ func (h *Hosts) candidates(host, local string) []string {
 
 // ParseHosts validates the upstream array and keeps only supported business hosts.
 func ParseHosts(data []byte) (map[string][]string, error) {
-	if len(data) > 256<<10 {
+	if len(data) > mappingLimitKiB<<kibShift {
 		return nil, errors.New(errMsgMappingResponseExceeds256KiB)
 	}
 	var rows [][]string
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return nil, fmt.Errorf(errMsgMappingJSON, err)
 	}
-	if len(rows) > 2048 {
+	if len(rows) > maxMappingRows {
 		return nil, errors.New(errMsgTooManyMappingRecords)
 	}
 	result := map[string][]string{}
 	for _, row := range rows {
-		if len(row) != 2 {
+		if len(row) != mappingColumns {
 			return nil, errors.New(errMsgMappingRecordMustContainIPAndHost)
 		}
-		host := strings.ToLower(strings.TrimSuffix(row[1], dot))
+		host := strings.ToLower(strings.TrimSuffix(row[secondIndex], dot))
 		if !officialHosts[host] && host != iconHost {
 			continue
 		}
-		ip, err := netip.ParseAddr(row[0])
+		ip, err := netip.ParseAddr(row[firstIndex])
 		if err != nil || !publicIP(ip) {
 			continue
 		}
@@ -176,11 +176,11 @@ func ParseHosts(data []byte) (map[string][]string, error) {
 				duplicate = true
 			}
 		}
-		if !duplicate && len(result[host]) < 8 {
+		if !duplicate && len(result[host]) < maxCandidates {
 			result[host] = append(result[host], value)
 		}
 	}
-	if len(result) == 0 {
+	if len(result) == emptyCount {
 		return nil, errors.New(errMsgMappingContainsNoValidBusinessHosts)
 	}
 	return result, nil
@@ -218,14 +218,14 @@ func (h *Hosts) Refresh(ctx context.Context) (returnErr error) {
 	}()
 	next := previous
 	if res.StatusCode == http.StatusNotModified {
-		if len(previous.Entries) == 0 {
+		if len(previous.Entries) == emptyCount {
 			return errors.New(errMsgMappingReturned304WithoutACachedSnapshot)
 		}
 	} else {
 		if res.StatusCode != http.StatusOK {
 			return fmt.Errorf(errMsgMappingHTTP, res.StatusCode)
 		}
-		data, err := io.ReadAll(io.LimitReader(res.Body, (256<<10)+1))
+		data, err := io.ReadAll(io.LimitReader(res.Body, (mappingLimitKiB<<kibShift)+overflowByte))
 		if err != nil {
 			return err
 		}
@@ -284,8 +284,19 @@ func (h *Hosts) PreferredUntil(host string) (string, time.Time) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	entry := h.overrides[host]
-	if time.Now().Before(entry.ExpiresAt) && len(entry.IPs) > 0 {
-		return entry.IPs[0], entry.ExpiresAt
+	if time.Now().Before(entry.ExpiresAt) && len(entry.IPs) > emptyCount {
+		return entry.IPs[firstIndex], entry.ExpiresAt
 	}
 	return emptyString, time.Time{}
 }
+
+const (
+	mappingColumns = 2
+
+	mappingHandshakeSeconds = 3
+	mappingLimitKiB         = 256
+	mappingRedirectLimit    = 3
+	mappingTimeoutSeconds   = 5
+
+	maxMappingRows = 2048
+)

@@ -20,11 +20,11 @@ func TestCategoryDefaultsOnUpgrade(t *testing.T) {
 	prefs := Defaults()
 	prefs.Language = languageEnglish
 	must(db.Put(ctx, preferencesKey, prefs))
-	custom, err := db.SaveCategory(ctx, store.Category{Name: "Personal"})
+	custom, err := db.SaveCategory(ctx, store.Category{Name: samplePersonal})
 	must(err)
-	existing, err := db.SaveCategory(ctx, store.Category{Name: "development"})
+	existing, err := db.SaveCategory(ctx, store.Category{Name: sampleDevelopment})
 	must(err)
-	_, err = db.AddRepository(ctx, "o/r", 12, existing.ID, nil)
+	_, err = db.AddRepository(ctx, testOR, sampleCount12, existing.ID, nil)
 	must(err)
 	must(db.Close())
 
@@ -32,12 +32,12 @@ func TestCategoryDefaultsOnUpgrade(t *testing.T) {
 	must(err)
 	list, err := a.Library.Categories(ctx)
 	must(err)
-	if len(list) != 7 || list[0] != custom || list[1] != existing || list[2].Name != "Networking" {
+	if len(list) != wantCount7 || list[firstIndex] != custom || list[secondIndex] != existing || list[thirdIndex].Name != sampleNetworking {
 		t.Fatal(list)
 	}
 	entries, err := a.Store.Library(ctx)
 	must(err)
-	if len(entries) != 1 || entries[0].CategoryID != existing.ID {
+	if len(entries) != singleItem || entries[firstIndex].CategoryID != existing.ID {
 		t.Fatal(entries)
 	}
 	for _, c := range list {
@@ -52,8 +52,8 @@ func TestCategoryDefaultsOnUpgrade(t *testing.T) {
 	defer a.Close()
 	list, err = a.Library.Categories(ctx)
 	must(err)
-	if len(list) != 0 {
-		t.Fatal("deleted categories were recreated", list)
+	if len(list) != emptyCount {
+		t.Fatal(msgDeletedCategoriesWereRecreated, list)
 	}
 }
 
@@ -65,16 +65,16 @@ func TestCategoryDefaultsNewLibrary(t *testing.T) {
 	defer a.Close()
 	list, err := a.Library.Categories(t.Context())
 	defaults := DefaultCategories(languageChinese)
-	if err != nil || len(list) != 6 || len(list) != len(defaults) {
+	if err != nil || len(list) != wantCount6 || len(list) != len(defaults) {
 		t.Fatal(err, list)
 	}
 	seen := map[string]bool{}
 	for i, c := range list {
-		if c.Icon == "" || c.Icon == "folder" || seen[c.Icon] {
-			t.Fatal("expected distinct preset icons", list)
+		if c.Icon == emptyString || c.Icon == sampleFolder || seen[c.Icon] {
+			t.Fatal(msgExpectedDistinctPresetIcons, list)
 		}
 		seen[c.Icon] = true
-		if c.Name != defaults[i].Name || c.Color != defaults[i].Color || c.Icon != defaults[i].Icon || c.SortOrder != i || c.ID <= 0 {
+		if c.Name != defaults[i].Name || c.Color != defaults[i].Color || c.Icon != defaults[i].Icon || c.SortOrder != i || c.ID <= unsetID {
 			t.Fatal(c)
 		}
 	}
@@ -90,18 +90,18 @@ func TestCategoryUpgradeLegacyIconsOnce(t *testing.T) {
 	}
 	db, err := store.Open(filepath.Join(dir, databaseFilename))
 	must(err)
-	must(db.Put(ctx, "library_categories_seeded", true))
+	must(db.Put(ctx, sampleLibraryCategoriesSeeded, true))
 	defaults := DefaultCategories(languageEnglish)
 	for i, c := range defaults {
 		before := store.Category{Name: c.Name}
 		switch i {
-		case 1:
-			before.Icon = "terminal"
-		case 2:
-			before.Color = "purple"
-		case 3:
-			before.Name = "Custom tools"
-		case 4:
+		case sampleCount1:
+			before.Icon = sampleTerminal
+		case sampleCount2:
+			before.Color = colorPurple
+		case sampleCount3:
+			before.Name = sampleCustomTools
+		case sampleCount4:
 			continue
 		}
 		_, err = db.SaveCategory(ctx, before)
@@ -112,11 +112,11 @@ func TestCategoryUpgradeLegacyIconsOnce(t *testing.T) {
 	must(err)
 	cats, err := a.Library.Categories(ctx)
 	must(err)
-	if len(cats) != 5 || cats[0].Icon != defaults[0].Icon || cats[0].Color != defaults[0].Color || cats[1].Icon != "terminal" || cats[2].Icon != "folder" || cats[2].Color != "purple" || cats[3].Name != "Custom tools" || cats[3].Icon != "folder" || cats[4].Icon != defaults[5].Icon {
+	if len(cats) != wantCount5 || cats[firstIndex].Icon != defaults[firstIndex].Icon || cats[firstIndex].Color != defaults[firstIndex].Color || cats[secondIndex].Icon != sampleTerminal || cats[thirdIndex].Icon != sampleFolder || cats[thirdIndex].Color != colorPurple || cats[fourthIndex].Name != sampleCustomTools || cats[fourthIndex].Icon != sampleFolder || cats[fifthIndex].Icon != defaults[sixthIndex].Icon {
 		t.Fatal(cats)
 	}
-	cats[0].Icon, cats[0].Color = "folder", ""
-	_, err = a.Library.SaveCategory(ctx, cats[0])
+	cats[firstIndex].Icon, cats[firstIndex].Color = sampleFolder, emptyString
+	_, err = a.Library.SaveCategory(ctx, cats[firstIndex])
 	must(err)
 	must(a.Close())
 	a, err = Open(ctx, dir, false)
@@ -124,7 +124,19 @@ func TestCategoryUpgradeLegacyIconsOnce(t *testing.T) {
 	defer a.Close()
 	after, err := a.Library.Categories(ctx)
 	must(err)
-	if len(after) != len(cats) || after[0] != cats[0] {
+	if len(after) != len(cats) || after[firstIndex] != cats[firstIndex] {
 		t.Fatal(after)
 	}
 }
+
+const (
+	msgDeletedCategoriesWereRecreated = "deleted categories were recreated"
+	msgExpectedDistinctPresetIcons    = "expected distinct preset icons"
+	sampleCustomTools                 = "Custom tools"
+	sampleDevelopment                 = "development"
+	sampleFolder                      = "folder"
+	sampleLibraryCategoriesSeeded     = "library_categories_seeded"
+	sampleNetworking                  = "Networking"
+	samplePersonal                    = "Personal"
+	sampleTerminal                    = "terminal"
+)

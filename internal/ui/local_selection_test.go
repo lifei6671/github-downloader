@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,10 +39,10 @@ func TestDoHPreferenceAcrossRestarts(t *testing.T) {
 			}
 		}
 		click(t, tt, network.DoHAli)
-		want[0] = !want[0]
-		if !want[2] {
+		want[firstIndex] = !want[firstIndex]
+		if !want[thirdIndex] {
 			click(t, tt, network.DoHGoogle)
-			want[2] = true
+			want[thirdIndex] = true
 		}
 		if a.Preferences().DoHProviders != want || v.selecting.Peek() {
 			t.Fatal(msgToggleMustSaveWithoutStartingAQuery, want)
@@ -73,21 +74,21 @@ func TestDoHSwitchDuringSave(t *testing.T) {
 	tt.Advance(time.Second)
 	initial, ok := tt.Find(network.DoHCloudflare)
 	if !ok {
-		t.Fatal("missing provider switch")
+		t.Fatal(msgMissingProviderSwitch)
 	}
 	for _, on := range []bool{true, false} {
 		save = nil
 		click(t, tt, network.DoHAli)
-		if save == nil || !v.saving.Peek() || a.Preferences().DoHProviders[0] == on {
-			t.Fatal("expected a pending DoH save")
+		if save == nil || !v.saving.Peek() || a.Preferences().DoHProviders[firstIndex] == on {
+			t.Fatal(msgExpectedAPendingDoHSave)
 		}
-		for range 18 {
+		for range sampleCount18 {
 			tt.Frame()
 			if pos, found := tt.Find(network.DoHCloudflare); !found || pos != initial {
-				t.Fatalf("provider moved during save: %v -> %v", initial, pos)
+				t.Fatalf(msgProviderMovedDuringSaveVV, initial, pos)
 			}
 			if tt.Checked(network.DoHAli) != on || tt.HasText(v.tr(keySaving)()) || tt.HasExactText(v.tr(keyLocalStartDoh)()) != on {
-				t.Fatal("transient DoH switch or header state", tt.Texts())
+				t.Fatal(msgTransientDoHSwitchOrHeaderState, tt.Texts())
 			}
 		}
 		if !on {
@@ -95,8 +96,8 @@ func TestDoHSwitchDuringSave(t *testing.T) {
 		}
 		save()
 		tt.Frame()
-		if v.saving.Peek() || !tt.Checked(network.DoHAli) || !a.Preferences().DoHProviders[0] || (reported != nil) == on {
-			t.Fatal("unexpected state after commit or rollback", reported)
+		if v.saving.Peek() || !tt.Checked(network.DoHAli) || !a.Preferences().DoHProviders[firstIndex] || (reported != nil) == on {
+			t.Fatal(msgUnexpectedStateAfterCommitOrRollback, reported)
 		}
 	}
 }
@@ -134,10 +135,10 @@ func TestLocalChoicesInvalidateSavedChecksOnAddressChange(t *testing.T) {
 	v.background = func(fn func()) { fn() }
 	v.post = func(fn func()) { fn() }
 	v.report = func(err error) { t.Fatal(err) }
-	host := network.DiagnosticHosts()[0]
+	host := network.DiagnosticHosts()[firstIndex]
 	seed := func() {
 		t.Helper()
-		checks := []network.Check{{Host: host, IP: "8.8.8.8", Status: 200}}
+		checks := []network.Check{{Host: host, IP: test8888, Status: http.StatusOK}}
 		v.checks.Set(checks)
 		if err := a.SaveChecks(ctx, checks); err != nil {
 			t.Fatal(err)
@@ -147,23 +148,23 @@ func TestLocalChoicesInvalidateSavedChecksOnAddressChange(t *testing.T) {
 		t.Helper()
 		saved, err := a.LastChecks(ctx)
 		if err != nil || len(saved) != want || len(v.checks.Peek()) != want {
-			t.Fatalf("want %d checks, UI %v, stored %v, err %v", want, v.checks.Peek(), saved, err)
+			t.Fatalf(msgWantDChecksUIVStoredV, want, v.checks.Peek(), saved, err)
 		}
 	}
 	seed()
-	v.localIPs.Set(map[string]network.LocalChoice{host: {IP: "8.8.8.8"}})
-	v.applyLocalChoices(map[string]network.LocalChoice{host: {IP: "8.8.8.8", Until: time.Now().Add(time.Minute)}})
-	assertCount(1)
-	v.preferred.Set(map[string]manualIP{host: {ip: "8.8.8.8"}})
-	v.applyLocalChoices(map[string]network.LocalChoice{host: {IP: "1.1.1.1"}})
-	assertCount(1)
+	v.localIPs.Set(map[string]network.LocalChoice{host: {IP: test8888}})
+	v.applyLocalChoices(map[string]network.LocalChoice{host: {IP: test8888, Until: time.Now().Add(time.Minute)}})
+	assertCount(sampleCount1)
+	v.preferred.Set(map[string]manualIP{host: {ip: test8888}})
+	v.applyLocalChoices(map[string]network.LocalChoice{host: {IP: sample1111}})
+	assertCount(sampleCount1)
 	v.preferred.Set(nil)
-	v.applyLocalChoices(map[string]network.LocalChoice{host: {IP: "8.8.8.8"}})
-	assertCount(0)
+	v.applyLocalChoices(map[string]network.LocalChoice{host: {IP: test8888}})
+	assertCount(sampleCount0)
 
 	seed()
 	v.clearSelection(host, func(string) {})
-	assertCount(0)
+	assertCount(sampleCount0)
 }
 
 func TestLocalSelectionCountdown(t *testing.T) {
@@ -171,9 +172,9 @@ func TestLocalSelectionCountdown(t *testing.T) {
 	tt.SetReduceMotion(true)
 	v.openSettings(pageIPs)
 	now := v.clock.Peek()
-	v.nextSelection.Set(now.Add(17 * time.Second))
+	v.nextSelection.Set(now.Add(testSeconds17 * time.Second))
 	tt.Frame()
-	label := fmt.Sprintf(v.tr(keyLocalCountdown)(), 17)
+	label := fmt.Sprintf(v.tr(keyLocalCountdown)(), sampleCount17)
 	if !tt.HasExactText(label) {
 		t.Fatal(tt.Texts())
 	}
@@ -181,16 +182,16 @@ func TestLocalSelectionCountdown(t *testing.T) {
 	if !ok {
 		t.Fatal(tt.Texts())
 	}
-	tt.ClickAt(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
+	tt.ClickAt(ui.Point{X: button.X + button.W/testDIP2, Y: button.Y + button.H/testDIP2})
 	tt.Frame()
 	if v.selecting.Peek() {
-		t.Fatal("selection restarted during cooldown")
+		t.Fatal(msgSelectionRestartedDuringCooldown)
 	}
 	click(t, tt, network.DoHAli)
 	if !tt.HasExactText(label) {
 		t.Fatal(tt.Texts())
 	}
-	v.clock.Set(now.Add(17 * time.Second))
+	v.clock.Set(now.Add(testSeconds17 * time.Second))
 	tt.Frame()
 	if !tt.HasExactText(v.tr(keyLocalStartDoh)()) || tt.HasExactText(label) {
 		t.Fatal(tt.Texts())
@@ -224,7 +225,7 @@ func TestLocalSelectionCanStopAcrossNavigation(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatal(msgStopWasNotDelivered)
 	}
-	if !tt.Checked(network.DoHAli) || !v.prefs.Peek().DoHProviders[0] {
+	if !tt.Checked(network.DoHAli) || !v.prefs.Peek().DoHProviders[firstIndex] {
 		t.Fatal(msgStartingOrStoppingSelectionClearedAliDNS)
 	}
 }
@@ -237,25 +238,25 @@ func TestLocalSelectionScreens(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)
 		tt.SetReduceMotion(true)
-		tt.Resize(1280, 1240)
-		tt.SetScale(1.5)
+		tt.Resize(testDIP1280, testDIP1240)
+		tt.SetScale(testRatio1p5)
 		populateSamples(v)
 		now := v.clock.Peek()
 		checks := v.checks.Peek()
-		for i, ms := range []time.Duration{250, 400, 438, 336} {
+		for i, ms := range []time.Duration{testDIP250, testDIP400, testDIP438, testDIP336} {
 			checks[i].Duration = ms * time.Millisecond
 			checks[i].TLS = checks[i].Duration - checks[i].DNS - checks[i].TCP - checks[i].TTFB
 			if checks[i].Baseline != nil {
-				checks[i].Baseline.Duration = 510 * time.Millisecond
+				checks[i].Baseline.Duration = testMilliseconds510 * time.Millisecond
 			}
 		}
-		for i := 2; i <= 3; i++ {
-			if i == 2 {
-				checks[i].Baseline = &network.Check{Host: checks[i].Host, Error: keyTimeout, TCP: 3 * time.Second}
+		for i := sampleCount2; i <= wantCount3; i++ {
+			if i == wantCount2 {
+				checks[i].Baseline = &network.Check{Host: checks[i].Host, Error: keyTimeout, TCP: testSeconds3 * time.Second}
 			} else {
-				checks[i].Baseline.Status = 404
+				checks[i].Baseline.Status = http.StatusNotFound
 			}
-			checks[i].Status = 404
+			checks[i].Status = http.StatusNotFound
 		}
 		v.checks.Set(withCheck(checks, sampleArchiveCheck(now)))
 		v.fallback.Set(true)
@@ -280,16 +281,28 @@ func TestLocalSelectionScreens(t *testing.T) {
 		p.DoHProviders = network.DoHSelection{true, true, false}
 		v.prefs.Set(p)
 		v.localIPs.Set(map[string]network.LocalChoice{
-			githubHost:        {IP: test192021, Source: textHelloGitHub, Level: textHttps, Samples: []time.Duration{32 * time.Millisecond}, Checked: now, Until: now.Add(29 * time.Minute)},
-			releaseAssetsHost: {IP: "2001:db8:1234:abcd::1234", Source: network.DoHCloudflare, Level: keyLocalCdn, Samples: []time.Duration{38 * time.Millisecond}, Checked: now, Until: now.Add(2 * time.Minute)},
+			githubHost:        {IP: test192021, Source: textHelloGitHub, Level: textHttps, Samples: []time.Duration{testMilliseconds32 * time.Millisecond}, Checked: now, Until: now.Add(testMinutes29 * time.Minute)},
+			releaseAssetsHost: {IP: sample2001Db81234Abcd1234, Source: network.DoHCloudflare, Level: keyLocalCdn, Samples: []time.Duration{testMilliseconds38 * time.Millisecond}, Checked: now, Until: now.Add(testMinutes2 * time.Minute)},
 		})
 		v.localResults.Set(map[string]network.LocalResult{
 			githubHost:  {State: keyLocalVerified, TUN: true},
 			apiHost:     {State: keyLocalPending},
-			objectsHost: {State: keyLocalLimited, Reason: "local_rate", Status: 429},
+			objectsHost: {State: keyLocalLimited, Reason: sampleLocalRate, Status: http.StatusTooManyRequests},
 		})
 		save(testSelection)
-		tt.Resize(820, 600)
+		tt.Resize(testDIP820, testDIP600)
 		save(testSelectionCompact)
 	}
 }
+
+const (
+	msgExpectedAPendingDoHSave              = "expected a pending DoH save"
+	msgMissingProviderSwitch                = "missing provider switch"
+	msgProviderMovedDuringSaveVV            = "provider moved during save: %v -> %v"
+	msgSelectionRestartedDuringCooldown     = "selection restarted during cooldown"
+	msgTransientDoHSwitchOrHeaderState      = "transient DoH switch or header state"
+	msgUnexpectedStateAfterCommitOrRollback = "unexpected state after commit or rollback"
+	msgWantDChecksUIVStoredV                = "want %d checks, UI %v, stored %v, err %v"
+	sample2001Db81234Abcd1234               = "2001:db8:1234:abcd::1234"
+	sampleLocalRate                         = "local_rate"
+)

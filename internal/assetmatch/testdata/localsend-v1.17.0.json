@@ -1,0 +1,18 @@
+{
+  "source": "https://github.com/localsend/localsend/releases/tag/v1.17.0",
+  "tag": "v1.17.0",
+  "names": [
+    "LocalSend-1.17.0-android-arm32v7.apk",
+    "LocalSend-1.17.0-android-arm64v8.apk",
+    "LocalSend-1.17.0-android-google-play.apk",
+    "LocalSend-1.17.0-android-x64.apk",
+    "LocalSend-1.17.0-linux-arm-64.deb",
+    "LocalSend-1.17.0-linux-arm-64.tar.gz",
+    "LocalSend-1.17.0-linux-x86-64.AppImage",
+    "LocalSend-1.17.0-linux-x86-64.deb",
+    "LocalSend-1.17.0-linux-x86-64.tar.gz",
+    "LocalSend-1.17.0-windows-x86-64.exe",
+    "LocalSend-1.17.0-windows-x86-64.zip",
+    "LocalSend-1.17.0.dmg"
+  ]
+}

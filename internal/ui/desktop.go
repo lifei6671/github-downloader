@@ -34,7 +34,7 @@ func restoreWorkspace(p app.Preferences, categories []store.Category) app.Worksp
 	case keyByAdded, keyByRelease, keyByName, keyByStars, keyByCustom:
 		w.Order = saved.Order
 	}
-	if saved.Category >= pinnedApps && saved.Category <= 0 {
+	if saved.Category >= subscribedApps && saved.Category <= uncategorizedID {
 		w.Category = saved.Category
 	}
 	for _, c := range categories {
@@ -72,7 +72,7 @@ func Run(a *app.App) error {
 	}
 	prefs := a.Preferences()
 	var categories []store.Category
-	if prefs.RestoreWorkspace && prefs.Workspace.Category > 0 {
+	if prefs.RestoreWorkspace && prefs.Workspace.Category > uncategorizedID {
 		var err error
 		categories, err = a.Library.Categories(ctx)
 		if err != nil {
@@ -107,7 +107,7 @@ func Run(a *app.App) error {
 	workers.Wait()
 	if p := a.Preferences(); err == nil && p.RestoreWorkspace && p.Workspace != workspace {
 		p.Workspace = workspace
-		saveCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		saveCtx, stop := context.WithTimeout(context.Background(), desktopSeconds2*time.Second)
 		err = a.Save(saveCtx, p)
 		stop()
 	}
@@ -154,10 +154,10 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 			}
 		})
 	}
-	background := func(fn func()) { workers.Add(1); go func() { defer workers.Done(); fn() }() }
+	background := func(fn func()) { workers.Add(singleWorker); go func() { defer workers.Done(); fn() }() }
 	// Publish actual request observations without rebuilding unchanged pages.
 	background(func() {
-		ticker := time.NewTicker(250 * time.Millisecond)
+		ticker := time.NewTicker(delayMillis250 * time.Millisecond)
 		defer ticker.Stop()
 		seconds := time.NewTicker(time.Second)
 		defer seconds.Stop()
@@ -168,12 +168,12 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				return
 			case tick := <-seconds.C:
 				post(func() {
-					if len(v.rates) > 0 {
+					if len(v.rates) > emptyCount {
 						v.refreshTasks(true)
 					}
 					clock.Set(tick)
 				})
-				if tick.Sub(lastNetwork) >= 4*time.Second {
+				if tick.Sub(lastNetwork) >= desktopSeconds4*time.Second {
 					lastNetwork = tick
 					if err := a.Network.CheckLocalNetwork(ctx); err != nil {
 						a.RecordEvent(eventNetworkChange, err)
@@ -193,8 +193,8 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				})
 			case <-ticker.C:
 				items := a.Network.Observations()
-				if len(items) > 0 && !items[len(items)-1].At.Equal(last) {
-					last = items[len(items)-1].At
+				if len(items) > emptyCount && !items[len(items)-lastIndexOffset].At.Equal(last) {
+					last = items[len(items)-lastIndexOffset].At
 					samples := a.Network.LatencyObservations()
 					post(func() { observations.Set(samples) })
 				}
@@ -245,20 +245,20 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 			added := result.Added
 			post(func() {
 				v.refreshTasks(false)
-				if len(added) > 0 || err == nil {
+				if len(added) > emptyCount || err == nil {
 					if v.navigation == origin {
 						v.showDownloads()
-					} else if len(added) > 0 && err == nil && result.Skipped == 0 {
+					} else if len(added) > emptyCount && err == nil && result.Skipped == emptyCount {
 						v.window.AddToast(ui.Toast{Title: fmt.Sprintf(v.tr(keyAddedTasks)(), len(added)), Action: v.tr(keyViewTask)(), OnAction: v.showDownloads})
 					}
 				}
 				for _, task := range added {
 					startTask(task.ID)
 				}
-				if len(items) > 1 && (err != nil || result.Skipped > 0) {
-					toast := ui.Toast{ID: keyQueueReport, Title: fmt.Sprintf(v.tr(keyQueueReport)(), len(added), result.Skipped, len(result.Failed)), Timeout: 10 * time.Second}
+				if len(items) > singleItem && (err != nil || result.Skipped > emptyCount) {
+					toast := ui.Toast{ID: keyQueueReport, Title: fmt.Sprintf(v.tr(keyQueueReport)(), len(added), result.Skipped, len(result.Failed)), Timeout: desktopSeconds10 * time.Second}
 					if err != nil {
-						toast.Title += "\n" + errorText(language.Get(), err, false)
+						toast.Title += lineBreak + errorText(language.Get(), err, false)
 						toast.Type = fieldError
 						toast.Action = v.tr(keyRetryFailedItems)()
 						toast.OnAction = func() { downloadBatch(result.Failed) }
@@ -299,7 +299,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 						report(err)
 						return
 					}
-					enqueue([]downloader.Selection{{Resource: downloader.Resource{URL: q.AssetURL, Size: -1}, Name: path.Base(assetURL.Path)}}, origin)
+					enqueue([]downloader.Selection{{Resource: downloader.Resource{URL: q.AssetURL, Size: unknownSize}, Name: path.Base(assetURL.Path)}}, origin)
 				})
 				return
 			}
@@ -309,8 +309,8 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				post(func() {
 					v.querying.Set(false)
 					target := q.Owner + pathSlash + q.Repo
-					if q.Tag != "" {
-						target += "@" + q.Tag
+					if q.Tag != emptyString {
+						target += atSign + q.Tag
 					}
 					v.alert(fmt.Sprintf(v.tr(keyQueryFailedFor)(), target, errorText(language.Get(), err, false)))
 				})
@@ -392,6 +392,33 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	for _, task := range a.Downloads.StartupTasks() {
 		startTask(task.ID)
 	}
-	background(func() { a.RunMaintenance(ctx, report) })
+	v.subscriptions = app.SubscriptionRunner{Directory: downloadDirectory, Notify: func(result app.SubscriptionResult) {
+		post(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			if !result.Historical {
+				v.subscriptionNotice.Set(&result)
+			}
+			if len(result.Tasks) > emptyCount {
+				v.refreshTasks(false)
+				for _, id := range result.Tasks {
+					startTask(id)
+				}
+				v.window.AddToast(ui.Toast{Title: fmt.Sprintf(v.tr(keyAddedTasks)(), len(result.Tasks)), Action: v.tr(keyViewTask)(), OnAction: v.showDownloads})
+			}
+			if len(result.Tasks) == emptyCount && len(result.Unconfirmed()) > emptyCount {
+				v.window.AddToast(ui.Toast{Title: v.tr(keySubConflict)(), Action: v.tr(subTab)(), OnAction: func() { v.page.Set(pageLibrary); v.inspecting.Set(appInspection{id: result.EntryID, tab: subTab}) }})
+			}
+		})
+	}}
+	background(func() { a.RunMaintenance(ctx, report, v.subscriptions) })
 	background(v.observeLibrary)
 }
+
+const (
+	desktopSeconds2  = 2
+	desktopSeconds4  = 4
+	desktopSeconds10 = 10
+	singleWorker     = 1
+)

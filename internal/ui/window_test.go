@@ -15,17 +15,17 @@ func TestTraySurvivesPreferenceChanges(t *testing.T) {
 	p.Language = languageEnglish
 	v.savePreferences(p)
 	if v.controls.tray != tray || v.language.Peek() != languageEnglish || v.controls.canHideToTray() {
-		t.Fatal("changing language must keep the tray and the default close behavior")
+		t.Fatal(msgChangingLanguageMustKeepTheTrayAnd)
 	}
 	p.CloseToTray = true
 	v.trayOn.Set(true)
 	v.savePreferences(p)
 	if !v.controls.closeToTray || v.controls.tray != tray {
-		t.Fatal("enabling close to tray must reuse the startup icon")
+		t.Fatal(msgEnablingCloseToTrayMustReuseThe)
 	}
 	v.savePreferences(app.Defaults())
 	if v.controls.tray != tray || v.trayOn.Peek() || v.controls.canHideToTray() {
-		t.Fatal("restoring defaults must keep the tray without intercepting close")
+		t.Fatal(msgRestoringDefaultsMustKeepTheTrayWithout)
 	}
 }
 
@@ -33,7 +33,7 @@ func TestUnavailableTrayKeepsWindowAccessible(t *testing.T) {
 	c := &windowControls{}
 	c.applyTrayPreferences(app.Preferences{CloseToTray: true})
 	if c.canHideToTray() || mainWindowOptions(languageChinese, true, c.canHideToTray()).Hidden {
-		t.Fatal("an unavailable tray must not hide the window")
+		t.Fatal(msgAnUnavailableTrayMustNotHideThe)
 	}
 }
 
@@ -52,9 +52,17 @@ func TestStartupVisibility(t *testing.T) {
 			if opts.Hidden != tc.hidden {
 				t.Fatalf(msgHiddenWant, opts.Hidden, tc.hidden)
 			}
-			if opts.StateKey != "main" || mainWindowOptions(languageEnglish, tc.login, tc.tray).StateKey != opts.StateKey {
-				t.Fatal("manual, login and tray launches must share the same main window state across languages")
+			if opts.StateKey != mainWindowKey || mainWindowOptions(languageEnglish, tc.login, tc.tray).StateKey != opts.StateKey {
+				t.Fatal(msgManualLoginAndTrayLaunchesMustShare)
 			}
 		})
 	}
 }
+
+const (
+	msgAnUnavailableTrayMustNotHideThe         = "an unavailable tray must not hide the window"
+	msgChangingLanguageMustKeepTheTrayAnd      = "changing language must keep the tray and the default close behavior"
+	msgEnablingCloseToTrayMustReuseThe         = "enabling close to tray must reuse the startup icon"
+	msgManualLoginAndTrayLaunchesMustShare     = "manual, login and tray launches must share the same main window state across languages"
+	msgRestoringDefaultsMustKeepTheTrayWithout = "restoring defaults must keep the tray without intercepting close"
+)

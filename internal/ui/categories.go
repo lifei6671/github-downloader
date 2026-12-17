@@ -19,9 +19,11 @@ import (
 
 // Positive keys belong to SQLite. Zero is the NULL category of an entry.
 const (
-	allCategories int64 = -1
-	updatedApps   int64 = -2
-	pinnedApps    int64 = -3
+	allCategories   int64 = -1
+	updatedApps     int64 = -2
+	pinnedApps      int64 = -3
+	subscribedApps  int64 = -4
+	uncategorizedID int64 = 0
 )
 
 type categoryEdit struct {
@@ -36,6 +38,7 @@ type categoryUI struct {
 	customOrder                     *ui.Signal[[]int64]
 	sortBy                          *ui.Signal[string]
 	search                          *ui.Signal[string]
+	system, arch                    *ui.Signal[string]
 	parked                          map[int64]bool
 	dragSource                      *ui.Signal[int64]
 	focusAfterRemove                *ui.Signal[int64]
@@ -78,8 +81,10 @@ func (v *desktopShell) initCategories() {
 	a.dragging = ui.NewSignal(false)
 	a.parked = make(map[int64]bool)
 	a.dragSource = ui.NewSignal(allCategories)
-	a.search = ui.NewSignal("")
-	a.focusAfterRemove = ui.NewSignal(int64(0))
+	a.search = ui.NewSignal(emptyString)
+	a.system = ui.NewSignal(keyReleasePlatform)
+	a.arch = ui.NewSignal(keyReleaseArch)
+	a.focusAfterRemove = ui.NewSignal(int64(uncategorizedID))
 	a.drafts = make(map[int64]*categoryEdit)
 	a.counts = ui.NewMemoFunc(func() map[int64]int {
 		counts := map[int64]int{}
@@ -89,6 +94,9 @@ func (v *desktopShell) initCategories() {
 			counts[c.CategoryID]++
 			if c.Pinned {
 				counts[pinnedApps]++
+			}
+			if c.Subscribed {
+				counts[subscribedApps]++
 			}
 			if c.State == keyUpdateAvailable {
 				counts[updatedApps]++
@@ -128,6 +136,8 @@ func (a *categoryUI) name(id int64) string {
 		return a.v.tr(keyAvailable)()
 	case pinnedApps:
 		return a.v.tr(keyPinned)()
+	case subscribedApps:
+		return a.v.tr(subTab)()
 	}
 	return a.cardCategoryInfo(id).Name
 }
@@ -143,14 +153,31 @@ func (a *categoryUI) cardCategoryInfo(id int64) store.Category {
 
 func (a *categoryUI) cardCategory(id int64, compact func() bool) {
 	category := ui.NewMemo(func() store.Category { return a.cardCategoryInfo(id) })
-	ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Margin(0, 0, 0, 5), s.Shrink(0)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(dip3), s.Margin(dip0, dip0, dip0, dip5), s.Shrink(dip0)).Children(func() {
 		ui.Icon(func() *ui.SVG { return icons.Must(categorySymbol(category.Get().Icon)) }).Style(
-			s.Width(14), s.Height(14), s.Shrink(0), s.Dynamic(func() s.Attr { return a.iconInk(categoryInk(category.Get().Color)) }))
-		ui.Text(func() string { return category.Get().Name }).Style(captionStyle, s.SingleLine(true), s.MaxWidth(88), s.When(compact, s.MaxWidth(52))).TooltipTruncated()
+			s.Width(dip14), s.Height(dip14), s.Shrink(dip0), s.Dynamic(func() s.Attr { return a.iconInk(categoryInk(category.Get().Color)) }))
+		ui.Text(func() string { return category.Get().Name }).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip88), s.When(compact, s.MaxWidth(dip52))).TooltipTruncated()
 	})
 }
 
 func (a *categoryUI) count(id int64) int { return a.counts()[id] }
+
+func (a *categoryUI) target() library.Target {
+	var t library.Target
+	if key := a.system.Get(); key != keyReleasePlatform {
+		t.System = strings.TrimPrefix(key, prefixRelease)
+	}
+	if key := a.arch.Get(); key != keyReleaseArch {
+		t.Arch = strings.TrimPrefix(key, prefixRelease)
+	}
+	return t
+}
+
+func (a *categoryUI) clearSearch() {
+	a.search.Set(emptyString)
+	a.system.Set(keyReleasePlatform)
+	a.arch.Set(keyReleaseArch)
+}
 
 func (a *categoryUI) choose(id int64) {
 	a.edit.Set(nil)
@@ -170,7 +197,7 @@ func (a *categoryUI) menu(m *ui.MenuParts, current int64, choose func(int64), cr
 			row.Children(menuCheck)
 		}
 	}
-	option(0, a.name(0), iconBox3, s.Palette.TextMuted)
+	option(uncategorizedID, a.name(uncategorizedID), iconBox3, s.Palette.TextMuted)
 	for _, c := range a.list.Peek() {
 		option(c.ID, c.Name, categorySymbol(c.Icon), categoryGlyph(a.v.window.Theme(), categoryInk(c.Color)))
 	}
@@ -206,7 +233,7 @@ func (a *categoryUI) moveMenu(m *ui.MenuParts, current int64, cards []library.Ca
 
 // Editing in the picker keeps the repository field or app details mounted.
 func (a *categoryUI) picker(current func() int64, choose func(int64), width float32, disabled func() bool, edit *ui.Signal[*categoryEdit]) {
-	ui.Column().Style(s.Width(width), s.MinWidth(0), s.Shrink(1)).Children(func() {
+	ui.Column().Style(s.Width(width), s.MinWidth(dip0), s.Shrink(flexUnit)).Children(func() {
 		ui.Show(func() bool { return edit.Get() != nil }, func() { a.editor(edit) }, func() {
 			a.menuButton(func() string { return a.name(current()) }, ui.NewSignal(false), func(m *ui.MenuParts) {
 				a.menu(m, current(), choose, func() { edit.Set(newCategoryEdit(store.Category{}, choose)) })
@@ -216,12 +243,12 @@ func (a *categoryUI) picker(current func() int64, choose func(int64), width floa
 }
 
 func (a *categoryUI) menuButton(label func() string, open *ui.Signal[bool], menu func(*ui.MenuParts)) ui.Element {
-	b := ui.Button(emptyString).Label(label).Style(controlStyle, hairline, s.Background(panelColor), s.Height(36), s.Radius(10), s.Padding(0, 12), s.Gap(8), s.Shrink(0)).Children(func() {
-		ui.Text(label).Style(s.SingleLine(true), s.FontSize(12), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+	b := ui.Button(emptyString).Label(label).Style(controlStyle, hairline, s.Background(panelColor), s.Height(dip36), s.Radius(dip10), s.Padding(dip0, dip12), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
+		ui.Text(label).Style(s.SingleLine(true), s.FontSize(fontSize12), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 		space()
-		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
+		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(s.Palette.TextMuted), s.Shrink(dip0))
 	})
-	libraryMenu(b.MenuBase(open), menu, ui.Placement{Side: ui.SideBottom, Offset: 5})
+	libraryMenu(b.MenuBase(open), menu, ui.Placement{Side: ui.SideBottom, Offset: dip5})
 	return b
 }
 
@@ -250,7 +277,7 @@ func (a *categoryUI) write(save func() error, done func(), failure func(error)) 
 }
 
 func (a *categoryUI) dialog(panel ui.Element, title string) {
-	panel.Style(s.Width(456), s.Padding(22), s.Gap(14), hairline, s.Background(s.Palette.Surface), s.Radius(20))
+	panel.Style(s.Width(dip456), s.Padding(dip22), s.Gap(dip14), hairline, s.Background(s.Palette.Surface), s.Radius(dip20))
 	if !a.v.window.Preferences().ReduceMotion {
 		panel.Style(detailMotion)
 	}
@@ -289,7 +316,7 @@ func (a *categoryUI) save(c store.Category, done func(store.Category), failure f
 		return err
 	}, func() {
 		list := slices.Clone(a.list.Peek())
-		if i := slices.IndexFunc(list, func(other store.Category) bool { return c.ID == other.ID }); i >= 0 {
+		if i := slices.IndexFunc(list, func(other store.Category) bool { return c.ID == other.ID }); i >= firstIndex {
 			list[i] = c
 		} else {
 			list = append(list, c)
@@ -358,14 +385,14 @@ func (a *categoryUI) editor(state *ui.Signal[*categoryEdit]) {
 			}
 		})
 	}
-	editor := ui.Column().Style(s.Width(s.Fill), s.Gap(5), s.Padding(1), s.Shrink(0))
+	editor := ui.Column().Style(s.Width(s.Fill), s.Gap(dip5), s.Padding(dip1), s.Shrink(dip0))
 	editor.Children(func() {
-		field := ui.Row().Style(rowStyle, searchStyle, s.Height(34), s.Padding(0, 3), s.Gap(0),
+		field := ui.Row().Style(rowStyle, searchStyle, s.Height(dip34), s.Padding(dip0, dip3), s.Gap(dip0),
 			s.Background(s.Palette.Surface), s.Dynamic(func() s.Attr {
 				if e.message.Get() != emptyString {
 					return s.BorderColor(s.Palette.Danger)
 				}
-				return s.FocusWithin(s.BorderColor(inverse), s.Shadow(s.BoxShadow{Spread: 2, Color: menuEdge}))
+				return s.FocusWithin(s.BorderColor(inverse), s.Shadow(s.BoxShadow{Spread: dip2, Color: menuEdge}))
 			}))
 		field.Children(func() {
 			open := ui.NewSignal(false)
@@ -381,10 +408,10 @@ func (a *categoryUI) editor(state *ui.Signal[*categoryEdit]) {
 			ui.OnCleanup(func() { e.start, e.end = input.TextSelection(); e.hasSelection = true })
 			if e.hasSelection {
 				input.SetTextSelection(e.start, e.end)
-			} else if e.item.Peek().ID != 0 {
-				input.SetTextSelection(0, utf8.RuneCountInString(e.name.Peek()))
+			} else if e.item.Peek().ID != unsetID {
+				input.SetTextSelection(firstIndex, utf8.RuneCountInString(e.name.Peek()))
 			}
-			input.Label(v.tr(keyCategoryName)).Style(flexible, bodyStyle, s.Height(30), s.MinWidth(0), s.Padding(0, 3), s.Background(s.Transparent), s.BorderWidth(float32(0)), s.Radius(0)).Disabled(a.busy).AutoFocus()
+			input.Label(v.tr(keyCategoryName)).Style(flexible, bodyStyle, s.Height(dip30), s.MinWidth(dip0), s.Padding(dip0, dip3), s.Background(s.Transparent), s.BorderWidth(float32(dip0)), s.Radius(dip0)).Disabled(a.busy).AutoFocus()
 			ui.Watch(open.Get, func(now, was bool) {
 				if was && !now {
 					input.Focus()
@@ -402,14 +429,14 @@ func (a *categoryUI) editor(state *ui.Signal[*categoryEdit]) {
 		}
 		// Both pickers stay on one line. Open inward from the dialog footer.
 		side := ui.SideBottom
-		if v.inspecting.Peek().id != 0 {
+		if v.inspecting.Peek().id != unsetID {
 			side = ui.SideTop
 		}
-		ui.AttachTo(field, ui.Placement{Side: side, Align: s.End, Offset: 5}, func(panel ui.Element) {
+		ui.AttachTo(field, ui.Placement{Side: side, Align: s.End, Offset: dip5}, func(panel ui.Element) {
 			a.editActions(panel, e, submit, cancel)
 		})
 	})
-	if e.item.Peek().ID != 0 {
+	if e.item.Peek().ID != unsetID {
 		editor.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
 	}
 }
@@ -417,27 +444,27 @@ func (a *categoryUI) editor(state *ui.Signal[*categoryEdit]) {
 func (a *categoryUI) editActions(bar ui.Element, e *categoryEdit, submit, cancel func()) {
 	v := a.v
 	action := keyCreateCategory
-	if e.item.Peek().ID != 0 {
+	if e.item.Peek().ID != unsetID {
 		action = keySaveCategory
 	}
-	shortcut := strings.Replace(ui.ShortcutText(ui.Cmd, ui.KeyEnter), "+"+ui.ShortcutText(0, ui.KeyEnter), "↵", 1)
-	bar.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Height(36), s.Shrink(0), s.Padding(3, 3, 3, 6), s.Gap(3),
-		hairline, s.BorderColor(menuEdge), s.Radius(10),
-		s.Shadow(s.BoxShadow{Y: 3, Blur: 10, Spread: -2, Color: pair(hex0B173118, hex00000050)})).
+	shortcut := strings.Replace(ui.ShortcutText(ui.Cmd, ui.KeyEnter), addSymbol+ui.ShortcutText(noModifiers, ui.KeyEnter), enterSymbol, primaryAction)
+	bar.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Height(dip36), s.Shrink(dip0), s.Padding(dip3, dip3, dip3, dip6), s.Gap(dip3),
+		hairline, s.BorderColor(menuEdge), s.Radius(dip10),
+		s.Shadow(s.BoxShadow{Y: dip3, Blur: dip10, Spread: -dip2, Color: pair(hex0B173118, hex00000050)})).
 		Material(menuGlass{}).Children(func() {
 		ui.Text(func() string {
 			if key := e.message.Get(); key != emptyString {
 				return v.tr(key)()
 			}
 			return fmt.Sprintf(v.tr(keyCategoryEditKeys)(), shortcut)
-		}).Style(captionStyle, s.Shrink(1), s.MinWidth(0), s.MaxLines(2), s.LineHeight(1.15),
+		}).Style(captionStyle, s.Shrink(flexUnit), s.MinWidth(dip0), s.MaxLines(dip2), s.LineHeight(dip1p15),
 			s.When(func() bool { return e.message.Get() != emptyString }, s.TextColor(s.Palette.Danger))).TooltipTruncated()
-		button := s.Of(s.Width(28), s.Height(28), s.Shrink(0), s.Padding(5), s.Radius(7))
+		button := s.Of(s.Width(dip28), s.Height(dip28), s.Shrink(dip0), s.Padding(dip5), s.Radius(dip7))
 		iconButton(iconCheck, v.tr(action), submit).Style(button, s.Background(inverse), s.TextColor(onInverse),
 			s.Hover(s.Background(pair(hex424655, hexC3C6D7))), s.Pressed(s.Background(pair(hex191B23, hexCBDCFF)))).
 			KeyShortcuts(ui.Cmd, ui.KeyEnter).Disabled(a.busy)
 		iconButton(iconClose, v.tr(keyCancel), cancel).Style(button, s.Background(insetColor), hairline, s.BorderColor(menuEdge)).
-			KeyShortcuts(0, ui.KeyEscape).Disabled(a.busy)
+			KeyShortcuts(noModifiers, ui.KeyEscape).Disabled(a.busy)
 	})
 }
 
@@ -445,7 +472,7 @@ func (a *categoryUI) confirmDelete(c store.Category, panel ui.Element) {
 	v := a.v
 	a.dialog(panel, keyDeleteCategory)
 	failed := ui.NewSignal(false)
-	ui.Text(func() string { return fmt.Sprintf(v.tr(keyDeleteCategoryHint)(), c.Name, a.count(c.ID)) }).Style(bodyStyle, s.LineHeight(1.5))
+	ui.Text(func() string { return fmt.Sprintf(v.tr(keyDeleteCategoryHint)(), c.Name, a.count(c.ID)) }).Style(bodyStyle, s.LineHeight(dip1p5))
 	ui.Show(failed.Get, func() { ui.Text(v.tr(keyCategoryFailed)).Style(captionStyle, s.TextColor(s.Palette.Danger)) })
 	line(func() {
 		space()
@@ -461,7 +488,7 @@ func (a *categoryUI) confirmDelete(c store.Category, panel ui.Element) {
 // throttled metadata observer. Keep concurrent version and history updates.
 func (a *categoryUI) publish(moves []store.CategoryMove, removed int64) {
 	a.flight.Set(nil)
-	a.revision.Add(1)
+	a.revision.Add(revisionStep)
 	byID := make(map[int64]int64, len(moves))
 	for _, m := range moves {
 		byID[m.EntryID] = m.To
@@ -470,8 +497,8 @@ func (a *categoryUI) publish(moves []store.CategoryMove, removed int64) {
 	for i, c := range cards {
 		if id, ok := byID[c.ID]; ok {
 			cards[i].CategoryID = id
-		} else if removed != 0 && c.CategoryID == removed {
-			cards[i].CategoryID = 0
+		} else if removed != unsetID && c.CategoryID == removed {
+			cards[i].CategoryID = unsetID
 		}
 	}
 	a.v.cards.Set(cards)
@@ -488,15 +515,15 @@ func (a *categoryUI) remove(id int64, failure func(error)) {
 		}
 		list := slices.Clone(a.list.Peek())
 		index := slices.IndexFunc(list, func(c store.Category) bool { return c.ID == id })
-		if index >= 0 {
-			list = slices.Delete(list, index, index+1)
+		if index >= firstIndex {
+			list = slices.Delete(list, index, index+indexStep)
 		}
 		a.list.Set(list)
 		a.removing.Set(store.Category{})
 		if v.page.Peek() == pageLibrary && (!a.narrow() || a.popup.Peek()) {
 			target := allCategories
-			if index >= 0 && len(list) > 0 {
-				target = list[min(index, len(list)-1)].ID
+			if index >= firstIndex && len(list) > emptyCount {
+				target = list[min(index, len(list)-lastIndexOffset)].ID
 			}
 			a.focusAfterRemove.Set(target)
 		}
@@ -515,7 +542,7 @@ func (a *categoryUI) offerRestore(deleted store.CategoryDeletion) {
 			if errors.Is(err, library.ErrCategoryExists) {
 				title = v.tr(keyCategoryExists)()
 			}
-			v.window.AddToast(ui.Toast{ID: keyCategoryMoved, Type: fieldError, Title: title, Action: v.tr(keyAssetRetry)(), OnAction: undo, Timeout: 8 * time.Second})
+			v.window.AddToast(ui.Toast{ID: keyCategoryMoved, Type: fieldError, Title: title, Action: v.tr(keyAssetRetry)(), OnAction: undo, Timeout: categoriesSeconds8 * time.Second})
 		}
 		if a.busy.Peek() {
 			retry(nil)
@@ -531,14 +558,14 @@ func (a *categoryUI) offerRestore(deleted store.CategoryDeletion) {
 			i := slices.IndexFunc(list, func(other store.Category) bool {
 				return other.SortOrder > c.SortOrder || other.SortOrder == c.SortOrder && other.ID > c.ID
 			})
-			if i < 0 {
+			if i < firstIndex {
 				i = len(list)
 			}
 			a.list.Set(slices.Insert(list, i, c))
-			a.publish(moves, 0)
+			a.publish(moves, unsetID)
 		}, retry)
 	}
-	v.window.AddToast(ui.Toast{ID: keyCategoryMoved, Type: statusSuccess, Title: fmt.Sprintf(v.tr(keyCategoryDeleted)(), c.Name), Action: v.tr(keyUndoMove)(), OnAction: undo, Timeout: 8 * time.Second})
+	v.window.AddToast(ui.Toast{ID: keyCategoryMoved, Type: statusSuccess, Title: fmt.Sprintf(v.tr(keyCategoryDeleted)(), c.Name), Action: v.tr(keyUndoMove)(), OnAction: undo, Timeout: categoriesSeconds8 * time.Second})
 }
 
 func (a *categoryUI) move(cards []library.Card, to int64, fromToolbar bool) {
@@ -548,7 +575,7 @@ func (a *categoryUI) move(cards []library.Card, to int64, fromToolbar bool) {
 			moves = append(moves, store.CategoryMove{EntryID: c.ID, From: c.CategoryID, To: to})
 		}
 	}
-	if len(moves) == 0 {
+	if len(moves) == emptyCount {
 		return
 	}
 	v := a.v
@@ -559,7 +586,7 @@ func (a *categoryUI) move(cards []library.Card, to int64, fromToolbar bool) {
 		flight = a.captureFlight(cards, to)
 	}
 	a.write(func() error { return v.app.Library.MoveApps(v.ctx, moves) }, func() {
-		a.publish(moves, 0)
+		a.publish(moves, unsetID)
 		a.clearSelection()
 		if flight != nil && a.canFly() && flight.matches(a) {
 			a.flight.Set(flight)
@@ -575,19 +602,19 @@ func (a *categoryUI) move(cards []library.Card, to int64, fromToolbar bool) {
 				return
 			}
 			retry := func(error) {
-				v.window.AddToast(ui.Toast{ID: keyCategoryMoved, Type: fieldError, Title: v.tr(keyCategoryFailed)(), Action: v.tr(keyAssetRetry)(), OnAction: undo, Timeout: 8 * time.Second})
+				v.window.AddToast(ui.Toast{ID: keyCategoryMoved, Type: fieldError, Title: v.tr(keyCategoryFailed)(), Action: v.tr(keyAssetRetry)(), OnAction: undo, Timeout: categoriesSeconds8 * time.Second})
 			}
 			if a.busy.Peek() {
 				retry(nil)
 				return
 			}
-			a.write(func() error { return v.app.Library.MoveApps(v.ctx, reverse) }, func() { a.publish(reverse, 0) }, retry)
+			a.write(func() error { return v.app.Library.MoveApps(v.ctx, reverse) }, func() { a.publish(reverse, unsetID) }, retry)
 		}
 		title := fmt.Sprintf(v.tr(keyCategoryMoved)(), a.name(to))
-		if len(moves) > 1 {
+		if len(moves) > singleItem {
 			title = fmt.Sprintf(v.tr(keyCategoryBatchMoved)(), len(moves), a.name(to))
 		}
-		v.window.AddToast(ui.Toast{ID: keyCategoryMoved, Type: statusSuccess, Title: title, Timeout: 5 * time.Second, Action: v.tr(keyUndoMove)(), OnAction: undo})
+		v.window.AddToast(ui.Toast{ID: keyCategoryMoved, Type: statusSuccess, Title: title, Timeout: categoriesSeconds5 * time.Second, Action: v.tr(keyUndoMove)(), OnAction: undo})
 	}, nil)
 }
 
@@ -598,14 +625,14 @@ func (a *categoryUI) finish() {
 }
 
 func (a *categoryUI) clearSelection() {
-	a.pivot = 0
+	a.pivot = unsetID
 	clear(a.parked)
 	a.selected.Clear()
 }
 
 func (a *categoryUI) toolbar(filtered func() []library.Card) {
 	v := a.v
-	ui.Shortcut(0, ui.KeyEscape, func() {
+	ui.Shortcut(noModifiers, ui.KeyEscape, func() {
 		if a.edit.Peek() != nil {
 			delete(a.drafts, a.edit.Peek().item.Peek().ID)
 			a.edit.Set(nil)
@@ -622,29 +649,29 @@ func (a *categoryUI) toolbar(filtered func() []library.Card) {
 		}
 		return cards
 	}
-	ui.Row().Style(panelStyle, s.Background(navSelectionColor), s.Padding(5, 12), s.Align(s.Center), s.Gap(12), s.Shrink(0)).Children(func() {
-		ui.Icon(icons.Must(iconCheckboxCircle)).Style(s.Width(18), s.Height(18), s.TextColor(accentText))
+	ui.Row().Style(panelStyle, s.Background(navSelectionColor), s.Padding(dip5, dip12), s.Align(s.Center), s.Gap(dip12), s.Shrink(dip0)).Children(func() {
+		ui.Icon(icons.Must(iconCheckboxCircle)).Style(s.Width(dip18), s.Height(dip18), s.TextColor(accentText))
 		ui.Text(func() string { return fmt.Sprintf(v.tr(keySelectedApps)(), a.selected.Len()) }).Style(labelStyle, s.TextColor(accentText))
 		space()
-		ui.Button(v.tr(keySelectVisible)).Style(quietButtonStyle, labelStyle, s.Height(32), s.TextColor(accentText)).Disabled(func() bool {
+		ui.Button(v.tr(keySelectVisible)).Style(quietButtonStyle, labelStyle, s.Height(dip32), s.TextColor(accentText)).Disabled(func() bool {
 			return a.busy.Get() || len(filtered()) == a.selected.Len()
 		}).OnClick(func() {
 			for _, c := range filtered() {
 				a.selected.Add(c.ID)
 			}
 		})
-		ui.Button(v.tr(keyClearSelection)).Style(quietButtonStyle, labelStyle, s.Height(32)).Disabled(func() bool {
-			return a.busy.Get() || a.selected.Len() == 0
+		ui.Button(v.tr(keyClearSelection)).Style(quietButtonStyle, labelStyle, s.Height(dip32)).Disabled(func() bool {
+			return a.busy.Get() || a.selected.Len() == emptyCount
 		}).OnClick(a.clearSelection)
 		open := ui.NewSignal(false)
 		move := a.menuButton(v.tr(keyMoveToCategory), open, func(m *ui.MenuParts) {
 			cards := selected()
 			a.moveMenu(m, allCategories, cards)
-		}).Style(s.MinWidth(168), s.Height(32), s.TextColor(accentText), s.BorderColor(accentText)).Disabled(func() bool { return a.busy.Get() || a.selected.Len() == 0 })
+		}).Style(s.MinWidth(dip168), s.Height(dip32), s.TextColor(accentText), s.BorderColor(accentText)).Disabled(func() bool { return a.busy.Get() || a.selected.Len() == emptyCount })
 		mods := ui.Cmd | ui.Shift
-		move.KeyShortcuts(mods, ui.KeyM).Tooltip(func() string { return v.tr(keyMoveToCategory)() + "   " + ui.ShortcutText(mods, ui.KeyM) })
+		move.KeyShortcuts(mods, ui.KeyM).Tooltip(func() string { return v.tr(keyMoveToCategory)() + tripleSpace + ui.ShortcutText(mods, ui.KeyM) })
 		ui.Shortcut(mods, ui.KeyM, func() {
-			if v.page.Peek() == pageLibrary && !v.window.FocusTakesText() && a.selected.PeekLen() > 0 && !a.busy.Peek() {
+			if v.page.Peek() == pageLibrary && !v.window.FocusTakesText() && a.selected.PeekLen() > emptyCount && !a.busy.Peek() {
 				move.Focus()
 				open.Set(true)
 			}
@@ -659,7 +686,7 @@ func (a *categoryUI) cardMenu(m *ui.MenuParts, c library.Card) {
 		return
 	}
 	menuAction(m, v.tr(keyAppDetails)(), iconInformation).OnClick(func() { v.inspecting.Set(appInspection{id: c.ID}) })
-	menuAction(m, v.tr(keySeeVersions)(), iconHistory).Disabled(c.Problem == keyIdentityChanged).OnClick(func() { v.inspecting.Set(appInspection{id: c.ID, tab: keyReleaseNotes}) })
+	menuAction(m, v.tr(keySeeVersions)(), iconHistory).Disabled(c.Problem == keyIdentityChanged).OnClick(func() { v.inspecting.Set(appInspection{id: c.ID, tab: keyReleaseAssets}) })
 	toggle := func(action, icon string) {
 		menuAction(m, v.tr(a.actionLabel(action))(), icon).OnClick(func() {
 			v.changeApp(c.ID, action, nil)
@@ -674,13 +701,13 @@ func (a *categoryUI) cardMenu(m *ui.MenuParts, c library.Card) {
 	sub := m.Submenu()
 	expanded := ui.NewSignal(false)
 	menuRow(sub.Trigger, v.tr(keyMoveToCategory)(), iconFolderTransfer, s.Palette.TextMuted).Style(s.When(expanded, menuHighlight)).Children(func() {
-		ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
+		ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(s.Palette.TextMuted), s.Shrink(dip0))
 	})
 	libraryMenu(sub, func(sub *ui.MenuParts) {
 		expanded.Set(true)
 		ui.OnCleanup(func() { expanded.Set(false) })
 		a.moveMenu(sub, c.CategoryID, []library.Card{c})
-	}, ui.Placement{Side: ui.SideRight, Offset: 7})
+	}, ui.Placement{Side: ui.SideRight, Offset: dip7})
 	if c.Tracking {
 		toggle(keyStopTracking, keyPause)
 	} else {
@@ -695,15 +722,15 @@ func (a *categoryUI) selectCard(id int64, mods ui.Modifiers) {
 		return
 	}
 	a.organizing.Set(true)
-	if mods&ui.Shift != 0 && a.pivot != 0 {
+	if mods&ui.Shift != noModifiers && a.pivot != unsetID {
 		cards := a.filtered()
 		from := slices.IndexFunc(cards, func(c library.Card) bool { return c.ID == a.pivot })
 		to := slices.IndexFunc(cards, func(c library.Card) bool { return c.ID == id })
-		if from >= 0 && to >= 0 {
-			if mods&ui.Cmd == 0 {
+		if from >= firstIndex && to >= firstIndex {
+			if mods&ui.Cmd == noModifiers {
 				a.selected.Clear()
 			}
-			for _, c := range cards[min(from, to) : max(from, to)+1] {
+			for _, c := range cards[min(from, to) : max(from, to)+indexStep] {
 				a.selected.Add(c.ID)
 			}
 			return
@@ -718,9 +745,9 @@ func (a *categoryUI) cardSelection(c library.Card, preview bool) {
 	checked := ui.NewSignal(chosen())
 	ui.Watch(chosen, func(now, _ bool) { checked.Set(now) })
 	label := func() string { return fmt.Sprintf(a.v.tr(keySelectApp)(), c.Name()) }
-	ui.Row().IgnoreInput(true).AccessHidden(true).Style(rowStyle, s.Height(36), s.Justify(s.Center), s.Background(insetColor), s.Radius(10)).Children(func() {
+	ui.Row().IgnoreInput(true).AccessHidden(true).Style(rowStyle, s.Height(dip36), s.Justify(s.Center), s.Background(insetColor), s.Radius(dip10)).Children(func() {
 		ui.Checkbox(checked, emptyString)
-		ui.Text(label).Style(labelStyle, s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+		ui.Text(label).Style(labelStyle, s.SingleLine(true), s.Shrink(flexUnit), s.MinWidth(dip0))
 	})
 }
 
@@ -728,10 +755,20 @@ func (a *categoryUI) cardSelection(c library.Card, preview bool) {
 func (a *categoryUI) cardSelectionTarget(c library.Card) {
 	chosen := func() bool { return a.selected.Has(c.ID) }
 	label := func() string { return fmt.Sprintf(a.v.tr(keySelectApp)(), c.Name()) }
-	ui.Button(emptyString).Label(label).Style(titleButtonStyle, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.Radius(20), s.Dynamic(func() s.Attr {
+	ui.Button(emptyString).Label(label).Style(titleButtonStyle, s.Position(s.Absolute), s.Left(dip0), s.Top(dip0), s.Width(s.Fill), s.Height(s.Fill), s.Radius(dip20), s.Dynamic(func() s.Attr {
 		if chosen() {
 			return s.Of(hairline, s.BorderColor(accentText))
 		}
 		return s.Of()
-	}), s.FocusVisible(hairline, s.BorderColor(s.Palette.Focus)), s.Pressed(s.Background(accentText.Alpha(.12))), s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(.15)))).AccessSelected(chosen).OnClick(func() { a.selectCard(c.ID, a.v.window.Modifiers()) })
+	}), s.FocusVisible(hairline, s.BorderColor(s.Palette.Focus)), s.Pressed(s.Background(accentText.Alpha(ratio0p12))), s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(ratio0p15)))).AccessSelected(chosen).OnClick(func() { a.selectCard(c.ID, a.v.window.Modifiers()) })
 }
+
+const (
+	addSymbol          = "+"
+	categoriesSeconds5 = 5
+	categoriesSeconds8 = 8
+	enterSymbol        = "↵"
+
+	primaryAction = 1
+	revisionStep  = 1
+)

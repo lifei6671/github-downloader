@@ -35,14 +35,14 @@ func TestBudgetRestoredOnRestart(t *testing.T) {
 	}
 	s, db := open()
 	now := time.Now()
-	low := budgetResponse(nil, 200)
+	low := budgetResponse(nil, http.StatusOK)
 	low.Header.Set(headerXRateLimitRemaining, test15)
 	s.budget.observe(apiHost, low, now)
-	account := budgetResponse(nil, 200)
-	account.Header.Set(headerXRateLimitRemaining, "129")
-	account.Header.Set("X-RateLimit-Limit", "5000")
-	s.budget.observeFor(77, apiHost, account, now)
-	res := budgetResponse(nil, 429)
+	account := budgetResponse(nil, http.StatusOK)
+	account.Header.Set(headerXRateLimitRemaining, text129)
+	account.Header.Set(headerXRateLimitLimit, text5000)
+	s.budget.observeFor(sampleCount77, apiHost, account, now)
+	res := budgetResponse(nil, http.StatusTooManyRequests)
 	res.Header.Set(headerRetryAfter, test120)
 	s.budget.observe(githubHost, res, now)
 	s.Close()
@@ -50,8 +50,8 @@ func TestBudgetRestoredOnRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, db := open()
-	if next.Quota(77).Remaining != 129 || next.Quota(0).Remaining != 15 {
-		t.Fatal("principal balances were not restored")
+	if next.Quota(sampleCount77).Remaining != wantCount129 || next.Quota(sampleCount0).Remaining != wantCount15 {
+		t.Fatal(msgPrincipalBalancesWereNotRestored)
 	}
 	defer func() {
 		if err := db.Close(); err != nil {
@@ -65,7 +65,7 @@ func TestBudgetRestoredOnRestart(t *testing.T) {
 		until time.Time
 	}{
 		{Background(ctx), apiHost, now.Add(time.Hour)},
-		{ctx, githubHost, now.Add(2 * time.Minute)},
+		{ctx, githubHost, now.Add(testMinutes2 * time.Minute)},
 	} {
 		err := next.budget.take(test.ctx, test.host, now)
 		if !errors.Is(err, ErrBudget) || !RetryAt(err).Equal(test.until) {
@@ -82,41 +82,40 @@ func budgetResponse(r *http.Request, status int) *http.Response {
 }
 
 func TestBackgroundWithoutHourlyCapsAndForegroundReserve(t *testing.T) {
-	now := time.Unix(1700000000, 0)
+	now := time.Unix(sampleSize1700000000, timeField0)
 	ctx := Background(context.Background())
-	const api = "api.github.com"
 	var b requestBudget
 	take := func(host string, n int) {
 		t.Helper()
-		for i := 0; i < n; i++ {
+		for i := firstIndex; i < n; i++ {
 			if err := b.take(ctx, host, now); err != nil {
 				t.Fatalf(msgBlockedRequest, host, i, err)
 			}
 		}
 	}
-	for _, host := range []string{api, githubHost, iconHost} {
-		take(host, 60)
+	for _, host := range []string{apiHost, githubHost, iconHost} {
+		take(host, sampleCount60)
 		if err := b.take(context.Background(), host, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	res := budgetResponse(nil, 200)
+	res := budgetResponse(nil, http.StatusOK)
 	res.Header.Set(headerXRateLimitRemaining, test15)
-	res.Header.Set(headerXRateLimitReset, strconv.FormatInt(now.Add(time.Minute).Unix(), 10))
-	b.observe(api, res, now)
-	if err := b.take(ctx, api, now); !errors.Is(err, ErrBudget) || !errors.Is(err, ErrBackgroundBudget) {
+	res.Header.Set(headerXRateLimitReset, strconv.FormatInt(now.Add(time.Minute).Unix(), decimalBase))
+	b.observe(apiHost, res, now)
+	if err := b.take(ctx, apiHost, now); !errors.Is(err, ErrBudget) || !errors.Is(err, ErrBackgroundBudget) {
 		t.Fatal(msgMissingForegroundReserve)
 	}
-	if err := b.take(context.Background(), api, now); err != nil {
+	if err := b.take(context.Background(), apiHost, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.take(ctx, api, now.Add(time.Minute)); err != nil {
+	if err := b.take(ctx, apiHost, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	res.Header.Set(headerXRateLimitRemaining, zeroText)
-	b.observe(api, res, now)
+	b.observe(apiHost, res, now)
 	for _, caller := range []context.Context{context.Background(), ctx} {
-		if err := b.take(caller, api, now); !errors.Is(err, ErrBudget) || errors.Is(err, ErrBackgroundBudget) {
+		if err := b.take(caller, apiHost, now); !errors.Is(err, ErrBudget) || errors.Is(err, ErrBackgroundBudget) {
 			t.Fatal(msgHostCooldownMustBlockAllCallers, err)
 		}
 	}
@@ -125,16 +124,16 @@ func TestBackgroundWithoutHourlyCapsAndForegroundReserve(t *testing.T) {
 func TestBackgroundRetryAndFirstHop(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	calls := 0
+	calls := sampleCount0
 	s.client.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		res := budgetResponse(r, 200)
+		res := budgetResponse(r, http.StatusOK)
 		switch calls {
-		case 1:
-			res.StatusCode = 503
+		case sampleCount1:
+			res.StatusCode = http.StatusServiceUnavailable
 			res.Header.Set(headerRetryAfter, zeroText)
-		case 2:
-			res.StatusCode = 302
+		case sampleCount2:
+			res.StatusCode = http.StatusFound
 			res.Header.Set(headerLocation, testAlternate)
 		}
 		return res, nil
@@ -150,14 +149,14 @@ func TestBackgroundRetryAndFirstHop(t *testing.T) {
 	if err := res.Body.Close(); err != nil {
 		t.Error(err)
 	}
-	if calls != 3 {
-		t.Fatalf("expected a retry and redirect, got %d calls", calls)
+	if calls != wantCount3 {
+		t.Fatalf(msgExpectedARetryAndRedirectGotD, calls)
 	}
 	req, requestErr = http.NewRequestWithContext(FirstHop(Background(context.Background())), http.MethodHead, urlGithubComABReleasesLatest, nil)
 	if requestErr != nil {
 		t.Fatal(requestErr)
 	}
-	calls = 1
+	calls = sampleCount1
 	res, err = s.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +164,7 @@ func TestBackgroundRetryAndFirstHop(t *testing.T) {
 	if err := res.Body.Close(); err != nil {
 		t.Error(err)
 	}
-	if calls != 2 || res.StatusCode != 302 {
+	if calls != wantCount2 || res.StatusCode != http.StatusFound {
 		t.Fatal(msgFollowedFirstHop)
 	}
 }
@@ -173,13 +172,13 @@ func TestBackgroundRetryAndFirstHop(t *testing.T) {
 func TestIconOnlyUsesRawAndNeverForwardsSecrets(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	calls := 0
+	calls := sampleCount0
 	s.client.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.Header.Get(headerAuthorization) != emptyString || r.Header.Get(headerCookie) != emptyString || r.Header.Get(headerIfNoneMatch) != testV1 {
 			t.Fatal(msgIncorrectRawHeaders)
 		}
-		res := budgetResponse(r, 302)
+		res := budgetResponse(r, http.StatusFound)
 		res.Header.Set(headerLocation, urlGithubComUnexpected)
 		return res, nil
 	})
@@ -193,7 +192,7 @@ func TestIconOnlyUsesRawAndNeverForwardsSecrets(t *testing.T) {
 			t.Fatalf(msgAccepted, url)
 		}
 	}
-	for i := 0; i < 7; i++ {
+	for i := firstIndex; i < wantCount7; i++ {
 		name := []string{testIconSvg, testIconIco, testSrcTauriTauriConfJson, packageFilename, readmeFilename, testIconPng2, testIconPng2}[i]
 		req, requestErr := http.NewRequest(http.MethodGet, root+name, nil)
 		if requestErr != nil {
@@ -212,22 +211,22 @@ func TestIconOnlyUsesRawAndNeverForwardsSecrets(t *testing.T) {
 		if err := res.Body.Close(); err != nil {
 			t.Error(err)
 		}
-		if res.StatusCode != 302 {
+		if res.StatusCode != http.StatusFound {
 			t.Fatal(msgFollowedRawRedirect)
 		}
 	}
-	if calls != 7 {
-		t.Fatalf("expected all seven icon requests, got %d", calls)
+	if calls != wantCount7 {
+		t.Fatalf(msgExpectedAllSevenIconRequestsGotD, calls)
 	}
 }
 
 func TestCooldownAffectsForegroundAndRetainsHTTPStatus(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	calls := 0
+	calls := sampleCount0
 	s.client.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
-		r := budgetResponse(req, 403)
+		r := budgetResponse(req, http.StatusForbidden)
 		r.Header.Set(headerRetryAfter, test60)
 		return r, nil
 	})
@@ -244,13 +243,13 @@ func TestCooldownAffectsForegroundAndRetainsHTTPStatus(t *testing.T) {
 	}
 	err = CheckStatus(res)
 	var status *StatusError
-	if !errors.Is(err, ErrBudget) || !errors.As(err, &status) || status.Status != 403 || time.Until(RetryAt(err)) < 55*time.Second {
+	if !errors.Is(err, ErrBudget) || !errors.As(err, &status) || status.Status != http.StatusForbidden || time.Until(RetryAt(err)) < testSeconds55*time.Second {
 		t.Fatalf(msgRateLimitLost, err)
 	}
-	if _, err = s.Do(req); !errors.Is(err, ErrBudget) || calls != 1 {
+	if _, err = s.Do(req); !errors.Is(err, ErrBudget) || calls != wantCount1 {
 		t.Fatalf(msgIgnoredCooldown, err, calls)
 	}
-	if errors.Is(CheckStatus(budgetResponse(req, 403)), ErrBudget) {
+	if errors.Is(CheckStatus(budgetResponse(req, http.StatusForbidden)), ErrBudget) {
 		t.Fatal(msgOrdinaryForbiddenIsNotARateLimit)
 	}
 }
@@ -258,19 +257,19 @@ func TestCooldownAffectsForegroundAndRetainsHTTPStatus(t *testing.T) {
 func TestServiceUnavailableCooldownAcrossRequests(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, retry := range []string{emptyString, zeroText, testBad, now.Add(-time.Minute).Format(http.TimeFormat)} {
-		r := budgetResponse(nil, 503)
+		r := budgetResponse(nil, http.StatusServiceUnavailable)
 		r.Header.Set(headerRetryAfter, retry)
 		if until := limitUntil(r, now); !until.IsZero() {
 			t.Fatalf(msgUnexpectedCooldownFor, retry, until)
 		}
 	}
-	for _, retry := range []string{test120, now.Add(2 * time.Minute).Format(http.TimeFormat)} {
+	for _, retry := range []string{test120, now.Add(testMinutes2 * time.Minute).Format(http.TimeFormat)} {
 		s := New(nil, true)
 		defer s.Close()
-		calls := 0
+		calls := sampleCount0
 		s.client.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 			calls++
-			r := budgetResponse(req, 503)
+			r := budgetResponse(req, http.StatusServiceUnavailable)
 			r.Header.Set(headerRetryAfter, retry)
 			return r, nil
 		})
@@ -286,16 +285,16 @@ func TestServiceUnavailableCooldownAcrossRequests(t *testing.T) {
 			t.Error(err)
 		}
 		var status *StatusError
-		if err := CheckStatus(res); !errors.As(err, &status) || status.Status != 503 || !errors.Is(err, ErrBudget) {
+		if err := CheckStatus(res); !errors.As(err, &status) || status.Status != http.StatusServiceUnavailable || !errors.Is(err, ErrBudget) {
 			t.Fatalf(msgLostServiceStatus, err)
 		}
-		if _, _, err := s.DoAsset(req, AssetPolicy{}); !errors.Is(err, ErrBudget) || calls != 1 || RetryAt(err).Before(now.Add(2*time.Minute)) {
+		if _, _, err := s.DoAsset(req, AssetPolicy{}); !errors.Is(err, ErrBudget) || calls != wantCount1 || RetryAt(err).Before(now.Add(testMinutes2*time.Minute)) {
 			t.Fatalf(msgCooldownIgnoredCalls, err, calls)
 		}
 		if err := s.budget.take(t.Context(), apiHost, now); err != nil {
 			t.Fatalf(msgUnrelatedHostBlocked, err)
 		}
-		if err := s.budget.take(t.Context(), req.URL.Hostname(), now.Add(3*time.Minute)); err != nil {
+		if err := s.budget.take(t.Context(), req.URL.Hostname(), now.Add(testMinutes3*time.Minute)); err != nil {
 			t.Fatalf(msgCooldownDidNotExpire, err)
 		}
 	}
@@ -305,7 +304,7 @@ func TestMetadataReturnsServiceCooldownBeforeDeadline(t *testing.T) {
 	s := New(nil, true)
 	defer s.Close()
 	s.client.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
-		r := budgetResponse(req, 503)
+		r := budgetResponse(req, http.StatusServiceUnavailable)
 		r.Header.Set(headerRetryAfter, test120)
 		return r, nil
 	})
@@ -324,7 +323,7 @@ func TestMetadataReturnsServiceCooldownBeforeDeadline(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if res.StatusCode != 503 || !errors.Is(CheckStatus(res), ErrBudget) {
+	if res.StatusCode != http.StatusServiceUnavailable || !errors.Is(CheckStatus(res), ErrBudget) {
 		t.Fatal(msgExpectedServiceCooldownInsteadOfMetadataFallback)
 	}
 }
@@ -332,10 +331,10 @@ func TestMetadataReturnsServiceCooldownBeforeDeadline(t *testing.T) {
 func TestSecondaryLimitWithOnlyAPIMessage(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	calls := 0
+	calls := sampleCount0
 	s.client.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
-		res := budgetResponse(req, 403)
+		res := budgetResponse(req, http.StatusForbidden)
 		res.Body = io.NopCloser(strings.NewReader(fixtureSecondaryLimitWithOnlyAPIMessage))
 		return res, nil
 	})
@@ -343,12 +342,12 @@ func TestSecondaryLimitWithOnlyAPIMessage(t *testing.T) {
 	if requestErr != nil {
 		t.Fatal(requestErr)
 	}
-	for i := 0; i < 2; i++ {
-		if _, err := s.Do(req); !errors.Is(err, ErrBudget) || time.Until(RetryAt(err)) < 55*time.Second {
+	for i := firstIndex; i < wantCount2; i++ {
+		if _, err := s.Do(req); !errors.Is(err, ErrBudget) || time.Until(RetryAt(err)) < testSeconds55*time.Second {
 			t.Fatalf(msgSecondaryLimitNotEnforced, err)
 		}
 	}
-	if calls != 1 {
+	if calls != wantCount1 {
 		t.Fatalf(msgCalls, calls)
 	}
 }
@@ -356,14 +355,22 @@ func TestSecondaryLimitWithOnlyAPIMessage(t *testing.T) {
 func TestComparisonReusesRecentAPIProbe(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	calls := 0
+	calls := sampleCount0
 	s.client.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
-		return budgetResponse(req, 200), nil
+		return budgetResponse(req, http.StatusOK), nil
 	})
 	first := s.CompareEndpoint(context.Background(), apiHost)
 	second := s.CompareEndpoint(context.Background(), apiHost)
-	if first.Status != 200 || first.Baseline != nil || !second.At.Equal(first.At) || calls != 1 {
+	if first.Status != http.StatusOK || first.Baseline != nil || !second.At.Equal(first.At) || calls != wantCount1 {
 		t.Fatalf(msgAPIProbeRepeated, first, second, calls)
 	}
 }
+
+const (
+	msgExpectedARetryAndRedirectGotD    = "expected a retry and redirect, got %d calls"
+	msgExpectedAllSevenIconRequestsGotD = "expected all seven icon requests, got %d"
+	msgPrincipalBalancesWereNotRestored = "principal balances were not restored"
+	text129                             = "129"
+	timeField0                          = 0
+)

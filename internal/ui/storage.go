@@ -35,7 +35,7 @@ func prepareDownloadDirectory(base string) (string, error) {
 	if name != downloadFolder && !(runtime.GOOS == systemWindows && strings.EqualFold(name, downloadFolder)) {
 		dir = filepath.Join(dir, downloadFolder)
 	}
-	return dir, os.MkdirAll(dir, 0755)
+	return dir, os.MkdirAll(dir, directoryMode)
 }
 
 func downloadDirectory(preferred string) (string, error) {
@@ -99,7 +99,7 @@ func (v *desktopShell) initPlatform() {
 	var last time.Time
 	var directory string
 	ui.Effect(func() {
-		if page := v.page.Get(); page != pageDownloads && page != pageRelease && !(page == pageLibrary && v.inspecting.Get().id != 0) {
+		if page := v.page.Get(); page != pageDownloads && page != pageRelease && !(page == pageLibrary && v.inspecting.Get().id != unsetID) {
 			return
 		}
 		now := v.clock.Get()
@@ -107,7 +107,7 @@ func (v *desktopShell) initPlatform() {
 		if dir != directory {
 			v.volume.Set(diskSnapshot{})
 		}
-		if pending || dir == directory && !last.IsZero() && now.Sub(last) < 10*time.Second {
+		if pending || dir == directory && !last.IsZero() && now.Sub(last) < storageSeconds10*time.Second {
 			return
 		}
 		directory = dir
@@ -168,7 +168,7 @@ func (v *desktopShell) directoryLabel() string {
 
 func (v *desktopShell) freeSpace() string {
 	disk := v.volume.Get()
-	if disk.Total == 0 {
+	if disk.Total == emptyBytes {
 		return v.tr(keySpaceUnknown)()
 	}
 	return fmt.Sprintf(v.tr(keyTaskFree)(), size(int64(disk.Available)))
@@ -181,29 +181,29 @@ func (v *desktopShell) storageDirectory(onBlue bool) {
 	if onBlue {
 		width, icon, muted, text = s.Width(s.Fill), white, s.Hex(hexFFFFFFF2), white
 	}
-	row := ui.Row().Style(width, s.Align(s.Center), s.Gap(5)).Label(v.directoryLabel).Tooltip(v.directoryLabel)
+	row := ui.Row().Style(width, s.Align(s.Center), s.Gap(dip5)).Label(v.directoryLabel).Tooltip(v.directoryLabel)
 	area := row.Size()
 	row.Children(func() {
-		ui.Icon(icons.Must(iconFolder)).Style(s.Width(16), s.Height(16), s.Shrink(0), s.TextColor(icon))
+		ui.Icon(icons.Must(iconFolder)).Style(s.Width(dip16), s.Height(dip16), s.Shrink(dip0), s.TextColor(icon))
 		ui.DynamicOn(v.directoryLabel, func(path string) {
 			name := path
 			if dir := filepath.Dir(filepath.Clean(path)); filepath.IsAbs(path) && dir != filepath.Dir(dir) {
 				name = filepath.Base(path)
-				ui.Show(func() bool { return area.Get().Width >= 224 }, func() {
-					ui.Text(filepath.Base(dir)).Style(captionStyle, s.TextColor(muted), s.SingleLine(true), s.MaxWidth(s.Percent(32)))
-					ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(12), s.Height(12), s.TextColor(muted), s.Shrink(0))
+				ui.Show(func() bool { return area.Get().Width >= dip224 }, func() {
+					ui.Text(filepath.Base(dir)).Style(captionStyle, s.TextColor(muted), s.SingleLine(true), s.MaxWidth(s.Percent(dip32)))
+					ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(dip12), s.Height(dip12), s.TextColor(muted), s.Shrink(dip0))
 				})
 			}
-			ui.Text(name).TruncateMiddle().Style(flexible, s.FontSize(13), s.TextColor(text), s.SingleLine(true))
+			ui.Text(name).TruncateMiddle().Style(flexible, s.FontSize(fontSize13), s.TextColor(text), s.SingleLine(true))
 		})
 	})
 }
 
 func (v *desktopShell) storageSummary() {
 	line(func() {
-		ui.Text(v.tr(keyStorage)).Style(headingStyle, s.TextColor(white), s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
+		ui.Text(v.tr(keyStorage)).Style(headingStyle, s.TextColor(white), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated()
 		space()
-		ui.Show(func() bool { return v.layout.Get().width >= 920 }, func() { taskChip(v.tr(keyTaskAuto)).Tooltip(v.tr(keyVerifyAutomatically)) })
+		ui.Show(func() bool { return v.layout.Get().width >= dip920 }, func() { taskChip(v.tr(keyTaskAuto)).Tooltip(v.tr(keyVerifyAutomatically)) })
 	})
 	v.storageDirectory(true)
 	ui.Text(func() string {
@@ -215,33 +215,33 @@ func (v *desktopShell) storageSummary() {
 			}
 		}
 		return fmt.Sprintf(v.tr(keyTaskRecorded)(), size(bytes))
-	}).Style(s.FontSize(12), s.TextColor(white), s.SingleLine(true)).TooltipTruncated()
+	}).Style(s.FontSize(fontSize12), s.TextColor(white), s.SingleLine(true)).TooltipTruncated()
 	usage := func() float64 {
 		d := v.volume.Get()
-		if d.Total == 0 {
-			return 0
+		if d.Total == emptyBytes {
+			return noProgress
 		}
-		return 1 - float64(min(d.Available, d.Total))/float64(d.Total)
+		return fullProgress - float64(min(d.Available, d.Total))/float64(d.Total)
 	}
 	line(func() {
 		ui.Text(v.freeSpace).Style(captionStyle, s.TextColor(white), flexible, s.SingleLine(true)).Tooltip(func() string {
 			disk := v.volume.Get()
-			if disk.Total == 0 {
+			if disk.Total == emptyBytes {
 				return v.tr(keySpaceUnknown)()
 			}
 			return fmt.Sprintf(v.tr(keySpaceFree)(), size(int64(disk.Available)), size(int64(disk.Total)))
 		})
-		ui.Show(func() bool { return v.volume.Get().Total > 0 }, func() {
+		ui.Show(func() bool { return v.volume.Get().Total > emptyBytes }, func() {
 			ui.Text(func() string {
-				return fmt.Sprintf(v.tr(keyDiskUsed)(), 100*usage())
+				return fmt.Sprintf(v.tr(keyDiskUsed)(), percentScale*usage())
 			}).Style(captionStyle, s.TextColor(white))
 		})
 	})
-	ui.Show(func() bool { return v.volume.Get().Total > 0 }, func() {
-		used := func() int { return int(1000 * usage()) }
-		ui.Row().Style(s.Width(s.Fill), s.Height(5), s.Radius(3), s.Background(s.Hex(hexFFFFFF44))).Children(func() {
-			ui.Box().Style(s.Height(5), s.Radius(3), s.Background(white), s.Dynamic(func() s.Attr { return s.Grow(used()) }))
-			ui.Box().Style(s.Dynamic(func() s.Attr { return s.Grow(1000 - used()) }))
+	ui.Show(func() bool { return v.volume.Get().Total > emptyBytes }, func() {
+		used := func() int { return int(diskUsageScale * usage()) }
+		ui.Row().Style(s.Width(s.Fill), s.Height(dip5), s.Radius(dip3), s.Background(s.Hex(hexFFFFFF44))).Children(func() {
+			ui.Box().Style(s.Height(dip5), s.Radius(dip3), s.Background(white), s.Dynamic(func() s.Attr { return s.Grow(used()) }))
+			ui.Box().Style(s.Dynamic(func() s.Attr { return s.Grow(diskUsageScale - used()) }))
 		})
 	})
 	space()
@@ -251,7 +251,7 @@ func (v *desktopShell) directoryButtons() {
 	line(func() {
 		buttonLabel := func(key, short string) func() string {
 			return func() string {
-				if v.layout.Get().width < 930 {
+				if v.layout.Get().width < dip930 {
 					return v.tr(short)()
 				}
 				return v.tr(key)()
@@ -260,14 +260,14 @@ func (v *desktopShell) directoryButtons() {
 		v.ioButton(buttonLabel(keyOpenDir, keyTaskOpenShort), func() {
 			path := v.volume.Peek().path
 			v.work(func() {
-				if err := os.MkdirAll(path, 0755); err != nil {
+				if err := os.MkdirAll(path, directoryMode); err != nil {
 					v.report(err)
 					return
 				}
 				v.report(mygo.Shell.OpenPath(path))
 			})
-		}).Style(whiteButton, s.FontSize(12), s.Padding(0, 4), flexible).Tooltip(v.tr(keyOpenDir)).Disabled(func() bool { return v.volume.Get().path == emptyString })
-		v.ioButton(buttonLabel(keyTaskChangeDir, keyTaskChangeShort), v.chooseDirectory).Tooltip(v.tr(keyTaskChangeDir)).Style(primaryStyle, s.BorderWidth(float32(.5)), s.BorderColor(s.Hex(hexFFFFFF60)), s.FontSize(12), s.Padding(0, 3), flexible).Disabled(v.saving)
+		}).Style(whiteButton, s.FontSize(fontSize12), s.Padding(dip0, dip4), flexible).Tooltip(v.tr(keyOpenDir)).Disabled(func() bool { return v.volume.Get().path == emptyString })
+		v.ioButton(buttonLabel(keyTaskChangeDir, keyTaskChangeShort), v.chooseDirectory).Tooltip(v.tr(keyTaskChangeDir)).Style(primaryStyle, s.BorderWidth(float32(hairlineWidth)), s.BorderColor(s.Hex(hexFFFFFF60)), s.FontSize(fontSize12), s.Padding(dip0, dip3), flexible).Disabled(v.saving)
 	})
 }
 
@@ -276,7 +276,7 @@ func (v *desktopShell) logSettings() {
 		v.ioButton(v.tr(keyOpenDir), func() {
 			v.work(func() {
 				path := v.app.LogDirectory()
-				err := os.MkdirAll(path, 0700)
+				err := os.MkdirAll(path, privateDirMode)
 				if err == nil {
 					err = mygo.Shell.OpenPath(path)
 				}
@@ -291,3 +291,8 @@ func (v *desktopShell) logSettings() {
 		}).Style(settingsAction)
 	})
 }
+
+const (
+	diskUsageScale   = 1000
+	storageSeconds10 = 10
+)

@@ -63,7 +63,7 @@ func (s *Service) DoIcon(req *http.Request) (*http.Response, error) {
 	u := req.URL
 	if req.Method != http.MethodGet || req.Body != nil || u == nil || u.Scheme != httpsScheme || u.Host != iconHost ||
 		req.Host != iconHost || u.User != nil || u.RawQuery != emptyString || u.Fragment != emptyString || u.Opaque != emptyString ||
-		path.Clean(u.Path) != u.Path || strings.Contains(u.Path, backslash) || strings.Count(u.Path, slash) < 4 {
+		path.Clean(u.Path) != u.Path || strings.Contains(u.Path, backslash) || strings.Count(u.Path, slash) < minPathSlashes {
 		return nil, errors.New(errMsgUnsupportedRepositoryIconURL)
 	}
 	switch strings.ToLower(path.Ext(u.Path)) {
@@ -88,7 +88,7 @@ type requestBudget struct {
 	primary      map[int64]Quota
 	reserveUntil time.Time
 	cooldown     map[string]time.Time
-	slots        [2]chan struct{}
+	slots        [requestPriorityCount]chan struct{}
 	doh          chan struct{}
 	global       chan struct{}
 	byHost       map[string]chan struct{}
@@ -115,9 +115,9 @@ func (b *requestBudget) acquire(ctx context.Context, host string) (func(), error
 	b.mu.Unlock()
 	slots := []chan struct{}{perHost, b.global}
 	if ctx.Value(backgroundKey{}) != nil {
-		index := 0
+		index := firstIndex
 		if host == apiHost {
-			index = 1
+			index = backgroundSlot
 		}
 		slots = append([]chan struct{}{b.slots[index]}, slots...)
 	}
@@ -149,18 +149,18 @@ func (b *requestBudget) take(ctx context.Context, host string, now time.Time) er
 		id := principal(ctx)
 		q := b.primary[id]
 		if now.Before(q.Reset) {
-			if q.Remaining == 0 {
+			if q.Remaining == exhaustedQuota {
 				return &budgetError{q.Reset}
 			}
-			reserve := 15
-			if id != 0 && q.Limit > 0 {
-				reserve = min(q.Limit, max(15, (q.Limit+19)/20))
+			reserve := minimumReserve
+			if id != unsetID && q.Limit > exhaustedQuota {
+				reserve = min(q.Limit, max(minimumReserve, (q.Limit+reserveRounding)/reserveDivisor))
 			}
 			if IsBackground(ctx) && q.Remaining <= reserve {
 				return backgroundLimit(q.Reset)
 			}
 		}
-		if id != 0 {
+		if id != unsetID {
 			return nil
 		}
 	}
@@ -173,8 +173,8 @@ func (b *requestBudget) take(ctx context.Context, host string, now time.Time) er
 }
 
 func resetTime(h http.Header, now time.Time) time.Time {
-	if epoch, err := strconv.ParseInt(h.Get(headerXRateLimitReset), 10, 64); err == nil && epoch > now.Unix() {
-		return time.Unix(epoch, 0)
+	if epoch, err := strconv.ParseInt(h.Get(headerXRateLimitReset), decimalBase, epochBits); err == nil && epoch > now.Unix() {
+		return time.Unix(epoch, noNanoseconds)
 	}
 	return now.Add(time.Hour)
 }
@@ -184,11 +184,11 @@ func limitUntil(res *http.Response, now time.Time) time.Time {
 	retry := h.Get(headerRetryAfter)
 	exhausted := h.Get(headerXRateLimitRemaining) == zeroText
 	unavailable := res.StatusCode == http.StatusServiceUnavailable
-	if !unavailable && res.StatusCode != 429 && !(res.StatusCode == 403 && (retry != emptyString || exhausted)) {
+	if !unavailable && res.StatusCode != http.StatusTooManyRequests && !(res.StatusCode == http.StatusForbidden && (retry != emptyString || exhausted)) {
 		return time.Time{}
 	}
 	var until time.Time
-	if sec, err := strconv.ParseUint(retry, 10, 32); err == nil {
+	if sec, err := strconv.ParseUint(retry, decimalBase, retryBits); err == nil {
 		until = now.Add(time.Duration(sec) * time.Second)
 	} else if date, err := http.ParseTime(retry); err == nil {
 		until = date
@@ -212,7 +212,7 @@ func limitUntil(res *http.Response, now time.Time) time.Time {
 }
 
 func (b *requestBudget) observe(host string, res *http.Response, now time.Time) {
-	b.observeFor(0, host, res, now)
+	b.observeFor(anonymousPrincipal, host, res, now)
 }
 
 func (b *requestBudget) observeFor(id int64, host string, res *http.Response, now time.Time) {
@@ -220,22 +220,22 @@ func (b *requestBudget) observeFor(id int64, host string, res *http.Response, no
 	defer b.mu.Unlock()
 	until := limitUntil(res, now)
 	if host == apiHost {
-		resource := res.Header.Get("X-RateLimit-Resource")
-		if remaining, err := strconv.Atoi(res.Header.Get(headerXRateLimitRemaining)); err == nil && remaining >= 0 && (resource == "" || resource == "core") {
+		resource := res.Header.Get(headerXRateLimitResource)
+		if remaining, err := strconv.Atoi(res.Header.Get(headerXRateLimitRemaining)); err == nil && remaining >= exhaustedQuota && (resource == emptyString || resource == coreResource) {
 			reset := resetTime(res.Header, now)
-			limit, _ := strconv.Atoi(res.Header.Get("X-RateLimit-Limit"))
-			used, _ := strconv.Atoi(res.Header.Get("X-RateLimit-Used"))
+			limit, _ := strconv.Atoi(res.Header.Get(headerXRateLimitLimit))
+			used, _ := strconv.Atoi(res.Header.Get(headerXRateLimitUsed))
 			if b.primary == nil {
 				b.primary = make(map[int64]Quota)
 			}
-			if old := b.primary[id]; (id >= 0 || remaining == 0) && (!old.Reset.After(now) || reset.After(old.Reset) || reset.Equal(old.Reset) && remaining <= old.Remaining) {
+			if old := b.primary[id]; (id >= unsetID || remaining == exhaustedQuota) && (!old.Reset.After(now) || reset.After(old.Reset) || reset.Equal(old.Reset) && remaining <= old.Remaining) {
 				b.primary[id] = Quota{limit, remaining, used, reset}
 				b.markChanged()
 			}
 			// A primary reset belongs only to this principal. Retry-After
 			// still applies to all users of the service.
-			if remaining == 0 && (res.StatusCode == 403 || res.StatusCode == 429) {
-				service := &http.Response{StatusCode: 503, Header: res.Header}
+			if remaining == exhaustedQuota && (res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests) {
+				service := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: res.Header}
 				until = limitUntil(service, now)
 			}
 		}
@@ -266,7 +266,7 @@ func secondaryLimit(res *http.Response) bool {
 		return false
 	}
 	body := res.Body
-	data, err := io.ReadAll(io.LimitReader(body, 4096))
+	data, err := io.ReadAll(io.LimitReader(body, errorBodyLimit))
 	res.Body = struct {
 		io.Reader
 		io.Closer
@@ -308,3 +308,19 @@ func (t budgetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return res, nil
 }
+
+const (
+	anonymousPrincipal   = 0
+	backgroundSlot       = 1
+	coreResource         = "core"
+	epochBits            = 64
+	errorBodyLimit       = 4096
+	exhaustedQuota       = 0
+	minPathSlashes       = 4
+	minimumReserve       = 15
+	noNanoseconds        = 0
+	requestPriorityCount = 2
+	reserveDivisor       = 20
+	reserveRounding      = 19
+	retryBits            = 32
+)

@@ -21,31 +21,31 @@ func sourceArchives(r github.Release) []assetmatch.Match {
 	}
 	base := githubBaseURL + r.Owner + pathSlash + r.Repo + archiveTagPath + url.PathEscape(r.Tag)
 	stem := r.Repo + hyphen + strings.Map(func(c rune) rune {
-		if strings.ContainsRune(invalidFilenameChars, c) || c < 32 {
-			return '-'
+		if strings.ContainsRune(invalidFilenameChars, c) || c < firstPrintableASCII {
+			return hyphenRune
 		}
 		return c
 	}, r.Tag)
 	var rows []assetmatch.Match
 	for _, ext := range []string{zipFormat, pathTarGz} {
-		rows = append(rows, assetmatch.Match{Asset: github.Asset{Name: stem + dot + ext, URL: base + dot + ext, Size: -1}, Kind: assetmatch.Kind(ext)})
+		rows = append(rows, assetmatch.Match{Asset: github.Asset{Name: stem + dot + ext, URL: base + dot + ext, Size: unknownSize}, Kind: assetmatch.Kind(ext)})
 	}
 	return rows
 }
 
 func nativeFilters(rows []assetmatch.Match) (string, string) {
-	if len(rows) > 0 && rows[0].Candidate {
+	if len(rows) > emptyCount && rows[firstIndex].Candidate {
 		return keyReleaseWindows, keyReleaseArch
 	}
-	if len(rows) > 0 && rows[0].Recommended {
-		return prefixRelease + rows[0].System, prefixRelease + rows[0].Arch
+	if len(rows) > emptyCount && rows[firstIndex].Recommended {
+		return prefixRelease + rows[firstIndex].System, prefixRelease + rows[firstIndex].Arch
 	}
 	return keyReleasePlatform, keyReleaseArch
 }
 
 func assetGroup(m assetmatch.Match) string {
 	switch {
-	case m.AliasOf != "":
+	case m.AliasOf != emptyString:
 		return keyReleaseAliases
 	case m.Recommended:
 		return keyReleaseSuggested
@@ -66,7 +66,7 @@ func assetGroup(m assetmatch.Match) string {
 
 var (
 	assetSecondary   = s.Of(controlStyle, hairline, s.Background(s.Palette.Surface), s.TextColor(accentText))
-	assetActionStyle = s.Of(releaseAction, s.Height(26), s.Radius(7), s.FontSize(12), s.Gap(4), s.Padding(0, 10))
+	assetActionStyle = s.Of(releaseAction, s.Height(dip26), s.Radius(dip7), s.FontSize(fontSize12), s.Gap(dip4), s.Padding(dip0, dip10))
 )
 
 // releaseRanking caches lowercase names alongside immutable ranked rows.
@@ -116,7 +116,7 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 			}
 			result.Set(index)
 		}
-		if len(r.Assets) <= largeRelease && len(r.Body) <= 64<<10 {
+		if len(r.Assets) <= largeRelease && len(r.Body) <= releaseBodyKiB<<kibShift {
 			apply(rank())
 			return
 		}
@@ -138,8 +138,27 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 	return result
 }
 
-func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string]) {
+type assetSuggestion struct {
+	available func() bool
+	open      func(github.Asset)
+}
+
+func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMetrics) {
+	tabs := func(selection *ui.Signal[string], keys ...string) {
+		ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(
+			s.Gap(size.gap), s.Padding(size.gap), s.Height(size.height+dip2*size.gap),
+			s.Radius(size.radius+size.gap), recessed, s.Shrink(dip0),
+		).Children(func() { v.tabStrip(keys, selection, size) })
+	}
+	ui.Row().Style(s.Gap(dip10), s.Shrink(dip0)).Children(func() {
+		tabs(system, keyReleasePlatform, keyReleaseWindows, keyReleaseDarwin, keyReleaseLinux, keyReleaseOther)
+		tabs(arch, keyReleaseArch, keyReleaseAmd64, keyReleaseArm64, keyReleaseOther)
+	})
+}
+
+func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string], suggest assetSuggestion) {
 	showHeading := activeTab == nil
+	canSuggest := ui.NewMemo(suggest.available)
 	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
 	ranking := v.rankAssets(release, system, arch)
 	sources := ui.NewMemoFunc(func() []assetmatch.Match { return sourceArchives(release()) }, nil)
@@ -156,7 +175,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	}
 	status := v.observeAssets(page, release, assets.Get)
 	multi := ui.NewSignal(false)
-	search, searchOpen := ui.NewSignal(""), ui.NewSignal(false)
+	search, searchOpen := ui.NewSignal(emptyString), ui.NewSignal(false)
 	var field *ui.TextInputElement
 	find := func() {
 		if showHeading && !v.resultMatchesInput() {
@@ -164,7 +183,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		}
 		if searchOpen.Peek() && field != nil {
 			field.Focus()
-			field.SetTextSelection(0, len([]rune(search.Peek())))
+			field.SetTextSelection(firstIndex, len([]rune(search.Peek())))
 			return
 		}
 		searchOpen.Set(true)
@@ -217,10 +236,10 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	}
 	ui.Watch(identity, func(_, _ releaseKey) {
 		for k, open := range expanded {
-			open.Set(k == keyReleaseSources && len(release().Assets) == 0)
+			open.Set(k == keyReleaseSources && len(release().Assets) == emptyCount)
 		}
 		multi.Set(false)
-		search.Set("")
+		search.Set(emptyString)
 		searchOpen.Set(false)
 	})
 	groups := ui.NewMemoFunc(func() map[string][]assetmatch.Match {
@@ -235,7 +254,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			if osKey != keyReleasePlatform && osKey != prefixRelease+row.System || cpuKey != keyReleaseArch && cpuKey != prefixRelease+row.Arch {
 				continue
 			}
-			if query != "" && !strings.Contains(index.names[i], query) {
+			if query != emptyString && !strings.Contains(index.names[i], query) {
 				continue
 			}
 			key := assetGroup(row)
@@ -243,7 +262,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		}
 		if osKey == keyReleasePlatform && cpuKey == keyReleaseArch {
 			for _, row := range sources.Get() {
-				if query == "" || strings.Contains(strings.ToLower(row.Name), query) {
+				if query == emptyString || strings.Contains(strings.ToLower(row.Name), query) {
 					out[keyReleaseSources] = append(out[keyReleaseSources], row)
 				}
 			}
@@ -251,26 +270,23 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		return out
 	}, nil)
 	count := func() int {
-		n := 0
+		n := firstIndex
 		for _, group := range groups.Get() {
 			n += len(group)
 		}
 		return n
 	}
-	tabs := func(selection *ui.Signal[string], keys ...string) {
-		ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(s.Gap(2), s.Padding(2), s.Height(28), s.Radius(9), recessed, s.Shrink(0)).Children(func() { v.tabStrip(keys, selection, true) })
-	}
 	var trigger ui.Element
-	ui.Row().Style(rowStyle, s.Padding(0, 10, 0, 0), s.Shrink(0), s.Wrap(true), s.Justify(s.SpaceBetween)).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+	ui.Row().Style(rowStyle, s.Padding(dip0, dip10, dip0, dip0), s.Shrink(dip0), s.Wrap(true), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(dip8)).Children(func() {
 			if showHeading {
 				ui.Text(v.tr(keyReleaseAssets)).Style(headingStyle)
 			}
 			ui.Show(func() bool {
-				return strings.TrimSpace(search.Get()) != "" || system.Get() != keyReleasePlatform || arch.Get() != keyReleaseArch
+				return strings.TrimSpace(search.Get()) != emptyString || system.Get() != keyReleasePlatform || arch.Get() != keyReleaseArch
 			}, func() {
-				ui.Button(func() string { return fmt.Sprintf(v.tr(keyShowAllAssets)(), len(assets.Get())) }).Style(quietButtonStyle, s.Height(26), s.FontSize(12), s.Padding(0, 6), s.TextColor(accentText)).OnClick(func() {
-					search.Set("")
+				ui.Button(func() string { return fmt.Sprintf(v.tr(keyShowAllAssets)(), len(assets.Get())) }).Style(quietButtonStyle, s.Height(dip26), s.FontSize(fontSize12), s.Padding(dip0, dip6), s.TextColor(accentText)).OnClick(func() {
+					search.Set(emptyString)
 					system.Set(keyReleasePlatform)
 					arch.Set(keyReleaseArch)
 				})
@@ -290,26 +306,27 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 					}
 				}
 				multi.Set(!multi.Peek())
-			}).Disabled(func() bool { return len(assets.Get()) == 0 }).Children(func() {
+			}).Disabled(func() bool { return len(assets.Get()) == emptyCount }).Children(func() {
 				ui.DynamicOn(multi.Get, func(active bool) {
 					icon := iconCheckboxCircle
 					if active {
 						icon = iconClose
 					}
-					ui.Icon(icons.Must(icon)).Style(s.Width(14), s.Height(14))
+					ui.Icon(icons.Must(icon)).Style(s.Width(dip14), s.Height(dip14))
 				})
 				ui.Text(modeLabel).Style(s.SingleLine(true))
 			})
-			trigger = iconButton(iconSearch, v.tr(keyFindAsset), find).KeyShortcuts(ui.Cmd, ui.KeyF).Disabled(func() bool { return len(assets.Get()) == 0 })
+			trigger = iconButton(iconSearch, v.tr(keyFindAsset), find).KeyShortcuts(ui.Cmd, ui.KeyF).Disabled(func() bool { return len(assets.Get()) == emptyCount })
 		})
-		ui.Row().Style(s.Gap(10), s.Shrink(0)).Children(func() {
-			tabs(system, keyReleasePlatform, keyReleaseWindows, keyReleaseDarwin, keyReleaseLinux, keyReleaseOther)
-			tabs(arch, keyReleaseArch, keyReleaseAmd64, keyReleaseArm64, keyReleaseOther)
-		})
+		v.platformTabs(system, arch, compactTabs)
 	})
 	ui.Show(searchOpen.Get, func() {
-		closeSearch := func() { search.Set(""); searchOpen.Set(false); trigger.Focus(ui.FocusOptions{PreventScroll: true}) }
-		ui.Row().Style(rowStyle, searchStyle, s.Height(32), s.Padding(0, 4, 0, 10), s.Shrink(0)).Children(func() {
+		closeSearch := func() {
+			search.Set(emptyString)
+			searchOpen.Set(false)
+			trigger.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+		ui.Row().Style(rowStyle, searchStyle, s.Height(dip32), s.Padding(dip0, dip4, dip0, dip10), s.Shrink(dip0)).Children(func() {
 			field = ui.TextInput(search).Placeholder(v.tr(keyFindAsset)).OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEscape {
 					closeSearch()
@@ -317,7 +334,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 				}
 				return false
 			})
-			field.Label(v.tr(keyFindAsset)).Style(flexible, s.Height(28), s.Padding(0), s.Background(s.Transparent), s.BorderWidth(float32(0))).AutoFocus()
+			field.Label(v.tr(keyFindAsset)).Style(flexible, s.Height(dip28), s.Padding(dip0), s.Background(s.Transparent), s.BorderWidth(float32(dip0))).AutoFocus()
 			iconButton(iconClose, v.tr(keyCloseSearch), closeSearch)
 		})
 	})
@@ -344,30 +361,30 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			}
 			return picked
 		}, checked.Get, func(picked []github.Asset) {
-			items := make([]downloader.Selection, 0, len(picked))
+			items := make([]downloader.Selection, emptyCount, len(picked))
 			for _, a := range picked {
 				items = append(items, downloader.Selection{Resource: v.releaseResource(release(), a), Name: a.Name})
 			}
 			v.downloadBatch(items)
 		})
 	})
-	ui.Show(func() bool { return count() == 0 }, func() {
+	ui.Show(func() bool { return count() == emptyCount }, func() {
 		emptyState(iconSearch, func() string {
 			if ranking.Get() == nil {
 				return v.tr(keyWorking)()
 			}
-			if len(assets.Get()) == 0 {
+			if len(assets.Get()) == emptyCount {
 				return v.tr(keyNoAssets)()
 			}
 			return v.tr(keyReleaseNoMatches)()
 		})
 	})
-	insets := s.Padding(0, 10, 0, 0)
+	insets := s.Padding(dip0)
 	if showHeading {
 		// Main release panel: 20 DIP on the left, 10 on the right plus 10 inside the list.
 		insets = s.Dynamic(func() s.Attr {
 			l := v.layout.Get()
-			return l.edgeScroll(l.width-40, 20, 0)
+			return l.edgeScroll(l.width-dip40, dip20, dip0)
 		})
 	}
 
@@ -375,17 +392,17 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 
 	type filterKey struct{ system, arch string }
 	offsets := map[filterKey]float32{}
-	ui.Watch(identity, func(_, _ releaseKey) { clear(offsets); scroll.ScrollTo(0, 0) })
+	ui.Watch(identity, func(_, _ releaseKey) { clear(offsets); scroll.ScrollTo(dip0, dip0) })
 	ui.Watch(func() filterKey {
-		if strings.TrimSpace(search.Get()) != "" {
+		if strings.TrimSpace(search.Get()) != emptyString {
 			return filterKey{}
 		}
 		return filterKey{system.Get(), arch.Get()}
 	}, func(next, prev filterKey) {
-		if prev.system != "" {
+		if prev.system != emptyString {
 			offsets[prev] = scroll.Y()
 		}
-		scroll.ScrollTo(0, offsets[next])
+		scroll.ScrollTo(dip0, offsets[next])
 	})
 	keys := []string{keyReleaseSuggested, keyReleasePackages, keyReleaseAliases, keyReleaseComponents, keyReleaseChecks, keyReleaseExtras, keyReleaseSourceGroup, keyReleaseSources}
 	drawAsset := func(key string, row assetmatch.Match) {
@@ -397,8 +414,20 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			}
 		}, func(button s.Attr) {
 			ui.Show(func() bool { return multi.Get() && state().available() }, func() {
-				ui.Checkbox(checked.Get()[row.Asset], emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), row.Name) }).Style(s.Padding(8))
+				ui.Checkbox(checked.Get()[row.Asset], emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), row.Name) }).Style(s.Padding(dip8))
 			}, func() {
+				if key != keyReleaseSources && row.ID > unsetID {
+					ui.Show(canSuggest.Get, func() {
+						more := iconButton(iconMore, v.tr(keySubMore), nil)
+						libraryMenu(more.MenuBase(ui.NewSignal(false)), func(m *ui.MenuParts) {
+							menuAction(m, v.tr(keySubSuggest)(), iconAdd).OnClick(func() {
+								if canSuggest.Peek() {
+									suggest.open(row.Asset)
+								}
+							})
+						})
+					})
+				}
 				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, button)
 			})
 		})
@@ -406,9 +435,9 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	heading := func(key string) {
 		rows := func() []assetmatch.Match { return groups.Get()[key] }
 		if key == keyReleaseSuggested || key == keyReleasePackages {
-			ui.Row().Style(rowStyle, s.Padding(2, 4)).Children(func() {
+			ui.Row().Style(rowStyle, s.Padding(dip2, dip4)).Children(func() {
 				ui.Text(func() string {
-					if key == keyReleasePackages && len(groups.Get()[keyReleaseSuggested]) > 0 {
+					if key == keyReleasePackages && len(groups.Get()[keyReleaseSuggested]) > emptyCount {
 						return v.tr(keyReleaseOthers)()
 					}
 					return v.tr(key)()
@@ -419,7 +448,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			return
 		}
 		open := expanded[key]
-		ui.Button(emptyString).Label(v.tr(key)).Expanded(open.Get).Style(quietButtonStyle, rowStyle, s.Height(32), s.Radius(12), s.Padding(0, 12), s.Background(pair(hexF6F7FF, hex202635))).OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
+		ui.Button(emptyString).Label(v.tr(key)).Expanded(open.Get).Style(quietButtonStyle, rowStyle, s.Height(dip32), s.Radius(dip12), s.Padding(dip0, dip12), s.Background(pair(hexF6F7FF, hex202635))).OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
 			ui.Text(v.tr(key)).Style(captionStyle, s.FontWeight(s.Medium))
 			space()
 			ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseItems)(), len(rows())) }).Style(captionStyle)
@@ -436,9 +465,9 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		}
 		rows := ui.NewMemoFunc(func() []entry {
 			groups := groups.Get()
-			out := make([]entry, 0, count()+len(keys))
+			out := make([]entry, emptyCount, count()+len(keys))
 			for _, key := range keys {
-				if len(groups[key]) == 0 {
+				if len(groups[key]) == emptyCount {
 					continue
 				}
 				out = append(out, entry{group: key, header: true})
@@ -457,22 +486,21 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			} else {
 				drawAsset(e.group, e.row)
 			}
-		}).EstimatedRowHeight(68).RowStyle(s.Of(s.Padding(0, 0, 6, 0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(pageFill, insets).Hidden(func() bool { return count() == 0 })
-		list.TrackScroll(scroll)
+		}).EstimatedRowHeight(dip68).RowStyle(s.Of(s.Padding(dip0, dip0, dip6, dip0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(pageFill, insets).Hidden(func() bool { return count() == emptyCount })
+		verticalScroll(list.TrackScroll(scroll))
 	}, func() {
-		list := ui.ScrollView().Hidden(func() bool { return count() == 0 }).Style(pageFill, insets)
-		list.TrackScroll(scroll)
+		list := scrollView().Hidden(func() bool { return count() == emptyCount }).Style(pageFill, insets).TrackScroll(scroll)
 		list.Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(dip6)).Children(func() {
 				for _, key := range keys {
 					rows := func() []assetmatch.Match { return groups.Get()[key] }
-					ui.Show(func() bool { return len(rows()) > 0 }, func() {
+					ui.Show(func() bool { return len(rows()) > emptyCount }, func() {
 						heading(key)
 						content := func() {
 							ui.For(rows, func(row assetmatch.Match) assetmatch.Match { return row }, func(row assetmatch.Match) { drawAsset(key, row) })
 						}
 						if open := expanded[key]; open != nil {
-							disclosure(open.Get, s.Gap(6), content)
+							disclosure(open.Get, s.Gap(dip6), content)
 						} else {
 							content()
 						}
@@ -499,18 +527,18 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func()
 	case row.CLI || row.System == systemLinux:
 		icon = iconTerminal
 	}
-	ui.Row().Style(rowStyle, hairline, s.BorderColor(border), s.Background(fill), s.Padding(9, 10), s.Radius(12)).Children(func() {
-		ui.Box().Style(s.Width(32), s.Height(32), s.Padding(8), s.Radius(16), s.Background(bg)).Children(func() {
-			ui.Icon(icons.Must(icon)).Style(s.Width(16), s.Height(16), s.TextColor(ink))
+	ui.Row().Style(rowStyle, hairline, s.BorderColor(border), s.Background(fill), s.Padding(dip9, dip10), s.Radius(dip12)).Children(func() {
+		ui.Box().Style(s.Width(dip32), s.Height(dip32), s.Padding(dip8), s.Radius(dip16), s.Background(bg)).Children(func() {
+			ui.Icon(icons.Must(icon)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(ink))
 		})
-		ui.Column().Style(flexible, s.Gap(4)).Children(func() {
+		ui.Column().Style(flexible, s.Gap(dip4)).Children(func() {
 			line(func() {
 				ui.Text(func() string {
 					if source {
 						return fmt.Sprintf(v.tr(keyReleaseSourceFile)(), row.Kind)
 					}
 					return row.Name
-				}).Style(s.MinWidth(0), s.Shrink(1), labelStyle, s.SingleLine(true)).Tooltip(row.Name).OnClick(toggle)
+				}).Style(s.MinWidth(dip0), s.Shrink(flexUnit), labelStyle, s.SingleLine(true)).Tooltip(row.Name).OnClick(toggle)
 				if row.Preview && row.Program() {
 					ui.Text(v.tr(keyReleasePreview)).Style(badgeStyle(s.Palette.Warning, pair(hexFFEFD2, hex513917)))
 				}
@@ -526,7 +554,7 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func()
 						return v.tr(keyReleaseGenerated)()
 					}
 					var parts []string
-					if row.Size >= 0 {
+					if row.Size >= emptyBytes {
 						parts = append(parts, size(row.Size))
 					}
 					for _, k := range []string{row.System, row.Arch} {
@@ -541,17 +569,17 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func()
 						parts = append(parts, v.tr(keyReleaseCli)())
 					}
 					parts = append(parts, v.tr(prefixRelease+string(row.Kind))())
-					if row.LinuxFormat != "" {
+					if row.LinuxFormat != emptyString {
 						parts = append(parts, v.tr(prefixRelease+row.LinuxFormat)())
 					}
-					if row.AliasOf != "" {
+					if row.AliasOf != emptyString {
 						parts = append(parts, fmt.Sprintf(v.tr(keyReleaseAliasOf)(), row.AliasOf))
 					}
 					if row.Inferred {
 						parts = append(parts, v.tr(keyReleaseInferred)())
 					}
 					return strings.Join(parts, paddedSlash)
-				}).Style(captionStyle, s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+				}).Style(captionStyle, s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 				status, mark, color := keyReleaseUnverified, iconErrorWarning, pair(hex955300, hexFFBD77)
 				if row.Companion != emptyString {
 					status, mark, color = keyReleaseCompanion, iconShieldCheck, s.Palette.TextMuted
@@ -559,7 +587,7 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func()
 				if row.SHA256() != emptyString {
 					status, mark, color = keyReleaseDigest, iconShieldCheck, s.Palette.TextMuted
 				}
-				ui.Icon(icons.Must(mark)).Style(s.Width(14), s.Height(14), s.TextColor(color))
+				ui.Icon(icons.Must(mark)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(color))
 				label := ui.Text(v.tr(status)).Style(captionStyle, s.TextColor(color), s.SingleLine(true))
 				if row.Companion != emptyString {
 					label.Tooltip(row.Companion)
@@ -569,3 +597,9 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func()
 		action(button)
 	})
 }
+
+const (
+	firstPrintableASCII = 32
+	hyphenRune          = '-'
+	releaseBodyKiB      = 64
+)

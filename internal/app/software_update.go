@@ -44,8 +44,8 @@ func (a *App) CheckSoftware(ctx context.Context, automatic bool, check func(cont
 	}
 	if automatic {
 		ctx = network.Background(ctx)
-		if age := now.Sub(previous.Checked); age >= 0 && age < updatePeriod {
-			if len(previous.Manifest) == 0 {
+		if age := now.Sub(previous.Checked); age >= minCacheAge && age < updatePeriod {
+			if len(previous.Manifest) == emptyCount {
 				return updatePeriod - age, nil
 			}
 			c.cache = previous
@@ -73,8 +73,8 @@ func (a *App) CheckSoftware(ctx context.Context, automatic bool, check func(cont
 // to MyGo. Even a redirect or a manifest-supplied URL cannot call the API.
 func (a *App) UpdateClient() *http.Client {
 	return &http.Client{Transport: updateTransport{a.Network.Do}, CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many software update redirects")
+		if len(via) >= maxUpdateRedirects {
+			return errors.New(errMsgUpdateRedirects)
 		}
 		return nil
 	}}
@@ -89,15 +89,15 @@ func (t updateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := network.ValidateURL(u); err != nil {
 		return nil, err
 	}
-	github := u.Hostname() == "github.com" && (strings.HasPrefix(u.Path, updateRoot+"latest/download/") || strings.HasPrefix(u.Path, updateRoot+"download/")) && path.Clean(u.Path) == u.Path
-	cdn := req.Response != nil && (u.Hostname() == "release-assets.githubusercontent.com" || u.Hostname() == "objects.githubusercontent.com")
+	github := u.Hostname() == githubHost && (strings.HasPrefix(u.Path, updateRoot+latestDownloadPath) || strings.HasPrefix(u.Path, updateRoot+downloadPath)) && path.Clean(u.Path) == u.Path
+	cdn := req.Response != nil && (u.Hostname() == releaseAssetsHost || u.Hostname() == objectsHost)
 	if !github && !cdn {
-		return nil, errors.New("unsupported software update URL")
+		return nil, errors.New(errMsgUpdateURL)
 	}
 
 	c, _ := req.Context().Value(checkKey{}).(*feedCheck)
 	if c != nil && req.Response == nil {
-		if c.cache.Path == u.Path && len(c.cache.Manifest) > 0 {
+		if c.cache.Path == u.Path && len(c.cache.Manifest) > emptyCount {
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(c.cache.Manifest)), Request: req}, nil
 		}
 		c.cache.Path = u.Path
@@ -115,15 +115,28 @@ func (t updateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		c.failure = network.CheckStatus(res)
 		return res, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, manifestLimit+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, manifestLimit+overflowByte))
 	res.Body.Close()
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > manifestLimit {
-		return nil, errors.New("software update manifest exceeds limit")
+		return nil, errors.New(errMsgManifestTooLarge)
 	}
 	c.cache.Manifest = data
 	res.Body = io.NopCloser(bytes.NewReader(data))
 	return res, nil
 }
+
+const (
+	downloadPath           = "download/"
+	errMsgManifestTooLarge = "software update manifest exceeds limit"
+	errMsgUpdateRedirects  = "too many software update redirects"
+	errMsgUpdateURL        = "unsupported software update URL"
+	latestDownloadPath     = "latest/download/"
+	maxUpdateRedirects     = 5
+	minCacheAge            = 0
+	objectsHost            = "objects.githubusercontent.com"
+	overflowByte           = 1
+	releaseAssetsHost      = "release-assets.githubusercontent.com"
+)

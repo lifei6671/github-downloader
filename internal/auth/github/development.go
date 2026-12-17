@@ -7,10 +7,14 @@ import (
 	"os"
 )
 
-// Only explicitly tagged, local development builds read the operator's
-// ignored test file. Production builds never load credentials from cwd.
+const localOAuthConfig = ".github-oauth.local.json"
+
+// A local preview can pin the config path with -X so launching from Explorer
+// does not depend on its working directory. Never embed credentials here.
+var developmentConfigPath = localOAuthConfig
+
 func desktopConfig() Config {
-	data, err := os.ReadFile(".github-oauth.local.json")
+	data, err := os.ReadFile(developmentConfigPath)
 	var c Config
 	if err == nil && json.Unmarshal(data, &c) == nil && c.Valid() {
 		return c

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -17,18 +18,18 @@ type Config struct {
 }
 
 var (
-	ErrConfig     = errors.New("missing or invalid test OAuth configuration")
-	ErrClient     = errors.New("GitHub rejected the OAuth client (incorrect_client_credentials)")
-	ErrToken      = errors.New("invalid OAuth token response")
-	ErrScope      = errors.New("unexpected OAuth scope")
-	ErrRefresh    = errors.New("refresh token rejected")
-	ErrIdentity   = errors.New("invalid GitHub identity")
-	clientPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
-	loginPattern  = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$")
+	ErrConfig     = errors.New(errMsgInvalidConfig)
+	ErrClient     = errors.New(errMsgClientRejected)
+	ErrToken      = errors.New(errMsgToken)
+	ErrScope      = errors.New(errMsgScope)
+	ErrRefresh    = errors.New(errMsgRefresh)
+	ErrIdentity   = errors.New(errMsgIdentity)
+	clientPattern = regexp.MustCompile(clientIDPattern)
+	loginPattern  = regexp.MustCompile(loginNamePattern)
 )
 
 func (c Config) Valid() bool {
-	return clientPattern.MatchString(c.ID) && c.Secret != "" && strings.TrimSpace(c.Secret) == c.Secret
+	return clientPattern.MatchString(c.ID) && c.Secret != emptyString && strings.TrimSpace(c.Secret) == c.Secret
 }
 
 type Protocol interface {
@@ -46,10 +47,10 @@ type Pair struct {
 }
 
 func (c Config) Rotate(ctx context.Context, p Protocol, old Pair) (Pair, error) {
-	if old.ClientID != c.ID || old.AccountID <= 0 || old.Refresh == "" || !old.RefreshExpiresAt.After(time.Now()) {
+	if old.ClientID != c.ID || old.AccountID <= unsetID || old.Refresh == emptyString || !old.RefreshExpiresAt.After(time.Now()) {
 		return Pair{}, ErrRefresh
 	}
-	next, err := c.Exchange(ctx, p, url.Values{"client_id": {c.ID}, "client_secret": {c.Secret}, "grant_type": {"refresh_token"}, "refresh_token": {old.Refresh}})
+	next, err := c.Exchange(ctx, p, url.Values{paramClientID: {c.ID}, paramClientSecret: {c.Secret}, paramGrantType: {paramRefreshToken}, paramRefreshToken: {old.Refresh}})
 	if err != nil {
 		return Pair{}, err
 	}
@@ -80,21 +81,21 @@ func (c Config) Exchange(ctx context.Context, p Protocol, form url.Values) (Pair
 		return Pair{}, ErrToken
 	}
 	switch v.Error {
-	case "bad_refresh_token":
+	case codeBadRefresh:
 		return Pair{}, ErrRefresh
-	case "incorrect_client_credentials":
+	case codeIncorrectCredentials:
 		return Pair{}, ErrClient
-	case "redirect_uri_mismatch":
+	case codeRedirectMismatch:
 		return Pair{}, ErrCallback
 	}
-	if status != 200 || v.Error != "" {
-		return Pair{}, fmt.Errorf("%w (HTTP %d)", ErrToken, status)
+	if status != http.StatusOK || v.Error != emptyString {
+		return Pair{}, fmt.Errorf(httpErrorFormat, ErrToken, status)
 	}
-	if v.Scope == nil || (*v.Scope != "" && *v.Scope != "offline_access") {
+	if v.Scope == nil || (*v.Scope != emptyString && *v.Scope != offlineScope) {
 		return Pair{}, ErrScope
 	}
-	if !strings.EqualFold(v.Type, "bearer") || v.Access == "" || v.Refresh == "" || v.Access == v.Refresh ||
-		strings.ContainsAny(v.Access+v.Refresh, " \t\r\n") || v.TTL <= 120 || v.TTL > 86400 || v.RefreshTTL <= v.TTL || v.RefreshTTL > 366*86400 {
+	if !strings.EqualFold(v.Type, bearerType) || v.Access == emptyString || v.Refresh == emptyString || v.Access == v.Refresh ||
+		strings.ContainsAny(v.Access+v.Refresh, tokenWhitespace) || v.TTL <= minAccessTTLSeconds || v.TTL > secondsPerDay || v.RefreshTTL <= v.TTL || v.RefreshTTL > maxRefreshDays*secondsPerDay {
 		return Pair{}, ErrToken
 	}
 	now := time.Now()
@@ -102,7 +103,7 @@ func (c Config) Exchange(ctx context.Context, p Protocol, form url.Values) (Pair
 	if err != nil {
 		// The POST already completed. Even a local budget rejection of
 		// /user cannot make the previous refresh token safe to replay.
-		if form.Get("grant_type") == "refresh_token" {
+		if form.Get(paramGrantType) == paramRefreshToken {
 			return Pair{}, ErrIdentity
 		}
 		return Pair{}, err
@@ -111,9 +112,32 @@ func (c Config) Exchange(ctx context.Context, p Protocol, form url.Values) (Pair
 		ID    int64
 		Login string
 	}
-	if status != 200 || json.Unmarshal(data, &user) != nil || user.ID <= 0 || !loginPattern.MatchString(user.Login) || strings.Contains(user.Login, "--") {
+	if status != http.StatusOK || json.Unmarshal(data, &user) != nil || user.ID <= unsetID || !loginPattern.MatchString(user.Login) || strings.Contains(user.Login, consecutiveHyphens) {
 		return Pair{}, ErrIdentity
 	}
-	return Pair{Version: 1, ClientID: c.ID, AccountID: user.ID, Login: user.Login, Access: v.Access, Refresh: v.Refresh, Scope: *v.Scope,
+	return Pair{Version: credentialVersion, ClientID: c.ID, AccountID: user.ID, Login: user.Login, Access: v.Access, Refresh: v.Refresh, Scope: *v.Scope,
 		ExpiresAt: now.Add(time.Duration(v.TTL) * time.Second), RefreshExpiresAt: now.Add(time.Duration(v.RefreshTTL) * time.Second)}, nil
 }
+
+const (
+	bearerType               = "bearer"
+	clientIDPattern          = "^[a-zA-Z0-9_-]{1,128}$"
+	codeBadRefresh           = "bad_refresh_token"
+	codeIncorrectCredentials = "incorrect_client_credentials"
+	codeRedirectMismatch     = "redirect_uri_mismatch"
+	consecutiveHyphens       = "--"
+	errMsgClientRejected     = "GitHub rejected the OAuth client (incorrect_client_credentials)"
+	errMsgIdentity           = "invalid GitHub identity"
+	errMsgInvalidConfig      = "missing or invalid test OAuth configuration"
+	errMsgRefresh            = "refresh token rejected"
+	errMsgScope              = "unexpected OAuth scope"
+	errMsgToken              = "invalid OAuth token response"
+	httpErrorFormat          = "%w (HTTP %d)"
+	loginNamePattern         = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$"
+	maxRefreshDays           = 366
+	minAccessTTLSeconds      = 120
+	paramGrantType           = "grant_type"
+	paramRefreshToken        = "refresh_token"
+	secondsPerDay            = 86400
+	tokenWhitespace          = " \t\r\n"
+)

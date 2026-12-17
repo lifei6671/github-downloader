@@ -19,7 +19,7 @@ PASS 限于表中所指路径和平台，PARTIAL 已取得部分证据但保留�
 |01-02|四边四角|P2|UNVERIFIED|PASS|普通窗口四角和四边返回对应缩放命中，最大化后工作区九个采样点均为客户区。另测最右列滚动条拖动。W1|[mainWindowOptions](../internal/ui/window.go#L16)<br>[TestRightEdgeScrollbarDrag](../internal/ui/layout_test.go#L230)|
 |02-04|五态反馈|P2|PARTIAL|PASS|亮暗主题分别比较普通、焦点、悬停、按下和禁用像素。移出松开不执行，禁用时回车也无效。|[cardSelection](../internal/ui/categories.go#L610)<br>[TestCheckFocusAndPointer](../internal/ui/interaction_platform_test.go#L393)|
 |02-08|指针样式|P2|UNVERIFIED|PASS|搜索区为文本光标，普通按钮为默认指针，外链为手形，排序手柄按住拖动时从 Grab 切换到 Grabbing。W3|[applicationGrid](../internal/ui/library.go#L515)<br>[TestPointerAndFeedback](../internal/ui/interaction_platform_test.go#L322)|
-|03-03|悬停延迟|P2|PARTIAL|PARTIAL|托盘等待 300 ms、离开宽限 140 ms。子菜单斜移和折返通过，框架仍即时开启，快速扫过只确认没有残留。需由 MyGo 提供可调开启延迟或验证无需延迟。W2|[previewVisible](../internal/ui/tray_preview.go#L103)<br>[TestTrayJitterAndResetBounds](../internal/ui/interaction_followup_test.go#L200)|
+|03-03|悬停延迟|P2|PARTIAL|PARTIAL|托盘等待 300 ms、离开宽限 140 ms。子菜单斜移和折返通过，框架仍即时开启，快速扫过只确认没有残留。需由 MyGo 提供可调开启延迟或验证无需延迟。W2|[previewVisible](../internal/ui/tray_preview.go#L103)<br>[TestTrayJitter](../internal/ui/interaction_followup_test.go#L205)|
 |03-04|间隙宽容|P2|UNVERIFIED|PASS|两侧菜单边缘各跨 26 个位置，中途停留 100 ms 和原生斜移均未丢失目标。W2|[cardMenu](../internal/ui/categories.go#L560)<br>[TestCardMenuAtWindowEdges](../internal/ui/interaction_platform_test.go#L228)|
 |03-05|边界检测|P2|UNVERIFIED|PASS|820×600 四角与五档缩放检查长分类菜单边界。托盘右键浮层位于实际工作区内。W1|[cardMenu](../internal/ui/categories.go#L560)<br>[TestCardMenuAtWindowEdges](../internal/ui/interaction_platform_test.go#L228)|
 |03-06|翻转方向|P2|UNVERIFIED|PASS|左侧向右展开、右侧向左展开，斜向移动时目标坐标不变。W2|[cardMenu](../internal/ui/categories.go#L560)<br>[TestMenuDiagonalAndScale](../internal/ui/interaction_platform_test.go#L285)|

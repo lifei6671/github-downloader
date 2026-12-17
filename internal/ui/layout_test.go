@@ -16,8 +16,8 @@ func TestPageActionStaysInPlace(t *testing.T) {
 	populateSamples(v)
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		v.language.Set(lang)
-		for _, width := range []float32{820, 1180, 1440} {
-			tt.Resize(width, 800)
+		for _, width := range []float32{testDIP820, testDIP1180, testDIP1440} {
+			tt.Resize(width, testDIP800)
 			var anchor ui.Rect
 			for _, item := range []struct{ page, action string }{
 				{pageOverview, keyCheckAll}, {pageRelease, keyRefreshPage}, {pageDownloads, keyNewDownload},
@@ -31,19 +31,19 @@ func TestPageActionStaysInPlace(t *testing.T) {
 				tt.Frame()
 				tt.Frame()
 				r, ok := tt.Find(v.tr(item.action)())
-				if !ok || r.H != 36 || r.W < 100 {
+				if !ok || r.H != testDIP36 || r.W < testDIP100 {
 					t.Fatal(lang, width, item.page, r)
 				}
 				if item.page == pageLibrary {
 					add, found := tt.Find(v.tr(keyAddApp)())
 					if !found || add.Y != r.Y || add.H != r.H || add.X+add.W >= r.X {
-						t.Fatal(lang, width, "library actions", add, r)
+						t.Fatal(lang, width, sampleLibraryActions, add, r)
 					}
 				}
 				if item.page == pageOverview {
 					anchor = r
 				} else if r != anchor {
-					t.Fatal(lang, width, item.page, r, "want", anchor)
+					t.Fatal(lang, width, item.page, r, sampleWant, anchor)
 				}
 			}
 		}
@@ -53,7 +53,7 @@ func TestPageActionStaysInPlace(t *testing.T) {
 func TestLibraryHeaderModes(t *testing.T) {
 	// Fractional advances can leave a subpixel rounding error after flex layout.
 	sameSlot := func(a, b ui.Rect) bool {
-		return math.Abs(float64(a.X-b.X)) < .001 && a.Y == b.Y && a.W == b.W && a.H == b.H
+		return math.Abs(float64(a.X-b.X)) < testDIPp001 && a.Y == b.Y && a.W == b.W && a.H == b.H
 	}
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		tt, v := categoryFixture(t, lang == languageEnglish)
@@ -66,17 +66,42 @@ func TestLibraryHeaderModes(t *testing.T) {
 			}
 			return r
 		}
-		for _, width := range []float32{820, 1040, 1200, 1440} {
-			tt.Resize(width, 800)
+		for _, width := range []float32{testDIP820, testDIP1040, testDIP1200, testDIP1440} {
+			tt.Resize(width, testDIP800)
 			tt.Frame()
 			tt.Frame()
-			importStars, add, organize, check := box("stars_import"), box(keyAddApp), box(keyOrganizeApps), box(keyCheckUpdates)
-			if dir := os.Getenv(testStitchPreview); dir != "" {
-				if lang == languageEnglish && width == 820 {
-					savePreview(t, filepath.Join(dir, "toolbar-dark.png"), tt.Image())
+			search, systems, cpus, sortBy := box(keySearchApps), box(keyReleasePlatform), box(keyReleaseArch), box(keySortOrder)
+			if systems.H != testDIP32 || systems.H != cpus.H || systems.Y != cpus.Y || systems.X+systems.W >= cpus.X || search.W < testDIP100 {
+				t.Fatal(lang, width, search, systems, cpus)
+			}
+			for _, tab := range []ui.Rect{systems, cpus} {
+				var group ui.Rect
+				for _, node := range tt.Access().Nodes {
+					if node.Role == ui.RoleTabList {
+						b := node.Bounds
+						r := ui.Rect{X: float32(b.X), Y: float32(b.Y), W: float32(b.W), H: float32(b.H)}
+						if r.Contains(tab.Center()) {
+							group = r
+							break
+						}
+					}
 				}
-				if lang == languageChinese && width == 1200 {
-					savePreview(t, filepath.Join(dir, "toolbar-light.png"), tt.Image())
+				if group.H != sortBy.H || group.Center().Y != tab.Center().Y ||
+					group.Y < sortBy.Y+sortBy.H && (group.Y != sortBy.Y || group.Center().Y != search.Center().Y) {
+					t.Fatal(lang, width, group, tab, search, sortBy)
+				}
+			}
+			if width <= testDIP1040 && systems.Y < search.Y+search.H ||
+				width >= testDIP1440 && (search.X+search.W >= systems.X || cpus.X+cpus.W >= sortBy.X || systems.Y >= search.Y+search.H) {
+				t.Fatal(lang, width, search, systems, cpus, sortBy)
+			}
+			importStars, add, organize, check := box(keyStarsImport), box(keyAddApp), box(keyOrganizeApps), box(keyCheckUpdates)
+			if dir := os.Getenv(testStitchPreview); dir != emptyString {
+				if lang == languageEnglish && width == testDIP820 {
+					savePreview(t, filepath.Join(dir, fileToolbarDarkPng), tt.Image())
+				}
+				if lang == languageChinese && width == testDIP1200 {
+					savePreview(t, filepath.Join(dir, fileToolbarLightPng), tt.Image())
 				}
 			}
 			if importStars.Y != add.Y || importStars.H != add.H || importStars.X+importStars.W >= add.X || check.X+check.W > width {
@@ -87,28 +112,28 @@ func TestLibraryHeaderModes(t *testing.T) {
 				t.Fatal(lang, width, add, organize, check)
 			}
 			click(t, tt, v.tr(keyAddApp)())
-			if tt.HasText(v.tr("stars_import")()) {
-				t.Fatal("import action overlaps the add form")
+			if tt.HasText(v.tr(keyStarsImport)()) {
+				t.Fatal(msgImportActionOverlapsTheAddForm)
 			}
 			repo, category, confirm := box(keyRepoInput), box(keyAppCategory), box(keyAddRepo)
-			if !tt.Focused(v.tr(keyRepoInput)()) || repo.Y != add.Y || repo.W < 150 ||
+			if !tt.Focused(v.tr(keyRepoInput)()) || repo.Y != add.Y || repo.W < testDIP150 ||
 				repo.X+repo.W > category.X || category.X >= confirm.X || confirm.Y != add.Y || box(keyCancel).X <= confirm.X {
 				t.Fatal(lang, width, repo, category, confirm)
 			}
-			if width >= 1200 && (!sameSlot(confirm, add) || !sameSlot(box(keyCheckUpdates), check)) {
-				t.Fatal("confirm should replace add in place", lang, width, add, confirm)
+			if width >= testDIP1200 && (!sameSlot(confirm, add) || !sameSlot(box(keyCheckUpdates), check)) {
+				t.Fatal(msgConfirmShouldReplaceAddInPlace, lang, width, add, confirm)
 			}
 			if r, ok := tt.Find(testMotrix); !ok || r != grid {
-				t.Fatal("opening the form shifted the grid", grid, r)
+				t.Fatal(msgOpeningTheFormShiftedTheGrid, grid, r)
 			}
 			click(t, tt, v.tr(keyCancel)())
 			tt.Frame()
 			if !tt.Focused(v.tr(keyAddApp)()) {
-				t.Fatal("cancel did not return focus to add")
+				t.Fatal(msgCancelDidNotReturnFocusToAdd)
 			}
 			click(t, tt, v.tr(keyOrganizeApps)())
 			if !sameSlot(box(keyFinishOrganizing), organize) || box(keyMoveToCategory).Y >= grid.Y || box(keyClearSelection).Y >= grid.Y {
-				t.Fatal("organize controls moved or missing above cards", lang, width)
+				t.Fatal(msgOrganizeControlsMovedOrMissingAboveCards, lang, width)
 			}
 			click(t, tt, v.tr(keyFinishOrganizing)())
 		}
@@ -118,7 +143,7 @@ func TestLibraryHeaderModes(t *testing.T) {
 func TestResponsiveLayout(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateLayout(v)
-	tt.SetTitleBar(ui.TitleBar{Height: 36, Right: 144})
+	tt.SetTitleBar(ui.TitleBar{Height: testDIP36, Right: testDIP144})
 	locate := func(label string) ui.Rect {
 		t.Helper()
 		rect, ok := tt.Find(label)
@@ -128,29 +153,29 @@ func TestResponsiveLayout(t *testing.T) {
 		return rect
 	}
 	for i, wh := range windowSizes {
-		w, h := float32(wh[0]), float32(wh[1])
+		w, h := float32(wh[firstIndex]), float32(wh[secondIndex])
 		tt.Resize(w, h)
 		v.page.Set(pageOverview)
 		tt.Frame()
 		tt.Frame()
 		left, right := locate(wantAverageResponse), locate(wantCheckAll)
-		margin := []float32{16, 16, 24, 32, 32, 32}[i]
-		if left.X < margin || left.X > margin+30 || math.Abs(float64(right.X+right.W-w+margin)) > 2 {
+		margin := []float32{testDIP16, testDIP16, testDIP24, testDIP32, testDIP32, testDIP32}[i]
+		if left.X < margin || left.X > margin+testDIP30 || math.Abs(float64(right.X+right.W-w+margin)) > wantCount2 {
 			t.Fatalf(msgPageEdges, wh, left, right)
 		}
 		center, source := locate(wantHttpsChecks), locate(wantHostsSource)
-		if i == 0 {
-			if center.Y <= left.Y+100 || source.X <= center.X {
+		if i == firstIndex {
+			if center.Y <= left.Y+testDIP100 || source.X <= center.X {
 				t.Fatalf(msgCompactPanelsDidNotWrap, left, center, source)
 			}
 		} else {
 			// Insets are the same for each heading. Subtract the two gutters.
-			ratio := (center.X - left.X - 16) / (source.X - center.X - 16)
-			if math.Abs(float64(ratio)-1.25) > .03 || math.Abs(float64(center.Y-left.Y)) > 6 {
+			ratio := (center.X - left.X - testDIP16) / (source.X - center.X - testDIP16)
+			if math.Abs(float64(ratio)-testDIP1p25) > testDIPp03 || math.Abs(float64(center.Y-left.Y)) > wantCount6 {
 				t.Fatalf(msgCardGeometry, wh, left, center, source)
 			}
 			second := locate(wantDomainConnections)
-			if delta := second.Y - left.Y; delta < 300 || delta > 390 {
+			if delta := second.Y - left.Y; delta < wantCount300 || delta > wantCount390 {
 				t.Fatalf(msgFirstRowExtent, wh, delta)
 			}
 		}
@@ -158,14 +183,14 @@ func TestResponsiveLayout(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		first := locate(testOwner0Motrix)
-		columns := []int{2, 3, 3, 3, 5, 7}[i]
+		columns := []int{sampleCount2, sampleCount3, sampleCount3, sampleCount3, sampleCount5, sampleCount7}[i]
 		next := locate(v.cards.Peek()[columns].Repo)
-		if next.Y <= first.Y+200 {
+		if next.Y <= first.Y+testDIP200 {
 			t.Fatalf(msgGridNextRow, wh, first, next)
 		}
-		if columns > 2 {
-			last := locate(v.cards.Peek()[columns-1].Repo)
-			if last.Y != first.Y || last.X < w*.55 {
+		if columns > wantCount2 {
+			last := locate(v.cards.Peek()[columns-unitStep].Repo)
+			if last.Y != first.Y || last.X < w*testDIPp55 {
 				t.Fatalf(msgGridDidNotFill, wh, first, last)
 			}
 		}
@@ -173,7 +198,7 @@ func TestResponsiveLayout(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		src, pref := locate(wantHostsSource), locate(wantLocalSelect)
-		if (pref.Y > src.Y+30) != (i == 0) || i == 0 && pref.Y > src.Y+85 {
+		if (pref.Y > src.Y+testDIP30) != (i == firstIndex) || i == firstIndex && pref.Y > src.Y+testDIP85 {
 			t.Fatalf(msgSettingsWidth, wh, src, pref)
 		}
 		// Each settings page should reach the right margin, allowing for
@@ -187,7 +212,7 @@ func TestResponsiveLayout(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 			action := locate(v.tr(item.edge)())
-			if gap := w - margin - action.X - action.W; gap < -1 || gap > 32 {
+			if gap := w - margin - action.X - action.W; gap < -unitStep || gap > testDIP32 {
 				t.Errorf(msgFormWidth, wh, item.tab, action)
 			}
 		}
@@ -198,11 +223,11 @@ func TestDiagnosisExpansionSurvivesResize(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateSamples(v)
 	v.page.Set(pageDiagnostics)
-	tt.Resize(1920, 1080)
+	tt.Resize(testDIP1920, testDIP1080)
 	tt.Frame()
 	click(t, tt, v.tr(keyExpand)())
-	for _, wh := range [][2]int{{820, 600}, {2560, 1440}} {
-		tt.Resize(float32(wh[0]), float32(wh[1]))
+	for _, wh := range [][pairLength]int{{testDIP820, testDIP600}, {testDIP2560, testDIP1440}} {
+		tt.Resize(float32(wh[firstIndex]), float32(wh[secondIndex]))
 		tt.Frame()
 		if !tt.HasText(v.tr(keyCollapse)()) || !tt.HasText(v.tr(keyCopyReport)()) {
 			t.Fatalf(msgDetailsLostAt, wh)
@@ -212,26 +237,26 @@ func TestDiagnosisExpansionSurvivesResize(t *testing.T) {
 
 func TestLibraryKeepsVisibleItemWhenColumnCountChanges(t *testing.T) {
 	tt, v := shellFixture(t)
-	cards := sampleCards(100)
+	cards := sampleCards(cardCount100)
 	v.cards.Set(cards)
 	v.page.Set(pageLibrary)
-	tt.Resize(1000, 680)
+	tt.Resize(testDIP1000, testDIP680)
 	tt.Frame()
 	tt.Frame()
-	card, ok := tt.Find(cards[0].Repo)
+	card, ok := tt.Find(cards[firstIndex].Repo)
 	if !ok {
 		t.Fatal(msgFirstGridRowMissing)
 	}
-	tt.Scroll(ui.Point{X: card.X + 5, Y: card.Y + 5}, 0, 6*(appCellHeight+appCellGap))
+	tt.Scroll(ui.Point{X: card.X + testDIP5, Y: card.Y + testDIP5}, testDIP0, testDIP6*(appCellHeight+appCellGap))
 	tt.Frame()
 	tt.Frame()
-	anchor := cards[18].Repo
-	for _, wh := range [][2]int{{1000, 680}, {1920, 1080}, {2560, 1440}} {
-		tt.Resize(float32(wh[0]), float32(wh[1]))
+	anchor := cards[sampleCount18].Repo
+	for _, wh := range [][pairLength]int{{testDIP1000, testDIP680}, {testDIP1920, testDIP1080}, {testDIP2560, testDIP1440}} {
+		tt.Resize(float32(wh[firstIndex]), float32(wh[secondIndex]))
 		tt.Frame()
 		tt.Frame()
 		r, ok := tt.Find(anchor)
-		if !ok || r.Y < 0 || r.Y >= float32(wh[1]) {
+		if !ok || r.Y < testDIP0 || r.Y >= float32(wh[secondIndex]) {
 			t.Fatalf(msgGridLostAt, anchor, wh, r)
 		}
 	}
@@ -240,8 +265,8 @@ func TestLibraryKeepsVisibleItemWhenColumnCountChanges(t *testing.T) {
 func TestOverviewKeepsThreeRouteColumns(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.page.Set(pageOverview)
-	for _, wh := range [][2]int{{820, 600}, {1000, 680}, {1280, 800}, {2560, 1440}, {1280, 800}} {
-		tt.Resize(float32(wh[0]), float32(wh[1]))
+	for _, wh := range [][pairLength]int{{testDIP820, testDIP600}, {testDIP1000, testDIP680}, {testDIP1280, testDIP800}, {testDIP2560, testDIP1440}, {testDIP1280, testDIP800}} {
+		tt.Resize(float32(wh[firstIndex]), float32(wh[secondIndex]))
 		tt.Frame()
 		tt.Frame()
 		ip, foundIP := tt.Find(v.tr(keyRoutePreferred)())
@@ -264,13 +289,13 @@ func TestToolbarsAndSettingsReflow(t *testing.T) {
 		}
 		return rect
 	}
-	for _, width := range []float32{1280, 820, 1280} {
-		tt.Resize(width, 800)
+	for _, width := range []float32{testDIP1280, testDIP820, testDIP1280} {
+		tt.Resize(width, testDIP800)
 		v.page.Set(pageDownloads)
 		tt.Frame()
 		tt.Frame()
 		search := find(keySearchTasks)
-		right := float32(0)
+		right := float32(sampleCount0)
 		for _, key := range []string{keyPauseAll, keyResumeAll, keyRetryAll, keyRefreshPage} {
 			button := find(key)
 			if button.Y >= search.Y+search.H || button.Y+button.H <= search.Y || button.X < right || button.X+button.W > search.X || search.X+search.W > width {
@@ -282,13 +307,13 @@ func TestToolbarsAndSettingsReflow(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 		a, b := find(keyMappingCache), find(keyDownloadFootprint)
-		if (b.Y > a.Y+10) != (width == 820) {
+		if (b.Y > a.Y+testDIP10) != (width == testDIP820) {
 			t.Fatalf(msgDataGrid, width, a, b)
 		}
 		v.openSettings(pageChannels)
 		tt.Frame()
 		tt.Frame()
-		if tt.HasText(v.tr(keyRelayPriority)()) != (width == 1280) {
+		if tt.HasText(v.tr(keyRelayPriority)()) != (width == testDIP1280) {
 			t.Fatalf(msgUnexpectedFallbackHeaderAt, width)
 		}
 	}
@@ -296,16 +321,16 @@ func TestToolbarsAndSettingsReflow(t *testing.T) {
 
 func TestRightEdgeScrollbarDrag(t *testing.T) {
 	for _, page := range []string{pageLibrary, pageDownloads, pageRelease, pageDiagnostics, pageOverview, pageSettings} {
-		for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2} {
-			t.Run(fmt.Sprintf("%s/%g", page, scale), func(t *testing.T) {
+		for _, scale := range []float32{sampleCount1, testRatio1p25, testRatio1p5, testRatio1p75, sampleCount2} {
+			t.Run(fmt.Sprintf(formatSG, page, scale), func(t *testing.T) {
 				tt, v := shellFixture(t)
 				tt.SetReduceMotion(true)
 				populateLayout(v)
-				w, h := float32(1920), float32(1080)
+				w, h := float32(testDIP1920), float32(testDIP1080)
 				label := testOwner0Motrix
 				switch page {
 				case pageLibrary:
-					v.cards.Set(sampleCards(100))
+					v.cards.Set(sampleCards(cardCount100))
 				case pageRelease:
 					release := v.release.Peek()
 					release.Assets = slices.Clone(release.Assets)
@@ -316,17 +341,17 @@ func TestRightEdgeScrollbarDrag(t *testing.T) {
 					v.release.Set(release)
 					label = testAsset00Zip
 				case pageDownloads:
-					label = v.tasks.Peek()[0].Path
+					label = v.tasks.Peek()[firstIndex].Path
 				case pageDiagnostics:
 					label = v.tr(keyConnectionChecked)()
-					w, h = 1000, 640
+					w, h = testDIP1000, testDIP640
 				case pageOverview:
 					label = wantAverageResponse
-					w, h = 820, 600
+					w, h = testDIP820, testDIP600
 				case pageSettings:
 					v.openSettings(pageIPs)
 					label = v.tr(keyHostsSource)()
-					w, h = 820, 600
+					w, h = testDIP820, testDIP600
 				}
 				tt.Resize(w, h)
 				tt.SetScale(scale)
@@ -338,23 +363,39 @@ func TestRightEdgeScrollbarDrag(t *testing.T) {
 					t.Fatal(label, tt.Texts())
 				}
 				// Press at the last physical pixel, then drag without using the wheel.
-				from := ui.Point{X: w - 1/scale, Y: r.Y + 6}
+				from := ui.Point{X: w - testDIP1/scale, Y: r.Y + testDIP6}
 				tt.MoveTo(from)
 				tt.Frame()
-				tt.Press(from, 0)
+				tt.Press(from, primaryPointerButton)
 				tt.Frame()
 				if after, ok := tt.Find(label); !ok || after.Y != r.Y {
-					t.Fatal("track paged on press", after)
+					t.Fatal(msgTrackPagedOnPress, after)
 				}
-				to := ui.Point{X: from.X, Y: from.Y + 150}
+				to := ui.Point{X: from.X, Y: from.Y + testDIP150}
 				tt.MoveTo(to)
 				tt.Frame()
 				tt.Release(to)
 				tt.Frame()
-				if after, ok := tt.Find(label); ok && after.Y >= r.Y-1 {
-					t.Fatal("right edge did not drag", after)
+				if after, ok := tt.Find(label); ok && after.Y >= r.Y-unitStep {
+					t.Fatal(msgRightEdgeDidNotDrag, after)
 				}
 			})
 		}
 	}
 }
+
+const (
+	cardCount100                                = 100
+	fileToolbarDarkPng                          = "toolbar-dark.png"
+	fileToolbarLightPng                         = "toolbar-light.png"
+	formatSG                                    = "%s/%g"
+	msgCancelDidNotReturnFocusToAdd             = "cancel did not return focus to add"
+	msgConfirmShouldReplaceAddInPlace           = "confirm should replace add in place"
+	msgImportActionOverlapsTheAddForm           = "import action overlaps the add form"
+	msgOpeningTheFormShiftedTheGrid             = "opening the form shifted the grid"
+	msgOrganizeControlsMovedOrMissingAboveCards = "organize controls moved or missing above cards"
+	msgRightEdgeDidNotDrag                      = "right edge did not drag"
+	msgTrackPagedOnPress                        = "track paged on press"
+	sampleLibraryActions                        = "library actions"
+	sampleWant                                  = "want"
+)

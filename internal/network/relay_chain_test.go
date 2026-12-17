@@ -11,13 +11,13 @@ import (
 )
 
 func TestRelayChainOrderResourceFailureAndPreferredCompletion(t *testing.T) {
-	s, _ := relayFixture(t, 0, errors.New(testOffline))
+	s, _ := relayFixture(t, sampleCount0, errors.New(testOffline))
 	var hosts []string
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		hosts = append(hosts, req.URL.Host)
-		status := 404
+		status := http.StatusNotFound
 		if req.URL.Host == pathGhproxyNet {
-			status = 200
+			status = http.StatusOK
 		}
 		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(testAsset)), Request: req}, nil
 	})
@@ -46,7 +46,7 @@ func TestRelayChainOrderResourceFailureAndPreferredCompletion(t *testing.T) {
 	if err := res.Body.Close(); err != nil {
 		t.Error(err)
 	}
-	if len(hosts) != 1 || hosts[0] != pathGhproxyNet {
+	if len(hosts) != singleItem || hosts[firstIndex] != pathGhproxyNet {
 		t.Fatal(msgCompletedEndpointNotPreferred, hosts)
 	}
 	for _, item := range s.RelayStatuses() {
@@ -57,13 +57,13 @@ func TestRelayChainOrderResourceFailureAndPreferredCompletion(t *testing.T) {
 }
 
 func TestRelayOperatorLimitSkipsAliasesButNotIndependentService(t *testing.T) {
-	s, _ := relayFixture(t, 0, errors.New(testOffline))
+	s, _ := relayFixture(t, sampleCount0, errors.New(testOffline))
 	var hosts []string
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		hosts = append(hosts, req.URL.Host)
-		status := 200
+		status := http.StatusOK
 		if req.URL.Host == RelayHost {
-			status = 429
+			status = http.StatusTooManyRequests
 		}
 		return &http.Response{StatusCode: status, Header: http.Header{headerRetryAfter: {test120}}, Body: io.NopCloser(strings.NewReader(testAsset)), Request: req}, nil
 	})
@@ -82,12 +82,12 @@ func TestRelayOperatorLimitSkipsAliasesButNotIndependentService(t *testing.T) {
 		t.Fatal(id, hosts)
 	}
 	statuses := s.RelayStatuses()
-	for _, item := range statuses[:3] {
+	for _, item := range statuses[:sampleCount3] {
 		if time.Until(item.CoolingUntil) < time.Minute {
 			t.Fatal(msgOperatorAliasEscapedRetryAfter, item)
 		}
 	}
-	if !statuses[3].CoolingUntil.IsZero() {
+	if !statuses[fourthIndex].CoolingUntil.IsZero() {
 		t.Fatal(msgIndependentServiceInheritedOperatorLimit)
 	}
 	if s.relays[RelayID].slot != s.relays[relayGhProxyCdn].slot || s.relays[RelayID].slot == s.relays[relayGhproxyNet].slot {
@@ -96,7 +96,7 @@ func TestRelayOperatorLimitSkipsAliasesButNotIndependentService(t *testing.T) {
 }
 
 func TestFailedBodySourceIsNotImmediatelySelectedAgain(t *testing.T) {
-	s, _ := relayFixture(t, 0, errors.New(testOffline))
+	s, _ := relayFixture(t, sampleCount0, errors.New(testOffline))
 	s.mu.Lock()
 	s.relayPreferred = RelayID
 	s.mu.Unlock()
@@ -107,7 +107,7 @@ func TestFailedBodySourceIsNotImmediatelySelectedAgain(t *testing.T) {
 		if req.Header.Get(headerRange) != testBytes3 {
 			t.Fatal(msgResumeOffsetLost)
 		}
-		return &http.Response{StatusCode: 206, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(testEnd)), Request: req}, nil
+		return &http.Response{StatusCode: http.StatusPartialContent, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(testEnd)), Request: req}, nil
 	})
 	req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
 	if requestErr != nil {
@@ -124,9 +124,9 @@ func TestFailedBodySourceIsNotImmediatelySelectedAgain(t *testing.T) {
 }
 
 func TestRelayCancellationDoesNotFanOutAndStreamLivesAfterHeaders(t *testing.T) {
-	s, _ := relayFixture(t, 0, errors.New(testOffline))
+	s, _ := relayFixture(t, sampleCount0, errors.New(testOffline))
 	ctx, cancel := context.WithCancel(context.Background())
-	calls := 0
+	calls := sampleCount0
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		cancel()
@@ -136,11 +136,11 @@ func TestRelayCancellationDoesNotFanOutAndStreamLivesAfterHeaders(t *testing.T) 
 	if requestErr != nil {
 		t.Fatal(requestErr)
 	}
-	if _, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA}); !errors.Is(err, context.Canceled) || calls != 1 {
+	if _, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA}); !errors.Is(err, context.Canceled) || calls != wantCount1 {
 		t.Fatal(err, calls)
 	}
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: &contextBody{ctx: req.Context()}, Request: req}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: &contextBody{ctx: req.Context()}, Request: req}, nil
 	})
 	req, requestErr = http.NewRequest(http.MethodGet, assetTestURL, nil)
 	if requestErr != nil {
@@ -150,7 +150,7 @@ func TestRelayCancellationDoesNotFanOutAndStreamLivesAfterHeaders(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = res.Body.Read(make([]byte, 1)); err != io.EOF {
+	if _, err = res.Body.Read(make([]byte, sampleCount1)); err != io.EOF {
 		t.Fatal(msgHeaderBudgetCancelledLiveBody, err)
 	}
 	if err := res.Body.Close(); err != nil {
@@ -162,42 +162,42 @@ type contextBody struct{ ctx context.Context }
 
 func (b *contextBody) Read([]byte) (int, error) {
 	if b.ctx.Err() != nil {
-		return 0, b.ctx.Err()
+		return sampleCount0, b.ctx.Err()
 	}
-	return 0, io.EOF
+	return sampleCount0, io.EOF
 }
 func (b *contextBody) Close() error { return nil }
 
 func TestExplicitRelayProbeDoesNotEnableDownloadsAndRejectsBadContent(t *testing.T) {
-	s, _ := relayFixture(t, 200, nil)
+	s, _ := relayFixture(t, http.StatusOK, nil)
 	s.SetFallbackEnabled(false)
-	calls := 0
+	calls := sampleCount0
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if req.URL.Host != pathGhproxyNet || req.Header.Get(headerRange) != probeRange {
 			t.Fatal(req.URL, req.Header)
 		}
-		return &http.Response{StatusCode: 206, Header: http.Header{headerContentRange: {probeContentRange}}, Body: io.NopCloser(strings.NewReader(testWrong)), Request: req}, nil
+		return &http.Response{StatusCode: http.StatusPartialContent, Header: http.Header{headerContentRange: {probeContentRange}}, Body: io.NopCloser(strings.NewReader(testWrong)), Request: req}, nil
 	})
 	if err := s.ProbeRelay(context.Background(), relayGhproxyNet); err == nil {
 		t.Fatal(msgInvalidRangeContentAccepted)
 	}
-	if s.FallbackEnabled() || calls != 1 {
+	if s.FallbackEnabled() || calls != wantCount1 {
 		t.Fatal(msgProbeAlteredConsentOrTriedOtherEndpoints)
 	}
-	if err := s.ProbeRelay(context.Background(), testUnknown); err == nil || calls != 1 {
+	if err := s.ProbeRelay(context.Background(), testUnknown); err == nil || calls != wantCount1 {
 		t.Fatal(msgUnknownServiceContacted)
 	}
-	item := s.RelayStatuses()[3]
+	item := s.RelayStatuses()[fourthIndex]
 	if item.RangeReadable || item.Error == emptyString {
 		t.Fatal(item)
 	}
 }
 
 func TestBusyOperatorsUseIdleGroupThenWaitForEitherGroup(t *testing.T) {
-	s, _ := relayFixture(t, 0, errors.New(testOffline))
+	s, _ := relayFixture(t, sampleCount0, errors.New(testOffline))
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(testAsset)), Request: req}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(testAsset)), Request: req}, nil
 	})
 	req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
 	if requestErr != nil {
@@ -229,8 +229,8 @@ func TestBusyOperatorsUseIdleGroupThenWaitForEitherGroup(t *testing.T) {
 	}()
 	// Both operators are now occupied. The next task must wait, then use whichever
 	// operator becomes free rather than pinning its wait to the preferred group.
-	result := make(chan string, 1)
-	failed := make(chan error, 1)
+	result := make(chan string, signalBuffer)
+	failed := make(chan error, signalBuffer)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -254,7 +254,7 @@ func TestBusyOperatorsUseIdleGroupThenWaitForEitherGroup(t *testing.T) {
 		t.Fatal(msgBusyQueueFailed, err)
 	case id := <-result:
 		t.Fatal(msgOperatorConcurrencyExceeded, id)
-	case <-time.After(20 * time.Millisecond):
+	case <-time.After(testMilliseconds20 * time.Millisecond):
 	}
 	if err := second.Body.Close(); err != nil {
 		t.Error(err)
@@ -274,9 +274,9 @@ func TestBusyOperatorsUseIdleGroupThenWaitForEitherGroup(t *testing.T) {
 func TestAllBusyQueueCanBeCancelledOrDisabled(t *testing.T) {
 	for _, disable := range []bool{false, true} {
 		t.Run(map[bool]string{false: testCancel, true: testDisable}[disable], func(t *testing.T) {
-			s, _ := relayFixture(t, 0, errors.New(testOffline))
+			s, _ := relayFixture(t, sampleCount0, errors.New(testOffline))
 			s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(testAsset)), Request: req}, nil
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(testAsset)), Request: req}, nil
 			})
 			req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
 			if requestErr != nil {
@@ -302,7 +302,7 @@ func TestAllBusyQueueCanBeCancelledOrDisabled(t *testing.T) {
 			}()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			done := make(chan error, 1)
+			done := make(chan error, signalBuffer)
 			go func() {
 				req, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, assetTestURL, nil)
 				if requestErr != nil {
@@ -320,7 +320,7 @@ func TestAllBusyQueueCanBeCancelledOrDisabled(t *testing.T) {
 			select {
 			case err := <-done:
 				t.Fatal(msgQueueEndedEarly, err)
-			case <-time.After(20 * time.Millisecond):
+			case <-time.After(testMilliseconds20 * time.Millisecond):
 			}
 			if disable {
 				s.SetFallbackEnabled(false)

@@ -85,11 +85,11 @@ func (c *Client) readHTML(ctx context.Context, endpoint string) (result *html.No
 	if err := network.CheckStatus(res); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, (pageLimitMiB<<mibShift)+responseOverflowByte))
 	if err != nil {
 		return nil, &metadataTransportError{err}
 	}
-	if len(data) > 2<<20 {
+	if len(data) > pageLimitMiB<<mibShift {
 		return nil, errors.New(errMsgReleaseHTMLExceeds2MiB)
 	}
 	doc, err := html.Parse(strings.NewReader(string(data)))
@@ -139,7 +139,7 @@ func pageAssets(doc *html.Node, owner, repo, tag string) ([]Asset, error) {
 			return
 		}
 		seen[u.String()] = true
-		a := Asset{Name: name, URL: u.String(), Size: -1}
+		a := Asset{Name: name, URL: u.String(), Size: unknownSize}
 		// The official page renders the digest in this asset's list row.
 		row := n.Parent
 		for row != nil && row.Data != listItemTag {
@@ -158,7 +158,7 @@ func pageAssets(doc *html.Node, owner, repo, tag string) ([]Asset, error) {
 		}
 		assets = append(assets, a)
 		validList = true
-		if len(assets) > 1000 {
+		if len(assets) > maxReleaseAssets {
 			parseErr = errors.New(errMsgTooManyReleaseAssets)
 		}
 	})
@@ -173,11 +173,11 @@ func pageAssets(doc *html.Node, owner, repo, tag string) ([]Asset, error) {
 
 // GitHub canonicalizes repository casing; tags and filenames remain case-sensitive.
 func repositoryPath(path, owner, repo string) (string, bool) {
-	parts := strings.SplitN(path, slash, 4)
-	if len(parts) != 4 || parts[0] != emptyString || !strings.EqualFold(parts[1], owner) || !strings.EqualFold(parts[2], repo) {
+	parts := strings.SplitN(path, slash, pagePathParts)
+	if len(parts) != pagePathParts || parts[firstIndex] != emptyString || !strings.EqualFold(parts[secondIndex], owner) || !strings.EqualFold(parts[pageRepoIndex], repo) {
 		return emptyString, false
 	}
-	return slash + parts[3], true
+	return slash + parts[pageSuffixIndex], true
 }
 
 func walk(n *html.Node, fn func(*html.Node)) {
@@ -203,3 +203,10 @@ func nodeText(n *html.Node) string {
 	})
 	return string(out)
 }
+
+const (
+	pageLimitMiB    = 2
+	pagePathParts   = 4
+	pageRepoIndex   = 2
+	pageSuffixIndex = 3
+)

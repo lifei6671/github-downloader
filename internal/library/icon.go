@@ -158,7 +158,7 @@ func (i *Icons) filename(id int64) string {
 }
 
 func (i *Icons) savePNG(id int64, data []byte) (returnErr error) {
-	if err := os.MkdirAll(i.dir, 0700); err != nil {
+	if err := os.MkdirAll(i.dir, privateDirMode); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(i.dir, temporaryIconPattern)
@@ -188,7 +188,7 @@ type SVGRenderer func([]byte) (image.Image, error)
 func (i *Icons) RefreshVisible(ctx context.Context, card Card, renderSVG SVGRenderer) ([]byte, error) {
 	for {
 		data, retry, err := i.refresh(ctx, card, renderSVG)
-		if len(data) > 0 || retry.IsZero() {
+		if len(data) > emptyCount || retry.IsZero() {
 			return data, err
 		}
 		select {
@@ -231,7 +231,7 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 		if ctx.Err() != nil {
 			return old, retry, ctx.Err()
 		}
-		if len(img) > 0 {
+		if len(img) > emptyCount {
 			if err := i.savePNG(id, img); err != nil {
 				return old, retry, err
 			}
@@ -241,7 +241,7 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 		if err := i.db.Put(ctx, fmt.Sprintf(iconKeyFormat, id), rec); err != nil {
 			return old, retry, err
 		}
-		if len(img) > 0 {
+		if len(img) > emptyCount {
 			data, err := i.Load(ctx, id, repo)
 			return data, retry, err
 		}
@@ -287,7 +287,7 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 	case err != nil:
 		img = old
 		rec.Reason = codeRequestFailed
-		rec.Next = now.Add(min(6*time.Hour, 5*time.Minute<<min(7, rec.Failures)))
+		rec.Next = now.Add(min(maxBackoffHours*time.Hour, initialBackoffMinutes*time.Minute<<min(maxBackoffShift, rec.Failures)))
 		rec.Failures++
 		if errors.Is(err, network.ErrBudget) {
 			rec.Reason = codeRateLimited
@@ -298,8 +298,8 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 	case img == nil:
 		rec.Hash = emptyString
 		rec.Image = iconValidators{}
-		rec.Failures = 0
-		rec.Next = now.Add(7 * 24 * time.Hour)
+		rec.Failures = emptyCount
+		rec.Next = now.Add(iconRetryDays * hoursPerDay * time.Hour)
 	default:
 		if !bytes.Equal(img, old) {
 			if err := i.savePNG(id, img); err != nil {
@@ -308,8 +308,8 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 		}
 		rec.Hash = fmt.Sprintf(hexFormat, sha256.Sum256(img))
 		rec.Reason = emptyString
-		rec.Failures = 0
-		rec.Next = now.Add(30 * 24 * time.Hour)
+		rec.Failures = emptyCount
+		rec.Next = now.Add(iconCacheDays * hoursPerDay * time.Hour)
 	}
 	if saveErr := i.db.Put(ctx, fmt.Sprintf(iconKeyFormat, id), rec); saveErr != nil {
 		return old, retry, errors.Join(saveErr, err)
@@ -417,12 +417,12 @@ func (i *Icons) fetchImage(ctx context.Context, rec *iconRecord, old []byte, ren
 }
 
 func (i *Icons) fetch(ctx context.Context, rec *iconRecord, name string, cache *iconValidators, limit int64) (result []byte, status int, returnErr error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, iconTimeoutSeconds*time.Second)
 	defer cancel()
 	u := url.URL{Scheme: httpsScheme, Host: rawHost, Path: slash + rec.Repo + slash + rec.Ref + slash + name}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, noHTTPStatus, err
 	}
 	if cache.ETag != emptyString {
 		req.Header.Set(headerIfNoneMatch, cache.ETag)
@@ -432,7 +432,7 @@ func (i *Icons) fetch(ctx context.Context, rec *iconRecord, name string, cache *
 	}
 	res, err := i.net.DoIcon(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, noHTTPStatus, err
 	}
 	defer func() {
 		if closeErr := res.Body.Close(); closeErr != nil {
@@ -442,16 +442,16 @@ func (i *Icons) fetch(ctx context.Context, rec *iconRecord, name string, cache *
 	switch res.StatusCode {
 	case http.StatusNotModified:
 		if *cache == (iconValidators{}) {
-			return nil, 0, errors.New(errMsgUnexpectedIcon304)
+			return nil, noHTTPStatus, errors.New(errMsgUnexpectedIcon304)
 		}
 		return nil, res.StatusCode, nil
 	case http.StatusNotFound:
 		*cache = iconValidators{}
 		return nil, res.StatusCode, nil
 	case http.StatusOK:
-		data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+		data, err := io.ReadAll(io.LimitReader(res.Body, limit+overflowByte))
 		if err != nil {
-			return nil, 0, err
+			return nil, noHTTPStatus, err
 		}
 		if name == readmeFilename && int64(len(data)) > limit {
 			data = data[:limit]
@@ -460,9 +460,9 @@ func (i *Icons) fetch(ctx context.Context, rec *iconRecord, name string, cache *
 		return data, res.StatusCode, nil
 	default:
 		if err := network.CheckStatus(res); err != nil {
-			return nil, 0, err
+			return nil, noHTTPStatus, err
 		}
-		return nil, 0, fmt.Errorf(errMsgIconHTTP, res.StatusCode)
+		return nil, noHTTPStatus, fmt.Errorf(errMsgIconHTTP, res.StatusCode)
 	}
 }
 
@@ -473,12 +473,12 @@ func Thumbnail(data []byte) ([]byte, error) {
 	}
 	// Restrict decoding even when other formats are registered by the UI.
 	config, decode := png.DecodeConfig, png.Decode
-	if bytes.HasPrefix(data, []byte{0xff, 0xd8}) {
+	if bytes.HasPrefix(data, []byte{jpegMarker, jpegSOI}) {
 		config, decode = jpeg.DecodeConfig, jpeg.Decode
 	}
 	cfg, err := config(bytes.NewReader(data))
 	w, h := cfg.Width, cfg.Height
-	if err != nil || min(w, h) < 32 || max(w, h) > 2048 || min(w, h)*5 < max(w, h)*4 {
+	if err != nil || min(w, h) < minIconSize || max(w, h) > maxIconSize || min(w, h)*aspectDenominator < max(w, h)*aspectNumerator {
 		return nil, ErrInvalidIcon
 	}
 	src, err := decode(bytes.NewReader(data))
@@ -490,8 +490,8 @@ func Thumbnail(data []byte) ([]byte, error) {
 
 func scaleIcon(src image.Image) ([]byte, error) {
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	if side := max(w, h); side > 128 {
-		dst := image.NewRGBA(image.Rect(0, 0, w*128/side, h*128/side))
+	if side := max(w, h); side > thumbnailSize {
+		dst := image.NewRGBA(image.Rect(imageOrigin, imageOrigin, w*thumbnailSize/side, h*thumbnailSize/side))
 		draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
 		src = dst
 	}
@@ -505,3 +505,21 @@ func encodeIcon(src image.Image) ([]byte, error) {
 	}
 	return out.Bytes(), nil
 }
+
+const (
+	aspectDenominator = 5
+	aspectNumerator   = 4
+
+	iconCacheDays      = 30
+	iconRetryDays      = 7
+	iconTimeoutSeconds = 12
+	imageOrigin        = 0
+
+	jpegMarker = 0xff
+	jpegSOI    = 0xd8
+
+	maxIconSize = 2048
+
+	overflowByte  = 1
+	thumbnailSize = 128
+)

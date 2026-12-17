@@ -53,6 +53,18 @@ func (m Match) Program() bool {
 	return false
 }
 
+// ApplicationPackage includes mobile packages under Other without making
+// them eligible for the desktop download recommendation.
+func (m Match) ApplicationPackage() bool {
+	if m.Kind == Other {
+		switch strings.ToLower(path.Ext(m.Name)) {
+		case extApk, extAab, extIpa:
+			return true
+		}
+	}
+	return m.Program()
+}
+
 type platform struct{ os, cpu string }
 
 // Contradictory evidence is sticky. A later token must not silently win.
@@ -107,7 +119,7 @@ func detect(words []string) platform {
 
 func detectAsset(words []string, system string) platform {
 	p := detect(words)
-	if (system == systemDarwin || p.os == systemDarwin) && slices.Contains(words, "intel") {
+	if (system == systemDarwin || p.os == systemDarwin) && slices.Contains(words, tokenIntel) {
 		p.cpu = merge(p.cpu, archAmd64)
 	}
 	return p
@@ -125,22 +137,22 @@ func companionOf(name string) string {
 	return emptyString
 }
 
-var aptIndex = regexp.MustCompile(`^apt-(inrelease|release|packages(-[a-z0-9_]+)?)(\.(gz|xz|bz2|zst))?$`)
+var aptIndex = regexp.MustCompile(aptMetadataPattern)
 
 // The outermost suffix wins: foo-setup.exe.sha256 is a checksum,
 // even when the rest of its name describes a native installer.
 func fileType(name string) (Kind, string) {
 	switch {
-	case aptIndex.MatchString(name), strings.HasPrefix(name, "rpm-") && strings.HasSuffix(name, ".xml.gz"),
-		strings.HasPrefix(name, "arch-") && strings.HasSuffix(name, ".db"):
+	case aptIndex.MatchString(name), strings.HasPrefix(name, rpmPrefix) && strings.HasSuffix(name, xmlGzipSuffix),
+		strings.HasPrefix(name, archPrefix) && strings.HasSuffix(name, databaseSuffix):
 		return Metadata, systemLinux
-	case strings.HasSuffix(name, ".xml.gz"):
+	case strings.HasSuffix(name, xmlGzipSuffix):
 		return Metadata, emptyString
-	case strings.HasSuffix(name, ".pkg.tar.zst"), strings.HasSuffix(name, ".pkg.tar.xz"):
+	case strings.HasSuffix(name, zstdPackageSuffix), strings.HasSuffix(name, xzPackageSuffix):
 		return Installer, systemLinux
 	}
 	switch path.Ext(name) {
-	case extAsc, extSig, extSign, extMinisig, extSigstore, ".gpg":
+	case extAsc, extSig, extSign, extMinisig, extSigstore, gpgSuffix:
 		return Signature, emptyString
 	case extSha256, extSha512, extSha256sum, extSha512sum, extSha1, extMd5:
 		return Checksum, emptyString
@@ -170,10 +182,14 @@ func fileType(name string) (Kind, string) {
 		return Binary, emptyString
 	}
 	// A version embedded in an extensionless binary can contain dots.
-	if ext := path.Ext(name); len(ext) > 1 && ext[1] >= '0' && ext[1] <= '9' && strings.ContainsAny(ext, wordSeparators) {
+	if versionedBinarySuffix(path.Ext(name)) {
 		return Binary, emptyString
 	}
 	return Other, emptyString
+}
+
+func versionedBinarySuffix(ext string) bool {
+	return len(ext) > singleItem && ext[secondIndex] >= firstDigit && ext[secondIndex] <= lastDigit && strings.ContainsAny(ext, wordSeparators)
 }
 
 // Match channel markers as separate qualifiers, including rc1 and beta2.
@@ -199,15 +215,15 @@ func packageLocale(words []string) string {
 	for i, w := range words {
 		switch w {
 		case tokenZh, languageEnglish, tokenJa, tokenKo, tokenFr, tokenDe, tokenEs, tokenPt, tokenRu, tokenIt, tokenNl, tokenPl, tokenTr, tokenUk, tokenAr, tokenVi, tokenTh, tokenId, tokenSv, tokenFi, tokenCs, tokenHu:
-			if i+1 < len(words) {
-				suffix := words[i+1]
+			if i+indexStep < len(words) {
+				suffix := words[i+indexStep]
 				switch suffix {
 				case tokenHans, tokenHant:
 					if w == tokenZh {
-						return tokenZhH + suffix[1:]
+						return tokenZhH + suffix[secondIndex:]
 					}
 				default:
-					if len(suffix) == 2 && suffix[0] >= 'a' && suffix[0] <= 'z' && suffix[1] >= 'a' && suffix[1] <= 'z' {
+					if len(suffix) == languageCodeLength && suffix[firstIndex] >= firstLowercase && suffix[firstIndex] <= lastLowercase && suffix[secondIndex] >= firstLowercase && suffix[secondIndex] <= lastLowercase {
 						return w + hyphen + strings.ToUpper(suffix)
 					}
 				}
@@ -233,13 +249,13 @@ func classify(a github.Asset, repo string) Match {
 	if kind == Installer && m.System == systemLinux {
 		switch path.Ext(name) {
 		case extDeb:
-			m.LinuxFormat = "deb"
+			m.LinuxFormat = formatDeb
 		case extRpm:
-			m.LinuxFormat = "rpm"
+			m.LinuxFormat = formatRPM
 		case extAppimage:
-			m.LinuxFormat = "appimage"
+			m.LinuxFormat = tokenAppimage
 		case extZst, extXz:
-			m.LinuxFormat = "archlinux"
+			m.LinuxFormat = tokenArchLinux
 		}
 	}
 	if name == tokenPkgbuild || name == tokenDockerfile || name == tokenMakefile {
@@ -295,3 +311,23 @@ func classify(a github.Asset, repo string) Match {
 	}
 	return m
 }
+
+const (
+	aptMetadataPattern = `^apt-(inrelease|release|packages(-[a-z0-9_]+)?)(\.(gz|xz|bz2|zst))?$`
+	archPrefix         = "arch-"
+	databaseSuffix     = ".db"
+
+	firstLowercase     = 'a'
+	formatDeb          = "deb"
+	formatRPM          = "rpm"
+	gpgSuffix          = ".gpg"
+	languageCodeLength = 2
+
+	lastLowercase  = 'z'
+	rpmPrefix      = "rpm-"
+	tokenArchLinux = "archlinux"
+
+	xmlGzipSuffix     = ".xml.gz"
+	xzPackageSuffix   = ".pkg.tar.xz"
+	zstdPackageSuffix = ".pkg.tar.zst"
+)

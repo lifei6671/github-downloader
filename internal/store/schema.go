@@ -13,6 +13,8 @@ var migrations = [...]string{
 	sqlAlterDownloadHistory,
 	sqlCreateCategories,
 	sqlCategoryAppearance,
+	sqlSubscriptions,
+	sqlMigrateV7,
 }
 
 func initialize(db *sql.DB) (returnErr error) {
@@ -23,7 +25,7 @@ func initialize(db *sql.DB) (returnErr error) {
 	if err := db.QueryRow(sqlReadSchemaVersion).Scan(&version); err != nil {
 		return err
 	}
-	if version < 0 || version > len(migrations) {
+	if version < initialSchemaVersion || version > len(migrations) {
 		return fmt.Errorf(errMsgUnsupportedDatabaseVersion, version)
 	}
 	if version == len(migrations) {
@@ -34,9 +36,27 @@ func initialize(db *sql.DB) (returnErr error) {
 		return err
 	}
 	defer rollback(tx, &returnErr)
+	// Version zero may also be a pre-versioned store with settings and tasks.
+	if version == initialSchemaVersion {
+		var empty bool
+		if err = tx.QueryRow(sqlEmptySchema).Scan(&empty); err != nil {
+			return err
+		}
+		if empty {
+			if _, err = tx.Exec(sqlTablesV7 + sqlIndexesV7); err != nil {
+				return err
+			}
+			version = schemaV7
+		}
+	}
 	for ; version < len(migrations); version++ {
+		if version+migrationStep == schemaV7 {
+			if err = repairLegacyKeys(tx); err != nil {
+				return fmt.Errorf(errMsgMigrateToSchema, schemaV7, err)
+			}
+		}
 		if _, err := tx.Exec(migrations[version]); err != nil {
-			return fmt.Errorf(errMsgMigrateToSchema, version+1, err)
+			return fmt.Errorf(errMsgMigrateToSchema, version+migrationStep, err)
 		}
 	}
 	if _, err := tx.Exec(fmt.Sprintf(sqlSetSchemaVersion, version)); err != nil {
@@ -44,3 +64,10 @@ func initialize(db *sql.DB) (returnErr error) {
 	}
 	return tx.Commit()
 }
+
+const (
+	initialSchemaVersion = 0
+	migrationStep        = 1
+	schemaV7             = 7
+	sqlEmptySchema       = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table')"
+)

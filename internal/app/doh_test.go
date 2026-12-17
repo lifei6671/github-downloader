@@ -18,11 +18,11 @@ func TestLegacyDoHSelection(t *testing.T) {
 		}
 	}()
 	for name, want := range map[string]network.DoHSelection{
-		"": {true}, network.DoHCloudflare: {false, true}, network.DoHGoogle: {false, false, true},
+		emptyString: {true}, network.DoHCloudflare: {false, true}, network.DoHGoogle: {false, false, true},
 	} {
-		old := map[string]any{"UseAliDoH": true}
-		if name != "" {
-			old["DoHProvider"] = name
+		old := map[string]any{sampleUseAliDoH: true}
+		if name != emptyString {
+			old[sampleDoHProvider] = name
 		}
 		if err := a.Store.Put(ctx, preferencesKey, old); err != nil {
 			t.Fatal(err)
@@ -35,7 +35,7 @@ func TestLegacyDoHSelection(t *testing.T) {
 		}
 	}
 	for _, on := range []bool{false, true} {
-		old := map[string]any{"UseAliDoH": on, "DoHProviders": network.DoHSelection{true, false, true}}
+		old := map[string]any{sampleUseAliDoH: on, sampleDoHProviders: network.DoHSelection{true, false, true}}
 		if err := a.Store.Put(ctx, preferencesKey, old); err != nil {
 			t.Fatal(err)
 		}
@@ -47,3 +47,9 @@ func TestLegacyDoHSelection(t *testing.T) {
 		}
 	}
 }
+
+const (
+	sampleDoHProvider  = "DoHProvider"
+	sampleDoHProviders = "DoHProviders"
+	sampleUseAliDoH    = "UseAliDoH"
+)

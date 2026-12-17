@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,13 +31,13 @@ func TestDiagnosticLogRotationAndPrivacy(t *testing.T) {
 	if strings.Contains(a.DiagnosticSummary(test010), p.Directory) {
 		t.Fatal(msgUserPathInDiagnostics)
 	}
-	a.RecordEvent(testCheckUpdate, errors.Join(&network.StatusError{Status: 404}, errors.New(urlExampleOrgSecretPrivate)))
+	a.RecordEvent(testCheckUpdate, errors.Join(&network.StatusError{Status: http.StatusNotFound}, errors.New(urlExampleOrgSecretPrivate)))
 	path := filepath.Join(a.LogDirectory(), pathDesktopLog)
 	data, err := os.ReadFile(path)
 	if err != nil || strings.Contains(string(data), testSecret) || !strings.Contains(string(data), testHttp404) {
 		t.Fatal(err, string(data))
 	}
-	for i := 0; i < 2; i++ {
+	for i := firstIndex; i < wantCount2; i++ {
 		if err := os.Truncate(path, logLimit); err != nil {
 			t.Fatal(err)
 		}
@@ -62,16 +63,16 @@ func TestLocalUsageCountsOnlyExistingDistinctFiles(t *testing.T) {
 		}
 	}()
 	path := filepath.Join(dir, testAsset)
-	if err = os.WriteFile(path, []byte(testDisk), 0600); err != nil {
+	if err = os.WriteFile(path, []byte(testDisk), privateFileMode); err != nil {
 		t.Fatal(err)
 	}
 	for id, p := range map[string]string{testA: path, testB: path, testC: path + testMissing} {
-		if err := a.Store.RecordDownload(t.Context(), testORepo, 1, store.History{TaskID: id, Path: p, Size: 1234, Tag: testV1, CompletedAt: time.Now()}); err != nil {
+		if err := a.Store.RecordDownload(t.Context(), testORepo, sampleCount1, store.History{TaskID: id, Path: p, Size: sampleBytes1234, Tag: testV1, CompletedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	u, err := a.LocalUsage(t.Context())
-	if err != nil || u.Files != 4 || u.Missing != 1 {
+	if err != nil || u.Files != wantCount4 || u.Missing != wantCount1 {
 		t.Fatal(u, err)
 	}
 }

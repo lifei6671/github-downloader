@@ -11,6 +11,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
@@ -32,11 +33,11 @@ func (matches assetMatches) best(missing map[string]bool) assetStatus {
 		if st.state != downloader.StateCompleted {
 			return st
 		}
-		if !missing[st.id] && (best.state == "" || st.completedAt.After(best.completedAt)) {
+		if !missing[st.id] && (best.state == emptyString || st.completedAt.After(best.completedAt)) {
 			best = st
 		}
 	}
-	if best.state == "" && len(matches) != 0 {
+	if best.state == emptyString && len(matches) != emptyCount {
 		best.state = keyAssetMissing
 	}
 	return best
@@ -46,18 +47,17 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 	byID := make(map[int64]github.Asset)
 	byURL := make(map[string]github.Asset)
 	for _, a := range assets {
-		if a.ID != 0 {
+		if a.ID != unsetID {
 			byID[a.ID] = a
 		}
-		if a.URL != "" {
+		if a.URL != emptyString {
 			byURL[a.URL] = a
 		}
 	}
 	out := make(map[github.Asset]assetMatches)
 	indexed := make(map[string]bool)
 	match := func(a github.Asset, res downloader.Resource) bool {
-		current := downloader.Resource{Owner: r.Owner, Repo: r.Repo, Tag: r.Tag, URL: a.URL, ReleaseID: r.ID, AssetID: a.ID, UpdatedAt: a.UpdatedAt, SHA256: a.SHA256(), Size: a.Size}
-		return current.SameAsset(res)
+		return app.ReleaseResource(unsetID, r, a).SameAsset(res)
 	}
 	for _, c := range cards {
 		if c.Problem == keyIdentityChanged || !strings.EqualFold(c.Repo, r.Owner+pathSlash+r.Repo) {
@@ -68,7 +68,7 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 			if !ok {
 				continue
 			}
-			if match(a, downloader.Resource{Tag: h.Tag, AssetID: h.AssetID, ReleaseID: h.ReleaseID, UpdatedAt: h.UpdatedAt, SHA256: h.FinalSHA256, Size: h.Size}) {
+			if match(a, downloader.Resource{Tag: h.Tag, AssetID: h.AssetID, ReleaseID: h.ReleaseID, UpdatedAt: h.UpdatedAt, SHA256: h.FinalSHA256, DigestSource: h.DigestSource, Size: h.Size}) {
 				out[a] = append(out[a], assetStatus{h.TaskID, downloader.StateCompleted, h.Path, h.Size, h.CompletedAt, false})
 				indexed[h.TaskID] = true
 			}
@@ -86,7 +86,7 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 			continue
 		}
 		if t.State == downloader.StateCompleted {
-			if indexed[t.ID] || a.SHA256() != "" && a.SHA256() != t.FinalSHA256 {
+			if indexed[t.ID] || a.SHA256() != emptyString && a.SHA256() != t.FinalSHA256 {
 				continue
 			}
 		}
@@ -134,7 +134,7 @@ func (v *desktopShell) observeAssets(page string, release func() github.Release,
 		}, func(files, _ []assetStatus) {
 			revision++
 			current := revision
-			if len(files) == 0 {
+			if len(files) == emptyCount {
 				missing.Set(nil)
 				return
 			}
@@ -142,7 +142,7 @@ func (v *desktopShell) observeAssets(page string, release func() github.Release,
 				gone := make(map[string]bool)
 				for _, st := range files {
 					info, err := os.Stat(st.path)
-					if os.IsNotExist(err) || err == nil && (!info.Mode().IsRegular() || st.bytes >= 0 && info.Size() != st.bytes) {
+					if os.IsNotExist(err) || err == nil && (!info.Mode().IsRegular() || st.bytes >= emptyBytes && info.Size() != st.bytes) {
 						gone[st.id] = true
 					}
 				}
@@ -159,21 +159,21 @@ func (v *desktopShell) observeAssets(page string, release func() github.Release,
 	}
 }
 
-func (st assetStatus) available() bool { return st.state == "" || st.state == keyAssetMissing }
+func (st assetStatus) available() bool { return st.state == emptyString || st.state == keyAssetMissing }
 
 func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, checks func() map[github.Asset]*ui.Signal[bool], submit func([]github.Asset)) {
 	picked := ui.NewMemoFunc(selected, nil)
 	allChecked := func() bool {
 		rows := visible()
-		return len(rows) > 0 && !slices.ContainsFunc(rows, func(a github.Asset) bool { return !checks()[a].Get() })
+		return len(rows) > emptyCount && !slices.ContainsFunc(rows, func(a github.Asset) bool { return !checks()[a].Get() })
 	}
-	ui.Row().Style(rowStyle, s.Padding(0, 10, 0, 0), s.Shrink(0)).Children(func() {
+	ui.Row().Style(rowStyle, s.Padding(dip0, dip10, dip0, dip0), s.Shrink(dip0)).Children(func() {
 		ui.Button(func() string {
 			if allChecked() {
 				return v.tr(keyClearVisible)()
 			}
 			return v.tr(keySelectVisible)()
-		}).Style(assetSecondary, assetActionStyle).Disabled(func() bool { return len(visible()) == 0 }).OnClick(func() {
+		}).Style(assetSecondary, assetActionStyle).Disabled(func() bool { return len(visible()) == emptyCount }).OnClick(func() {
 			value := !allChecked()
 			for _, a := range visible() {
 				checks()[a].Set(value)
@@ -183,14 +183,14 @@ func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, che
 			var total int64
 			key := keySelectionSize
 			for _, a := range picked.Get() {
-				if a.Size < 0 || a.Size > math.MaxInt64-total {
+				if a.Size < emptyBytes || a.Size > math.MaxInt64-total {
 					key = keySelectionUnknown
 					continue
 				}
 				total += a.Size
 			}
 			return fmt.Sprintf(v.tr(key)(), len(picked.Get()), size(total))
-		}).Style(captionStyle, s.FontWeight(s.Medium), s.MinWidth(0), s.Shrink(1), s.SingleLine(true)).TooltipTruncated()
+		}).Style(captionStyle, s.FontWeight(s.Medium), s.MinWidth(dip0), s.Shrink(flexUnit), s.SingleLine(true)).TooltipTruncated()
 		hidden := func() int {
 			n := len(picked.Get())
 			for _, a := range visible() {
@@ -200,16 +200,16 @@ func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, che
 			}
 			return n
 		}
-		ui.Text(func() string { return fmt.Sprintf(v.tr(keyHiddenPicked)(), hidden()) }).Hidden(func() bool { return hidden() <= 0 }).Style(captionStyle, s.TextColor(accentText), s.SingleLine(true), s.Shrink(1)).TooltipTruncated()
+		ui.Text(func() string { return fmt.Sprintf(v.tr(keyHiddenPicked)(), hidden()) }).Hidden(func() bool { return hidden() <= emptyCount }).Style(captionStyle, s.TextColor(accentText), s.SingleLine(true), s.Shrink(flexUnit)).TooltipTruncated()
 		space()
-		ui.Text(func() string { return fmt.Sprintf(v.tr(keyTaskFree)(), size(int64(v.volume.Get().Available))) }).Hidden(func() bool { return v.volume.Get().Total == 0 }).Style(captionStyle, s.SingleLine(true), s.Shrink(0))
-		v.ioAction(keyDownload, v.tr(keyDownloadSelected), func() { submit(picked.Get()) }).Disabled(func() bool { return len(picked.Get()) == 0 }).Style(primaryStyle, assetActionStyle)
+		ui.Text(func() string { return fmt.Sprintf(v.tr(keyTaskFree)(), size(int64(v.volume.Get().Available))) }).Hidden(func() bool { return v.volume.Get().Total == emptyBytes }).Style(captionStyle, s.SingleLine(true), s.Shrink(dip0))
+		v.ioAction(keyDownload, v.tr(keyDownloadSelected), func() { submit(picked.Get()) }).Disabled(func() bool { return len(picked.Get()) == emptyCount }).Style(primaryStyle, assetActionStyle)
 	})
 }
 
 func (v *desktopShell) assetAction(status func() assetStatus, download func(), button s.Attr) {
 	ui.DynamicOn(status, func(st assetStatus) {
-		if st.state != "" {
+		if st.state != emptyString {
 			label := st.state
 			if label == downloader.StateCompleted {
 				label = keyAssetDownloaded
@@ -228,7 +228,7 @@ func (v *desktopShell) assetAction(status func() assetStatus, download func(), b
 					}
 				}
 				return text
-			}).Style(badgeStyle(ink, fill), s.Shrink(0))
+			}).Style(badgeStyle(ink, fill), s.Shrink(dip0))
 		}
 		switch st.state {
 		case downloader.StateCompleted:
@@ -249,7 +249,7 @@ func (v *desktopShell) assetAction(status func() assetStatus, download func(), b
 					v.resume(st.id)
 				}
 			}).Style(assetSecondary, assetActionStyle)
-		case "", keyAssetMissing:
+		case emptyString, keyAssetMissing:
 			v.ioAction(keyDownload, v.tr(keyDownload), download).Style(button, assetActionStyle)
 		default:
 			ui.Button(v.tr(keyViewTask)).Style(assetSecondary, assetActionStyle).OnClick(func() { v.showDownloads() })

@@ -17,16 +17,23 @@ import (
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
+const (
+	fixtureCategorySubscriptionFilterFirstCard   = 0
+	fixtureCategorySubscriptionFilterNoneActive  = 0
+	fixtureCategorySubscriptionFilterOneActive   = 1
+	fixtureCategorySubscriptionFilterPreviewFile = "auto-download-filter.png"
+)
+
 func categoryFixture(t *testing.T, dark bool) (*ui.Tester, *desktopShell) {
 	tt, v := shellWithTheme(t, dark)
 	tt.SetReduceMotion(true)
 	v.ctx = t.Context()
-	cards := sampleCards(6)
-	cards[0].CategoryID = 1
-	cards[1].CategoryID = 2
-	cards[2].CategoryID = 1
-	cards[4].CategoryID = 1
-	v.categories.list.Set([]store.Category{{ID: 1, Name: "Dev"}, {ID: 2, Name: "Tools"}})
+	cards := sampleCards(cardCount6)
+	cards[firstIndex].CategoryID = sampleID1
+	cards[secondIndex].CategoryID = sampleID2
+	cards[thirdIndex].CategoryID = sampleID1
+	cards[fifthIndex].CategoryID = sampleID1
+	v.categories.list.Set([]store.Category{{ID: sampleID1, Name: sampleDev}, {ID: sampleID2, Name: sampleTools}})
 	v.cards.Set(cards)
 	v.page.Set(pageLibrary)
 	tt.Frame()
@@ -44,36 +51,65 @@ func pressCard(t *testing.T, tt *ui.Tester, name string) {
 	tt.Frame()
 }
 
+func TestCategorySubscriptionFilter(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	cards := slices.Clone(v.cards.Peek())
+	cards[fixtureCategorySubscriptionFilterFirstCard].Subscribed = true
+	v.cards.Set(cards)
+	tt.Frame()
+	click(t, tt, v.tr(subTab)())
+	a := &v.categories
+	if a.active.Peek() != subscribedApps || a.count(subscribedApps) != fixtureCategorySubscriptionFilterOneActive || len(a.filtered()) != fixtureCategorySubscriptionFilterOneActive || !a.filtered()[fixtureCategorySubscriptionFilterFirstCard].Subscribed {
+		t.Fatal(a.active.Peek(), a.counts(), a.filtered())
+	}
+	if dir := os.Getenv(conditionPreviewEnv); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fixtureCategorySubscriptionFilterPreviewFile), tt.Image())
+	}
+	cards = slices.Clone(cards)
+	cards[fixtureCategorySubscriptionFilterFirstCard].Subscribed = false
+	v.cards.Set(cards)
+	tt.Frame()
+	if a.count(subscribedApps) != fixtureCategorySubscriptionFilterNoneActive || len(a.filtered()) != fixtureCategorySubscriptionFilterNoneActive {
+		t.Fatal(a.counts(), a.filtered())
+	}
+	p := app.Defaults()
+	p.RestoreWorkspace = true
+	p.Workspace.Category = subscribedApps
+	if w := restoreWorkspace(p, nil); w.Category != subscribedApps {
+		t.Fatal(w)
+	}
+}
+
 func TestCategoryFilterAndSelection(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	a := &v.categories
-	click(t, tt, "Dev")
-	if a.active.Peek() != 1 || tt.HasExactText(testLocalSend) || !tt.HasExactText(testNeovim) {
+	click(t, tt, sampleDev)
+	if a.active.Peek() != wantCount1 || tt.HasExactText(testLocalSend) || !tt.HasExactText(testNeovim) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, v.tr(keyCategoryFilter)())
 	trailingCheck(t, tt, ui.RoleListItem, v.tr(keyLibraryAll)())
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
 	click(t, tt, v.tr(keyOrganizeApps)())
 	pressCard(t, tt, testMotrix)
-	if !a.selected.PeekHas(1) || v.inspecting.Peek().id != 0 {
-		t.Fatal("card press should toggle selection", a.selected.PeekKeys(), tt.Texts())
+	if !a.selected.PeekHas(sampleCount1) || v.inspecting.Peek().id != unsetID {
+		t.Fatal(msgCardPressShouldToggleSelection, a.selected.PeekKeys(), tt.Texts())
 	}
 	click(t, tt, v.tr(keySelectVisible)())
-	if a.selected.PeekLen() != 3 {
+	if a.selected.PeekLen() != wantCount3 {
 		t.Fatal(a.selected.PeekKeys())
 	}
 	click(t, tt, v.tr(keySearchApps)())
 	tt.Type(testMotrix)
 	tt.Frame()
-	if a.selected.PeekLen() != 1 || !a.selected.PeekHas(1) {
-		t.Fatal("hidden selection", a.selected.PeekKeys())
+	if a.selected.PeekLen() != wantCount1 || !a.selected.PeekHas(sampleCount1) {
+		t.Fatal(msgHiddenSelection, a.selected.PeekKeys())
 	}
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Frame()
-	if a.organizing.Peek() || a.selected.PeekLen() != 0 {
-		t.Fatal("organize mode did not exit")
+	if a.organizing.Peek() || a.selected.PeekLen() != wantCount0 {
+		t.Fatal(msgOrganizeModeDidNotExit)
 	}
 }
 
@@ -85,19 +121,19 @@ func TestOrganizeClearSelection(t *testing.T) {
 	click(t, tt, v.tr(keySearchApps)())
 	tt.Type(testMotrix)
 	tt.Frame()
-	if a.selected.PeekLen() != 1 || len(a.parked) != 5 {
-		t.Fatal("expected a filtered selection")
+	if a.selected.PeekLen() != wantCount1 || len(a.parked) != wantCount5 {
+		t.Fatal(msgExpectedAFilteredSelection)
 	}
 	click(t, tt, v.tr(keyClearSelection)())
-	a.search.Set("")
+	a.search.Set(emptyString)
 	tt.Frame()
-	if !a.organizing.Peek() || a.selected.PeekLen() != 0 || len(a.parked) != 0 || a.pivot != 0 {
-		t.Fatal("cancel should clear the batch without leaving organize mode")
+	if !a.organizing.Peek() || a.selected.PeekLen() != wantCount0 || len(a.parked) != emptyCount || a.pivot != wantCount0 {
+		t.Fatal(msgCancelShouldClearTheBatchWithoutLeaving)
 	}
 	pressCard(t, tt, testLocalSend)
 	click(t, tt, v.tr(keyFinishOrganizing)())
-	if a.organizing.Peek() || a.selected.PeekLen() != 0 || v.cards.Peek()[1].CategoryID != 2 {
-		t.Fatal("finish changed a category or left a pending selection")
+	if a.organizing.Peek() || a.selected.PeekLen() != wantCount0 || v.cards.Peek()[secondIndex].CategoryID != sampleID2 {
+		t.Fatal(msgFinishChangedACategoryOrLeftA)
 	}
 }
 
@@ -108,26 +144,26 @@ func TestCategoryScreens(t *testing.T) {
 		if dark {
 			lang = languageEnglish
 			v.language.Set(lang)
-			tt.Resize(820, 600)
+			tt.Resize(testDIP820, testDIP600)
 		}
 		list := app.DefaultCategories(lang)
 		for i := range list {
-			list[i].ID = int64(i + 1)
+			list[i].ID = int64(i + indexStep)
 		}
 		v.categories.list.Set(list)
 		tt.Frame()
 		capture := func(name string) {
 			tt.Frame()
-			if dir := os.Getenv(testStitchPreview); dir != "" {
-				savePreview(t, filepath.Join(dir, "category-"+name+"-"+lang+".png"), tt.Image())
+			if dir := os.Getenv(testStitchPreview); dir != emptyString {
+				savePreview(t, filepath.Join(dir, sampleCategory+name+hyphen+lang+extPng), tt.Image())
 			}
 		}
-		capture("grid")
+		capture(sampleGrid)
 		click(t, tt, v.tr(keySortOrder)())
 		tt.MoveTo(categoryPoint(t, tt, v.tr(keyByStars)()))
-		capture("sort")
+		capture(sampleSort)
 		trailingCheck(t, tt, ui.RoleListItem, v.tr(keyByAdded)())
-		tt.Key(0, ui.KeyEscape)
+		tt.Key(noModifiers, ui.KeyEscape)
 		tt.Frame()
 		r, ok := tt.Find(testMotrix)
 		if !ok {
@@ -136,94 +172,94 @@ func TestCategoryScreens(t *testing.T) {
 		tt.RightClickAt(r.Center())
 		tt.Frame()
 		if !tt.HasText(v.tr(keyMoveToCategory)()) {
-			t.Fatal("missing context menu", tt.Texts())
+			t.Fatal(msgMissingContextMenu, tt.Texts())
 		}
-		capture("context")
+		capture(sampleContext)
 		tt.MoveTo(categoryPoint(t, tt, v.tr(keyMoveToCategory)()))
-		tt.Advance(400 * time.Millisecond)
+		tt.Advance(testMilliseconds400 * time.Millisecond)
 		if !tt.HasText(v.tr(keyNewCategory)()) {
-			t.Fatal("missing category submenu")
+			t.Fatal(msgMissingCategorySubmenu)
 		}
-		tt.MoveTo(trailingCheck(t, tt, ui.RoleMenuItemRadio, list[0].Name))
-		capture("submenu")
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.MoveTo(trailingCheck(t, tt, ui.RoleMenuItemRadio, list[firstIndex].Name))
+		capture(sampleSubmenu)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Frame()
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Frame()
 		if dark {
 			click(t, tt, v.tr(keyCategoryNav)())
 			trailingCheck(t, tt, ui.RoleButton, v.tr(keyLibraryAll)())
-			tt.MoveTo(categoryPoint(t, tt, list[0].Name))
+			tt.MoveTo(categoryPoint(t, tt, list[firstIndex].Name))
 		}
-		capture("filter")
-		r, ok = tt.Find(list[0].Name)
+		capture(filterElement)
+		r, ok = tt.Find(list[firstIndex].Name)
 		if !ok {
-			t.Fatal("category missing")
+			t.Fatal(msgCategoryMissing)
 		}
 		tt.RightClickAt(r.Center())
 		tt.Frame()
-		capture("menu")
+		capture(sampleMenu)
 		click(t, tt, v.tr(keyDeleteCategory)())
-		if !tt.HasText(fmt.Sprintf(v.tr(keyDeleteCategoryHint)(), list[0].Name, 3)) {
-			t.Fatal("missing confirmation")
+		if !tt.HasText(fmt.Sprintf(v.tr(keyDeleteCategoryHint)(), list[firstIndex].Name, sampleCount3)) {
+			t.Fatal(msgMissingConfirmation)
 		}
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Frame()
 		if dark && !v.categories.popup.Peek() {
 			click(t, tt, v.tr(keyCategoryNav)())
 		}
 		click(t, tt, v.tr(keyNewCategory)())
-		capture("new")
-		tt.KeyPress(0, ui.KeyEnter)
+		capture(sampleNew)
+		tt.KeyPress(sampleCount0, ui.KeyEnter)
 		tt.Frame()
 		if !tt.HasText(v.tr(keyCategoryBlank)()) {
-			t.Fatal("expected empty validation")
+			t.Fatal(msgExpectedEmptyValidation)
 		}
-		tt.Type(strings.Repeat("测", library.MaxCategoryNameLength+1))
-		tt.KeyPress(0, ui.KeyEnter)
+		tt.Type(strings.Repeat(text测, library.MaxCategoryNameLength+unitStep))
+		tt.KeyPress(sampleCount0, ui.KeyEnter)
 		tt.Frame()
 		if !tt.HasText(v.tr(keyCategoryLong)()) {
-			t.Fatal("expected length validation", lang)
+			t.Fatal(msgExpectedLengthValidation, lang)
 		}
-		capture("validation")
+		capture(sampleValidation)
 		tt.Key(ui.Cmd, ui.KeyA)
-		tt.Type("Reading")
-		capture("editor")
+		tt.Type(sampleReading)
+		capture(sampleEditor)
 		if !tt.Focused(v.tr(keyCategoryName)()) || tt.HasText(v.tr(keyCategoryLong)()) {
-			t.Fatal("editor lost focus or validation did not reset")
+			t.Fatal(msgEditorLostFocusOrValidationDidNot)
 		}
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Frame()
 		if v.categories.edit.Peek() != nil {
-			t.Fatal("escape did not cancel edit")
+			t.Fatal(msgEscapeDidNotCancelEdit)
 		}
 		if v.categories.popup.Peek() {
-			tt.KeyPress(0, ui.KeyEscape)
+			tt.KeyPress(sampleCount0, ui.KeyEscape)
 			tt.Frame()
 		}
 		click(t, tt, v.tr(keyOrganizeApps)())
 		pressCard(t, tt, testMotrix)
-		capture("select")
+		capture(sampleSelect)
 		click(t, tt, v.tr(keyFinishOrganizing)())
 		click(t, tt, v.tr(keyAddApp)())
-		capture("add")
+		capture(iconAdd)
 		click(t, tt, v.tr(keyUncategorized)())
 		click(t, tt, v.tr(keyNewCategory)())
-		capture("picker")
+		capture(samplePicker)
 		if !tt.HasText(v.tr(keyCategoryName)()) || !tt.HasText(v.tr(keyRepoInput)()) {
-			t.Fatal("picker should edit inside the add form")
+			t.Fatal(msgPickerShouldEditInsideTheAddForm)
 		}
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Frame()
 		if !tt.HasText(v.tr(keyRepoInput)()) {
-			t.Fatal("closed the add form")
+			t.Fatal(msgClosedTheAddForm)
 		}
 	}
 }
 
 func categoryDBFixture(t *testing.T) (*ui.Tester, *desktopShell, *store.Store, func()) {
 	tt, v := categoryFixture(t, false)
-	db, err := store.Open(filepath.Join(t.TempDir(), "library.db"))
+	db, err := store.Open(filepath.Join(t.TempDir(), sampleLibraryDb))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,13 +283,13 @@ func categoryDBFixture(t *testing.T) (*ui.Tester, *desktopShell, *store.Store, f
 	run := func() {
 		t.Helper()
 		if job == nil {
-			t.Fatal("missing write")
+			t.Fatal(msgMissingWrite)
 		}
 		fn := job
 		job = nil
 		fn()
 		tt.Frame()
-		tt.Advance(time.Millisecond * 300)
+		tt.Advance(time.Millisecond * testMilliseconds300)
 	}
 	return tt, v, db, run
 }
@@ -267,30 +303,30 @@ func TestCategoryEditorActions(t *testing.T) {
 		save, found := tt.Find(v.tr(key)())
 		cancel, exists := tt.Find(v.tr(keyCancel)())
 		if !ok || !found || !exists || save.Y < input.Y+input.H || cancel.X < save.X+save.W || cancel.Y != save.Y {
-			t.Fatal("expected save and cancel below the field", input, save, cancel)
+			t.Fatal(msgExpectedSaveAndCancelBelowTheField, input, save, cancel)
 		}
 	}
 	click(t, tt, v.tr(keyNewCategory)())
 	assertActions(keyCreateCategory)
-	tt.Type("Reading")
+	tt.Type(sampleReading)
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	run()
-	if v.categories.active.Peek() != 3 || v.categories.edit.Peek() != nil {
-		t.Fatal("shortcut did not create the category")
+	if v.categories.active.Peek() != wantCount3 || v.categories.edit.Peek() != nil {
+		t.Fatal(msgShortcutDidNotCreateTheCategory)
 	}
 	v.language.Set(languageEnglish)
 	tt.Frame()
-	click(t, tt, "Reading")
-	tt.Key(0, ui.KeyF2)
+	click(t, tt, sampleReading)
+	tt.Key(noModifiers, ui.KeyF2)
 	assertActions(keySaveCategory)
-	tt.Type("Books")
+	tt.Type(sampleBooks)
 	tt.Frame()
-	menuPreview(t, tt, "category-rename-en")
+	menuPreview(t, tt, sampleCategoryRenameEn)
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	run()
 	list, err := db.Categories(t.Context())
-	if err != nil || len(list) != 3 || list[2].Name != "Books" {
-		t.Fatal("shortcut did not rename the category", list, err)
+	if err != nil || len(list) != wantCount3 || list[thirdIndex].Name != sampleBooks {
+		t.Fatal(msgShortcutDidNotRenameTheCategory, list, err)
 	}
 }
 
@@ -298,7 +334,7 @@ func TestCategoryEditorInDetails(t *testing.T) {
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		tt, v := categoryFixture(t, lang == languageEnglish)
 		v.language.Set(lang)
-		tt.Resize(820, 600)
+		tt.Resize(testDIP820, testDIP600)
 		tt.Frame()
 		click(t, tt, testOwner0Motrix)
 		box := func(key string) ui.Rect {
@@ -309,46 +345,46 @@ func TestCategoryEditorInDetails(t *testing.T) {
 			}
 			return r
 		}
-		positions := func() [3]ui.Rect {
-			return [3]ui.Rect{box(keyPinApp), box(keyStopTracking), box(keyRemoveApp)}
+		positions := func() [categoryActionCount]ui.Rect {
+			return [categoryActionCount]ui.Rect{box(keyPinApp), box(keyStopTracking), box(keyRemoveApp)}
 		}
 		before := positions()
 		checkStable := func() {
 			t.Helper()
 			if tt.HasExactText(v.tr(keyAppCategory)()) {
-				t.Fatal("unexpected category label in app details", lang)
+				t.Fatal(msgUnexpectedCategoryLabelInAppDetails, lang)
 			}
 			if got := positions(); got != before {
-				t.Fatal("editing a category moved the footer", lang, before, got)
+				t.Fatal(msgEditingACategoryMovedTheFooter, lang, before, got)
 			}
 		}
 		checkStable()
-		picker, ok := tt.Find("Dev")
-		if !ok || picker.X < before[1].X+before[1].W || picker.X+picker.W > before[2].X || picker.Center().Y != before[2].Center().Y {
-			t.Fatal("expected category picker before Remove", lang, before, picker)
+		picker, ok := tt.Find(sampleDev)
+		if !ok || picker.X < before[secondIndex].X+before[secondIndex].W || picker.X+picker.W > before[thirdIndex].X || picker.Center().Y != before[thirdIndex].Center().Y {
+			t.Fatal(msgExpectedCategoryPickerBeforeRemove, lang, before, picker)
 		}
-		menuPreview(t, tt, "details-before-"+lang)
-		click(t, tt, "Dev")
+		menuPreview(t, tt, sampleDetailsBefore+lang)
+		click(t, tt, sampleDev)
 		click(t, tt, v.tr(keyNewCategory)())
 		checkStable()
 		field, save, cancel, remove := box(keyCategoryName), box(keyCreateCategory), box(keyCancel), box(keyRemoveApp)
-		if before[1].X+before[1].W > field.X || field.X+field.W > remove.X || field.Center().Y != remove.Center().Y ||
+		if before[secondIndex].X+before[secondIndex].W > field.X || field.X+field.W > remove.X || field.Center().Y != remove.Center().Y ||
 			save.Y+save.H > field.Y || cancel.Y+cancel.H > field.Y {
-			t.Fatal("expected the category field before Remove, with actions above", lang, before, field, save, cancel)
+			t.Fatal(msgExpectedTheCategoryFieldBeforeRemoveWith, lang, before, field, save, cancel)
 		}
 		click(t, tt, v.tr(keyCreateCategory)())
 		checkStable()
 		if !tt.HasText(v.tr(keyCategoryBlank)()) {
-			t.Fatal("missing category validation")
+			t.Fatal(msgMissingCategoryValidation)
 		}
-		tt.Type("Reading")
+		tt.Type(sampleReading)
 		tt.Frame()
 		checkStable()
-		menuPreview(t, tt, "details-edit-"+lang)
+		menuPreview(t, tt, sampleDetailsEdit+lang)
 		click(t, tt, v.tr(keyCancel)())
 		checkStable()
 		if tt.HasText(v.tr(keyCategoryName)()) || tt.HasText(v.tr(keyCreateCategory)()) {
-			t.Fatal("cancel should return to app details")
+			t.Fatal(msgCancelShouldReturnToAppDetails)
 		}
 	}
 }
@@ -356,55 +392,55 @@ func TestCategoryEditorInDetails(t *testing.T) {
 func TestCategoryInlineCreation(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
 	click(t, tt, v.tr(keyAddApp)())
-	tt.Type("org/project")
+	tt.Type(sampleOrgProject)
 	click(t, tt, v.tr(keyUncategorized)())
 	click(t, tt, v.tr(keyNewCategory)())
-	tt.Type("Work")
+	tt.Type(sampleWork)
 	click(t, tt, v.tr(keyCategoryAppearance)())
 	click(t, tt, v.tr(keyCatTerminal)())
 	click(t, tt, v.tr(keyCategoryTeal)())
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Frame()
 	tt.ClickAt(categoryPoint(t, tt, v.tr(keyAddRepo)()))
 	tt.Frame()
 	if !tt.HasText(v.tr(keyCreateCategory)()) {
-		t.Fatal("submitted repository while category draft was open")
+		t.Fatal(msgSubmittedRepositoryWhileCategoryDraftWasOpen)
 	}
 	click(t, tt, v.tr(keyCreateCategory)())
 	run()
-	if c := v.categories.list.Peek()[2]; c.Icon != iconTerminal || c.Color != "teal" {
+	if c := v.categories.list.Peek()[thirdIndex]; c.Icon != iconTerminal || c.Color != colorTeal {
 		t.Fatal(c)
 	}
 	click(t, tt, v.tr(keyRepoInput)())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Cmd, ui.KeyC)
-	if !tt.HasExactText("Work") || tt.Clipboard() != "org/project" {
-		t.Fatal(tt.Clipboard(), tt.HasExactText("Work"))
+	if !tt.HasExactText(sampleWork) || tt.Clipboard() != sampleOrgProject {
+		t.Fatal(tt.Clipboard(), tt.HasExactText(sampleWork))
 	}
 	click(t, tt, v.tr(keyCancel)())
-	v.inspecting.Set(appInspection{id: 1})
+	v.inspecting.Set(appInspection{id: sampleID1})
 	tt.Frame()
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "category-details.png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCategoryDetailsPng), tt.Image())
 	}
-	click(t, tt, "Dev")
-	click(t, tt, "Work")
+	click(t, tt, sampleDev)
+	click(t, tt, sampleWork)
 	run()
 	entries, err := db.Library(t.Context())
-	if err != nil || entries[0].CategoryID != 3 {
+	if err != nil || entries[firstIndex].CategoryID != sampleID3 {
 		t.Fatal(err, entries)
 	}
-	click(t, tt, "Work")
+	click(t, tt, sampleWork)
 	click(t, tt, v.tr(keyNewCategory)())
-	tt.Type("Reading")
+	tt.Type(sampleReading)
 	tt.Frame()
-	menuPreview(t, tt, "details-edit-wide")
+	menuPreview(t, tt, sampleDetailsEditWide)
 	click(t, tt, v.tr(keyCreateCategory)())
 	run() // Create the category, then assign the app to it.
 	run()
 	entries, err = db.Library(t.Context())
-	if err != nil || entries[0].CategoryID != 4 || !tt.HasExactText("Reading") || tt.HasText(v.tr(keyCreateCategory)()) {
-		t.Fatal("new category was not applied in details", err, entries)
+	if err != nil || entries[firstIndex].CategoryID != sampleID4 || !tt.HasExactText(sampleReading) || tt.HasText(v.tr(keyCreateCategory)()) {
+		t.Fatal(msgNewCategoryWasNotAppliedInDetails, err, entries)
 	}
 }
 
@@ -420,55 +456,55 @@ func TestCategoryManager(t *testing.T) {
 		return r.Center()
 	}
 	menu := func(name string) { tt.RightClickAt(grip(name)); tt.Frame() }
-	end := grip("Tools")
-	end.Y += 12
-	tt.Drag(grip("Dev"), end)
+	end := grip(sampleTools)
+	end.Y += testDIP12
+	tt.Drag(grip(sampleDev), end)
 	run()
 	list, err := db.Categories(t.Context())
-	if err != nil || list[0].Name != "Tools" {
+	if err != nil || list[firstIndex].Name != sampleTools {
 		t.Fatal(list, err)
 	}
-	menu("Tools")
+	menu(sampleTools)
 	click(t, tt, v.tr(keyRenameCategory)())
 	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != "Tools" {
-		t.Fatal("missing rename selection", tt.Clipboard())
+	if tt.Clipboard() != sampleTools {
+		t.Fatal(msgMissingRenameSelection, tt.Clipboard())
 	}
-	tt.Type("Tools2")
-	tt.KeyPress(0, ui.KeyEnter)
+	tt.Type(sampleTools2)
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
 	run()
-	if !tt.HasExactText("Tools2") {
+	if !tt.HasExactText(sampleTools2) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, v.tr(keyNewCategory)())
-	tt.Type("dev")
+	tt.Type(sampleDevCategories)
 	click(t, tt, v.tr(keyCreateCategory)())
 	run()
 	if !tt.HasText(v.tr(keyCategoryExists)()) {
 		t.Fatal(tt.Texts())
 	}
 	if !tt.Focused(v.tr(keyCategoryName)()) {
-		t.Fatal("duplicate name should return focus to the input")
+		t.Fatal(msgDuplicateNameShouldReturnFocusToThe)
 	}
 	click(t, tt, v.tr(keyCategoryName)())
-	tt.Type("s")
+	tt.Type(sampleS)
 	tt.Frame()
 	if tt.HasText(v.tr(keyCategoryExists)()) {
-		t.Fatal("duplicate error remained after editing")
+		t.Fatal(msgDuplicateErrorRemainedAfterEditing)
 	}
 	click(t, tt, v.tr(keyCancel)())
-	menu("Tools2")
+	menu(sampleTools2)
 	click(t, tt, v.tr(keyDeleteCategory)())
 	click(t, tt, v.tr(keyDeleteCategory)())
 	run()
 	entries, err := db.Library(t.Context())
-	if err != nil || len(a.list.Peek()) != 1 || entries[1].CategoryID != 0 {
+	if err != nil || len(a.list.Peek()) != singleItem || entries[secondIndex].CategoryID != unsetID {
 		t.Fatal(err, entries)
 	}
 	click(t, tt, v.tr(keyUndoMove)())
 	run()
 	entries, err = db.Library(t.Context())
-	if err != nil || len(a.list.Peek()) != 2 || a.list.Peek()[0].Name != "Tools2" || entries[1].CategoryID != a.list.Peek()[0].ID || v.cards.Peek()[1].CategoryID != entries[1].CategoryID {
+	if err != nil || len(a.list.Peek()) != wantCount2 || a.list.Peek()[firstIndex].Name != sampleTools2 || entries[secondIndex].CategoryID != a.list.Peek()[firstIndex].ID || v.cards.Peek()[secondIndex].CategoryID != entries[secondIndex].CategoryID {
 		t.Fatal(err, entries, a.list.Peek())
 	}
 }
@@ -482,17 +518,17 @@ func TestCategoryMoveAndUndo(t *testing.T) {
 	click(t, tt, v.tr(keyMoveToCategory)())
 	click(t, tt, v.tr(keyUncategorized)())
 	run()
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "category-undo.png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCategoryUndoPng), tt.Image())
 	}
 	entries, err := db.Library(ctx)
-	if err != nil || entries[0].CategoryID != 0 || entries[1].CategoryID != 0 || !v.categories.organizing.Peek() || v.categories.flight.Peek() != nil {
+	if err != nil || entries[firstIndex].CategoryID != unsetID || entries[secondIndex].CategoryID != unsetID || !v.categories.organizing.Peek() || v.categories.flight.Peek() != nil {
 		t.Fatal(err, entries)
 	}
 	click(t, tt, v.tr(keyUndoMove)())
 	run()
 	entries, err = db.Library(ctx)
-	if err != nil || entries[0].CategoryID != 1 || entries[1].CategoryID != 2 {
+	if err != nil || entries[firstIndex].CategoryID != sampleID1 || entries[secondIndex].CategoryID != sampleID2 {
 		t.Fatal(err, entries)
 	}
 }
@@ -501,43 +537,43 @@ func TestCategoryFlightAfterCommit(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
 	a := &v.categories
 	tt.SetReduceMotion(false)
-	click(t, tt, "Dev")
+	click(t, tt, sampleDev)
 	click(t, tt, v.tr(keyOrganizeApps)())
 	pressCard(t, tt, testMotrix)
 	pressCard(t, tt, testNeovim)
 	first, _ := tt.Find(testMotrix)
 	click(t, tt, v.tr(keyMoveToCategory)())
-	click(t, tt, "Tools")
-	if a.flight.Peek() != nil || a.selected.PeekLen() != 2 {
-		t.Fatal("a pending write must leave the selection intact")
+	click(t, tt, sampleTools)
+	if a.flight.Peek() != nil || a.selected.PeekLen() != wantCount2 {
+		t.Fatal(msgAPendingWriteMustLeaveTheSelection)
 	}
 	run()
 	f := a.flight.Peek()
-	if f == nil || len(f.cards) != 2 || f.to != 2 || f.cards[3].delay <= f.cards[1].delay {
-		t.Fatal("missing staggered flight", f)
+	if f == nil || len(f.cards) != wantCount2 || f.to != wantCount2 || f.cards[fourthIndex].delay <= f.cards[secondIndex].delay {
+		t.Fatal(msgMissingStaggeredFlight, f)
 	}
-	if !tt.HasText(fmt.Sprintf(v.tr(keyCategoryBatchMoved)(), 2, "Tools")) {
-		t.Fatal("missing committed batch count")
+	if !tt.HasText(fmt.Sprintf(v.tr(keyCategoryBatchMoved)(), sampleCount2, sampleTools)) {
+		t.Fatal(msgMissingCommittedBatchCount)
 	}
-	if !a.categoryAnchors[2].Bounds().Contains(f.frame.Peek().target) || len(a.filtered()) != 1 {
-		t.Fatal("wrong destination or stale source category")
+	if !a.categoryAnchors[thirdIndex].Bounds().Contains(f.frame.Peek().target) || len(a.filtered()) != singleItem {
+		t.Fatal(msgWrongDestinationOrStaleSourceCategory)
 	}
 	// The source rows have left the grid. Only their non-interactive copies
 	// can still render here, and they should be smaller and moving left.
 	moving, ok := tt.Find(testMotrix)
 	if !ok || moving.W >= first.W || moving.Center().X >= first.Center().X {
-		t.Fatal("expected a shrinking, moving card", first, moving)
+		t.Fatal(msgExpectedAShrinkingMovingCard, first, moving)
 	}
 	for _, n := range tt.Access().Nodes {
 		if n.Label == testMotrix || n.Label == testOwner0Motrix {
-			t.Fatal("animation exposed a duplicate interactive card")
+			t.Fatal(msgAnimationExposedADuplicateInteractiveCard)
 		}
 	}
 	click(t, tt, v.tr(keyUndoMove)())
 	run()
 	entries, err := db.Library(t.Context())
-	if err != nil || a.flight.Peek() != nil || len(a.filtered()) != 3 || entries[0].CategoryID != 1 || entries[2].CategoryID != 1 {
-		t.Fatal("undo during flight", err, entries)
+	if err != nil || a.flight.Peek() != nil || len(a.filtered()) != wantCount3 || entries[firstIndex].CategoryID != sampleID1 || entries[thirdIndex].CategoryID != sampleID1 {
+		t.Fatal(msgUndoDuringFlight, err, entries)
 	}
 }
 
@@ -547,11 +583,11 @@ func TestCategoryFlightDestinations(t *testing.T) {
 		a := &v.categories
 		tt.SetReduceMotion(false)
 		if narrow {
-			tt.Resize(820, 640)
+			tt.Resize(testDIP820, testDIP640)
 		} else {
 			list := a.list.Peek()
-			for i := range 36 {
-				list = append([]store.Category{{ID: int64(i + 3), Name: fmt.Sprint(i)}}, list...)
+			for i := range testDIP36 {
+				list = append([]store.Category{{ID: int64(i + sampleCount3), Name: fmt.Sprint(i)}}, list...)
 			}
 			a.list.Set(list)
 		}
@@ -559,19 +595,19 @@ func TestCategoryFlightDestinations(t *testing.T) {
 		click(t, tt, v.tr(keyOrganizeApps)())
 		pressCard(t, tt, testMotrix)
 		pressCard(t, tt, testLocalSend)
-		a.move(a.dragCards(v.cards.Peek()[0]).cards, 2, true)
+		a.move(a.dragCards(v.cards.Peek()[firstIndex]).cards, sampleCount2, true)
 		run()
 		f := a.flight.Peek()
-		target := a.categoryAnchors[2]
+		target := a.categoryAnchors[thirdIndex]
 		if narrow {
 			target = a.compactTrigger
 		}
-		if f == nil || len(f.cards) != 1 || f.cards[1].card.ID != 1 || target.Shown().Empty() || !target.Bounds().Contains(f.frame.Peek().target) {
-			t.Fatal("missing destination or animated an unchanged entry", narrow, target.Bounds(), f)
+		if f == nil || len(f.cards) != singleItem || f.cards[secondIndex].card.ID != sampleID1 || target.Shown().Empty() || !target.Bounds().Contains(f.frame.Peek().target) {
+			t.Fatal(msgMissingDestinationOrAnimatedAnUnchangedEntry, narrow, target.Bounds(), f)
 		}
 		tt.Advance(time.Second)
-		if a.flight.Peek() != nil || a.selected.PeekLen() != 0 || !tt.HasExactText(testMotrix) || !tt.HasText(v.tr(keyUndoMove)()) {
-			t.Fatal("animation did not settle back into the smart view")
+		if a.flight.Peek() != nil || a.selected.PeekLen() != wantCount0 || !tt.HasExactText(testMotrix) || !tt.HasText(v.tr(keyUndoMove)()) {
+			t.Fatal(msgAnimationDidNotSettleBackIntoThe)
 		}
 	}
 }
@@ -582,44 +618,44 @@ func TestFailedCategoryMoveKeepsSelection(t *testing.T) {
 	click(t, tt, v.tr(keyOrganizeApps)())
 	pressCard(t, tt, testMotrix)
 	// Simulate an independently changed source. The store rejects the batch.
-	if err := db.MoveApps(t.Context(), []store.CategoryMove{{EntryID: 1, From: 1, To: 0}}); err != nil {
+	if err := db.MoveApps(t.Context(), []store.CategoryMove{{EntryID: sampleID1, From: sampleCount1, To: sampleCount0}}); err != nil {
 		t.Fatal(err)
 	}
 	click(t, tt, v.tr(keyMoveToCategory)())
-	click(t, tt, "Tools")
+	click(t, tt, sampleTools)
 	run()
-	if v.categories.flight.Peek() != nil || !v.categories.selected.PeekHas(1) || !tt.HasText(v.tr(keyCategoryFailed)()) {
-		t.Fatal("failed write should leave the card selected with an error")
+	if v.categories.flight.Peek() != nil || !v.categories.selected.PeekHas(sampleCount1) || !tt.HasText(v.tr(keyCategoryFailed)()) {
+		t.Fatal(msgFailedWriteShouldLeaveTheCardSelected)
 	}
 }
 
 func TestCategoryFlightInterruption(t *testing.T) {
-	for _, action := range []string{"resize", "page", "reduce motion", "finish"} {
+	for _, action := range []string{sampleResize, testPage, sampleReduceMotion, sampleFinish} {
 		t.Run(action, func(t *testing.T) {
 			tt, v, db, run := categoryDBFixture(t)
 			tt.SetReduceMotion(false)
 			click(t, tt, v.tr(keyOrganizeApps)())
 			pressCard(t, tt, testMotrix)
 			click(t, tt, v.tr(keyMoveToCategory)())
-			click(t, tt, "Tools")
+			click(t, tt, sampleTools)
 			run()
 			if v.categories.flight.Peek() == nil {
-				t.Fatal("no flight to interrupt")
+				t.Fatal(msgNoFlightToInterrupt)
 			}
 			switch action {
-			case "resize":
-				tt.Resize(820, 640)
-			case "page":
+			case sampleResize:
+				tt.Resize(testDIP820, testDIP640)
+			case testPage:
 				v.page.Set(pageSettings)
-			case "reduce motion":
+			case sampleReduceMotion:
 				tt.SetReduceMotion(true)
-			case "finish":
+			case sampleFinish:
 				click(t, tt, v.tr(keyFinishOrganizing)())
 			}
 			tt.Frame()
 			entries, err := db.Library(t.Context())
-			if err != nil || v.categories.flight.Peek() != nil || entries[0].CategoryID != 2 {
-				t.Fatal("interruption should stop only the animation", err, entries)
+			if err != nil || v.categories.flight.Peek() != nil || entries[firstIndex].CategoryID != sampleID2 {
+				t.Fatal(msgInterruptionShouldStopOnlyTheAnimation, err, entries)
 			}
 		})
 	}
@@ -636,105 +672,105 @@ func categoryPoint(t *testing.T, tt *ui.Tester, name string) ui.Point {
 
 func TestCardCategoryInCompactGrid(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	tt.Resize(940, 890)
+	tt.Resize(testDIP940, testDIP890)
 	tt.Frame()
 	a := &v.categories
 	// With the rail collapsed these labels must come from the cards.
-	if !a.narrow() || !tt.HasExactText("Dev") || !tt.HasExactText(v.tr(keyUncategorized)()) {
+	if !a.narrow() || !tt.HasExactText(sampleDev) || !tt.HasExactText(v.tr(keyUncategorized)()) {
 		t.Fatal(tt.Texts())
 	}
-	long := "开发工具与实用程序测试分类"
-	a.list.Set([]store.Category{{ID: 1, Name: long, Icon: iconCodeSSlash, Color: "blue"}, {ID: 2, Name: "Tools"}})
+	long := text开发工具与实用程序测试分类
+	a.list.Set([]store.Category{{ID: sampleID1, Name: long, Icon: iconCodeSSlash, Color: colorBlue}, {ID: sampleID2, Name: sampleTools}})
 	tt.Frame()
 	label, ok := tt.Find(long)
-	if !ok || label.W == 0 || label.W > 88 || tt.HasExactText("Dev") {
+	if !ok || label.W == testDIP0 || label.W > testDIP88 || tt.HasExactText(sampleDev) {
 		t.Fatal(label, tt.Texts())
 	}
-	a.choose(1)
+	a.choose(sampleCount1)
 	tt.Frame()
-	if strings.Count(strings.Join(tt.Texts(), "\n"), long) < 2 {
-		t.Fatal("category missing from its own cards", tt.Texts())
+	if strings.Count(strings.Join(tt.Texts(), lineBreak), long) < wantCount2 {
+		t.Fatal(msgCategoryMissingFromItsOwnCards, tt.Texts())
 	}
 }
 
 func TestCardSpacingAfterThreeLines(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	tt.Resize(1206, 840)
-	tt.SetScale(1.5)
-	cards := sampleCards(3)
-	c := &cards[1]
+	tt.Resize(testDIP1206, testDIP840)
+	tt.SetScale(testRatio1p5)
+	cards := sampleCards(cardCount3)
+	c := &cards[secondIndex]
 	c.Pinned = false
-	c.Repo = "cheng5/linker"
-	c.Metadata.Description = "An agent-friendly proxy client for macOS and Windows, powered by sing-box and per-app routing, a JS scripting engine and more"
-	c.Metadata.Stars = new(int64(139))
-	c.CategoryID = 1
+	c.Repo = sampleCheng5Linker
+	c.Metadata.Description = sampleCardSpacingAfterThreeLinesAnAgentFriendly
+	c.Metadata.Stars = new(int64(testDIP139))
+	c.CategoryID = sampleID1
 	c.Checked = time.Now()
-	v.categories.list.Set([]store.Category{{ID: 1, Name: "效率工具"}})
+	v.categories.list.Set([]store.Category{{ID: sampleID1, Name: text效率工具}})
 	v.cards.Set(cards)
 	tt.Frame()
 	tt.Frame()
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "card-spacing.png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCardSpacingPng), tt.Image())
 	}
 	desc, found := tt.Find(c.Metadata.Description)
-	meta, ok := tt.Find("139")
-	if !found || !ok || meta.Y-desc.Y-desc.H < 12 {
-		t.Fatalf("three-line description %v, metadata %v", desc, meta)
+	meta, ok := tt.Find(text139)
+	if !found || !ok || meta.Y-desc.Y-desc.H < testDIP12 {
+		t.Fatalf(msgThreeLineDescriptionVMetadataV, desc, meta)
 	}
 }
 
 func TestCardCategorySharesMetadataRow(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	card := v.cards.Peek()[0]
-	card.Metadata.Language = "Rust"
+	card := v.cards.Peek()[firstIndex]
+	card.Metadata.Language = sampleRust
 	v.cards.Set([]library.Card{card})
-	for _, width := range []int{940, 860} {
-		tt.Resize(float32(width), 850)
+	for _, width := range []int{testDIP940, testDIP860} {
+		tt.Resize(float32(width), testDIP850)
 		tt.Frame()
 		tt.Frame()
-		category, ok := tt.Find("Dev")
-		lang, found := tt.Find("Rust")
+		category, ok := tt.Find(sampleDev)
+		lang, found := tt.Find(sampleRust)
 		if !ok || !found || category.X < lang.X+lang.W || category.Center().Y < lang.Y || category.Center().Y > lang.Y+lang.H {
-			t.Fatalf("width %d: category %v should follow language %v", width, category, lang)
+			t.Fatalf(msgWidthDCategoryVShouldFollowLanguage, width, category, lang)
 		}
 	}
 }
 
 func TestCardDragBoundsAcrossWindow(t *testing.T) {
-	client := mygo.Rectangle{X: -1400, Y: 83, Width: 1180, Height: 800}
-	panel := ui.Rect{X: 240, Y: 200, W: 300, H: 274}
-	press := mygo.Point{X: -1023, Y: 351}
-	for _, pt := range []mygo.Point{{X: -1430, Y: 452}, {X: 125, Y: 57}, press} {
-		box := cardDragBounds(client, panel, 1.25, press, pt)
-		if box.X+77 != pt.X || box.Y+18 != pt.Y || box.Width != 375 || box.Height != 343 {
-			t.Fatalf("lost grab at %v: %v", pt, box)
+	client := mygo.Rectangle{X: -testDIP1400, Y: testDIP83, Width: testDIP1180, Height: testDIP800}
+	panel := ui.Rect{X: testDIP240, Y: testDIP200, W: testDIP300, H: testDIP274}
+	press := mygo.Point{X: -testDIP1023, Y: testDIP351}
+	for _, pt := range []mygo.Point{{X: -testDIP1430, Y: testDIP452}, {X: testDIP125, Y: testDIP57}, press} {
+		box := cardDragBounds(client, panel, testDIP1p25, press, pt)
+		if box.X+testDIP77 != pt.X || box.Y+testDIP18 != pt.Y || box.Width != testDIP375 || box.Height != testDIP343 {
+			t.Fatalf(msgLostGrabAtVV, pt, box)
 		}
 	}
 }
 
 func TestCardDragOutsideAndBack(t *testing.T) {
 	tt, v, _, run := categoryDBFixture(t)
-	from, to := categoryPoint(t, tt, testMotrix), categoryPoint(t, tt, "Tools")
-	outside := ui.Point{X: -40, Y: to.Y}
+	from, to := categoryPoint(t, tt, testMotrix), categoryPoint(t, tt, sampleTools)
+	outside := ui.Point{X: -testDIP40, Y: to.Y}
 	for _, back := range []bool{false, true} {
-		tt.Press(from, 0)
+		tt.Press(from, primaryPointerButton)
 		tt.MoveTo(to)
 		tt.MoveTo(outside)
 		if !v.categories.dragging.Peek() {
-			t.Fatal("drag stopped at window edge")
+			t.Fatal(msgDragStoppedAtWindowEdge)
 		}
 		if !back {
 			tt.Release(outside)
-			if v.categories.dragging.Peek() || v.categories.busy.Peek() || v.categories.count(2) != 1 {
-				t.Fatal("release outside should cancel the drag")
+			if v.categories.dragging.Peek() || v.categories.busy.Peek() || v.categories.count(sampleCount2) != wantCount1 {
+				t.Fatal(msgReleaseOutsideShouldCancelTheDrag)
 			}
 			continue
 		}
 		tt.MoveTo(to)
 		tt.Release(to)
 		run()
-		if v.categories.dragging.Peek() || v.categories.count(2) != 2 {
-			t.Fatal("drop after re-entry failed")
+		if v.categories.dragging.Peek() || v.categories.count(sampleCount2) != wantCount2 {
+			t.Fatal(msgDropAfterReEntryFailed)
 		}
 	}
 }
@@ -742,23 +778,23 @@ func TestCardDragOutsideAndBack(t *testing.T) {
 func TestDragCardTransparentCorners(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		_, v := categoryFixture(t, dark)
-		m := movingCard{card: v.cards.Peek()[0]}
-		preview := ui.NewTester(func() { v.drawDragCard(m, true, 1) }, 340, 274)
+		m := movingCard{card: v.cards.Peek()[firstIndex]}
+		preview := ui.NewTester(func() { v.drawDragCard(m, true, sampleCount1) }, testDIP340, testDIP274)
 		t.Cleanup(preview.Close)
-		for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, scale := range []float32{sampleCount1, testRatio1p25, testRatio1p5, sampleCount2} {
 			preview.SetScale(scale)
 			img := preview.Image()
 			w, h := img.Bounds().Dx(), img.Bounds().Dy()
-			inset := int(2 * scale)
-			for _, x := range []int{inset, w - 1 - inset} {
-				for _, y := range []int{inset, h - 1 - inset} {
-					if c := img.RGBAAt(x, y); c.A != 0 {
-						t.Errorf("dark=%t scale=%g: drag corner (%d,%d) has background %v", dark, scale, x, y, c)
+			inset := int(sampleCount2 * scale)
+			for _, x := range []int{inset, w - unitStep - inset} {
+				for _, y := range []int{inset, h - unitStep - inset} {
+					if c := img.RGBAAt(x, y); c.A != wantCount0 {
+						t.Errorf(msgDarkTScaleGDragCornerD, dark, scale, x, y, c)
 					}
 				}
 			}
-			if img.RGBAAt(w/2, int(8*scale)).A != 255 {
-				t.Errorf("dark=%t scale=%g: missing drag card fill", dark, scale)
+			if img.RGBAAt(w/sampleCount2, int(sampleCount8*scale)).A != wantCount255 {
+				t.Errorf(msgDarkTScaleGMissingDragCard, dark, scale)
 			}
 		}
 	}
@@ -777,16 +813,16 @@ func TestCategoryDragPreview(t *testing.T) {
 		}
 		from := card.Center()
 		if dark {
-			from.X += card.W / 4
+			from.X += card.W / testDIP4
 		}
-		to := categoryPoint(t, tt, "Tools")
+		to := categoryPoint(t, tt, sampleTools)
 		tt.MoveTo(from)
-		tt.Press(from, 0)
-		tt.MoveTo(ui.Point{X: from.X - 20, Y: from.Y})
+		tt.Press(from, primaryPointerButton)
+		tt.MoveTo(ui.Point{X: from.X - testDIP20, Y: from.Y})
 		tt.Frame()
 		assertTextContrast(t, tt, name, card)
 		// The preview should stay tinted over other cards in the grid.
-		gridPoint := ui.Point{X: from.X - card.W + 20, Y: to.Y}
+		gridPoint := ui.Point{X: from.X - card.W + testDIP20, Y: to.Y}
 		checkGridPreview := func() {
 			tt.MoveTo(gridPoint)
 			tt.Frame()
@@ -797,47 +833,47 @@ func TestCategoryDragPreview(t *testing.T) {
 			}
 			fill := theme.Resolve(navSelectionColor)
 			absDiff := func(a, b uint8) uint8 { return max(a, b) - min(a, b) }
-			matches, samples := 0, 0
+			matches, samples := sampleCount0, sampleCount0
 			left := gridPoint.X - (from.X - card.X)
-			for y := int(to.Y - card.H/3); y < int(to.Y-card.H/12); y++ {
-				for x := int(left + card.W/4); x < int(left+card.W*2/3); x++ {
+			for y := int(to.Y - card.H/testDIP3); y < int(to.Y-card.H/testDIP12); y++ {
+				for x := int(left + card.W/sampleCount4); x < int(left+card.W*sampleCount2/sampleCount3); x++ {
 					c := img.RGBAAt(x, y)
-					if absDiff(c.R, fill.R) < 16 && absDiff(c.G, fill.G) < 16 && absDiff(c.B, fill.B) < 16 {
+					if absDiff(c.R, fill.R) < wantCount16 && absDiff(c.G, fill.G) < wantCount16 && absDiff(c.B, fill.B) < wantCount16 {
 						matches++
 					}
 					samples++
 				}
 			}
-			if matches*2 <= samples {
-				t.Errorf("dark=%t: drag background visible in %d/%d samples", dark, matches, samples)
+			if matches*sampleCount2 <= samples {
+				t.Errorf(msgDarkTDragBackgroundVisibleInD, dark, matches, samples)
 			}
 		}
 		checkGridPreview()
 		// Move horizontally within one target. Its highlight doesn't change,
 		// so the moving pixels below the list must belong to the preview.
-		tt.MoveTo(ui.Point{X: to.X + 60, Y: to.Y})
+		tt.MoveTo(ui.Point{X: to.X + testDIP60, Y: to.Y})
 		tt.Frame()
 		before := tt.Image()
 		tt.MoveTo(to)
 		tt.Frame()
 		after := tt.Image()
-		if dir := os.Getenv(testStitchPreview); dir != "" {
-			savePreview(t, filepath.Join(dir, fmt.Sprintf("drag-dark-%t.png", dark)), after)
+		if dir := os.Getenv(testStitchPreview); dir != emptyString {
+			savePreview(t, filepath.Join(dir, fmt.Sprintf(fileDragDarkTPng, dark)), after)
 		}
-		moved := 0
-		for y := int(to.Y + 32); y < int(to.Y+card.H/2); y++ {
-			for x := int(to.X) - 80; x < int(to.X)+80; x++ {
+		moved := sampleCount0
+		for y := int(to.Y + testDIP32); y < int(to.Y+card.H/testDIP2); y++ {
+			for x := int(to.X) - testDIP80; x < int(to.X)+testDIP80; x++ {
 				if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
 					moved++
 				}
 			}
 		}
-		if moved < 300 {
-			t.Errorf("dark=%t: preview stopped at the sidebar (%d changed pixels)", dark, moved)
+		if moved < wantCount300 {
+			t.Errorf(msgDarkTPreviewStoppedAtTheSidebar, dark, moved)
 		}
 		checkGridPreview()
 		tt.MoveTo(to)
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Release(to)
 		tt.Frame()
 		assertTextContrast(t, tt, name, card)
@@ -851,13 +887,13 @@ func TestDragAppOrder(t *testing.T) {
 		t.Helper()
 		r := a.cardAnchors[id].LayoutBounds()
 		if r.Empty() {
-			t.Fatalf("card %d not mounted", id)
+			t.Fatalf(msgCardDNotMounted, id)
 		}
-		x := r.X + 32
+		x := r.X + testDIP32
 		if right {
-			x = r.X + r.W - 32
+			x = r.X + r.W - testDIP32
 		}
-		return ui.Point{X: x, Y: r.Y + 94}
+		return ui.Point{X: x, Y: r.Y + testDIP94}
 	}
 	check := func(order string, want ...int64) {
 		t.Helper()
@@ -866,71 +902,71 @@ func TestDragAppOrder(t *testing.T) {
 			got = append(got, c.ID)
 		}
 		if !tt.HasExactText(v.tr(order)()) || !slices.Equal(got, want) {
-			t.Fatalf("order %q %v, want %q %v", a.sortBy.Peek(), got, order, want)
+			t.Fatalf(msgOrderQVWantQV, a.sortBy.Peek(), got, order, want)
 		}
 	}
-	check(keyByAdded, 2, 1, 3, 4, 5, 6)
-	tt.Drag(point(1, false), point(1, true))
-	tt.Press(point(1, false), 0)
-	tt.MoveTo(point(3, true))
-	tt.KeyPress(0, ui.KeyEscape)
-	tt.Release(point(3, true))
+	check(keyByAdded, sampleCount2, sampleCount1, sampleCount3, sampleCount4, sampleCount5, sampleCount6)
+	tt.Drag(point(sampleCount1, false), point(sampleCount1, true))
+	tt.Press(point(sampleCount1, false), primaryPointerButton)
+	tt.MoveTo(point(testDIP3, true))
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
+	tt.Release(point(testDIP3, true))
 	tt.Frame()
 	if a.busy.Peek() {
-		t.Fatal("no-op or canceled drag requested a write")
+		t.Fatal(msgNoOpOrCanceledDragRequestedA)
 	}
-	check(keyByAdded, 2, 1, 3, 4, 5, 6)
-	tt.Press(point(3, false), 0)
-	to := point(2, false)
+	check(keyByAdded, sampleCount2, sampleCount1, sampleCount3, sampleCount4, sampleCount5, sampleCount6)
+	tt.Press(point(testDIP3, false), primaryPointerButton)
+	to := point(testDIP2, false)
 	tt.MoveTo(to)
 	tt.Frame()
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "card-insertion.png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCardInsertionPng), tt.Image())
 	}
 	tt.Release(to)
 	tt.Frame()
-	check(keyByAdded, 2, 1, 3, 4, 5, 6)
+	check(keyByAdded, sampleCount2, sampleCount1, sampleCount3, sampleCount4, sampleCount5, sampleCount6)
 	run()
-	check(keyByCustom, 3, 2, 1, 4, 5, 6)
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "card-order.png"), tt.Image())
+	check(keyByCustom, sampleCount3, sampleCount2, sampleCount1, sampleCount4, sampleCount5, sampleCount6)
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCardOrderPng), tt.Image())
 	}
 	click(t, tt, fmt.Sprintf(v.tr(keyCategoryMore)(), testLocalSend))
 	if !tt.HasExactText(v.tr(keyUnfavoriteApp)()) {
-		t.Fatal("custom order menu should not promise pinning")
+		t.Fatal(msgCustomOrderMenuShouldNotPromisePinning)
 	}
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Frame()
 	click(t, tt, v.tr(keyByCustom)())
-	tt.Key(0, ui.KeyHome)
+	tt.Key(noModifiers, ui.KeyHome)
 	tt.Frame()
 	trailingCheck(t, tt, ui.RoleListItem, v.tr(keyByCustom)())
 	click(t, tt, v.tr(keyByAdded)())
-	check(keyByAdded, 2, 1, 3, 4, 5, 6)
+	check(keyByAdded, sampleCount2, sampleCount1, sampleCount3, sampleCount4, sampleCount5, sampleCount6)
 	click(t, tt, v.tr(keyByAdded)())
 	trailingCheck(t, tt, ui.RoleListItem, v.tr(keyByAdded)())
 	click(t, tt, v.tr(keyByCustom)())
-	check(keyByCustom, 3, 2, 1, 4, 5, 6)
+	check(keyByCustom, sampleCount3, sampleCount2, sampleCount1, sampleCount4, sampleCount5, sampleCount6)
 
-	a.choose(1)
-	tt.Resize(940, 890)
+	a.choose(sampleCount1)
+	tt.Resize(testDIP940, testDIP890)
 	tt.Frame()
-	check(keyByCustom, 3, 1, 5)
-	tt.Drag(point(3, false), point(5, true))
+	check(keyByCustom, sampleCount3, sampleCount1, sampleCount5)
+	tt.Drag(point(testDIP3, false), point(testDIP5, true))
 	run()
-	check(keyByCustom, 1, 5, 3)
+	check(keyByCustom, sampleCount1, sampleCount5, sampleCount3)
 	a.choose(allCategories)
 	tt.Frame()
-	check(keyByCustom, 1, 2, 5, 4, 3, 6)
+	check(keyByCustom, sampleCount1, sampleCount2, sampleCount5, sampleCount4, sampleCount3, sampleCount6)
 	ids, err := library.New(db, nil, nil).AppOrder(t.Context())
-	if err != nil || !slices.Equal(ids, []int64{1, 2, 5, 4, 3, 6}) {
+	if err != nil || !slices.Equal(ids, []int64{sampleCount1, sampleCount2, sampleCount5, sampleCount4, sampleCount3, sampleCount6}) {
 		t.Fatal(ids, err)
 	}
-	added := sampleCards(7)[6]
-	added.AddedAt = v.cards.Peek()[0].AddedAt.Add(time.Minute)
+	added := sampleCards(cardCount7)[seventhIndex]
+	added.AddedAt = v.cards.Peek()[firstIndex].AddedAt.Add(time.Minute)
 	v.cards.Set(append(slices.Clone(v.cards.Peek()), added))
 	tt.Frame()
-	check(keyByCustom, 7, 1, 2, 5, 4, 3, 6)
+	check(keyByCustom, sampleCount7, sampleCount1, sampleCount2, sampleCount5, sampleCount4, sampleCount3, sampleCount6)
 }
 
 func TestCardOrderMotion(t *testing.T) {
@@ -939,92 +975,92 @@ func TestCardOrderMotion(t *testing.T) {
 	tt.SetReduceMotion(false)
 	tt.Frame()
 	capture := func(name string) {
-		if dir := os.Getenv(testStitchPreview); dir != "" {
-			savePreview(t, filepath.Join(dir, "motion-"+name+".png"), tt.Image())
+		if dir := os.Getenv(testStitchPreview); dir != emptyString {
+			savePreview(t, filepath.Join(dir, sampleMotion+name+extPng), tt.Image())
 		}
 	}
-	first := a.cardAnchors[2].LayoutBounds()
-	second := a.cardAnchors[1].LayoutBounds()
-	third := a.cardAnchors[3].LayoutBounds()
-	fourth := a.cardAnchors[4].LayoutBounds()
-	start := ui.Point{X: third.X + 34, Y: third.Y + 84}
-	to := ui.Point{X: first.X + 34, Y: first.Y + 84}
-	tt.Press(start, 0)
+	first := a.cardAnchors[thirdIndex].LayoutBounds()
+	second := a.cardAnchors[secondIndex].LayoutBounds()
+	third := a.cardAnchors[fourthIndex].LayoutBounds()
+	fourth := a.cardAnchors[fifthIndex].LayoutBounds()
+	start := ui.Point{X: third.X + testDIP34, Y: third.Y + testDIP84}
+	to := ui.Point{X: first.X + testDIP34, Y: first.Y + testDIP84}
+	tt.Press(start, primaryPointerButton)
 	tt.MoveTo(to)
 	tt.Frame()
-	tt.Advance(48 * time.Millisecond)
-	mid := a.cardAnchors[2].Bounds()
+	tt.Advance(testMilliseconds48 * time.Millisecond)
+	mid := a.cardAnchors[thirdIndex].Bounds()
 	if mid.X <= first.X || mid.X >= second.X || a.busy.Peek() || a.sortBy.Peek() != keyByAdded {
-		t.Fatal("expected neighboring card to be moving before drop", first, mid, second)
+		t.Fatal(msgExpectedNeighboringCardToBeMovingBefore, first, mid, second)
 	}
-	capture("slide")
+	capture(sampleSlide)
 	tt.MoveTo(start)
 	tt.Frame()
-	reverse := a.cardAnchors[2].Bounds()
-	if reverse.X <= first.X || reverse.X > mid.X+1 {
-		t.Fatal("interrupted move jumped", mid, reverse)
+	reverse := a.cardAnchors[thirdIndex].Bounds()
+	if reverse.X <= first.X || reverse.X > mid.X+unitStep {
+		t.Fatal(msgInterruptedMoveJumped, mid, reverse)
 	}
-	tt.Advance(240 * time.Millisecond)
-	if r := a.cardAnchors[2].Bounds(); r != first {
-		t.Fatal("neighbor failed to return", r)
+	tt.Advance(testMilliseconds240 * time.Millisecond)
+	if r := a.cardAnchors[thirdIndex].Bounds(); r != first {
+		t.Fatal(msgNeighborFailedToReturn, r)
 	}
-	across := ui.Point{X: fourth.X + fourth.W - 24, Y: fourth.Y + 96}
+	across := ui.Point{X: fourth.X + fourth.W - testDIP24, Y: fourth.Y + testDIP96}
 	tt.MoveTo(across)
 	tt.Frame()
-	tt.Advance(42 * time.Millisecond)
-	mid = a.cardAnchors[4].Bounds()
+	tt.Advance(testMilliseconds42 * time.Millisecond)
+	mid = a.cardAnchors[fifthIndex].Bounds()
 	if mid.Y >= fourth.Y || mid.Y <= third.Y || mid.X <= fourth.X || mid.X >= third.X {
-		t.Fatal("missing cross-row movement", mid)
+		t.Fatal(msgMissingCrossRowMovement, mid)
 	}
-	capture("cross")
-	tt.KeyPress(0, ui.KeyEscape)
+	capture(sampleCross)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Release(across)
-	tt.Advance(240 * time.Millisecond)
-	if r := a.cardAnchors[4].Bounds(); r != fourth || a.busy.Peek() {
-		t.Fatal("cancel did not restore the previous row", r)
+	tt.Advance(testMilliseconds240 * time.Millisecond)
+	if r := a.cardAnchors[fifthIndex].Bounds(); r != fourth || a.busy.Peek() {
+		t.Fatal(msgCancelDidNotRestoreThePreviousRow, r)
 	}
 	tt.SetReduceMotion(true)
-	tt.Press(start, 0)
+	tt.Press(start, primaryPointerButton)
 	tt.MoveTo(to)
 	tt.Frame()
-	if r := a.cardAnchors[2].Bounds(); r != second {
-		t.Fatal("reduced motion did not shift immediately", r)
+	if r := a.cardAnchors[thirdIndex].Bounds(); r != second {
+		t.Fatal(msgReducedMotionDidNotShiftImmediately, r)
 	}
 	tt.Release(to)
 	tt.Frame()
-	if r := a.cardAnchors[2].Bounds(); r != second || !a.busy.Peek() {
-		t.Fatal("preview reset while saving", r)
+	if r := a.cardAnchors[thirdIndex].Bounds(); r != second || !a.busy.Peek() {
+		t.Fatal(msgPreviewResetWhileSaving, r)
 	}
 	run()
-	if r := a.cardAnchors[2].Bounds(); r != second || a.filtered()[0].ID != 3 {
-		t.Fatal("drop did not match the preview", r)
+	if r := a.cardAnchors[thirdIndex].Bounds(); r != second || a.filtered()[firstIndex].ID != sampleID3 {
+		t.Fatal(msgDropDidNotMatchThePreview, r)
 	}
 }
 
 func TestCardOrderMotionEdgeScroll(t *testing.T) {
 	tt, v, _, run := categoryDBFixture(t)
 	a := &v.categories
-	v.cards.Set(sampleCards(120))
+	v.cards.Set(sampleCards(cardCount120))
 	tt.Frame()
 	tt.SetReduceMotion(false)
 	box := a.grid.LayoutBounds()
-	start := a.cardAnchors[1].LayoutBounds().Center()
-	first := a.cardAnchors[2].LayoutBounds()
-	edge := ui.Point{X: first.X + first.W*.8, Y: box.Y + box.H - 4}
-	tt.Press(start, 0)
+	start := a.cardAnchors[secondIndex].LayoutBounds().Center()
+	first := a.cardAnchors[thirdIndex].LayoutBounds()
+	edge := ui.Point{X: first.X + first.W*testDIPp8, Y: box.Y + box.H - testDIP4}
+	tt.Press(start, primaryPointerButton)
 	tt.MoveTo(edge)
-	tt.Advance(950 * time.Millisecond)
-	if !a.dragging.Peek() || !a.cardAnchors[2].Shown().Empty() {
-		t.Fatal("edge scroll should move past the original row without ending the drag")
+	tt.Advance(testMilliseconds950 * time.Millisecond)
+	if !a.dragging.Peek() || !a.cardAnchors[thirdIndex].Shown().Empty() {
+		t.Fatal(msgEdgeScrollShouldMovePastTheOriginal)
 	}
-	landing := a.cardAnchors[1].LayoutBounds()
-	if landing.Empty() || !landing.Contains(ui.Point{X: edge.X, Y: edge.Y - 8}) {
-		t.Fatal("preview did not follow the pointer while scrolling", edge, landing)
+	landing := a.cardAnchors[secondIndex].LayoutBounds()
+	if landing.Empty() || !landing.Contains(ui.Point{X: edge.X, Y: edge.Y - testDIP8}) {
+		t.Fatal(msgPreviewDidNotFollowThePointerWhile, edge, landing)
 	}
 	tt.Release(edge)
 	run()
-	if after := a.cardAnchors[1].LayoutBounds(); after != landing {
-		t.Fatal("saved slot differs from the preview", landing, after)
+	if after := a.cardAnchors[secondIndex].LayoutBounds(); after != landing {
+		t.Fatal(msgSavedSlotDiffersFromThePreview, landing, after)
 	}
 }
 
@@ -1033,42 +1069,42 @@ func TestDragSelectedAppsAfterScroll(t *testing.T) {
 	a := &v.categories
 	v.window.SetTheme(v.dark)
 	v.language.Set(languageEnglish)
-	v.cards.Set(sampleCards(24))
-	tt.SetScale(1.25)
+	v.cards.Set(sampleCards(cardCount24))
+	tt.SetScale(testRatio1p25)
 	tt.Frame()
 	click(t, tt, v.tr(keyOrganizeApps)())
-	tt.Scroll(a.grid.LayoutBounds().Center(), 0, 2*(appCellHeight+appCellGap))
+	tt.Scroll(a.grid.LayoutBounds().Center(), testDIP0, testDIP2*(appCellHeight+appCellGap))
 	tt.Frame()
-	a.selected.Add(7)
-	a.selected.Add(9)
+	a.selected.Add(sampleCount7)
+	a.selected.Add(sampleCount9)
 	tt.Frame()
-	from := a.cardAnchors[7].LayoutBounds()
-	target := a.cardAnchors[11].LayoutBounds()
+	from := a.cardAnchors[eighthIndex].LayoutBounds()
+	target := a.cardAnchors[testDIP11].LayoutBounds()
 	if from.Empty() || target.Empty() || !a.grid.LayoutBounds().Contains(from.Center()) {
-		t.Fatal("missing scrolled cells", from, target)
+		t.Fatal(msgMissingScrolledCells, from, target)
 	}
-	to := ui.Point{X: target.X + target.W - 20, Y: target.Center().Y}
-	tt.Drag(from.Center(), ui.Point{X: from.X + 20, Y: from.Center().Y})
+	to := ui.Point{X: target.X + target.W - testDIP20, Y: target.Center().Y}
+	tt.Drag(from.Center(), ui.Point{X: from.X + testDIP20, Y: from.Center().Y})
 	if a.busy.Peek() {
-		t.Fatal("dropping the selection back on its source must not regroup it")
+		t.Fatal(msgDroppingTheSelectionBackOnItsSource)
 	}
-	tt.Press(from.Center(), 0)
+	tt.Press(from.Center(), primaryPointerButton)
 	tt.MoveTo(to)
 	tt.Frame()
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "card-insertion-dark.png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCardInsertionDarkPng), tt.Image())
 	}
 	tt.Release(to)
 	run()
 	cards := a.filtered()
-	if cards[8].ID != 11 || cards[9].ID != 7 || cards[10].ID != 9 || !tt.HasExactText("Custom") {
-		t.Fatal(cards[8].ID, cards[9].ID, cards[10].ID, a.sortBy.Peek())
+	if cards[ninthIndex].ID != sampleID11 || cards[tenthIndex].ID != sampleID7 || cards[sampleCount10].ID != sampleID9 || !tt.HasExactText(sampleCustom) {
+		t.Fatal(cards[ninthIndex].ID, cards[tenthIndex].ID, cards[sampleCount10].ID, a.sortBy.Peek())
 	}
-	if moved := a.cardAnchors[7].LayoutBounds(); moved.Empty() || moved.Y != target.Y {
-		t.Fatal("grid jumped after reorder", moved, target)
+	if moved := a.cardAnchors[eighthIndex].LayoutBounds(); moved.Empty() || moved.Y != target.Y {
+		t.Fatal(msgGridJumpedAfterReorder, moved, target)
 	}
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "card-order-dark.png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCardOrderDarkPng), tt.Image())
 	}
 }
 
@@ -1078,22 +1114,22 @@ func TestDragAppOrderSaveFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	v.ctx = ctx
 	cancel()
-	r := a.cardAnchors[2].LayoutBounds()
-	tt.Drag(a.cardAnchors[3].LayoutBounds().Center(), ui.Point{X: r.X + 20, Y: r.Center().Y})
+	r := a.cardAnchors[thirdIndex].LayoutBounds()
+	tt.Drag(a.cardAnchors[fourthIndex].LayoutBounds().Center(), ui.Point{X: r.X + testDIP20, Y: r.Center().Y})
 	run()
-	if a.sortBy.Peek() != keyByAdded || len(a.customOrder.Peek()) != 0 || !tt.HasText(v.tr(keyAppOrderFailed)()) {
-		t.Fatal("failed save must keep the prior order and report the error", tt.Texts())
+	if a.sortBy.Peek() != keyByAdded || len(a.customOrder.Peek()) != emptyCount || !tt.HasText(v.tr(keyAppOrderFailed)()) {
+		t.Fatal(msgFailedSaveMustKeepThePriorOrder, tt.Texts())
 	}
 }
 
 func TestCategoryDragApp(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
-	to := categoryPoint(t, tt, "Tools")
-	tt.Press(categoryPoint(t, tt, testMotrix), 0)
+	to := categoryPoint(t, tt, sampleTools)
+	tt.Press(categoryPoint(t, tt, testMotrix), primaryPointerButton)
 	tt.MoveTo(to)
 	tt.Frame()
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "category-drag.png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCategoryDragPng), tt.Image())
 	}
 	tt.Release(to)
 	tt.Frame()
@@ -1101,28 +1137,28 @@ func TestCategoryDragApp(t *testing.T) {
 	check := func(id int64, count int) {
 		t.Helper()
 		entries, err := db.Library(t.Context())
-		if err != nil || entries[0].CategoryID != id || v.cards.Peek()[0].CategoryID != id || v.categories.count(2) != count {
-			t.Fatal(err, entries[0].CategoryID, v.cards.Peek()[0].CategoryID, v.categories.count(2))
+		if err != nil || entries[firstIndex].CategoryID != id || v.cards.Peek()[firstIndex].CategoryID != id || v.categories.count(sampleCount2) != count {
+			t.Fatal(err, entries[firstIndex].CategoryID, v.cards.Peek()[firstIndex].CategoryID, v.categories.count(sampleCount2))
 		}
 	}
-	check(2, 2)
+	check(sampleCount2, sampleCount2)
 	if v.categories.sortBy.Peek() != keyByAdded {
-		t.Fatal("moving to a category changed the sort")
+		t.Fatal(msgMovingToACategoryChangedTheSort)
 	}
 	click(t, tt, v.tr(keyUndoMove)())
 	run()
-	check(1, 1)
+	check(sampleCount1, sampleCount1)
 	tt.Drag(categoryPoint(t, tt, testMotrix), categoryPoint(t, tt, v.tr(keyUncategorized)()))
 	run()
-	check(0, 1)
+	check(sampleCount0, sampleCount1)
 }
 
 func TestCategoryAppearanceAndOrder(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
 	menu := func() {
-		tt.MoveTo(categoryPoint(t, tt, "Dev"))
+		tt.MoveTo(categoryPoint(t, tt, sampleDev))
 		tt.Frame()
-		click(t, tt, fmt.Sprintf(v.tr(keyCategoryMore)(), "Dev"))
+		click(t, tt, fmt.Sprintf(v.tr(keyCategoryMore)(), sampleDev))
 	}
 	menu()
 	before, ok := tt.Find(v.tr(keyCategoryAppearance)())
@@ -1132,66 +1168,66 @@ func TestCategoryAppearanceAndOrder(t *testing.T) {
 	tt.MoveTo(before.Center())
 	tt.Frame()
 	if after, _ := tt.Find(v.tr(keyCategoryAppearance)()); after != before {
-		t.Fatal("menu shifted", before, after)
+		t.Fatal(msgMenuShifted, before, after)
 	}
 	click(t, tt, v.tr(keyCategoryAppearance)())
 	click(t, tt, v.tr(keyCatTerminal)())
 	run()
 	click(t, tt, v.tr(keyCategoryTeal)())
 	run()
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "category-appearance.png"), tt.Image())
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCategoryAppearancePng), tt.Image())
 	}
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Frame()
 	menu()
 	click(t, tt, v.tr(keyCategoryDown)())
 	run()
 	list, err := db.Categories(t.Context())
-	if err != nil || list[1].Icon != iconTerminal || list[1].Color != "teal" || list[1].Name != "Dev" || list[1] != v.categories.list.Peek()[1] {
+	if err != nil || list[secondIndex].Icon != iconTerminal || list[secondIndex].Color != colorTeal || list[secondIndex].Name != sampleDev || list[secondIndex] != v.categories.list.Peek()[secondIndex] {
 		t.Fatal(list, err)
 	}
 	menu()
 	click(t, tt, v.tr(keyCategoryUp)())
 	run()
-	if v.categories.list.Peek()[0].ID != 1 {
-		t.Fatal("order not restored")
+	if v.categories.list.Peek()[firstIndex].ID != sampleID1 {
+		t.Fatal(msgOrderNotRestored)
 	}
 }
 
 func TestCategoryLongNameAndResize(t *testing.T) {
 	tt, v, _, run := categoryDBFixture(t)
-	name := strings.Repeat("测", library.MaxCategoryNameLength)
+	name := strings.Repeat(text测, library.MaxCategoryNameLength)
 	click(t, tt, v.tr(keyNewCategory)())
 	tt.Type(name)
-	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
 	run()
-	if v.categories.active.Peek() != 3 || !tt.HasText(v.tr(keyCategoryEmpty)()) {
+	if v.categories.active.Peek() != wantCount3 || !tt.HasText(v.tr(keyCategoryEmpty)()) {
 		t.Fatal(tt.Texts())
 	}
-	tt.Resize(820, 600)
+	tt.Resize(testDIP820, testDIP600)
 	tt.Frame()
 	click(t, tt, v.tr(keyAddApp)())
 	if !tt.HasExactText(name) {
-		t.Fatal("should default to active category", tt.Texts())
+		t.Fatal(msgShouldDefaultToActiveCategory, tt.Texts())
 	}
 	click(t, tt, name)
 	if !tt.HasText(v.tr(keyNewCategory)()) {
-		t.Fatal("expected add picker", tt.Texts())
+		t.Fatal(msgExpectedAddPicker, tt.Texts())
 	}
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Frame()
 	click(t, tt, v.tr(keyCancel)())
 	click(t, tt, v.tr(keyCategoryNav)())
-	click(t, tt, "Tools")
-	tt.Resize(1400, 850)
+	click(t, tt, sampleTools)
+	tt.Resize(testDIP1400, testDIP850)
 	tt.Frame()
-	if v.categories.active.Peek() != 2 || v.categories.popup.Peek() || !tt.HasExactText(testLocalSend) || tt.HasExactText(testMotrix) {
+	if v.categories.active.Peek() != wantCount2 || v.categories.popup.Peek() || !tt.HasExactText(testLocalSend) || tt.HasExactText(testMotrix) {
 		t.Fatal(tt.Texts())
 	}
 	v.categories.status.Set(keyAvailable)
 	tt.Frame()
-	if v.categories.count(1) != 3 || v.categories.count(2) != 1 || v.categories.count(allCategories) != 6 {
+	if v.categories.count(sampleCount1) != wantCount3 || v.categories.count(sampleCount2) != wantCount1 || v.categories.count(allCategories) != wantCount6 {
 		t.Fatal(v.categories.counts())
 	}
 }
@@ -1202,38 +1238,38 @@ func TestCategoryWriteFailure(t *testing.T) {
 	v.ctx = ctx
 	cancel()
 	click(t, tt, v.tr(keyNewCategory)())
-	tt.Type("Broken")
-	tt.KeyPress(0, ui.KeyEnter)
+	tt.Type(sampleBroken)
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
 	run()
 	list, err := db.Categories(t.Context())
-	if err != nil || len(list) != 2 || len(v.categories.list.Peek()) != 2 || !tt.HasText(v.tr(keyCategoryFailed)()) || v.categories.edit.Peek().name.Peek() != "Broken" {
+	if err != nil || len(list) != wantCount2 || len(v.categories.list.Peek()) != wantCount2 || !tt.HasText(v.tr(keyCategoryFailed)()) || v.categories.edit.Peek().name.Peek() != sampleBroken {
 		t.Fatal(err, list, tt.Texts())
 	}
 	click(t, tt, v.tr(keyCancel)())
-	tt.Drag(categoryPoint(t, tt, testMotrix), categoryPoint(t, tt, "Tools"))
+	tt.Drag(categoryPoint(t, tt, testMotrix), categoryPoint(t, tt, sampleTools))
 	run()
-	if v.cards.Peek()[0].CategoryID != 1 || !tt.HasText(v.tr(keyCategoryFailed)()) {
+	if v.cards.Peek()[firstIndex].CategoryID != sampleID1 || !tt.HasText(v.tr(keyCategoryFailed)()) {
 		t.Fatal(tt.Texts())
 	}
 }
 
 func TestCategoryAppearanceWriteFailure(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
-	click(t, tt, fmt.Sprintf(v.tr(keyCategoryEditIcon)(), "Tools"))
+	click(t, tt, fmt.Sprintf(v.tr(keyCategoryEditIcon)(), sampleTools))
 	ctx, cancel := context.WithCancel(t.Context())
 	v.ctx = ctx
 	cancel()
 	click(t, tt, v.tr(keyCategoryPurple)())
 	run()
 	list, err := db.Categories(t.Context())
-	if err != nil || list[1].Color != "" || v.categories.list.Peek()[1].Color != "" || !tt.HasText(v.tr(keyCategoryFailed)()) || !tt.HasText(v.tr(keyCategoryColor)()) {
+	if err != nil || list[secondIndex].Color != emptyString || v.categories.list.Peek()[secondIndex].Color != emptyString || !tt.HasText(v.tr(keyCategoryFailed)()) || !tt.HasText(v.tr(keyCategoryColor)()) {
 		t.Fatal(err, list, tt.Texts())
 	}
 }
 
 func TestCategoryDeleteFailure(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
-	tt.RightClickAt(categoryPoint(t, tt, "Dev"))
+	tt.RightClickAt(categoryPoint(t, tt, sampleDev))
 	tt.Frame()
 	click(t, tt, v.tr(keyDeleteCategory)())
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1242,7 +1278,7 @@ func TestCategoryDeleteFailure(t *testing.T) {
 	click(t, tt, v.tr(keyDeleteCategory)())
 	run()
 	list, err := db.Categories(t.Context())
-	if err != nil || len(list) != 2 || v.categories.removing.Peek().ID != 1 || !tt.HasText(v.tr(keyCategoryFailed)()) || v.categories.count(1) != 3 {
+	if err != nil || len(list) != wantCount2 || v.categories.removing.Peek().ID != sampleID1 || !tt.HasText(v.tr(keyCategoryFailed)()) || v.categories.count(sampleCount1) != wantCount3 {
 		t.Fatal(err, list, tt.Texts())
 	}
 }
@@ -1251,14 +1287,14 @@ func TestCategoryCardSubmenu(t *testing.T) {
 	tt, v, _, run := categoryDBFixture(t)
 	click(t, tt, fmt.Sprintf(v.tr(keyCategoryMore)(), testMotrix))
 	tt.MoveTo(categoryPoint(t, tt, v.tr(keyMoveToCategory)()))
-	tt.Advance(400 * time.Millisecond)
+	tt.Advance(testMilliseconds400 * time.Millisecond)
 	if !tt.HasText(v.tr(keyNewCategory)()) {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, "Tools")
+	click(t, tt, sampleTools)
 	run()
-	if v.cards.Peek()[0].CategoryID != 2 {
-		t.Fatal("submenu move failed")
+	if v.cards.Peek()[firstIndex].CategoryID != sampleID2 {
+		t.Fatal(msgSubmenuMoveFailed)
 	}
 }
 
@@ -1266,60 +1302,60 @@ func TestCategoryMenuKeyboard(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	tt.SetPreferences(ui.Preferences{ReduceTransparency: true, ReduceMotion: true})
 	tt.RightClickAt(categoryPoint(t, tt, testMotrix))
-	for range 4 {
-		tt.Key(0, ui.KeyDown)
+	for range sampleCount4 {
+		tt.Key(noModifiers, ui.KeyDown)
 	}
-	tt.Key(0, ui.KeyRight)
+	tt.Key(noModifiers, ui.KeyRight)
 	tt.Frame()
-	if !tt.Focused(v.categories.name(0)) || !tt.HasExactText("✓") {
-		t.Fatal("right arrow should open the categories on the first option")
+	if !tt.Focused(v.categories.name(sampleCount0)) || !tt.HasExactText(checkMark) {
+		t.Fatal(msgRightArrowShouldOpenTheCategoriesOn)
 	}
-	tt.Key(0, ui.KeyLeft)
+	tt.Key(noModifiers, ui.KeyLeft)
 	tt.Frame()
-	if !tt.Focused(v.tr(keyMoveToCategory)()) || tt.HasExactText("✓") {
-		t.Fatal("left arrow should return to the parent menu")
+	if !tt.Focused(v.tr(keyMoveToCategory)()) || tt.HasExactText(checkMark) {
+		t.Fatal(msgLeftArrowShouldReturnToTheParent)
 	}
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
 	if tt.HasText(v.tr(keyMoveToCategory)()) {
-		t.Fatal("escape should close the parent menu")
+		t.Fatal(msgEscapeShouldCloseTheParentMenu)
 	}
 }
 
 func TestCategoryIconDraft(t *testing.T) {
-	for _, w := range []float32{1180, 820} {
+	for _, w := range []float32{testDIP1180, testDIP820} {
 		tt, v, db, run := categoryDBFixture(t)
-		tt.Resize(w, 650)
+		tt.Resize(w, testDIP650)
 		tt.Frame()
-		if w == 820 {
+		if w == testDIP820 {
 			click(t, tt, v.tr(keyCategoryNav)())
 		}
 		click(t, tt, v.tr(keyNewCategory)())
-		tt.Type("Design")
+		tt.Type(sampleDesign)
 		click(t, tt, v.tr(keyCategoryAppearance)())
 		click(t, tt, v.tr(keyCatFocus)())
 		click(t, tt, v.tr(keyCategoryPink)())
-		if dir := os.Getenv(testStitchPreview); dir != "" {
-			savePreview(t, filepath.Join(dir, fmt.Sprintf("category-draft-%.0f.png", w)), tt.Image())
+		if dir := os.Getenv(testStitchPreview); dir != emptyString {
+			savePreview(t, filepath.Join(dir, fmt.Sprintf(fileCategoryDraft0FPng, w)), tt.Image())
 		}
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Frame()
 		if !tt.Focused(v.tr(keyCategoryName)()) {
-			t.Fatal(w, "focus not restored", tt.Texts())
+			t.Fatal(w, sampleFocusNotRestored, tt.Texts())
 		}
-		tt.KeyPress(0, ui.KeyEnter)
+		tt.KeyPress(sampleCount0, ui.KeyEnter)
 		run()
 		list, err := db.Categories(t.Context())
-		if err != nil || len(list) != 3 || list[2].Name != "Design" || list[2].Icon != iconFocus3 || list[2].Color != "pink" {
+		if err != nil || len(list) != wantCount3 || list[thirdIndex].Name != sampleDesign || list[thirdIndex].Icon != iconFocus3 || list[thirdIndex].Color != colorPink {
 			t.Fatal(w, list, err)
 		}
-		if w == 820 {
+		if w == testDIP820 {
 			click(t, tt, v.tr(keyCategoryNav)())
 		}
-		click(t, tt, fmt.Sprintf(v.tr(keyCategoryEditIcon)(), "Design"))
+		click(t, tt, fmt.Sprintf(v.tr(keyCategoryEditIcon)(), sampleDesign))
 		click(t, tt, v.tr(keyCategoryPurple)())
 		run()
-		if v.categories.list.Peek()[2].Color != "purple" || !tt.HasText(v.tr(keyCategoryIcon)()) {
+		if v.categories.list.Peek()[thirdIndex].Color != colorPurple || !tt.HasText(v.tr(keyCategoryIcon)()) {
 			t.Fatal(w, tt.Texts())
 		}
 	}
@@ -1332,54 +1368,201 @@ func TestCategoryCustomColor(t *testing.T) {
 	edit := func(value string) {
 		t.Helper()
 		click(t, tt, v.tr(keyCategoryCustomColor)())
-		click(t, tt, "Hex")
+		click(t, tt, sampleHex)
 		tt.Key(ui.Cmd, ui.KeyA)
 		tt.Type(value)
 		tt.Frame()
 	}
 	click(t, tt, v.tr(keyNewCategory)())
-	tt.Type("Studio")
+	tt.Type(sampleStudio)
 	click(t, tt, v.tr(keyCategoryAppearance)())
 	click(t, tt, v.tr(keyCatMusic)())
-	edit("#4b72c8d9")
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "category-custom-color.png"), tt.Image())
+	edit(sample4B72C8D9)
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCategoryCustomColorPng), tt.Image())
 	}
 	click(t, tt, v.tr(keyCategoryApplyColor)())
-	if v.categories.edit.Peek().item.Peek().Color != "#4B72C8D9" || v.categories.busy.Peek() {
-		t.Fatal("draft not updated", v.categories.edit.Peek().item.Peek())
+	if v.categories.edit.Peek().item.Peek().Color != sample4B72C8D9Upper || v.categories.busy.Peek() {
+		t.Fatal(msgDraftNotUpdated, v.categories.edit.Peek().item.Peek())
 	}
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Frame()
-	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
 	run()
 	check := func(want string) {
 		t.Helper()
 		list, err := db.Categories(t.Context())
-		if err != nil || len(list) != 3 || list[2].Name != "Studio" || list[2].Icon != "music-2" || list[2].Color != want || list[2] != v.categories.list.Peek()[2] {
+		if err != nil || len(list) != wantCount3 || list[thirdIndex].Name != sampleStudio || list[thirdIndex].Icon != iconMusic2 || list[thirdIndex].Color != want || list[thirdIndex] != v.categories.list.Peek()[thirdIndex] {
 			t.Fatal(err, list)
 		}
 	}
-	check("#4B72C8D9")
-	tt.Resize(820, 600)
+	check(sample4B72C8D9Upper)
+	tt.Resize(testDIP820, testDIP600)
 	tt.Frame()
 	click(t, tt, v.tr(keyCategoryNav)())
-	click(t, tt, fmt.Sprintf(v.tr(keyCategoryEditIcon)(), "Studio"))
-	edit("#ee7711")
-	if dir := os.Getenv(testStitchPreview); dir != "" {
-		savePreview(t, filepath.Join(dir, "category-custom-narrow.png"), tt.Image())
+	click(t, tt, fmt.Sprintf(v.tr(keyCategoryEditIcon)(), sampleStudio))
+	edit(sampleEe7711)
+	if dir := os.Getenv(testStitchPreview); dir != emptyString {
+		savePreview(t, filepath.Join(dir, fileCategoryCustomNarrowPng), tt.Image())
 	}
 	if v.categories.busy.Peek() {
-		t.Fatal("preview triggered a write")
+		t.Fatal(msgPreviewTriggeredAWrite)
 	}
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Frame()
-	check("#4B72C8D9")
-	edit("#ee7711")
+	check(sample4B72C8D9Upper)
+	edit(sampleEe7711)
 	click(t, tt, v.tr(keyCategoryApplyColor)())
 	run()
-	check("#EE7711")
+	check(sampleEE7711)
 	click(t, tt, v.tr(keyCategoryTeal)())
 	run()
-	check("teal")
+	check(colorTeal)
 }
+
+const (
+	cardCount3                                      = 3
+	cardCount6                                      = 6
+	cardCount7                                      = 7
+	cardCount24                                     = 24
+	cardCount120                                    = 120
+	fileCardInsertionDarkPng                        = "card-insertion-dark.png"
+	fileCardInsertionPng                            = "card-insertion.png"
+	fileCardOrderDarkPng                            = "card-order-dark.png"
+	fileCardOrderPng                                = "card-order.png"
+	fileCardSpacingPng                              = "card-spacing.png"
+	fileCategoryAppearancePng                       = "category-appearance.png"
+	fileCategoryCustomColorPng                      = "category-custom-color.png"
+	fileCategoryCustomNarrowPng                     = "category-custom-narrow.png"
+	fileCategoryDetailsPng                          = "category-details.png"
+	fileCategoryDraft0FPng                          = "category-draft-%.0f.png"
+	fileCategoryDragPng                             = "category-drag.png"
+	fileCategoryUndoPng                             = "category-undo.png"
+	fileDragDarkTPng                                = "drag-dark-%t.png"
+	msgAPendingWriteMustLeaveTheSelection           = "a pending write must leave the selection intact"
+	msgAnimationDidNotSettleBackIntoThe             = "animation did not settle back into the smart view"
+	msgAnimationExposedADuplicateInteractiveCard    = "animation exposed a duplicate interactive card"
+	msgCancelDidNotRestoreThePreviousRow            = "cancel did not restore the previous row"
+	msgCancelShouldClearTheBatchWithoutLeaving      = "cancel should clear the batch without leaving organize mode"
+	msgCancelShouldReturnToAppDetails               = "cancel should return to app details"
+	msgCardDNotMounted                              = "card %d not mounted"
+	msgCardPressShouldToggleSelection               = "card press should toggle selection"
+	msgCategoryMissing                              = "category missing"
+	msgCategoryMissingFromItsOwnCards               = "category missing from its own cards"
+	msgClosedTheAddForm                             = "closed the add form"
+	msgCustomOrderMenuShouldNotPromisePinning       = "custom order menu should not promise pinning"
+	msgDarkTDragBackgroundVisibleInD                = "dark=%t: drag background visible in %d/%d samples"
+	msgDarkTPreviewStoppedAtTheSidebar              = "dark=%t: preview stopped at the sidebar (%d changed pixels)"
+	msgDarkTScaleGDragCornerD                       = "dark=%t scale=%g: drag corner (%d,%d) has background %v"
+	msgDarkTScaleGMissingDragCard                   = "dark=%t scale=%g: missing drag card fill"
+	msgDraftNotUpdated                              = "draft not updated"
+	msgDragStoppedAtWindowEdge                      = "drag stopped at window edge"
+	msgDropAfterReEntryFailed                       = "drop after re-entry failed"
+	msgDropDidNotMatchThePreview                    = "drop did not match the preview"
+	msgDroppingTheSelectionBackOnItsSource          = "dropping the selection back on its source must not regroup it"
+	msgDuplicateErrorRemainedAfterEditing           = "duplicate error remained after editing"
+	msgDuplicateNameShouldReturnFocusToThe          = "duplicate name should return focus to the input"
+	msgEdgeScrollShouldMovePastTheOriginal          = "edge scroll should move past the original row without ending the drag"
+	msgEditingACategoryMovedTheFooter               = "editing a category moved the footer"
+	msgEditorLostFocusOrValidationDidNot            = "editor lost focus or validation did not reset"
+	msgEscapeDidNotCancelEdit                       = "escape did not cancel edit"
+	msgEscapeShouldCloseTheParentMenu               = "escape should close the parent menu"
+	msgExpectedAFilteredSelection                   = "expected a filtered selection"
+	msgExpectedAShrinkingMovingCard                 = "expected a shrinking, moving card"
+	msgExpectedAddPicker                            = "expected add picker"
+	msgExpectedCategoryPickerBeforeRemove           = "expected category picker before Remove"
+	msgExpectedEmptyValidation                      = "expected empty validation"
+	msgExpectedLengthValidation                     = "expected length validation"
+	msgExpectedNeighboringCardToBeMovingBefore      = "expected neighboring card to be moving before drop"
+	msgExpectedSaveAndCancelBelowTheField           = "expected save and cancel below the field"
+	msgExpectedTheCategoryFieldBeforeRemoveWith     = "expected the category field before Remove, with actions above"
+	msgFailedSaveMustKeepThePriorOrder              = "failed save must keep the prior order and report the error"
+	msgFailedWriteShouldLeaveTheCardSelected        = "failed write should leave the card selected with an error"
+	msgFinishChangedACategoryOrLeftA                = "finish changed a category or left a pending selection"
+	msgGridJumpedAfterReorder                       = "grid jumped after reorder"
+	msgHiddenSelection                              = "hidden selection"
+	msgInterruptedMoveJumped                        = "interrupted move jumped"
+	msgInterruptionShouldStopOnlyTheAnimation       = "interruption should stop only the animation"
+	msgLeftArrowShouldReturnToTheParent             = "left arrow should return to the parent menu"
+	msgLostGrabAtVV                                 = "lost grab at %v: %v"
+	msgMissingCategorySubmenu                       = "missing category submenu"
+	msgMissingCategoryValidation                    = "missing category validation"
+	msgMissingCommittedBatchCount                   = "missing committed batch count"
+	msgMissingConfirmation                          = "missing confirmation"
+	msgMissingContextMenu                           = "missing context menu"
+	msgMissingCrossRowMovement                      = "missing cross-row movement"
+	msgMissingDestinationOrAnimatedAnUnchangedEntry = "missing destination or animated an unchanged entry"
+	msgMissingRenameSelection                       = "missing rename selection"
+	msgMissingScrolledCells                         = "missing scrolled cells"
+	msgMissingStaggeredFlight                       = "missing staggered flight"
+	msgMissingWrite                                 = "missing write"
+	msgMovingToACategoryChangedTheSort              = "moving to a category changed the sort"
+	msgNeighborFailedToReturn                       = "neighbor failed to return"
+	msgNewCategoryWasNotAppliedInDetails            = "new category was not applied in details"
+	msgNoFlightToInterrupt                          = "no flight to interrupt"
+	msgNoOpOrCanceledDragRequestedA                 = "no-op or canceled drag requested a write"
+	msgOrderNotRestored                             = "order not restored"
+	msgOrderQVWantQV                                = "order %q %v, want %q %v"
+	msgOrganizeModeDidNotExit                       = "organize mode did not exit"
+	msgPickerShouldEditInsideTheAddForm             = "picker should edit inside the add form"
+	msgPreviewDidNotFollowThePointerWhile           = "preview did not follow the pointer while scrolling"
+	msgPreviewResetWhileSaving                      = "preview reset while saving"
+	msgPreviewTriggeredAWrite                       = "preview triggered a write"
+	msgReducedMotionDidNotShiftImmediately          = "reduced motion did not shift immediately"
+	msgReleaseOutsideShouldCancelTheDrag            = "release outside should cancel the drag"
+	msgRightArrowShouldOpenTheCategoriesOn          = "right arrow should open the categories on the first option"
+	msgSavedSlotDiffersFromThePreview               = "saved slot differs from the preview"
+	msgShortcutDidNotCreateTheCategory              = "shortcut did not create the category"
+	msgShortcutDidNotRenameTheCategory              = "shortcut did not rename the category"
+	msgShouldDefaultToActiveCategory                = "should default to active category"
+	msgSubmenuMoveFailed                            = "submenu move failed"
+	msgSubmittedRepositoryWhileCategoryDraftWasOpen = "submitted repository while category draft was open"
+	msgThreeLineDescriptionVMetadataV               = "three-line description %v, metadata %v"
+	msgUndoDuringFlight                             = "undo during flight"
+	msgUnexpectedCategoryLabelInAppDetails          = "unexpected category label in app details"
+	msgWidthDCategoryVShouldFollowLanguage          = "width %d: category %v should follow language %v"
+	msgWrongDestinationOrStaleSourceCategory        = "wrong destination or stale source category"
+	sample4B72C8D9                                  = "#4b72c8d9"
+	sample4B72C8D9Upper                             = "#4B72C8D9"
+	sampleBooks                                     = "Books"
+	sampleBroken                                    = "Broken"
+	sampleCardSpacingAfterThreeLinesAnAgentFriendly = "An agent-friendly proxy client for macOS and Windows, powered by sing-box and per-app routing, a JS scripting engine and more"
+	sampleCategory                                  = "category-"
+	sampleCategoryRenameEn                          = "category-rename-en"
+	sampleCheng5Linker                              = "cheng5/linker"
+	sampleContext                                   = "context"
+	sampleCross                                     = "cross"
+	sampleCustom                                    = "Custom"
+	sampleDesign                                    = "Design"
+	sampleDetailsBefore                             = "details-before-"
+	sampleDetailsEdit                               = "details-edit-"
+	sampleDetailsEditWide                           = "details-edit-wide"
+	sampleDevCategories                             = "dev"
+	sampleEE7711                                    = "#EE7711"
+	sampleEditor                                    = "editor"
+	sampleEe7711                                    = "#ee7711"
+	sampleFinish                                    = "finish"
+	sampleGrid                                      = "grid"
+	sampleHex                                       = "Hex"
+	sampleMenu                                      = "menu"
+	sampleMotion                                    = "motion-"
+	sampleNew                                       = "new"
+	sampleOrgProject                                = "org/project"
+	samplePicker                                    = "picker"
+	sampleReading                                   = "Reading"
+	sampleReduceMotion                              = "reduce motion"
+	sampleResize                                    = "resize"
+	sampleS                                         = "s"
+	sampleSelect                                    = "select"
+	sampleSlide                                     = "slide"
+	sampleSort                                      = "sort"
+	sampleStudio                                    = "Studio"
+	sampleSubmenu                                   = "submenu"
+	sampleTools2                                    = "Tools2"
+	sampleValidation                                = "validation"
+	sampleWork                                      = "Work"
+	text139                                         = "139"
+	text开发工具与实用程序测试分类                               = "开发工具与实用程序测试分类"
+	text效率工具                                        = "效率工具"
+	text测                                           = "测"
+)

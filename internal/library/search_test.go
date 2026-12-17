@@ -6,7 +6,7 @@ import (
 )
 
 func TestNameLengthByGrapheme(t *testing.T) {
-	for _, cluster := range []string{"e\u0301", "🇨🇳", "👨‍👩‍👧‍👦", "中"} {
+	for _, cluster := range []string{sampleEU0301, sampleTestNameLengthByGrapheme, sampleTestNameLengthByGraphemeSearch, text中} {
 		atLimit := strings.Repeat(cluster, MaxCategoryNameLength)
 		if CategoryNameTooLong(atLimit) || !CategoryNameTooLong(atLimit+cluster) {
 			t.Fatal(cluster)
@@ -14,12 +14,26 @@ func TestNameLengthByGrapheme(t *testing.T) {
 	}
 }
 func TestAbbreviationScope(t *testing.T) {
-	for _, s := range []string{"mx", "m----o-----x", "abc"} {
-		if abbreviated("motrix", s) {
+	for _, s := range []string{sampleMx, sampleMOX, sampleAbc} {
+		if abbreviated(sampleMotrix, s) {
 			t.Fatal(s)
 		}
 	}
-	if !abbreviated("motrix", "mtrx") || abbreviated("maaaaaotrix", "mtrx") {
-		t.Fatal("gap limit")
+	if !abbreviated(sampleMotrix, sampleMtrx) || abbreviated(sampleMaaaaaotrix, sampleMtrx) {
+		t.Fatal(msgGapLimit)
 	}
 }
+
+const (
+	msgGapLimit                          = "gap limit"
+	sampleAbc                            = "abc"
+	sampleEU0301                         = "e\u0301"
+	sampleMOX                            = "m----o-----x"
+	sampleMaaaaaotrix                    = "maaaaaotrix"
+	sampleMotrix                         = "motrix"
+	sampleMtrx                           = "mtrx"
+	sampleMx                             = "mx"
+	sampleTestNameLengthByGrapheme       = "🇨🇳"
+	sampleTestNameLengthByGraphemeSearch = "👨‍👩‍👧‍👦"
+	text中                                = "中"
+)

@@ -12,12 +12,12 @@ func TestStaticProjectSVG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if img.Bounds().Dx() != 128 || img.Bounds().Dy() != 128 {
+	if img.Bounds().Dx() != testDIP128 || img.Bounds().Dy() != testDIP128 {
 		t.Fatal(img.Bounds())
 	}
-	_, _, _, a := img.At(64, 64).RGBA()
-	_, _, _, b := img.At(0, 0).RGBA()
-	if a == 0 || b != 0 {
+	_, _, _, a := img.At(testDIP64, testDIP64).RGBA()
+	_, _, _, b := img.At(sampleCount0, sampleCount0).RGBA()
+	if a == wantCount0 || b != wantCount0 {
 		t.Fatal(msgLostShapeOrTransparency)
 	}
 	for _, part := range []string{

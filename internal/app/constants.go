@@ -68,3 +68,20 @@ const (
 	themeLight     = "theme_light"
 	themeSystem    = "theme_system"
 )
+
+// Shared values
+const (
+	emptyCount      = 0
+	firstIndex      = 0
+	gibShift        = 30
+	indexStep       = 1
+	initialRevision = 0
+	lastIndexOffset = 1
+	privateDirMode  = 0700
+	privateFileMode = 0600
+	signalBuffer    = 1
+	singleItem      = 1
+	unsetID         = 0
+)
+
+const githubHost = "github.com"

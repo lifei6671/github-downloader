@@ -11,11 +11,11 @@ import (
 // artwork and the darker card actions.
 type menuGlass struct{}
 
-func (menuGlass) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
+func (menuGlass) PaintMaterial(p *ui.Painter, r ui.Rect, radii [cornerCount]float32) {
 	tint := p.Theme().Resolve(menuTint)
 	if pref := p.Preferences(); !pref.ReduceTransparency && !pref.HighContrast {
-		glass.Blur{Radius: 16}.PaintMaterial(p, r, radii)
-		tint = tint.Alpha(.75)
+		glass.Blur{Radius: dip16}.PaintMaterial(p, r, radii)
+		tint = tint.Alpha(ratio0p75)
 	}
 	p.FillRadii(r, radii, tint)
 }
@@ -24,15 +24,15 @@ var (
 	menuTint      = pair(whiteHex, hex212733)
 	menuEdge      = pair(hex15203B24, hexFFFFFF27)
 	menuHighlight = s.Background(pair(hex0000000E, hexFFFFFF16))
-	menuPanel     = s.Of(s.MinWidth(172), s.MaxWidth(360), s.Padding(6), s.Radius(17),
+	menuPanel     = s.Of(s.MinWidth(dip172), s.MaxWidth(dip360), s.Padding(dip6), s.Radius(dip17),
 		hairline, s.BorderColor(menuEdge),
 		s.Shadow(
-			s.BoxShadow{Y: 2, Blur: 5, Color: pair(hex0B173111, hex00000034)},
-			s.BoxShadow{Y: 9, Blur: 26, Spread: -4, Color: pair(hex0B173118, hex00000050)},
-			s.BoxShadow{Inset: true, Y: 1, Color: pair(hexFFFFFFDF, hexFFFFFF16)}))
-	menuItemStyle = s.Of(bodyStyle, s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(9),
-		s.Padding(0, 10), s.MinHeight(33), s.Shrink(0), s.Radius(11), s.TextColor(s.Palette.Text),
-		s.Focused(menuHighlight), s.Disabled(s.Opacity(.5)))
+			s.BoxShadow{Y: dip2, Blur: dip5, Color: pair(hex0B173111, hex00000034)},
+			s.BoxShadow{Y: dip9, Blur: dip26, Spread: -dip4, Color: pair(hex0B173118, hex00000050)},
+			s.BoxShadow{Inset: true, Y: dip1, Color: pair(hexFFFFFFDF, hexFFFFFF16)}))
+	menuItemStyle = s.Of(bodyStyle, s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(dip9),
+		s.Padding(dip0, dip10), s.MinHeight(dip33), s.Shrink(dip0), s.Radius(dip11), s.TextColor(s.Palette.Text),
+		s.Focused(menuHighlight), s.Disabled(s.Opacity(ratio0p5)))
 )
 
 func glassMenuPanel(panel ui.Element) ui.Element {
@@ -41,13 +41,13 @@ func glassMenuPanel(panel ui.Element) ui.Element {
 
 func libraryMenu(m *ui.MenuParts, build func(*ui.MenuParts), placement ...ui.Placement) {
 	m.Popup(func(panel ui.Element) {
-		glassMenuPanel(panel).Style(s.Overflow(s.Scroll))
+		menuScroll(glassMenuPanel(panel)).Style(s.Overflow(s.Scroll))
 		build(m)
 	}, placement...)
 }
 
 func menuCheck() {
-	ui.Text("✓").Style(s.TextColor(accentText), s.Shrink(0))
+	ui.Text(checkMark).Style(s.TextColor(accentText), s.Shrink(dip0))
 }
 
 func selectKey(v *desktopShell, selected *ui.Signal[string], keys []string, label string) {
@@ -56,9 +56,9 @@ func selectKey(v *desktopShell, selected *ui.Signal[string], keys []string, labe
 
 func choiceTrigger[T comparable](v *desktopShell, selected *ui.Signal[T], label string, text func(T) string) *ui.SelectParts[T] {
 	sel := ui.SelectBase(selected)
-	sel.Trigger.Label(v.tr(label)).Style(controlStyle, hairline, s.Background(panelColor), s.Height(36), s.Radius(10), s.Padding(0, 12), s.Gap(8), s.Shrink(0)).Children(func() {
-		ui.Text(func() string { return text(selected.Get()) }).Style(s.SingleLine(true), s.FontSize(12))
-		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+	sel.Trigger.Label(v.tr(label)).Style(controlStyle, hairline, s.Background(panelColor), s.Height(dip36), s.Radius(dip10), s.Padding(dip0, dip12), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
+		ui.Text(func() string { return text(selected.Get()) }).Style(s.SingleLine(true), s.FontSize(fontSize12))
+		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(s.Palette.TextMuted))
 	})
 	return sel
 }
@@ -71,21 +71,21 @@ func choiceSelect[T comparable](v *desktopShell, selected *ui.Signal[T], keys []
 
 func choicePopup[T comparable](sel *ui.SelectParts[T], keys []T, text func(T) string, current func() T) {
 	sel.Popup(func(panel ui.Element) {
-		glassMenuPanel(panel).Style(s.Overflow(s.Scroll))
+		menuScroll(glassMenuPanel(panel)).Style(s.Overflow(s.Scroll))
 		for _, key := range keys {
 			label := func() string { return text(key) }
 			sel.Item(key).Label(label).Style(menuItemStyle).Children(func() {
-				ui.Text(label).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				ui.Text(label).Style(s.Grow(flexUnit), s.MinWidth(dip0), s.SingleLine(true))
 				ui.Show(func() bool { return current() == key }, menuCheck)
 			})
 		}
-	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 5})
+	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: dip5})
 }
 
 func menuRow(row ui.Element, label, icon string, ink s.Color) ui.Element {
 	return row.Label(label).Style(menuItemStyle).Children(func() {
-		ui.Icon(icons.Must(icon)).Style(s.Width(16), s.Height(16), s.Shrink(0), s.TextColor(ink))
-		ui.Text(label).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		ui.Icon(icons.Must(icon)).Style(s.Width(dip16), s.Height(dip16), s.Shrink(dip0), s.TextColor(ink))
+		ui.Text(label).Style(s.Grow(flexUnit), s.MinWidth(dip0), s.SingleLine(true))
 	})
 }
 
@@ -99,7 +99,11 @@ func menuDelete(m *ui.MenuParts, label string) ui.Element {
 
 func menuDivider(m *ui.MenuParts) {
 	// Keep the half-DIP stroke visible even when layout snaps to whole pixels.
-	m.Separator().Style(s.Height(1), s.Margin(5, 9), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
-		p.StrokePath(new(ui.Path).MoveTo(r.X, r.Y+.5).LineTo(r.X+r.W, r.Y+.5), .5, p.Theme().Resolve(menuEdge))
+	m.Separator().Style(s.Height(dip1), s.Margin(dip5, dip9), s.Shrink(dip0)).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.StrokePath(new(ui.Path).MoveTo(r.X, r.Y+hairlineWidth).LineTo(r.X+r.W, r.Y+hairlineWidth), hairlineWidth, p.Theme().Resolve(menuEdge))
 	})
 }
+
+const (
+	checkMark = "✓"
+)

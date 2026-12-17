@@ -26,30 +26,30 @@ func TestLocalAnswersRespectOwnerTTLAndTUNBoundary(t *testing.T) {
 	now := time.Now()
 	q := dnsmessage.Question{Name: dnsmessage.MustNewName(testGithubCom), Class: dnsmessage.ClassINET, Type: dnsmessage.TypeA}
 	name := dnsmessage.MustNewName(testAliasExample)
-	h := dnsmessage.ResourceHeader{Name: name, Class: q.Class, Type: q.Type, TTL: 300}
+	h := dnsmessage.ResourceHeader{Name: name, Class: q.Class, Type: q.Type, TTL: sampleCount300}
 	m := dnsmessage.Message{Header: dnsmessage.Header{Response: true}, Questions: []dnsmessage.Question{q}, Answers: []dnsmessage.Resource{
-		{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: dnsmessage.TypeCNAME, TTL: 27}, Body: &dnsmessage.CNAMEResource{CNAME: name}},
-		{Header: h, Body: &dnsmessage.AResource{A: [4]byte{8, 8, 8, 8}}},
-		{Header: h, Body: &dnsmessage.AResource{A: [4]byte{198, 18, 0, 5}}},
-		{Header: h, Body: &dnsmessage.AResource{A: [4]byte{10, 0, 0, 5}}},
-		{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(testOtherExample), Class: q.Class, Type: q.Type, TTL: 1}, Body: &dnsmessage.AResource{A: [4]byte{1, 1, 1, 1}}},
+		{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: dnsmessage.TypeCNAME, TTL: sampleCount27}, Body: &dnsmessage.CNAMEResource{CNAME: name}},
+		{Header: h, Body: &dnsmessage.AResource{A: netip.MustParseAddr(test8888).As4()}},
+		{Header: h, Body: &dnsmessage.AResource{A: netip.MustParseAddr(tunDNSAnswer).As4()}},
+		{Header: h, Body: &dnsmessage.AResource{A: netip.MustParseAddr(privateDNSAnswer).As4()}},
+		{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(testOtherExample), Class: q.Class, Type: q.Type, TTL: sampleCount1}, Body: &dnsmessage.AResource{A: netip.MustParseAddr(test1111).As4()}},
 	}}
 	got, err := answerCandidates(m, q, now, DoHAli)
-	if err != nil || len(got) != 1 || got[0].ip != test8888 || got[0].until.Sub(now) != 27*time.Second {
+	if err != nil || len(got) != singleItem || got[firstIndex].ip != test8888 || got[firstIndex].until.Sub(now) != testSeconds27*time.Second {
 		t.Fatal(got, err)
 	}
 	got = mergeCandidates(got, localCandidate{testFfff8888, systemOther, now.Add(time.Hour)})
 	got = mergeCandidates(got, localCandidate{test2606470047001111, systemOther, now.Add(time.Hour)})
 	got = mergeCandidates(got, localCandidate{testFfff1981944, systemOther, now.Add(time.Hour)})
-	if len(got) != 2 || got[0].until.Sub(now) != 27*time.Second {
+	if len(got) != wantCount2 || got[firstIndex].until.Sub(now) != testSeconds27*time.Second {
 		t.Fatal(got)
 	}
-	m.Answers[0].Header.TTL = 0
+	m.Answers[firstIndex].Header.TTL = sampleCount0
 	if _, err := answerCandidates(m, q, now, DoHAli); err == nil {
 		t.Fatal(msgAcceptedExpiredAlias)
 	}
-	m.Answers[0].Header.TTL = 30
-	m.Answers[0].Body = &dnsmessage.CNAMEResource{CNAME: q.Name}
+	m.Answers[firstIndex].Header.TTL = sampleCount30
+	m.Answers[firstIndex].Body = &dnsmessage.CNAMEResource{CNAME: q.Name}
 	if _, err := answerCandidates(m, q, now, DoHAli); err == nil {
 		t.Fatal(msgCycle)
 	}
@@ -61,8 +61,8 @@ func TestLocalAnswersRespectOwnerTTLAndTUNBoundary(t *testing.T) {
 
 func TestLocalChoiceRequiresTwoWinsAndRespectsExpiry(t *testing.T) {
 	now := time.Now()
-	old := LocalChoice{IP: test8888, Until: now.Add(time.Minute), Samples: []time.Duration{time.Second, 100 * time.Millisecond, 90 * time.Millisecond}}
-	r := trial{LocalResult: LocalResult{State: codeLocalVerified, Choice: LocalChoice{IP: test1111, Samples: []time.Duration{80 * time.Millisecond}, Until: now.Add(time.Minute)}}}
+	old := LocalChoice{IP: test8888, Until: now.Add(time.Minute), Samples: []time.Duration{time.Second, testMilliseconds100 * time.Millisecond, testMilliseconds90 * time.Millisecond}}
+	r := trial{LocalResult: LocalResult{State: codeLocalVerified, Choice: LocalChoice{IP: test1111, Samples: []time.Duration{testMilliseconds80 * time.Millisecond}, Until: now.Add(time.Minute)}}}
 	pick, win := pickChoice(old, r, emptyString, now)
 	if pick.IP != old.IP || win != r.Choice.IP {
 		t.Fatal(pick, win)
@@ -70,7 +70,7 @@ func TestLocalChoiceRequiresTwoWinsAndRespectsExpiry(t *testing.T) {
 	if p, _ := pickChoice(old, r, win, now); p.IP != r.Choice.IP {
 		t.Fatal(p)
 	}
-	r.Choice.Samples[0] = 81 * time.Millisecond
+	r.Choice.Samples[firstIndex] = testMilliseconds81 * time.Millisecond
 	if p, _ := pickChoice(old, r, win, now); p.IP != old.IP {
 		t.Fatal(p)
 	}
@@ -108,19 +108,19 @@ func TestLocalSelectionPublishesOnlyVerifiedPublicRoutes(t *testing.T) {
 		t.Error(msgMustReuseAPIObservation)
 		return nil, errors.New(testUnexpectedDial)
 	}
-	s.record(Observation{Host: host, IP: test1111, Status: 200, Duration: 40 * time.Millisecond})
-	s.record(Observation{Host: host, IP: test8888, Status: 200, Duration: time.Millisecond, Diagnostic: true})
-	count := 0
+	s.record(Observation{Host: host, IP: test1111, Status: http.StatusOK, Duration: testMilliseconds40 * time.Millisecond})
+	s.record(Observation{Host: host, IP: test8888, Status: http.StatusOK, Duration: time.Millisecond, Diagnostic: true})
+	count := sampleCount0
 	err = s.SelectLocal(t.Context(), DoHSelection{}, func(r LocalResult) {
 		count++
-		if r.Host == host && (len(r.Verified) != 1 || r.Verified[0].IP != test1111) {
-			t.Error("only the real API observation qualifies", r)
+		if r.Host == host && (len(r.Verified) != singleItem || r.Verified[firstIndex].IP != test1111) {
+			t.Error(msgOnlyTheRealAPIObservationQualifies, r)
 		}
 		if !r.TUN {
 			t.Error(r)
 		}
 	})
-	if err != nil || count != 5 {
+	if err != nil || count != wantCount5 {
 		t.Fatal(err, count)
 	}
 	if err = h.Override(t.Context(), host, []string{test9999}); err != nil {
@@ -130,11 +130,11 @@ func TestLocalSelectionPublishesOnlyVerifiedPublicRoutes(t *testing.T) {
 		t.Fatal(got)
 	}
 	var saved map[string]LocalChoice
-	if err = db.Get(t.Context(), localKey, &saved); err != nil || len(saved) != 1 || saved[host].IP != test1111 || time.Until(saved[host].Until) > 30*time.Minute {
+	if err = db.Get(t.Context(), localKey, &saved); err != nil || len(saved) != singleItem || saved[host].IP != test1111 || time.Until(saved[host].Until) > testMinutes30*time.Minute {
 		t.Fatal(saved, err)
 	}
 	next := s.NextSelectionStart()
-	if !next.After(time.Now()) || time.Until(next) > 30*time.Second {
+	if !next.After(time.Now()) || time.Until(next) > testSeconds30*time.Second {
 		t.Fatal(next)
 	}
 	if err := s.SelectLocal(t.Context(), DoHSelection{}, nil); !errors.Is(err, ErrSelectionCooldown) || s.NextSelectionStart() != next || s.localIP(host) != test1111 {
@@ -150,7 +150,7 @@ func TestLocalSelectionPublishesOnlyVerifiedPublicRoutes(t *testing.T) {
 	if err = s.CheckLocalNetwork(t.Context()); err != nil || s.localIP(host) != emptyString {
 		t.Fatal(msgStaleNetwork, err)
 	}
-	if err = db.Get(t.Context(), localKey, &saved); err != nil || len(saved) != 0 {
+	if err = db.Get(t.Context(), localKey, &saved); err != nil || len(saved) != emptyCount {
 		t.Fatal(err, saved)
 	}
 	if h.Preferred(host) != test9999 {
@@ -176,8 +176,8 @@ func TestLocalNetworkRevokesAlternativesAfterRouteExpiry(t *testing.T) {
 	s := New(h, false)
 	defer s.Close()
 	s.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, nil }
-	s.record(Observation{Host: apiHost, IP: test8888, Status: 200, Duration: time.Millisecond})
-	s.record(Observation{Host: apiHost, IP: test1111, Status: 200, Duration: 2 * time.Millisecond})
+	s.record(Observation{Host: apiHost, IP: test8888, Status: http.StatusOK, Duration: time.Millisecond})
+	s.record(Observation{Host: apiHost, IP: test1111, Status: http.StatusOK, Duration: testMilliseconds2 * time.Millisecond})
 	if err := s.SelectLocal(t.Context(), DoHSelection{}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -190,19 +190,19 @@ func TestLocalNetworkRevokesAlternativesAfterRouteExpiry(t *testing.T) {
 	if err := s.CheckLocalNetwork(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.LocalChoices(); got == nil || len(got) != 0 {
-		t.Fatal("expiry should leave only manual alternatives", got)
+	if got := s.LocalChoices(); got == nil || len(got) != emptyCount {
+		t.Fatal(msgExpiryShouldLeaveOnlyManualAlternatives, got)
 	}
 	s.local.fingerprint = testPreviousNetwork
 	if err := s.CheckLocalNetwork(t.Context()); err != nil || s.LocalChoices() != nil {
-		t.Fatal("network change should revoke all alternatives", err)
+		t.Fatal(msgNetworkChangeShouldRevokeAllAlternatives, err)
 	}
 }
 
 func TestLocalAPITLSAloneIsNotAUsableCandidate(t *testing.T) {
 	cert, pool := testCertificate(t, apiHost)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Error("unexpected API request")
+		t.Error(msgUnexpectedAPIRequest)
 	}))
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	server.StartTLS()
@@ -216,7 +216,7 @@ func TestLocalAPITLSAloneIsNotAUsableCandidate(t *testing.T) {
 	}
 	snap := HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{apiHost: {test8888}}}
 	r := s.selectHost(t.Context(), apiHost, snap, nil, time.Time{}, LocalChoice{}, nil, false)
-	if r.State != codeLocalPending || len(r.Verified) != 0 || r.Choice.IP != "" {
+	if r.State != codeLocalPending || len(r.Verified) != emptyCount || r.Choice.IP != emptyString {
 		t.Fatal(r)
 	}
 }
@@ -235,9 +235,9 @@ func TestArchiveOnlyForDiagnostics(t *testing.T) {
 		if req.Method != http.MethodHead || req.URL.Host != ArchiveHost {
 			t.Error(req.URL)
 		}
-		return &http.Response{StatusCode: 302, Body: http.NoBody}, nil
+		return &http.Response{StatusCode: http.StatusFound, Body: http.NoBody}, nil
 	})
-	if c := s.CompareEndpoint(t.Context(), ArchiveHost); c.Status != 302 {
+	if c := s.CompareEndpoint(t.Context(), ArchiveHost); c.Status != http.StatusFound {
 		t.Fatal(c)
 	}
 }
@@ -247,7 +247,7 @@ func TestLocalDoHAddressFamilies(t *testing.T) {
 		for _, ipv6 := range []bool{false, true} {
 			s := New(nil, false)
 			s.lookup = func(_ context.Context, family, _ string) ([]netip.Addr, error) {
-				if (family == "ip") != ipv6 {
+				if (family == lookupNetworkIP) != ipv6 {
 					t.Fatal(family)
 				}
 				return nil, nil
@@ -257,7 +257,7 @@ func TestLocalDoHAddressFamilies(t *testing.T) {
 			var mu sync.Mutex
 			var types []dnsmessage.Type
 			client := &http.Client{Transport: diagnosticTransport(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Host != providers[name].host || req.URL.Path != "/dns-query" || req.Method != http.MethodPost {
+				if req.URL.Host != providers[name].host || req.URL.Path != dohPath || req.Method != http.MethodPost {
 					t.Error(req.URL)
 					return nil, errAnswer
 				}
@@ -265,26 +265,26 @@ func TestLocalDoHAddressFamilies(t *testing.T) {
 				req.Body.Close()
 				var m dnsmessage.Message
 				if err != nil || m.Unpack(data) != nil {
-					t.Error("invalid query")
+					t.Error(msgInvalidQuery)
 					return nil, errAnswer
 				}
-				q := m.Questions[0]
+				q := m.Questions[firstIndex]
 				mu.Lock()
 				types = append(types, q.Type)
 				mu.Unlock()
 				m.Response = true
-				var body dnsmessage.ResourceBody = &dnsmessage.AResource{A: [4]byte{8, 8, 8, 8}}
+				var body dnsmessage.ResourceBody = &dnsmessage.AResource{A: netip.MustParseAddr(test8888).As4()}
 				if q.Type == dnsmessage.TypeAAAA {
 					body = &dnsmessage.AAAAResource{AAAA: v6.As16()}
 				}
-				m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type, TTL: 60}, Body: body}}
+				m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type, TTL: sampleCount60}, Body: body}}
 				reply, err := m.Pack()
 				if err != nil {
 					return nil, err
 				}
-				return &http.Response{StatusCode: 200, Header: http.Header{headerContentType: {dnsMediaType}}, Body: io.NopCloser(bytes.NewReader(reply))}, nil
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{headerContentType: {dnsMediaType}}, Body: io.NopCloser(bytes.NewReader(reply))}, nil
 			})}
-			obs := []Observation{{Host: githubHost, IP: test8888, At: now, Status: 200, Duration: 40 * time.Millisecond}, {Host: githubHost, IP: v6.String(), At: now, Status: 200, Duration: 10 * time.Millisecond}}
+			obs := []Observation{{Host: githubHost, IP: test8888, At: now, Status: http.StatusOK, Duration: testMilliseconds40 * time.Millisecond}, {Host: githubHost, IP: v6.String(), At: now, Status: http.StatusOK, Duration: testMilliseconds10 * time.Millisecond}}
 			r := s.selectHost(t.Context(), githubHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, []*dohResolver{{providers[name], client}}, ipv6)
 			s.Close()
 			want, queries := test8888, []dnsmessage.Type{dnsmessage.TypeA}
@@ -306,7 +306,7 @@ func TestLocalDoHSlowIPv4DoesNotBlockIPv6(t *testing.T) {
 	s.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, nil }
 	p := providers[DoHCloudflare]
 	client := p.newClient()
-	if client.Timeout != 5*time.Second {
+	if client.Timeout != testSeconds5*time.Second {
 		t.Fatal(client.Timeout)
 	}
 	v6 := netip.MustParseAddr(test2606470047001111)
@@ -318,27 +318,27 @@ func TestLocalDoHSlowIPv4DoesNotBlockIPv6(t *testing.T) {
 		if err != nil || m.Unpack(data) != nil {
 			return nil, errAnswer
 		}
-		q := m.Questions[0]
+		q := m.Questions[firstIndex]
 		if q.Type == dnsmessage.TypeA {
 			select {
 			case <-started:
 			case <-req.Context().Done():
-				t.Error("AAAA was blocked by the A query")
+				t.Error(msgAAAAWasBlockedByTheAQuery)
 			}
 			return nil, context.DeadlineExceeded
 		}
 		close(started)
 		m.Response = true
-		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type, TTL: 60}, Body: &dnsmessage.AAAAResource{AAAA: v6.As16()}}}
+		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type, TTL: sampleCount60}, Body: &dnsmessage.AAAAResource{AAAA: v6.As16()}}}
 		reply, err := m.Pack()
 		if err != nil {
 			return nil, err
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{headerContentType: {dnsMediaType}}, Body: io.NopCloser(bytes.NewReader(reply))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{headerContentType: {dnsMediaType}}, Body: io.NopCloser(bytes.NewReader(reply))}, nil
 	})
-	obs := []Observation{{Host: iconHost, IP: v6.String(), At: time.Now(), Status: 200, Duration: time.Millisecond}}
+	obs := []Observation{{Host: iconHost, IP: v6.String(), At: time.Now(), Status: http.StatusOK, Duration: time.Millisecond}}
 	r := s.selectHost(t.Context(), iconHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, []*dohResolver{{p, client}}, true)
-	if len(r.Lookups) != 2 || r.Lookups[0].Reason != "local_timeout" || r.Lookups[1].Answers != 1 || r.Choice.IP != v6.String() || !r.DoHFailed {
+	if len(r.Lookups) != wantCount2 || r.Lookups[firstIndex].Reason != reasonTimeout || r.Lookups[secondIndex].Answers != wantCount1 || r.Choice.IP != v6.String() || !r.DoHFailed {
 		t.Fatal(r)
 	}
 }
@@ -352,8 +352,8 @@ func TestLocalDoHLeavesRoomForForegroundRequests(t *testing.T) {
 		var blocked atomic.Int32
 		client := &http.Client{Transport: diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 			defer req.Body.Close()
-			blocked.Add(1)
-			defer blocked.Add(-1)
+			blocked.Add(singleIncrement)
+			defer blocked.Add(-singleIncrement)
 			<-req.Context().Done()
 			return nil, req.Context().Err()
 		})}
@@ -366,8 +366,8 @@ func TestLocalDoHLeavesRoomForForegroundRequests(t *testing.T) {
 			wg.Go(func() { s.queryFamilies(ctx, host, resolvers, true) })
 		}
 		synctest.Wait()
-		if n := blocked.Load(); n < 2 || n > maxDoHRequests {
-			t.Fatalf("unexpected number of concurrent DoH requests: %d", n)
+		if n := blocked.Load(); n < wantCount2 || n > maxDoHRequests {
+			t.Fatalf(msgUnexpectedNumberOfConcurrentDoHRequestsD, n)
 		}
 		s.client.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 			return budgetResponse(req, http.StatusOK), nil
@@ -388,27 +388,27 @@ func TestLocalDoHLeavesRoomForForegroundRequests(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			if elapsed := time.Since(start); elapsed != 0 {
-				t.Fatalf("foreground request to %s waited %v for DoH", req.URL.Host, elapsed)
+			if elapsed := time.Since(start); elapsed != wantCount0 {
+				t.Fatalf(msgForegroundRequestToSWaitedVFor, req.URL.Host, elapsed)
 			}
 		}
 		cancel()
 		wg.Wait()
-		if elapsed := time.Since(start); elapsed != 0 {
-			t.Fatalf("canceling queued DoH requests took %v", elapsed)
+		if elapsed := time.Since(start); elapsed != wantCount0 {
+			t.Fatalf(msgCancelingQueuedDoHRequestsTookV, elapsed)
 		}
-		if len(s.budget.doh) != 0 {
-			t.Fatal("canceled queries retained DoH slots")
+		if len(s.budget.doh) != emptyCount {
+			t.Fatal(msgCanceledQueriesRetainedDoHSlots)
 		}
 
 		// One dual-stack batch has more questions than available slots.
 		// Waiting in the queue must not restart the five-second deadline.
 		results := s.queryFamilies(t.Context(), githubHost, resolvers, true)
-		if len(results) != 6 || time.Since(start) != dohTimeout {
-			t.Fatalf("got %d results after %v", len(results), time.Since(start))
+		if len(results) != wantCount6 || time.Since(start) != dohTimeout {
+			t.Fatalf(msgGotDResultsAfterV, len(results), time.Since(start))
 		}
 		for _, r := range results {
-			if r.lookup.Reason != "local_timeout" {
+			if r.lookup.Reason != reasonTimeout {
 				t.Fatal(r.lookup)
 			}
 		}
@@ -419,7 +419,7 @@ func TestLocalMultipleResolvers(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
 	s.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, nil }
-	called := make(chan string, 3)
+	called := make(chan string, sampleCount3)
 	client := &http.Client{Transport: diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		called <- req.URL.Host
 		defer req.Body.Close()
@@ -431,33 +431,33 @@ func TestLocalMultipleResolvers(t *testing.T) {
 		if err != nil || m.Unpack(data) != nil {
 			return nil, errAnswer
 		}
-		q := m.Questions[0]
+		q := m.Questions[firstIndex]
 		m.Response = true
-		ttl := uint32(150)
+		ttl := uint32(sampleCount150)
 		if req.URL.Host == providers[DoHGoogle].host {
-			ttl = 45
+			ttl = sampleCount45
 		}
-		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type, TTL: ttl}, Body: &dnsmessage.AResource{A: [4]byte{8, 8, 8, 8}}}}
+		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type, TTL: ttl}, Body: &dnsmessage.AResource{A: netip.MustParseAddr(test8888).As4()}}}
 		reply, err := m.Pack()
 		if err != nil {
 			return nil, err
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{headerContentType: {dnsMediaType}}, Body: io.NopCloser(bytes.NewReader(reply))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{headerContentType: {dnsMediaType}}, Body: io.NopCloser(bytes.NewReader(reply))}, nil
 	})}
 	var resolvers []*dohResolver
 	for _, name := range DoHProviders() {
 		resolvers = append(resolvers, &dohResolver{providers[name], client})
 	}
 	now := time.Now()
-	obs := []Observation{{Host: githubHost, IP: test8888, At: now, Status: 200, Duration: time.Millisecond}}
+	obs := []Observation{{Host: githubHost, IP: test8888, At: now, Status: http.StatusOK, Duration: time.Millisecond}}
 	r := s.selectHost(t.Context(), githubHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, resolvers, false)
-	if len(called) != 3 || !r.DoHFailed || r.State != codeLocalVerified || r.Choice.IP != test8888 || r.Choice.Source != DoHGoogle || time.Until(r.Choice.Until) > 45*time.Second {
+	if len(called) != wantCount3 || !r.DoHFailed || r.State != codeLocalVerified || r.Choice.IP != test8888 || r.Choice.Source != DoHGoogle || time.Until(r.Choice.Until) > testSeconds45*time.Second {
 		t.Fatal(r)
 	}
-	if len(r.Verified) != 1 || !slices.Equal(r.Verified[0].Sources, []string{DoHCloudflare, DoHGoogle}) {
-		t.Fatal("identical IPs must retain both providers", r.Verified)
+	if len(r.Verified) != singleItem || !slices.Equal(r.Verified[firstIndex].Sources, []string{DoHCloudflare, DoHGoogle}) {
+		t.Fatal(msgIdenticalIPsMustRetainBothProviders, r.Verified)
 	}
-	if len(r.Lookups) != 3 || r.Lookups[0].Reason != "local_timeout" || r.Lookups[1].Answers != 1 || r.Lookups[2].Provider != DoHGoogle {
+	if len(r.Lookups) != wantCount3 || r.Lookups[firstIndex].Reason != reasonTimeout || r.Lookups[secondIndex].Answers != wantCount1 || r.Lookups[thirdIndex].Provider != DoHGoogle {
 		t.Fatal(r.Lookups)
 	}
 }
@@ -469,13 +469,13 @@ func TestLocalSelectionRespectsHostCooldown(t *testing.T) {
 	now := time.Now()
 	s.budget.cooldown = map[string]time.Time{iconHost: now.Add(time.Minute), apiHost: now.Add(time.Minute)}
 	s.dialSocket = func(context.Context, string, string) (net.Conn, error) {
-		t.Error("unexpected dial")
+		t.Error(testUnexpectedDial)
 		return nil, context.Canceled
 	}
 	for _, host := range []string{iconHost, apiHost} {
 		snap := HostsSnapshot{ConfirmedAt: now, Entries: map[string][]string{host: {test8888}}}
 		r := s.selectHost(t.Context(), host, snap, nil, time.Time{}, LocalChoice{}, nil, false)
-		if r.State != codeLocalLimited || r.Reason != "local_cooldown" {
+		if r.State != codeLocalLimited || r.Reason != reasonCooldown {
 			t.Fatal(r)
 		}
 	}
@@ -490,19 +490,19 @@ func TestLocalDualStackPreservesBusinessOrder(t *testing.T) {
 	ips := []string{test8888, test1111, test9999, test2606470047001111}
 	snap := HostsSnapshot{ConfirmedAt: now, Entries: map[string][]string{githubHost: ips}}
 	var obs []Observation
-	for i, ms := range []time.Duration{100, 5, 150} {
-		obs = append(obs, Observation{Host: githubHost, IP: ips[i], At: now, Status: 200, Duration: ms * time.Millisecond})
+	for i, ms := range []time.Duration{sampleCount100, sampleCount5, sampleCount150} {
+		obs = append(obs, Observation{Host: githubHost, IP: ips[i], At: now, Status: http.StatusOK, Duration: ms * time.Millisecond})
 	}
 	r := s.selectHost(t.Context(), githubHost, snap, obs, time.Time{}, LocalChoice{}, nil, true)
-	if r.Choice.IP != test1111 || !slices.Contains(r.Checks, LocalCheck{"IPv6", "local_timeout", 0, 1}) ||
-		!slices.Contains(r.Checks, LocalCheck{"IPv4", "local_untested", 0, 1}) {
-		t.Fatalf("expected the first two IPv4 observations and one IPv6 probe, got %+v", r.LocalResult)
+	if r.Choice.IP != test1111 || !slices.Contains(r.Checks, LocalCheck{FamilyIPv6, reasonTimeout, sampleCount0, sampleCount1}) ||
+		!slices.Contains(r.Checks, LocalCheck{FamilyIPv4, reasonUntested, sampleCount0, sampleCount1}) {
+		t.Fatalf(msgExpectedTheFirstTwoIPv4ObservationsAnd, r.LocalResult)
 	}
 }
 
 func TestLocalDualStackProbeAndLimits(t *testing.T) {
 	cert, pool := testCertificate(t, githubHost)
-	for _, code := range []int{200, 403, 429, 503, 404} {
+	for _, code := range []int{http.StatusOK, http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusNotFound} {
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(code)
 		}))
@@ -512,8 +512,8 @@ func TestLocalDualStackProbeAndLimits(t *testing.T) {
 		s.transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 		s.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, nil }
 		v6 := test2606470047001111
-		ips := []string{test8888, test1111, test9999, "8.8.4.4", "1.0.0.1", "9.9.9.10", "8.8.8.7", "8.8.8.6", v6}
-		if code != 200 {
+		ips := []string{test8888, test1111, test9999, test8844, sample1001, sample99910, sample8887, sample8886, v6}
+		if code != http.StatusOK {
 			ips = []string{v6, test8888}
 		}
 		var attempts []string
@@ -527,35 +527,35 @@ func TestLocalDualStackProbeAndLimits(t *testing.T) {
 		}
 		snap := HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{githubHost: ips}}
 		r := s.selectHost(t.Context(), githubHost, snap, nil, time.Time{}, LocalChoice{}, nil, true)
-		if !slices.Contains(r.Checks, LocalCheck{"IPv6", "local_timeout", 0, 1}) {
+		if !slices.Contains(r.Checks, LocalCheck{FamilyIPv6, reasonTimeout, sampleCount0, sampleCount1}) {
 			t.Fatal(r.Checks)
 		}
-		if code == 200 {
+		if code == http.StatusOK {
 			attemptsBefore := len(attempts)
-			obs := []Observation{{Host: githubHost, IP: test8888, At: time.Now(), Status: 200, Duration: time.Millisecond}}
+			obs := []Observation{{Host: githubHost, IP: test8888, At: time.Now(), Status: http.StatusOK, Duration: time.Millisecond}}
 			dual := s.selectHost(t.Context(), githubHost, snap, obs, time.Time{}, LocalChoice{}, nil, true)
-			if !slices.Equal(attempts[attemptsBefore:], []string{v6}) || dual.Choice.IP != test8888 || !slices.Contains(dual.Checks, LocalCheck{"IPv4", "local_untested", 0, 6}) {
+			if !slices.Equal(attempts[attemptsBefore:], []string{v6}) || dual.Choice.IP != test8888 || !slices.Contains(dual.Checks, LocalCheck{FamilyIPv4, reasonUntested, sampleCount0, sampleCount6}) {
 				t.Fatal(attempts, dual)
 			}
 			attempts = attempts[:attemptsBefore]
-		} else if code == 403 && !slices.Contains(r.Checks, LocalCheck{"IPv4", "local_forbidden", 403, 1}) {
+		} else if code == http.StatusForbidden && !slices.Contains(r.Checks, LocalCheck{FamilyIPv4, reasonForbidden, http.StatusForbidden, sampleCount1}) {
 			t.Fatal(r.Checks)
 		}
 		server.Close()
 		s.Close()
-		if code == 200 {
-			if len(r.Verified) != 2 || r.Verified[0].Median() > r.Verified[1].Median() {
+		if code == http.StatusOK {
+			if len(r.Verified) != wantCount2 || r.Verified[firstIndex].Median() > r.Verified[secondIndex].Median() {
 				t.Fatal(r.Verified)
 			}
 			for _, p := range r.Verified {
 				if p.IP == v6 || !slices.Contains(attempts, p.IP) {
-					t.Fatal("failed or untested address", p)
+					t.Fatal(msgFailedOrUntestedAddress, p)
 				}
 			}
-			if r.State != codeLocalVerified || r.Reason != "" || r.Choice.IP == v6 || len(attempts) != 3 || attempts[1] != v6 {
+			if r.State != codeLocalVerified || r.Reason != emptyString || r.Choice.IP == v6 || len(attempts) != wantCount3 || attempts[secondIndex] != v6 {
 				t.Fatal(attempts, r)
 			}
-		} else if len(r.Verified) != 0 || r.Status != code || r.Reason != map[int]string{403: "local_forbidden", 429: "local_rate", 503: "local_unavailable", 404: "local_http"}[code] || len(attempts) != 2 {
+		} else if len(r.Verified) != emptyCount || r.Status != code || r.Reason != map[int]LocalReason{http.StatusForbidden: reasonForbidden, http.StatusTooManyRequests: reasonRate, http.StatusServiceUnavailable: reasonUnavailable, http.StatusNotFound: reasonHTTP}[code] || len(attempts) != wantCount2 {
 			t.Fatal(attempts, r)
 		}
 	}
@@ -564,19 +564,47 @@ func TestLocalDualStackProbeAndLimits(t *testing.T) {
 func TestLocalDoHLimitStopsNextQuery(t *testing.T) {
 	s := New(nil, false)
 	defer s.Close()
-	count := 0
+	count := sampleCount0
 	client := &http.Client{Transport: diagnosticTransport(func(r *http.Request) (*http.Response, error) {
 		count++
-		if r.URL.String() != "https://dns.alidns.com/dns-query" || r.Method != http.MethodPost || r.Header.Get(headerAuthorization) != emptyString || r.Header.Get(headerCookie) != emptyString {
+		if r.URL.String() != urlDnsAlidnsComDnsQuery || r.Method != http.MethodPost || r.Header.Get(headerAuthorization) != emptyString || r.Header.Get(headerCookie) != emptyString {
 			t.Fatal(r.URL)
 		}
-		return &http.Response{StatusCode: 429, Header: http.Header{headerRetryAfter: {test120}}, Body: http.NoBody}, nil
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{headerRetryAfter: {test120}}, Body: http.NoBody}, nil
 	})}
 	d := &dohResolver{providers[DoHAli], client}
 	if _, err := s.lookupDoH(t.Context(), d, githubHost, dnsmessage.TypeA); err == nil {
 		t.Fatal(msg429Ignored)
 	}
-	if _, err := s.lookupDoH(t.Context(), d, githubHost, dnsmessage.TypeAAAA); !errors.Is(err, ErrBudget) || count != 1 {
+	if _, err := s.lookupDoH(t.Context(), d, githubHost, dnsmessage.TypeAAAA); !errors.Is(err, ErrBudget) || count != wantCount1 {
 		t.Fatal(count, err)
 	}
 }
+
+const (
+	msgAAAAWasBlockedByTheAQuery                = "AAAA was blocked by the A query"
+	msgCanceledQueriesRetainedDoHSlots          = "canceled queries retained DoH slots"
+	msgCancelingQueuedDoHRequestsTookV          = "canceling queued DoH requests took %v"
+	msgExpectedTheFirstTwoIPv4ObservationsAnd   = "expected the first two IPv4 observations and one IPv6 probe, got %+v"
+	msgExpiryShouldLeaveOnlyManualAlternatives  = "expiry should leave only manual alternatives"
+	msgFailedOrUntestedAddress                  = "failed or untested address"
+	msgForegroundRequestToSWaitedVFor           = "foreground request to %s waited %v for DoH"
+	msgGotDResultsAfterV                        = "got %d results after %v"
+	msgIdenticalIPsMustRetainBothProviders      = "identical IPs must retain both providers"
+	msgInvalidQuery                             = "invalid query"
+	msgNetworkChangeShouldRevokeAllAlternatives = "network change should revoke all alternatives"
+	msgOnlyTheRealAPIObservationQualifies       = "only the real API observation qualifies"
+	msgUnexpectedAPIRequest                     = "unexpected API request"
+	msgUnexpectedNumberOfConcurrentDoHRequestsD = "unexpected number of concurrent DoH requests: %d"
+	sample1001                                  = "1.0.0.1"
+	sample8886                                  = "8.8.8.6"
+	sample8887                                  = "8.8.8.7"
+	sample99910                                 = "9.9.9.10"
+	singleIncrement                             = 1
+	urlDnsAlidnsComDnsQuery                     = "https://dns.alidns.com/dns-query"
+)
+
+const (
+	privateDNSAnswer = "10.0.0.5"
+	tunDNSAnswer     = "198.18.0.5"
+)

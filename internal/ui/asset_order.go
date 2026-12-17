@@ -25,7 +25,7 @@ func (step routeStep) index() int {
 func routeSteps(current func() network.AssetOrder, render func(routeStep)) {
 	ui.For(func() []routeStep {
 		order := current()
-		return []routeStep{{order[0], 0}, {order[1], 1}, {order[2], 2}}
+		return []routeStep{{order[firstRoute], firstRoute}, {order[secondRoute], secondRoute}, {order[thirdRoute], thirdRoute}}
 	}, func(item routeStep) routeStep { return item }, render)
 }
 
@@ -33,7 +33,7 @@ func (v *desktopShell) moveRoute(route network.AssetRoute, to int) {
 	p := v.prefs.Peek()
 	order := p.AssetOrder[:]
 	from := slices.Index(order, route)
-	if from < 0 || from == to || to < 0 || to >= len(order) || v.saving.Peek() {
+	if from < firstIndex || from == to || to < firstIndex || to >= len(order) || v.saving.Peek() {
 		return
 	}
 	p.AssetOrder = reorderRoutes(p.AssetOrder, from, to)
@@ -48,9 +48,9 @@ func reorderRoutes(order network.AssetOrder, from, to int) network.AssetOrder {
 func moveItem[T any](order []T, from, to int) {
 	item := order[from]
 	if from < to {
-		copy(order[from:to], order[from+1:to+1])
+		copy(order[from:to], order[from+indexStep:to+indexStep])
 	} else {
-		copy(order[to+1:from+1], order[to:from])
+		copy(order[to+indexStep:from+indexStep], order[to:from])
 	}
 	order[to] = item
 }
@@ -70,9 +70,9 @@ type orderDrag struct {
 }
 
 func (v *desktopShell) orderDrag(vertical bool, count int, gap float32, commit func(int, int)) *orderDrag {
-	d := &orderDrag{vertical: vertical, gap: gap, shell: v, commit: commit, from: ui.NewSignal(-1), to: ui.NewSignal(-1)}
+	d := &orderDrag{vertical: vertical, gap: gap, shell: v, commit: commit, from: ui.NewSignal(missingIndex), to: ui.NewSignal(missingIndex)}
 	for range count {
-		d.offset = append(d.offset, ui.NewAnimated(0, ui.Animation{Duration: 145 * time.Millisecond, Ease: ui.EaseOut}))
+		d.offset = append(d.offset, ui.NewAnimated(dip0, ui.Animation{Duration: motionMillis145 * time.Millisecond, Ease: ui.EaseOut}))
 	}
 	return d
 }
@@ -131,19 +131,19 @@ func (d *orderDrag) move(p ui.Point, drop bool) {
 	}
 	step := (length + d.gap) / float32(len(d.offset))
 	from := d.from.Peek()
-	if step <= 0 || from < 0 {
+	if step <= dip0 || from < firstIndex {
 		return
 	}
 	d.step = step
 	delta := d.axis(p) - d.axis(ui.Point{X: r.X, Y: r.Y}) - d.start
-	delta = min(max(delta, -float32(from)*step), float32(len(d.offset)-1-from)*step)
+	delta = min(max(delta, -float32(from)*step), float32(len(d.offset)-lastIndexOffset-from)*step)
 	to := int(math.Round(float64(float32(from) + delta/step)))
 	d.to.Set(to)
 	snap := float32(to-from) * step
 	// A small attraction zone avoids jitter, without lag on free motion.
 	distance := float32(math.Abs(float64(delta - snap)))
-	if distance < 12 {
-		delta = snap + (delta-snap)*max(0, (distance-4)/8)
+	if distance < snapThreshold {
+		delta = snap + (delta-snap)*max(dip0, (distance-dip4)/dip8)
 	}
 	for i, x := range d.offset {
 		switch {
@@ -156,7 +156,7 @@ func (d *orderDrag) move(p ui.Point, drop bool) {
 		case to <= i && i < from:
 			x.Set(step)
 		default:
-			x.Set(0)
+			x.Set(dip0)
 		}
 	}
 }
@@ -173,10 +173,10 @@ func (d *orderDrag) reset(applied bool) {
 			x.Jump(offsets[i])
 		}
 	}
-	d.from.Set(-1)
-	d.to.Set(-1)
+	d.from.Set(missingIndex)
+	d.to.Set(missingIndex)
 	for _, x := range d.offset {
-		x.Set(0)
+		x.Set(dip0)
 	}
 }
 
@@ -186,9 +186,9 @@ func (d *orderDrag) position(i int) int {
 	case i == from:
 		return to
 	case from < i && i <= to:
-		return i - 1
+		return i - indexStep
 	case to <= i && i < from:
-		return i + 1
+		return i + indexStep
 	}
 	return i
 }
@@ -202,7 +202,7 @@ func (d *orderDrag) style(i int) s.Attr {
 		if d.from.Get() != i {
 			return s.Of()
 		}
-		return s.Of(s.ZIndex(2), s.Background(s.Palette.Surface), s.Radius(14), s.Shadow(s.BoxShadow{Y: 5, Blur: 16, Color: pair(hex004BC326, hex00000060)}), s.Cursor(s.CursorGrabbing))
+		return s.Of(s.ZIndex(dip2), s.Background(s.Palette.Surface), s.Radius(dip14), s.Shadow(s.BoxShadow{Y: dip5, Blur: dip16, Color: pair(hex004BC326, hex00000060)}), s.Cursor(s.CursorGrabbing))
 	}))
 }
 
@@ -211,19 +211,19 @@ func (d *orderDrag) grip(i int, name func() string) {
 	label := func() string { return fmt.Sprintf(d.shell.tr(keyDragOrder)(), name()) }
 	// Only this hit area is draggable. The painted dots stay attached to
 	// the moving row while MyGo drags an invisible handle.
-	ui.Box().Style(s.Width(24), s.Height(24), s.Shrink(0), s.Cursor(s.CursorGrab)).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Box().Style(s.Width(dip24), s.Height(dip24), s.Shrink(dip0), s.Cursor(s.CursorGrab)).Draw(func(p *ui.Painter, r ui.Rect) {
 		color := pair(hex858DA4, hexA3ABC0)
 		if active() {
 			color = accentText
 		}
-		for x := range 2 {
-			for y := range 3 {
-				p.FillPath(new(ui.Path).Circle(r.X+10+4*float32(x), r.Y+8+4*float32(y), 1.2), p.Theme().Resolve(color))
+		for x := range dip2 {
+			for y := range dip3 {
+				p.FillPath(new(ui.Path).Circle(r.X+dip10+dip4*float32(x), r.Y+dip8+dip4*float32(y), dip1p2), p.Theme().Resolve(color))
 			}
 		}
 	}).Children(func() {
 		// Tab can focus the grip for arrow keys. A pointer press only starts a drag.
-		ui.Box().Focusable().KeepFocus().Label(label).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Cursor(s.CursorGrab), s.Dynamic(func() s.Attr {
+		ui.Box().Focusable().KeepFocus().Label(label).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(dip8), s.Cursor(s.CursorGrab), s.Dynamic(func() s.Attr {
 			if active() {
 				return s.Cursor(s.CursorGrabbing)
 			}
@@ -247,7 +247,7 @@ func (d *orderDrag) grip(i int, name func() string) {
 				d.reset(false)
 			}
 		}).OnKey(func(e ui.KeyEvent) bool {
-			if d.from.Peek() >= 0 || d.shell.saving.Peek() {
+			if d.from.Peek() >= firstIndex || d.shell.saving.Peek() {
 				return false
 			}
 			prev, next := ui.KeyLeft, ui.KeyRight
@@ -256,12 +256,12 @@ func (d *orderDrag) grip(i int, name func() string) {
 			}
 			switch e.Key {
 			case prev:
-				if i > 0 {
-					d.commit(i, i-1)
+				if i > firstIndex {
+					d.commit(i, i-indexStep)
 				}
 			case next:
-				if i+1 < len(d.offset) {
-					d.commit(i, i+1)
+				if i+indexStep < len(d.offset) {
+					d.commit(i, i+indexStep)
 				}
 			default:
 				return false
@@ -273,11 +273,11 @@ func (d *orderDrag) grip(i int, name func() string) {
 
 func (v *desktopShell) routeGrid(gap float32, heading func(func() network.AssetOrder), render func(routeStep, func() string, func())) {
 	current := func() network.AssetOrder { return v.prefs.Get().AssetOrder }
-	d := v.orderDrag(false, 3, gap, func(from, to int) { v.moveRoute(v.prefs.Peek().AssetOrder[from], to) })
+	d := v.orderDrag(false, dip3, gap, func(from, to int) { v.moveRoute(v.prefs.Peek().AssetOrder[from], to) })
 	preview := func() network.AssetOrder {
 		order := current()
 
-		if from, to := d.from.Get(), d.to.Get(); from >= 0 && to >= 0 && from != to {
+		if from, to := d.from.Get(), d.to.Get(); from >= firstIndex && to >= firstIndex && from != to {
 			return reorderRoutes(order, from, to)
 		}
 		return order
@@ -285,11 +285,11 @@ func (v *desktopShell) routeGrid(gap float32, heading func(func() network.AssetO
 	if heading != nil {
 		heading(preview)
 	}
-	grid := ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(gap), s.Grow(1))
+	grid := ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(dip3, s.Fr(flexUnit))), s.Gap(gap), s.Grow(flexUnit))
 	d.bind(grid)
 	grid.Children(func() {
 		routeSteps(current, func(step routeStep) {
-			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), d.style(step.pos)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(dip0), d.style(step.pos)).Children(func() {
 				render(step, v.routeRole(step.route, preview), func() { d.grip(step.pos, v.tr(routeKey(step.route))) })
 			})
 		})
@@ -330,7 +330,7 @@ func (v *desktopShell) routeRole(route network.AssetRoute, preview func() networ
 		if !v.routeEnabled(route) {
 			return keyFallbackDisabled
 		}
-		rank := 0
+		rank := firstIndex
 		for _, earlier := range preview() {
 			if earlier == route {
 				break
@@ -369,19 +369,19 @@ func (v *desktopShell) downloadPath() string {
 }
 
 func (v *desktopShell) orderSettings() {
-	ui.Column().Style(panelStyle, s.Padding(12, 16), s.Gap(8), s.Shrink(0)).Children(func() {
+	ui.Column().Style(panelStyle, s.Padding(dip12, dip16), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
 		line(func() {
 			ui.Text(v.tr(keyRouteOrder)).Style(headingStyle)
 			ui.Text(v.tr(keyRouteDrag)).Style(captionStyle, flexible, s.SingleLine(true)).TooltipTruncated()
-			v.ioButton(v.tr(keyRouteReset), func() { p := v.prefs.Peek(); p.AssetOrder = network.DefaultAssetOrder(); v.savePreferences(p) }).Style(controlStyle, s.Height(26), s.FontSize(12), s.Padding(0, 10)).Disabled(func() bool { return v.saving.Get() || v.prefs.Get().AssetOrder == network.DefaultAssetOrder() })
+			v.ioButton(v.tr(keyRouteReset), func() { p := v.prefs.Peek(); p.AssetOrder = network.DefaultAssetOrder(); v.savePreferences(p) }).Style(controlStyle, s.Height(dip26), s.FontSize(fontSize12), s.Padding(dip0, dip10)).Disabled(func() bool { return v.saving.Get() || v.prefs.Get().AssetOrder == network.DefaultAssetOrder() })
 		})
-		v.routeGrid(8, nil, func(step routeStep, role func() string, grip func()) {
+		v.routeGrid(dip8, nil, func(step routeStep, role func() string, grip func()) {
 			name := v.tr(routeKey(step.route))
-			card := ui.Row().Style(rowStyle, s.MinWidth(0), s.Background(insetColor), s.Radius(14), s.Padding(6, 4), s.Gap(2))
+			card := ui.Row().Style(rowStyle, s.MinWidth(dip0), s.Background(insetColor), s.Radius(dip14), s.Padding(dip6, dip4), s.Gap(dip2))
 			card.Children(func() {
-				ui.Box().Style(s.Width(24))
-				ui.Column().Style(flexible, s.Align(s.Center), s.Gap(2)).Children(func() {
-					ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true)).TooltipTruncated()
+				ui.Box().Style(s.Width(dip24))
+				ui.Column().Style(flexible, s.Align(s.Center), s.Gap(dip2)).Children(func() {
+					ui.Text(name).Style(s.FontSize(fontSize13), s.FontWeight(s.Medium), s.SingleLine(true)).TooltipTruncated()
 					v.routeBadge(role)
 				})
 				grip()
@@ -389,3 +389,11 @@ func (v *desktopShell) orderSettings() {
 		})
 	})
 }
+
+const (
+	firstRoute = 0
+
+	secondRoute   = 1
+	snapThreshold = 12
+	thirdRoute    = 2
+)

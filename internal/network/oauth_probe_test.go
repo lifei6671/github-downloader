@@ -20,41 +20,41 @@ func TestAccountTransportIsolatedTLS(t *testing.T) {
 	cert, roots := testCertificate(t, githubHost, apiHost)
 	var calls atomic.Int32
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		if r.ProtoMajor != 1 || r.Host != r.TLS.ServerName || r.Header.Get("Cookie") != "" {
-			t.Error("unexpected protocol, Host or cookie")
+		calls.Add(singleIncrement)
+		if r.ProtoMajor != wantCount1 || r.Host != r.TLS.ServerName || r.Header.Get(headerCookie) != emptyString {
+			t.Error(msgUnexpectedProtocolHostOrCookie)
 		}
 		if r.Host == apiHost {
-			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture" || r.Header.Get("X-GitHub-Api-Version") != "2026-03-10" {
-				t.Error("API contract")
+			if r.Method != sampleGET || r.Header.Get(headerAuthorization) != sampleBearerFixture || r.Header.Get(headerAPIVersion) != testListVersion {
+				t.Error(msgAPIContract)
 			}
 			switch r.URL.Path {
-			case "/user":
-				w.Header().Set("X-GitHub-Api-Version-Selected", "2026-03-10")
-				io.WriteString(w, "{}")
-			case "/user/starred":
-				if r.URL.Query().Get("per_page") != "100" || r.Header.Get("Accept") != "application/vnd.github.star+json" {
-					t.Error("star query")
+			case userPath:
+				w.Header().Set(testListVersionField, testListVersion)
+				io.WriteString(w, emptyObject)
+			case starredAPIPath:
+				if r.URL.Query().Get(pageSizeParam) != text100 || r.Header.Get(headerAccept) != string(starredJSON) {
+					t.Error(msgStarQuery)
 				}
-				http.Redirect(w, r, "https://github.com/unexpected", 302)
+				http.Redirect(w, r, urlGithubComUnexpected, http.StatusFound)
 			default:
-				t.Error("unexpected endpoint")
+				t.Error(msgUnexpectedEndpoint)
 			}
 			return
 		}
-		if r.Host != githubHost || r.URL.Path != "/login/oauth/access_token" || r.URL.RawQuery != "" || r.Method != "POST" || r.Header.Get("Authorization") != "" ||
-			r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || r.Header.Get("Accept") != "application/json" || r.ParseForm() != nil || r.PostForm.Get("client_secret") != "fixture&+%" {
-			t.Error("OAuth contract")
+		if r.Host != githubHost || r.URL.Path != pathLoginOauthAccessToken || r.URL.RawQuery != emptyString || r.Method != samplePOST || r.Header.Get(headerAuthorization) != emptyString ||
+			r.Header.Get(headerContentType) != formMediaType || r.Header.Get(headerAccept) != string(jsonMediaType) || r.ParseForm() != nil || r.PostForm.Get(sampleClientSecret) != formatFixture {
+			t.Error(msgOAuthContract)
 		}
-		switch r.PostForm.Get("code") {
-		case "redirect":
-			http.Redirect(w, r, "https://api.github.com/user", 307)
-		case "oversize":
-			io.WriteString(w, strings.Repeat("x", 65537))
-		case "timeout":
+		switch r.PostForm.Get(sampleCode) {
+		case sampleRedirect:
+			http.Redirect(w, r, userURL, http.StatusTemporaryRedirect)
+		case sampleOversize:
+			io.WriteString(w, strings.Repeat(sampleX, sampleSize65537))
+		case sampleTimeout:
 			<-r.Context().Done()
 		default:
-			w.WriteHeader(503)
+			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}))
 	server.EnableHTTP2 = true
@@ -65,38 +65,62 @@ func TestAccountTransportIsolatedTLS(t *testing.T) {
 	defer s.Close()
 	s.SetFallbackEnabled(true)
 	s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+		return []netip.Addr{netip.MustParseAddr(sample140821123)}, nil
 	}
 	s.dialSocket = func(ctx context.Context, n, a string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, n, server.Listener.Addr().String())
 	}
 	p := s.NewAccountTransport()
-	if _, _, err := p.User(t.Context(), "fixture"); !errors.Is(err, ErrOAuthTransport) || calls.Load() != 0 {
-		t.Fatal("accepted untrusted TLS")
+	if _, _, err := p.User(t.Context(), testListCredential); !errors.Is(err, ErrOAuthTransport) || calls.Load() != wantCount0 {
+		t.Fatal(msgAcceptedUntrustedTLS)
 	}
 	p.transport.TLSClientConfig.RootCAs = roots
-	if _, status, err := p.User(t.Context(), "fixture"); err != nil || status != 200 {
+	if _, status, err := p.User(t.Context(), testListCredential); err != nil || status != http.StatusOK {
 		t.Fatal(status, err)
 	}
-	if _, status, err := p.StarSample(t.Context(), "fixture"); err == nil || status != 302 {
-		t.Fatal("followed API redirect")
+	if _, status, err := p.StarSample(t.Context(), testListCredential); err == nil || status != http.StatusFound {
+		t.Fatal(msgFollowedAPIRedirect)
 	}
-	for _, code := range []string{"redirect", "oversize", "unavailable", "timeout"} {
+	for _, code := range []string{sampleRedirect, sampleOversize, sampleUnavailable, sampleTimeout} {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		before := calls.Load()
-		_, status, err := p.Token(ctx, url.Values{"code": {code}, "client_secret": {"fixture&+%"}})
+		_, status, err := p.Token(ctx, url.Values{sampleCode: {code}, sampleClientSecret: {formatFixture}})
 		cancel()
-		if calls.Load() != before+1 || (code == "unavailable" && status != 503) || (code != "unavailable" && err == nil) {
+		if calls.Load() != before+singleIncrement || (code == sampleUnavailable && status != http.StatusServiceUnavailable) || (code != sampleUnavailable && err == nil) {
 			t.Error(code, status, err)
 		}
 	}
-	if calls.Load() != 6 || len(s.Observations()) != 0 {
-		t.Fatal("extra request or diagnostic data")
+	if calls.Load() != wantCount6 || len(s.Observations()) != emptyCount {
+		t.Fatal(msgExtraRequestOrDiagnosticData)
 	}
 	s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		return []netip.Addr{netip.MustParseAddr(test127001)}, nil
 	}
-	if _, _, err := p.User(t.Context(), "fixture"); err == nil || calls.Load() != 6 {
-		t.Fatal("accepted private DNS answer")
+	if _, _, err := p.User(t.Context(), testListCredential); err == nil || calls.Load() != wantCount6 {
+		t.Fatal(msgAcceptedPrivateDNSAnswer)
 	}
 }
+
+const (
+	formatFixture                     = "fixture&+%"
+	msgAPIContract                    = "API contract"
+	msgAcceptedPrivateDNSAnswer       = "accepted private DNS answer"
+	msgAcceptedUntrustedTLS           = "accepted untrusted TLS"
+	msgExtraRequestOrDiagnosticData   = "extra request or diagnostic data"
+	msgFollowedAPIRedirect            = "followed API redirect"
+	msgOAuthContract                  = "OAuth contract"
+	msgStarQuery                      = "star query"
+	msgUnexpectedEndpoint             = "unexpected endpoint"
+	msgUnexpectedProtocolHostOrCookie = "unexpected protocol, Host or cookie"
+	pathLoginOauthAccessToken         = "/login/oauth/access_token"
+	sample140821123                   = "140.82.112.3"
+	sampleBearerFixture               = "Bearer fixture"
+	sampleClientSecret                = "client_secret"
+	sampleCode                        = "code"
+	sampleOversize                    = "oversize"
+	samplePOST                        = "POST"
+	sampleRedirect                    = "redirect"
+	sampleTimeout                     = "timeout"
+	sampleUnavailable                 = "unavailable"
+	text100                           = "100"
+)

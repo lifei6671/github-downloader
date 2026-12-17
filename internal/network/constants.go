@@ -219,3 +219,31 @@ const (
 	textGHProxyEdgeOne  = "GH-Proxy EdgeOne"
 	urlGhproxyNet       = "https://ghproxy.net/"
 )
+
+// Shared values
+const (
+	decimalBase     = 10
+	emptyCount      = 0
+	firstIndex      = 0
+	firstPage       = 1
+	indexStep       = 1
+	kibShift        = 10
+	lastIndexOffset = 1
+	mibShift        = 20
+	noHTTPStatus    = 0
+	secondIndex     = 1
+	signalBuffer    = 1
+	singleItem      = 1
+	unsetID         = 0
+)
+
+const (
+	overflowByte          = 1
+	handshakeSeconds      = 5
+	responseHeaderSeconds = 10
+	headerLimitKiB        = 64
+	maxCandidates         = 8
+	mappingFreshHours     = 2
+	noLatency             = 0
+	requestSeconds        = 12
+)

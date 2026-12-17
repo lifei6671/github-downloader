@@ -16,14 +16,14 @@ type Volume struct{ Available, Total uint64 }
 
 func (v Volume) budget(remaining int64) (int64, error) {
 	if v.Available <= reserveBytes {
-		return 0, ErrDiskSpace
+		return emptyBytes, ErrDiskSpace
 	}
 	writable := v.Available - reserveBytes
-	if remaining > 0 && uint64(remaining) > writable {
-		return 0, ErrDiskSpace
+	if remaining > emptyBytes && uint64(remaining) > writable {
+		return emptyBytes, ErrDiskSpace
 	}
 	// Bound the interval between probes even when the server omits Content-Length.
-	return int64(min(writable, 16<<20)), nil
+	return int64(min(writable, freeSpaceReserveMiB<<mibShift)), nil
 }
 
 func writeBudget(path string, remaining int64) (int64, error) {
@@ -33,10 +33,14 @@ func writeBudget(path string, remaining int64) (int64, error) {
 func directoryBudget(dir string, remaining int64) (int64, error) {
 	volume, err := DiskUsage(dir)
 	if errors.Is(err, errors.ErrUnsupported) {
-		return 16 << 20, nil
+		return freeSpaceReserveMiB << mibShift, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf(errMsgQueryDownloadVolume, err)
+		return emptyBytes, fmt.Errorf(errMsgQueryDownloadVolume, err)
 	}
 	return volume.budget(remaining)
 }
+
+const (
+	freeSpaceReserveMiB = 16
+)

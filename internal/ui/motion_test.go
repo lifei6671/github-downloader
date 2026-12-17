@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"net/http"
 	"testing"
 	"time"
 
@@ -17,22 +18,22 @@ import (
 func assertTextContrast(t *testing.T, tt *ui.Tester, label string, r ui.Rect) {
 	t.Helper()
 	img := tt.Image()
-	lo, hi := 255, 0
+	lo, hi := testDIP255, sampleCount0
 	for j := int(r.Y); j < int(r.Y+r.H); j++ {
 		for i := int(r.X); i < int(r.X+r.W); i++ {
 			g := int(img.RGBAAt(i, j).G)
 			lo, hi = min(lo, g), max(hi, g)
 		}
 	}
-	if hi-lo < 65 {
-		t.Fatalf("%s faded during transition: contrast %d", label, hi-lo)
+	if hi-lo < wantCount65 {
+		t.Fatalf(msgSFadedDuringTransitionContrastD, label, hi-lo)
 	}
 }
 
 func TestButtonTransitionContrast(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)
-		tt.Resize(1440, 1080)
+		tt.Resize(testDIP1440, testDIP1080)
 		populateSamples(v)
 		settle := func() { tt.Frame(); tt.Advance(time.Second) }
 		// Track the first few characters as the pointer leaves or an
@@ -43,14 +44,14 @@ func TestButtonTransitionContrast(t *testing.T) {
 			if !ok {
 				t.Fatal(label)
 			}
-			text := ui.Rect{X: r.X + inset, Y: r.Center().Y - 8, W: 44, H: 16}
+			text := ui.Rect{X: r.X + inset, Y: r.Center().Y - testDIP8, W: testDIP44, H: testDIP16}
 			tt.MoveTo(r.Center())
-			for range 8 {
+			for range sampleCount8 {
 				assertTextContrast(t, tt, label, text)
 				tt.Frame()
 			}
 			leave()
-			for range 8 {
+			for range sampleCount8 {
 				assertTextContrast(t, tt, label, text)
 				tt.Frame()
 			}
@@ -58,11 +59,11 @@ func TestButtonTransitionContrast(t *testing.T) {
 		v.page.Set(pageOverview)
 		settle()
 		for _, key := range []string{keyRoutePreferred, keyRouteDirect, keyDiagRelays} {
-			check(v.tr(key)(), 22, func() { tt.MoveTo(ui.Point{X: 2, Y: 2}) })
+			check(v.tr(key)(), testDIP22, func() { tt.MoveTo(ui.Point{X: testDIP2, Y: testDIP2}) })
 		}
 		v.openSettings(keyAppearance)
 		settle()
-		check(v.tr(keyAppearance)(), 34, func() {
+		check(v.tr(keyAppearance)(), testDIP34, func() {
 			if err := tt.Click(v.tr(keyNetwork)()); err != nil {
 				t.Fatal(err)
 			}
@@ -75,14 +76,14 @@ func TestButtonTransitionContrast(t *testing.T) {
 			if !ok {
 				t.Fatal(label)
 			}
-			tt.Press(r.Center(), 0)
-			tt.Advance(200 * time.Millisecond)
-			assertTextContrast(t, tt, label, ui.Rect{X: r.X + 10, Y: r.Center().Y - 8, W: r.W - 20, H: 16})
-			tt.Release(ui.Point{X: 2, Y: 2})
+			tt.Press(r.Center(), primaryPointerButton)
+			tt.Advance(testMilliseconds200 * time.Millisecond)
+			assertTextContrast(t, tt, label, ui.Rect{X: r.X + testDIP10, Y: r.Center().Y - testDIP8, W: r.W - testDIP20, H: testDIP16})
+			tt.Release(ui.Point{X: testDIP2, Y: testDIP2})
 		}
 		click(t, tt, v.tr(keyDiagnosticApi)())
 		settle()
-		check(apiHost, 12, func() {
+		check(apiHost, sampleCount12, func() {
 			if err := tt.Click(githubHost); err != nil {
 				t.Fatal(err)
 			}
@@ -94,15 +95,15 @@ func TestAppDetailsFlight(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		tt, v := shellFixture(t)
 		tt.SetReduceMotion(reduced)
-		v.cards.Set(sampleCards(6))
+		v.cards.Set(sampleCards(cardCount6))
 		v.page.Set(pageLibrary)
 		tt.Frame()
 		tt.Advance(time.Second)
 		// The panel carries its own icon. The source remains stationary.
 		icon := func() float32 {
-			r, ok := tt.Find(testMotrix[:1])
+			r, ok := tt.Find(testMotrix[:sampleCount1])
 			if !ok {
-				t.Fatal("missing app icon")
+				t.Fatal(msgMissingAppIcon)
 			}
 			return r.Center().X
 		}
@@ -111,38 +112,38 @@ func TestAppDetailsFlight(t *testing.T) {
 		opening := icon()
 		button, ok := tt.Find(wantDismiss)
 		if !ok {
-			t.Fatal("missing close action")
+			t.Fatal(msgMissingCloseAction)
 		}
-		tt.Advance(250 * time.Millisecond)
+		tt.Advance(testMilliseconds250 * time.Millisecond)
 		final, _ := tt.Find(wantDismiss)
 		if reduced && button != final || !reduced && button.W >= final.W {
-			t.Fatal("unexpected dialog scale", reduced, button, final)
+			t.Fatal(msgUnexpectedDialogScale, reduced, button, final)
 		}
 		end := icon()
 		if start <= end || reduced && opening != end || !reduced && !(end < opening && opening < start) {
-			t.Fatal("opening", reduced, start, opening, end)
+			t.Fatal(msgOpening, reduced, start, opening, end)
 		}
-		tt.KeyPress(0, ui.KeyEscape)
+		tt.KeyPress(sampleCount0, ui.KeyEscape)
 		tt.Frame()
 		// Once dismissed, input and accessibility immediately target
 		// the stationary grid even while the panel exits above it.
 		if icon() != start {
-			t.Fatal("card icon moved during dismissal")
+			t.Fatal(msgCardIconMovedDuringDismissal)
 		}
-		tt.Advance(250 * time.Millisecond)
+		tt.Advance(testMilliseconds250 * time.Millisecond)
 		if icon() != start {
-			t.Fatal("closing", reduced, end, icon())
+			t.Fatal(msgClosing, reduced, end, icon())
 		}
 		if !tt.Focused(testOwner0Motrix) || v.inspecting.Peek() != (appInspection{}) {
-			t.Fatal("lost focus on return", tt.Texts())
+			t.Fatal(msgLostFocusOnReturn, tt.Texts())
 		}
 
 		click(t, tt, testOwner0Motrix)
 		click(t, tt, wantDismiss)
 		click(t, tt, testOwner1LocalSend)
 		tt.Advance(time.Second)
-		if v.inspecting.Peek() != (appInspection{id: 2}) || !tt.HasText(wantHistory) {
-			t.Fatal("second card did not take over")
+		if v.inspecting.Peek() != (appInspection{id: sampleID2}) || !tt.HasText(wantHistory) {
+			t.Fatal(msgSecondCardDidNotTakeOver)
 		}
 	}
 }
@@ -158,19 +159,19 @@ func TestAddFormReveal(t *testing.T) {
 		click(t, tt, v.tr(keyAddApp)())
 		field, ok := tt.Find(v.tr(keyRepoInput)())
 		if !ok || !tt.Focused(v.tr(keyRepoInput)()) {
-			t.Fatal("address must take input from the first frame")
+			t.Fatal(msgAddressMustTakeInputFromTheFirst)
 		}
 		// Compare the painted area to the empty header. The controls have
 		// final layout bounds even while the clip still hides part of them.
 		visible := func() int {
 			t.Helper()
 			if r, _ := tt.Find(testMotrix); r != cell {
-				t.Fatal("form transition moved the cards", cell, r)
+				t.Fatal(msgFormTransitionMovedTheCards, cell, r)
 			}
 			img := tt.Image()
-			n := 0
+			n := firstIndex
 			for y := int(field.Y); y < int(field.Y+field.H); y++ {
-				for x := int(field.X); x < int(add.X)-8; x++ {
+				for x := int(field.X); x < int(add.X)-testDIP8; x++ {
 					if img.RGBAAt(x, y) != background.RGBAAt(x, y) {
 						n++
 					}
@@ -179,44 +180,44 @@ func TestAddFormReveal(t *testing.T) {
 			return n
 		}
 		opening := visible()
-		tt.Advance(300 * time.Millisecond)
+		tt.Advance(testMilliseconds300 * time.Millisecond)
 		full := visible()
 		click(t, tt, v.tr(keyCancel)())
 		closing := visible()
-		tt.Advance(300 * time.Millisecond)
+		tt.Advance(testMilliseconds300 * time.Millisecond)
 		closed := visible()
 		// Leave room for the caret and the neighboring button's shadow.
-		margin := full / 20
+		margin := full / testDIP20
 		partial := func(n int) bool { return n > margin && n < full-margin }
-		if full == 0 || closed > margin || (reduced && (opening < full-margin || closing > margin)) ||
+		if full == wantCount0 || closed > margin || (reduced && (opening < full-margin || closing > margin)) ||
 			(!reduced && (!partial(opening) || !partial(closing))) {
-			t.Fatal("unexpected reveal", reduced, opening, full, closing, closed)
+			t.Fatal(msgUnexpectedReveal, reduced, opening, full, closing, closed)
 		}
 	}
 }
 
 func TestAddFormInterrupted(t *testing.T) {
 	tt, v := categoryFixture(t, true)
-	tt.Resize(820, 640)
+	tt.Resize(testDIP820, testDIP640)
 	tt.SetReduceMotion(false)
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyAddApp)())
-	tt.Type("owner/")
-	tt.Key(0, ui.KeyEscape)
+	tt.Type(sampleOwnerPrefix)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
 	click(t, tt, v.tr(keyAddApp)())
-	tt.Type("repo")
-	tt.Resize(1280, 800)
-	tt.Advance(300 * time.Millisecond)
+	tt.Type(testRepo)
+	tt.Resize(testDIP1280, testDIP800)
+	tt.Advance(testMilliseconds300 * time.Millisecond)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Cmd, ui.KeyC)
-	if !tt.Focused(v.tr(keyRepoInput)()) || tt.Clipboard() != "owner/repo" {
-		t.Fatal("interrupted transition lost focus or edits", tt.Clipboard())
+	if !tt.Focused(v.tr(keyRepoInput)()) || tt.Clipboard() != sampleOwnerRepo {
+		t.Fatal(msgInterruptedTransitionLostFocusOrEdits, tt.Clipboard())
 	}
-	tt.ClickAt(ui.Point{X: 8, Y: 400})
-	tt.Advance(300 * time.Millisecond)
+	tt.ClickAt(ui.Point{X: testDIP8, Y: testDIP400})
+	tt.Advance(testMilliseconds300 * time.Millisecond)
 	if v.categories.adding.Peek() || tt.HasText(v.tr(keyRepoInput)()) {
-		t.Fatal("reopened form failed to dismiss")
+		t.Fatal(msgReopenedFormFailedToDismiss)
 	}
 }
 
@@ -234,39 +235,39 @@ func TestOrganizeMotion(t *testing.T) {
 	}
 	// The fixture starts with reduced motion. Use the repository labels as
 	// the reference, without depending on a particular angle or frame rate.
-	still := box(0)
-	other := box(1)
+	still := box(sampleCount0)
+	other := box(sampleCount1)
 	check := func(firstMoves, secondMoves bool) {
 		t.Helper()
-		tt.Advance(300 * time.Millisecond)
-		first, second := box(0), box(1)
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		first, second := box(sampleCount0), box(sampleCount1)
 		before := tt.Stats()
 		var moved, otherMoved bool
-		for range 14 {
+		for range sampleCount14 {
 			tt.Frame()
-			moved = moved || first != box(0)
-			otherMoved = otherMoved || second != box(1)
+			moved = moved || first != box(sampleCount0)
+			otherMoved = otherMoved || second != box(sampleCount1)
 		}
 		if moved != firstMoves || otherMoved != secondMoves ||
 			!firstMoves && first != still || !secondMoves && second != other {
-			t.Fatalf("motion %t/%t, want %t/%t, bounds %v %v vs %v %v", moved, otherMoved, firstMoves, secondMoves, first, second, still, other)
+			t.Fatalf(msgMotionTTWantTTBounds, moved, otherMoved, firstMoves, secondMoves, first, second, still, other)
 		}
 		if after := tt.Stats(); after.Made != before.Made || after.Arranged != before.Arranged {
-			t.Fatal("organizing should only repaint", before, after)
+			t.Fatal(msgOrganizingShouldOnlyRepaint, before, after)
 		}
 	}
 	check(false, false)
 	tt.SetReduceMotion(false)
 	check(true, true)
-	to := categoryPoint(t, tt, "Tools")
-	tt.Press(categoryPoint(t, tt, testNeovim), 0)
+	to := categoryPoint(t, tt, sampleTools)
+	tt.Press(categoryPoint(t, tt, testNeovim), primaryPointerButton)
 	tt.MoveTo(to)
 	tt.Frame()
 	if !v.categories.dragging.Peek() {
-		t.Fatal("could not start a drag on a moving card")
+		t.Fatal(msgCouldNotStartADragOnA)
 	}
 	check(false, false)
-	tt.KeyPress(0, ui.KeyEscape)
+	tt.KeyPress(sampleCount0, ui.KeyEscape)
 	tt.Release(to)
 	tt.Frame()
 	check(true, true)
@@ -285,14 +286,14 @@ func TestOrganizeMotion(t *testing.T) {
 	before := tt.Stats()
 	tt.Frame()
 	if v.categories.organizing.Peek() || tt.Stats().Painted != before.Painted {
-		t.Fatal("card animation continued after finishing")
+		t.Fatal(msgCardAnimationContinuedAfterFinishing)
 	}
 }
 
 func TestOrganizeMotionKeepsTextOnPixelGrid(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	click(t, tt, v.tr(keyOrganizeApps)())
-	repo := v.cards.Peek()[0].Repo
+	repo := v.cards.Peek()[firstIndex].Repo
 	bounds := func() ui.Rect {
 		t.Helper()
 		r, ok := tt.Find(repo)
@@ -314,26 +315,26 @@ func TestOrganizeMotionKeepsTextOnPixelGrid(t *testing.T) {
 		t.Fatal(target)
 		return ui.Rect{}
 	}
-	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+	for _, scale := range []float32{sampleCount1, testRatio1p25, testRatio1p5, sampleCount2} {
 		tt.SetReduceMotion(true)
 		tt.SetScale(scale)
 		tt.Frame()
 		rest, hit := bounds(), hitArea()
 		tt.SetReduceMotion(false)
-		tt.Advance(150 * time.Millisecond)
+		tt.Advance(testMilliseconds150 * time.Millisecond)
 		var up, down bool
-		for range 26 {
+		for range sampleCount26 {
 			tt.Frame()
 			r := bounds()
 			dy := float64((r.Y - rest.Y) * scale)
-			if math.Abs(dy-math.Round(dy)) > .001 || math.Abs(dy) > 1.001 || r.X != rest.X ||
-				math.Abs(float64(r.W-rest.W)) > .001 || math.Abs(float64(r.H-rest.H)) > .001 || hitArea() != hit {
-				t.Fatalf("scale %g: text moved by %g px, %v -> %v, hit %v -> %v", scale, dy, rest, r, hit, hitArea())
+			if math.Abs(dy-math.Round(dy)) > testDIPp001 || math.Abs(dy) > testDIP1p001 || r.X != rest.X ||
+				math.Abs(float64(r.W-rest.W)) > testRatiop001 || math.Abs(float64(r.H-rest.H)) > testRatiop001 || hitArea() != hit {
+				t.Fatalf(msgScaleGTextMovedByGPx, scale, dy, rest, r, hit, hitArea())
 			}
-			up, down = up || dy < -.5, down || dy > .5
+			up, down = up || dy < -testRatiop5, down || dy > testRatiop5
 		}
 		if !up || !down {
-			t.Fatalf("scale %g: missing vertical motion", scale)
+			t.Fatalf(msgScaleGMissingVerticalMotion, scale)
 		}
 	}
 }
@@ -341,49 +342,49 @@ func TestOrganizeMotionKeepsTextOnPixelGrid(t *testing.T) {
 func TestNavigationAnimationKeepsLongListLayout(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.language.Set(languageEnglish)
-	v.cards.Set(sampleCards(300))
+	v.cards.Set(sampleCards(cardCount300))
 	v.page.Set(pageOverview)
 	tt.Frame()
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(pageSettings)())
-	tt.Advance(40 * time.Millisecond)
+	tt.Advance(testMilliseconds40 * time.Millisecond)
 	click(t, tt, v.tr(pageLibrary)())
 	tt.Frame()
 	before := tt.Stats()
-	for range 8 {
+	for range sampleCount8 {
 		tt.Frame()
 	}
 	after := tt.Stats()
 	if v.page.Peek() != pageLibrary || !tt.HasText(testMotrix) || after.Made != before.Made || after.Arranged != before.Arranged || after.Painted == before.Painted {
-		t.Fatal("tab animation should only repaint", before, after)
+		t.Fatal(msgTabAnimationShouldOnlyRepaint, before, after)
 	}
 }
 
 func TestRecentDownloadsReuseRows(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.page.Set(pageOverview)
-	tasks := make([]downloader.Task, 100)
+	tasks := make([]downloader.Task, testDIP100)
 	for i := range tasks {
-		tasks[i] = downloader.Task{ID: fmt.Sprint(i), Path: fmt.Sprintf(testItem, i), State: downloader.StateDownloading, Resource: downloader.Resource{Size: 1000}}
+		tasks[i] = downloader.Task{ID: fmt.Sprint(i), Path: fmt.Sprintf(testItem, i), State: downloader.StateDownloading, Resource: downloader.Resource{Size: sampleBytes1000}}
 	}
 	v.tasks.Set(tasks)
 	tt.Frame()
 	tt.Advance(time.Second)
 	before := tt.Stats()
 	next := append([]downloader.Task(nil), tasks...)
-	next[0].Transferred = 680
+	next[firstIndex].Transferred = testDIP680
 	v.tasks.Set(next)
 	tt.Frame()
-	if tt.Stats().Made != before.Made || !tt.HasText(v.taskLabel(next[0])) {
-		t.Fatal("progress recreated rows or left a stale label", before, tt.Stats(), v.taskLabel(next[0]))
+	if tt.Stats().Made != before.Made || !tt.HasText(v.taskLabel(next[firstIndex])) {
+		t.Fatal(msgProgressRecreatedRowsOrLeftAStale, before, tt.Stats(), v.taskLabel(next[firstIndex]))
 	}
 }
 
 func TestProgressTransitionsRespectSnapshots(t *testing.T) {
-	task := downloader.Task{ID: oneText, Generation: 1, State: downloader.StateDownloading, Resource: downloader.Resource{Size: 100}, Transferred: 10}
+	task := downloader.Task{ID: oneText, Generation: sampleRevision1, State: downloader.StateDownloading, Resource: downloader.Resource{Size: sampleBytes100}, Transferred: testDIP10}
 	current := ui.NewSignal(task)
 	var progress *ui.Animated
-	tt := ui.NewTester(func() { progress = displayedProgress(current.Get) }, 320, 80)
+	tt := ui.NewTester(func() { progress = displayedProgress(current.Get) }, testDIP320, testDIP80)
 	defer tt.Close()
 	update := func(want float32) {
 		t.Helper()
@@ -393,40 +394,40 @@ func TestProgressTransitionsRespectSnapshots(t *testing.T) {
 			t.Fatal(task.State, got, want)
 		}
 	}
-	update(10)
-	task.Transferred = 70
+	update(sampleCount10)
+	task.Transferred = testDIP70
 	current.Set(task)
-	tt.Advance(50 * time.Millisecond)
-	if p := progress.Peek(); p <= 10 || p >= 70 {
-		t.Fatal("missing intermediate progress", p)
+	tt.Advance(testMilliseconds50 * time.Millisecond)
+	if p := progress.Peek(); p <= wantCount10 || p >= wantCount70 {
+		t.Fatal(msgMissingIntermediateProgress, p)
 	}
-	task.Transferred = 20
-	update(20)
-	task.Transferred, task.Generation = 50, 2
-	update(50)
-	task.State, task.Committed = downloader.StatePaused, 60
-	update(60)
-	task.State, task.VerifiedBytes = downloader.StateVerifying, 5
-	update(5)
+	task.Transferred = sampleCount20
+	update(sampleCount20)
+	task.Transferred, task.Generation = sampleRevision50, sampleCount2
+	update(testDIP50)
+	task.State, task.Committed = downloader.StatePaused, testDIP60
+	update(testDIP60)
+	task.State, task.VerifiedBytes = downloader.StateVerifying, sampleCount5
+	update(sampleCount5)
 	tt.SetReduceMotion(true)
-	task.VerifiedBytes = 90
-	update(90)
+	task.VerifiedBytes = sampleBytes90
+	update(testDIP90)
 }
 
 func TestProgressOnlyRepaintsBar(t *testing.T) {
-	task := downloader.Task{ID: oneText, State: downloader.StateDownloading, Resource: downloader.Resource{Size: 100}}
+	task := downloader.Task{ID: oneText, State: downloader.StateDownloading, Resource: downloader.Resource{Size: sampleBytes100}}
 	current := ui.NewSignal(task)
-	tt := ui.NewTester(func() { taskBar(current.Get) }, 320, 80)
+	tt := ui.NewTester(func() { taskBar(current.Get) }, testDIP320, testDIP80)
 	defer tt.Close()
 	tt.Frame()
-	task.Transferred = 70
+	task.Transferred = testDIP70
 	current.Set(task)
 	tt.Frame()
 	before := tt.Stats()
-	tt.Advance(90 * time.Millisecond)
+	tt.Advance(testMilliseconds90 * time.Millisecond)
 	after := tt.Stats()
 	if after.Painted <= before.Painted || before.Made != after.Made || before.Arranged != after.Arranged {
-		t.Fatal("expected paint without changing layout", before, after)
+		t.Fatal(msgExpectedPaintWithoutChangingLayout, before, after)
 	}
 }
 
@@ -444,19 +445,19 @@ func TestActionProgressBelongsToInitiatingButton(t *testing.T) {
 		r, ok := tt.Find(v.tr(keyWaitingIo)())
 		return ok && r.X >= before.X && r.X+r.W <= before.X+before.W && r.Y >= before.Y && r.Y+r.H <= before.Y+before.H
 	}
-	if len(jobs) != 2 || !isWaiting() {
+	if len(jobs) != wantCount2 || !isWaiting() {
 		t.Fatal(msgMissingInButtonProgress, len(jobs), before)
 	}
 	click(t, tt, v.tr(keyCheckAll)())
-	if len(jobs) != 2 {
+	if len(jobs) != wantCount2 {
 		t.Fatal(msgDuplicateDispatch)
 	}
-	jobs[0]()
+	jobs[firstIndex]()
 	tt.Frame()
 	if !isWaiting() {
 		t.Fatal(msgClearedWhileAnotherJobWasInProgress)
 	}
-	jobs[1]()
+	jobs[secondIndex]()
 	tt.Frame()
 	if isWaiting() {
 		t.Fatal(msgProgressDidNotEnd)
@@ -464,7 +465,7 @@ func TestActionProgressBelongsToInitiatingButton(t *testing.T) {
 }
 func TestDiagnosticsSelectHostAndClear(t *testing.T) {
 	tt, v := shellFixture(t)
-	tt.Resize(1280, 900)
+	tt.Resize(testDIP1280, testDIP900)
 	tt.SetReduceMotion(true)
 	populateSamples(v)
 	v.page.Set(pageDiagnostics)
@@ -486,24 +487,24 @@ func TestDiagnosticsSelectHostAndClear(t *testing.T) {
 func TestDiagnosticBatchAndMissingBaseline(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	tt.Resize(1280, 1080)
+	tt.Resize(testDIP1280, testDIP1080)
 	v.page.Set(pageDiagnostics)
 	targets := diagnosticTargets()
-	if len(targets) != 5 || targets[4] != network.ArchiveHost || len(network.DiagnosticHosts()) != 4 {
+	if len(targets) != wantCount5 || targets[fifthIndex] != network.ArchiveHost || len(network.DiagnosticHosts()) != wantCount4 {
 		t.Fatal(targets)
 	}
 	v.checking.Set(true)
 	tt.Frame()
 	if tt.HasText(v.tr(keyNotChecked)()) {
-		t.Fatal("archive was left idle during the batch")
+		t.Fatal(msgArchiveWasLeftIdleDuringTheBatch)
 	}
 	v.checking.Set(false)
 	v.checks.Set([]network.Check{
 		{Host: githubHost, Error: codeDeadline},
-		{Host: apiHost, Route: sourceOfficialMapping, Status: 200},
-		{Host: releaseAssetsHost, Route: sourceSystemDNS, Status: 404},
-		{Host: objectsHost, Route: sourceOfficialMapping, Status: 200, Duration: time.Millisecond, Baseline: &network.Check{Status: 200, Duration: 2 * time.Millisecond}},
-		{Host: network.ArchiveHost, Route: sourceSystemDNS, Status: 302, Duration: time.Millisecond},
+		{Host: apiHost, Route: sourceOfficialMapping, Status: http.StatusOK},
+		{Host: releaseAssetsHost, Route: sourceSystemDNS, Status: http.StatusNotFound},
+		{Host: objectsHost, Route: sourceOfficialMapping, Status: http.StatusOK, Duration: time.Millisecond, Baseline: &network.Check{Status: http.StatusOK, Duration: testMilliseconds2 * time.Millisecond}},
+		{Host: network.ArchiveHost, Route: sourceSystemDNS, Status: http.StatusFound, Duration: time.Millisecond},
 	})
 	tt.Frame()
 	for _, k := range []string{keyDiagExpired, keyDiagApiOnce, keyDiagSameRoute} {
@@ -511,7 +512,7 @@ func TestDiagnosticBatchAndMissingBaseline(t *testing.T) {
 			t.Fatal(k, tt.Texts())
 		}
 	}
-	if tt.HasText(v.tr(keyNotChecked)()) || comparison(v.checks.Peek()).value != "50%" {
+	if tt.HasText(v.tr(keyNotChecked)()) || comparison(v.checks.Peek()).value != test50 {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -519,19 +520,19 @@ func TestCenteredSlidingTabs(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	v.page.Set(pageRelease)
-	for _, bar := range []ui.TitleBar{{Height: 36, Right: 144}, {Height: 36, Left: 92}, {Height: 64, Left: 78}} {
+	for _, bar := range []ui.TitleBar{{Height: testDIP36, Right: testDIP144}, {Height: testDIP36, Left: testDIP92}, {Height: testDIP64, Left: testDIP78}} {
 		tt.SetTitleBar(bar)
 		for _, lang := range []string{languageChinese, languageEnglish} {
 			v.language.Set(lang)
-			for _, width := range []float32{820, 1000, 1180, 1280, 1440, 1920, 2560} {
-				tt.Resize(width, 840)
+			for _, width := range []float32{testDIP820, testDIP1000, testDIP1180, testDIP1280, testDIP1440, testDIP1920, testDIP2560} {
+				tt.Resize(width, testDIP840)
 				tt.Frame()
 				left, l := tt.Find(v.tr(pageOverview)())
 				right, r := tt.Find(v.tr(pageSettings)())
 				if title, shown := tt.Find(v.tr(keyTitle)()); shown && (title.X < bar.Left || title.X+title.W >= left.X) {
-					t.Errorf("brand overlaps window controls or navigation: %s width=%v bar=%v title=%v first tab=%v", lang, width, bar, title, left)
+					t.Errorf(msgBrandOverlapsWindowControlsOrNavigationS, lang, width, bar, title, left)
 				}
-				if offset := (left.X + right.X + right.W - width) / 2; !l || !r || offset < -1 || offset > 1 {
+				if offset := (left.X + right.X + right.W - width) / testDIP2; !l || !r || offset < -unitStep || offset > testDIP1 {
 					t.Errorf(msgControlsNavigationOffset, lang, width, bar, offset)
 				}
 			}
@@ -545,8 +546,8 @@ func TestLatencyThresholds(t *testing.T) {
 			d     time.Duration
 			color s.Color
 		}{
-			{0, p.unknown}, {250 * time.Millisecond, p.fast}, {250*time.Millisecond + 1, p.moderate},
-			{400 * time.Millisecond, p.moderate}, {400*time.Millisecond + 1, p.slow},
+			{sampleCount0, p.unknown}, {testMilliseconds250 * time.Millisecond, p.fast}, {testMilliseconds250*time.Millisecond + unitStep, p.moderate},
+			{testMilliseconds400 * time.Millisecond, p.moderate}, {testMilliseconds400*time.Millisecond + unitStep, p.slow},
 		} {
 			if p.color(sample.d, false) != sample.color || p.color(sample.d, true) != p.failed {
 				t.Errorf(msgIncorrectLatencyColorFor, sample.d)
@@ -558,9 +559,9 @@ func TestLatencyThresholds(t *testing.T) {
 func TestCDNStatusInDiagnostics(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	tt.Resize(1280, 1180)
+	tt.Resize(testDIP1280, testDIP1180)
 	v.page.Set(pageDiagnostics)
-	c := network.Check{Host: objectsHost, Status: 404, Duration: 320 * time.Millisecond}
+	c := network.Check{Host: objectsHost, Status: http.StatusNotFound, Duration: testMilliseconds320 * time.Millisecond}
 	v.checks.Set([]network.Check{c})
 	tt.Frame()
 	if !tt.HasText(v.tr(keyDiagnosticReachable)()) || tt.HasText(v.tr(keyDiagnosticReachable)()+test404) || checkColor(c) != latencyInk.moderate {
@@ -577,11 +578,11 @@ func TestCDNStatusInDiagnostics(t *testing.T) {
 }
 
 func TestVerifiedTUNAndCDNResponses(t *testing.T) {
-	c := network.Check{Host: githubHost, SyntheticDNS: true, Status: 200, Duration: time.Second}
+	c := network.Check{Host: githubHost, SyntheticDNS: true, Status: http.StatusOK, Duration: time.Second}
 	if !passed(c) {
 		t.Fatal(msgVerifiedResponseViaTUNRejected)
 	}
-	c.Status = 404
+	c.Status = http.StatusNotFound
 	if passed(c) {
 		t.Fatal(msgOrdinary404CountedAsReachable)
 	}
@@ -594,3 +595,34 @@ func TestVerifiedTUNAndCDNResponses(t *testing.T) {
 		t.Fatal(msgFailedResponseCountedAsReachable)
 	}
 }
+
+const (
+	msgAddressMustTakeInputFromTheFirst         = "address must take input from the first frame"
+	msgArchiveWasLeftIdleDuringTheBatch         = "archive was left idle during the batch"
+	msgBrandOverlapsWindowControlsOrNavigationS = "brand overlaps window controls or navigation: %s width=%v bar=%v title=%v first tab=%v"
+	msgCardAnimationContinuedAfterFinishing     = "card animation continued after finishing"
+	msgCardIconMovedDuringDismissal             = "card icon moved during dismissal"
+	msgClosing                                  = "closing"
+	msgCouldNotStartADragOnA                    = "could not start a drag on a moving card"
+	msgExpectedPaintWithoutChangingLayout       = "expected paint without changing layout"
+	msgFormTransitionMovedTheCards              = "form transition moved the cards"
+	msgInterruptedTransitionLostFocusOrEdits    = "interrupted transition lost focus or edits"
+	msgLostFocusOnReturn                        = "lost focus on return"
+	msgMissingAppIcon                           = "missing app icon"
+	msgMissingCloseAction                       = "missing close action"
+	msgMissingIntermediateProgress              = "missing intermediate progress"
+	msgMotionTTWantTTBounds                     = "motion %t/%t, want %t/%t, bounds %v %v vs %v %v"
+	msgOpening                                  = "opening"
+	msgOrganizingShouldOnlyRepaint              = "organizing should only repaint"
+	msgProgressRecreatedRowsOrLeftAStale        = "progress recreated rows or left a stale label"
+	msgReopenedFormFailedToDismiss              = "reopened form failed to dismiss"
+	msgSFadedDuringTransitionContrastD          = "%s faded during transition: contrast %d"
+	msgScaleGMissingVerticalMotion              = "scale %g: missing vertical motion"
+	msgScaleGTextMovedByGPx                     = "scale %g: text moved by %g px, %v -> %v, hit %v -> %v"
+	msgSecondCardDidNotTakeOver                 = "second card did not take over"
+	msgTabAnimationShouldOnlyRepaint            = "tab animation should only repaint"
+	msgUnexpectedDialogScale                    = "unexpected dialog scale"
+	msgUnexpectedReveal                         = "unexpected reveal"
+	sampleOwnerRepo                             = "owner/repo"
+	sampleRevision50                            = 50
+)

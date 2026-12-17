@@ -121,7 +121,6 @@ const (
 
 // page_test.go
 const (
-	apiHost                                            = "api.github.com"
 	fixtureAccessAndMalformedAPIDoNotStartPageFallback = `{"bad":"schema"}`
 	fixtureEmptyReleaseAndChangedStructureAreDistinct  = `<ul><li><a href="/a/b/archive/refs/tags/v1.zip">Source code</a></li></ul>`
 	fixtureEmptyReleaseAndChangedStructureAreDistinct2 = `<div>Sorry, failed to load</div>`
@@ -152,4 +151,46 @@ const (
 	urlEvilTestABReleasesExpandedAssetsV1              = "https://evil.test/a/b/releases/expanded_assets/v1"
 	urlGithubComABReleasesExpandedAssetsV2             = "https://github.com/a/b/releases/expanded_assets/v2"
 	urlGithubComXBReleasesExpandedAssetsV1             = "https://github.com/x/b/releases/expanded_assets/v1"
+)
+
+// Shared fixtures
+const (
+	sampleEmptyArray = "[]"
+	sampleNull       = "null"
+	sampleRelNext    = `>; rel="next"`
+)
+
+// Shared values
+const (
+	signalBuffer = 1
+	singleItem   = 1
+	thirdIndex   = 2
+	unitStep     = 1
+)
+
+// Test inputs and expectations
+const (
+	sampleBytes0       = 0
+	sampleBytes123     = 123
+	sampleCount0       = 0
+	sampleCount1       = 1
+	sampleCount2       = 2
+	sampleCount4       = 4
+	sampleCount20      = 20
+	sampleCount40      = 40
+	sampleCount80      = 80
+	sampleCount100     = 100
+	sampleID1          = 1
+	sampleID2          = 2
+	sampleID3          = 3
+	sampleID5          = 5
+	sampleID44         = 44
+	sampleID123        = 123
+	testMilliseconds10 = 10
+	testMilliseconds20 = 20
+	wantCount0         = 0
+	wantCount1         = 1
+	wantCount2         = 2
+	wantCount3         = 3
+	wantCount4         = 4
 )

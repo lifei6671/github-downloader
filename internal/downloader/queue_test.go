@@ -14,16 +14,17 @@ import (
 	"time"
 )
 
+const queuedTaskCount = 8
+
 func TestRunQueuedAdmissionAndCancellation(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), testSeconds10*time.Second)
 	defer cancel()
-	const count = 8
-	var ids [count]string
-	var released [count]chan struct{}
-	var done [count]chan error
-	started := make(chan int, count)
+	var ids [queuedTaskCount]string
+	var released [queuedTaskCount]chan struct{}
+	var done [queuedTaskCount]chan error
+	started := make(chan int, queuedTaskCount)
 	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.Atoi(r.URL.Path[1:])
+		id, err := strconv.Atoi(r.URL.Path[secondIndex:])
 		if err != nil {
 			t.Error(err)
 			return
@@ -37,22 +38,22 @@ func TestRunQueuedAdmissionAndCancellation(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	e.SetMaxActive(2)
-	for i := range count {
-		task, err := e.Enqueue(ctx, Resource{URL: s.URL + slash + strconv.Itoa(i), Size: 2}, fmt.Sprintf(testRunQueuedAdmissionAndCancellation, path, i))
+	e.SetMaxActive(sampleCount2)
+	for i := range queuedTaskCount {
+		task, err := e.Enqueue(ctx, Resource{URL: s.URL + slash + strconv.Itoa(i), Size: sampleBytes2}, fmt.Sprintf(testRunQueuedAdmissionAndCancellation, path, i))
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids[i] = task.ID
 		released[i] = make(chan struct{})
-		done[i] = make(chan error, 1)
+		done[i] = make(chan error, signalBuffer)
 	}
 	if !e.HasWork() {
 		t.Fatal(msgNewlyQueuedDownloadsMustBlockAnUnconfirmedQuit)
 	}
 	run := func(i int, wait bool) {
 		t.Helper()
-		queued := make(chan struct{}, 1)
+		queued := make(chan struct{}, signalBuffer)
 		go func() {
 			done[i] <- e.RunQueued(ctx, ids[i], func(task Task) {
 				if task.State == StateQueued {
@@ -94,42 +95,42 @@ func TestRunQueuedAdmissionAndCancellation(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	for i := range 2 {
+	for i := range sampleCount2 {
 		run(i, false)
 		expect(i)
 	}
-	for i := 2; i < count; i++ {
+	for i := sampleCount2; i < queuedTaskCount; i++ {
 		run(i, true)
 	}
-	for _, i := range []int{0, 2} {
+	for _, i := range []int{sampleCount0, sampleCount2} {
 		if err := e.RunQueued(ctx, ids[i], nil); err != nil {
 			t.Fatalf(msgDuplicateAdmission, err)
 		}
 	}
-	if err := e.Stop(ids[2]); err != nil {
+	if err := e.Stop(ids[thirdIndex]); err != nil {
 		t.Fatal(err)
 	}
-	finish(2, context.Canceled)
-	if err := e.Cancel(ctx, ids[4]); err != nil {
+	finish(sampleCount2, context.Canceled)
+	if err := e.Cancel(ctx, ids[fifthIndex]); err != nil {
 		t.Fatal(err)
 	}
-	finish(4, context.Canceled)
-	e.SetMaxActive(3)
-	expect(3)
-	close(released[0])
-	finish(0, nil)
-	expect(5)
-	e.SetMaxActive(2)
-	close(released[3])
-	finish(3, nil)
-	if err := e.Run(ctx, ids[2], nil); !errors.Is(err, ErrCapacity) {
+	finish(sampleCount4, context.Canceled)
+	e.SetMaxActive(sampleCount3)
+	expect(sampleCount3)
+	close(released[firstIndex])
+	finish(sampleCount0, nil)
+	expect(sampleCount5)
+	e.SetMaxActive(sampleCount2)
+	close(released[fourthIndex])
+	finish(sampleCount3, nil)
+	if err := e.Run(ctx, ids[thirdIndex], nil); !errors.Is(err, ErrCapacity) {
 		t.Fatal(err)
 	}
-	close(released[1])
-	finish(1, nil)
-	expect(6)
+	close(released[secondIndex])
+	finish(sampleCount1, nil)
+	expect(sampleCount6)
 	e.Shutdown()
-	for _, i := range []int{5, 6, 7} {
+	for _, i := range []int{sampleCount5, sampleCount6, sampleCount7} {
 		finish(i, context.Canceled)
 	}
 	if e.HasWork() {
@@ -144,7 +145,7 @@ func TestRunQueuedAdmissionAndCancellation(t *testing.T) {
 		recoverable[task.ID] = true
 	}
 	for i, id := range ids {
-		if recoverable[id] != (i >= 5) {
+		if recoverable[id] != (i >= wantCount5) {
 			t.Errorf(msgTaskRestart, i, recoverable[id])
 		}
 	}
@@ -157,13 +158,13 @@ func TestRunQueuedAdmissionAndCancellation(t *testing.T) {
 			t.Errorf(msgTaskStateWant, i, states[ids[i]], want)
 		}
 	}
-	if len(started) > 0 {
+	if len(started) > emptyCount {
 		t.Fatal(msgUnexpectedExtraHTTPTransfer)
 	}
 }
 
 func TestQueuedProgressNotDurable(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), testSeconds5*time.Second)
 	defer cancel()
 	second := make(chan struct{})
 	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -180,46 +181,46 @@ func TestQueuedProgressNotDurable(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	task, err := e.Enqueue(ctx, Resource{URL: s.URL, Size: 8}, path)
+	task, err := e.Enqueue(ctx, Resource{URL: s.URL, Size: sampleBytes8}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var sampled, checked bool
 	err = e.RunQueued(ctx, task.ID, func(snapshot Task) {
-		if snapshot != e.Tasks()[0] {
+		if snapshot != e.Tasks()[firstIndex] {
 			t.Errorf(msgInconsistentSnapshot, snapshot)
 		}
-		if snapshot.State == StateDownloading && snapshot.Transferred == 4 {
+		if snapshot.State == StateDownloading && snapshot.Transferred == wantCount4 {
 			if !e.HasWork() {
 				t.Error(msgMissingActiveDownload)
 			}
-			if snapshot.Committed != 0 {
+			if snapshot.Committed != sampleBytes0 {
 				t.Error(msgTransientSampleAdvancedCheckpoint)
 			}
-			time.AfterFunc(300*time.Millisecond, func() { close(second) })
+			time.AfterFunc(testMilliseconds300*time.Millisecond, func() { close(second) })
 		}
-		if snapshot.State == StateDownloading && snapshot.Transferred == 8 {
-			sampled = snapshot.BytesPerSecond > 0
+		if snapshot.State == StateDownloading && snapshot.Transferred == wantCount8 {
+			sampled = snapshot.BytesPerSecond > wantCount0
 			data, err := json.Marshal(snapshot)
 			if err != nil || bytes.Contains(data, []byte(testBytesPerSecond)) || bytes.Contains(data, []byte(testTransferred)) || bytes.Contains(data, []byte(testVerifiedBytes)) {
 				t.Errorf(msgUnexpectedDurableSnapshot, data, err)
 			}
 		}
-		if snapshot.State == StateVerifying && snapshot.VerifiedBytes == 8 {
-			checked = snapshot.Committed == 8 && snapshot.BytesPerSecond == 0
+		if snapshot.State == StateVerifying && snapshot.VerifiedBytes == sampleBytes8 {
+			checked = snapshot.Committed == sampleBytes8 && snapshot.BytesPerSecond == wantCount0
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	final := e.Tasks()[0]
-	if !sampled || !checked || final.State != StateCompleted || final.Committed != 8 || final.BytesPerSecond != 0 || final.VerifiedBytes != 0 || final.Transferred != 0 {
+	final := e.Tasks()[firstIndex]
+	if !sampled || !checked || final.State != StateCompleted || final.Committed != sampleBytes8 || final.BytesPerSecond != wantCount0 || final.VerifiedBytes != sampleBytes0 || final.Transferred != wantCount0 {
 		t.Fatalf(msgDownloadedVerifiedTask, sampled, checked, final)
 	}
 }
 
 func TestDesktopExitResumesCheckedPrefix(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), testSeconds5*time.Second)
 	defer cancel()
 	exitCtx, exit := context.WithCancel(ctx)
 	defer exit()
@@ -246,15 +247,15 @@ func TestDesktopExitResumesCheckedPrefix(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	task, err := e.EnqueueIn(ctx, Resource{URL: s.URL, Size: 8}, filepath.Dir(path), filepath.Base(path))
+	task, err := e.EnqueueIn(ctx, Resource{URL: s.URL, Size: sampleBytes8}, filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Enqueue(ctx, Resource{URL: s.URL, Size: 8}, path+extCli); err != nil {
+	if _, err := e.Enqueue(ctx, Resource{URL: s.URL, Size: sampleBytes8}, path+extCli); err != nil {
 		t.Fatal(err)
 	}
 	err = e.RunQueued(exitCtx, task.ID, func(t Task) {
-		if t.Transferred == 4 {
+		if t.Transferred == wantCount4 {
 			exit()
 		}
 	})
@@ -268,31 +269,31 @@ func TestDesktopExitResumesCheckedPrefix(t *testing.T) {
 	}
 	defer next.Shutdown()
 	pending := next.StartupTasks()
-	if len(pending) != 1 || pending[0].ID != task.ID || pending[0].Committed != 4 {
+	if len(pending) != singleItem || pending[firstIndex].ID != task.ID || pending[firstIndex].Committed != sampleBytes4 {
 		t.Fatalf(msgUnexpectedStartupWork, pending)
 	}
-	if err := next.RunQueued(ctx, pending[0].ID, nil); err != nil {
+	if err := next.RunQueued(ctx, pending[firstIndex].ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != testAbcdefgh || len(next.StartupTasks()) != 0 {
+	if data, err := os.ReadFile(path); err != nil || string(data) != testAbcdefgh || len(next.StartupTasks()) != emptyCount {
 		t.Fatalf(msgPublishedErr, data, err)
 	}
 }
 
 func TestStartupAdmissionPrecedesWorkerScheduling(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), testSeconds5*time.Second)
 	defer cancel()
 	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 		if _, err := fmt.Fprint(w, testOk); err != nil {
 			t.Error(err)
 		}
 	})
-	for i := range 3 {
-		task, err := e.EnqueueIn(ctx, Resource{URL: s.URL, Size: 2}, filepath.Dir(path), strconv.Itoa(i))
+	for i := range sampleCount3 {
+		task, err := e.EnqueueIn(ctx, Resource{URL: s.URL, Size: sampleBytes2}, filepath.Dir(path), strconv.Itoa(i))
 		if err != nil {
 			t.Fatal(err)
 		}
-		task.CreatedAt = time.Unix(int64(i+1), 0)
+		task.CreatedAt = time.Unix(int64(i+indexStep), timeField0)
 		if err := e.save(ctx, task); err != nil {
 			t.Fatal(err)
 		}
@@ -303,32 +304,32 @@ func TestStartupAdmissionPrecedesWorkerScheduling(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer next.Shutdown()
-	next.SetMaxActive(2)
+	next.SetMaxActive(sampleCount2)
 	tasks := next.StartupTasks()
-	if len(tasks) != 3 || filepath.Base(tasks[2].Path) != "2" {
+	if len(tasks) != wantCount3 || filepath.Base(tasks[thirdIndex].Path) != text2 {
 		t.Fatalf(msgUnexpectedStartupWork, tasks)
 	}
 	var runs []func() error
-	queued := make(chan struct{}, 1)
+	queued := make(chan struct{}, signalBuffer)
 	for _, task := range tasks {
 		runs = append(runs, next.PrepareQueued(ctx, task.ID, func(snapshot Task) {
-			if snapshot.State == StateQueued && snapshot.ID == tasks[2].ID {
+			if snapshot.State == StateQueued && snapshot.ID == tasks[thirdIndex].ID {
 				queued <- struct{}{}
 			}
 		}))
 	}
 	// Schedule the newest worker first. The older two already own both slots.
-	done := make(chan error, 1)
-	go func() { done <- runs[2]() }()
+	done := make(chan error, signalBuffer)
+	go func() { done <- runs[thirdIndex]() }()
 	select {
 	case <-queued:
 	case err := <-done:
-		t.Errorf("newest task bypassed the queue: %v", err)
+		t.Errorf(msgNewestTaskBypassedTheQueueV, err)
 		done = nil
 	case <-ctx.Done():
 		t.Error(ctx.Err())
 	}
-	for _, run := range runs[:2] {
+	for _, run := range runs[:sampleCount2] {
 		if err := run(); err != nil {
 			t.Error(err)
 		}
@@ -343,14 +344,14 @@ func TestStartupAdmissionPrecedesWorkerScheduling(t *testing.T) {
 func TestStartupSkipsFailedAndLegacyPaused(t *testing.T) {
 	ctx := t.Context()
 	e, s, path := fixture(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
-	task, err := e.EnqueueIn(ctx, Resource{URL: s.URL, Size: 2}, filepath.Dir(path), filepath.Base(path))
+	task, err := e.EnqueueIn(ctx, Resource{URL: s.URL, Size: sampleBytes2}, filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := e.RunQueued(ctx, task.ID, nil); err == nil {
 		t.Fatal(msgExpectedFailure)
 	}
-	if failed := e.Tasks()[0]; failed.ResumeOnStartup || failed.State != StateFailed {
+	if failed := e.Tasks()[firstIndex]; failed.ResumeOnStartup || failed.State != StateFailed {
 		t.Fatalf(msgFailedTask, failed)
 	}
 	legacy := Task{ID: testOld, State: StatePaused}
@@ -361,7 +362,13 @@ func TestStartupSkipsFailedAndLegacyPaused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tasks := next.StartupTasks(); len(tasks) != 0 {
+	if tasks := next.StartupTasks(); len(tasks) != emptyCount {
 		t.Fatalf(msgUnexpectedRestart, tasks)
 	}
 }
+
+const (
+	msgNewestTaskBypassedTheQueueV = "newest task bypassed the queue: %v"
+	text2                          = "2"
+	timeField0                     = 0
+)

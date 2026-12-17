@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
@@ -57,6 +58,12 @@ func (l *Library) Interrupt() {
 // Check runs in a desktop-owned worker. A manual batch has a finite snapshot;
 // stopping it leaves completed work and unrelated foreground queries intact.
 func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id int64, progress func(Progress)) error {
+	return l.CheckWithSubscriptions(ctx, policy, manual, id, progress, nil)
+}
+
+// CheckWithSubscriptions keeps the optional subscription pass inside the same
+// cancellation and foreground priority boundary as ordinary version checks.
+func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, manual bool, id int64, progress func(Progress), after func(context.Context) error) error {
 	if manual {
 		l.mu.Lock()
 		if l.manual {
@@ -72,7 +79,7 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 		l.gate.Lock()
 		defer l.gate.Unlock()
 	} else {
-		if !policy.Auto || !l.gate.TryLock() {
+		if (!policy.Auto && after == nil) || !l.gate.TryLock() {
 			return nil
 		}
 		l.mu.Lock()
@@ -88,7 +95,10 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 		defer l.gate.Unlock()
 		defer func() { cancel(); l.mu.Lock(); l.stopAuto = nil; l.mu.Unlock() }()
 	}
-	ctx = network.Background(ctx)
+	ctx = github.WithReleaseCheck(network.Background(ctx))
+	if !manual && !policy.Auto {
+		return after(ctx)
+	}
 	cards, err := l.Cards(ctx, policy)
 	if err != nil {
 		return err
@@ -97,7 +107,7 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 	if err != nil {
 		return err
 	}
-	cards = slices.DeleteFunc(cards, func(c Card) bool { return id != 0 && c.ID != id || id == 0 && !c.Tracking })
+	cards = slices.DeleteFunc(cards, func(c Card) bool { return id != unsetID && c.ID != id || id == unsetID && !c.Tracking })
 	kind := policy.releaseKind()
 	slices.SortStableFunc(cards, func(a, b Card) int {
 		if !manual && a.Checked.IsZero() && b.Checked.IsZero() {
@@ -113,14 +123,14 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 			return err
 		}
 		state := states[card.ID]
-		fallback := state["initial_release"].NextDueAt
-		if !manual && !fallback.IsZero() && card.Checked.IsZero() && card.Latest.Tag == "" && card.Problem != keyIdentityChanged {
+		fallback := state[initialReleaseKey].NextDueAt
+		if !manual && !fallback.IsZero() && card.Checked.IsZero() && card.Latest.Tag == emptyString && card.Problem != keyIdentityChanged {
 			release := state[kind]
 			now := time.Now()
 			// The persisted attempt survives restarts. An anonymous failure
 			// returns to the original staggered date, even after backoff ends.
 			attempted := release.LastError != keyCheckLimited && !release.LastAttemptAt.Before(card.AddedAt)
-			if remaining == 0 || now.Before(release.CooldownUntil) || now.Before(state[repositoryKind].CooldownUntil) ||
+			if remaining == emptyCount || now.Before(release.CooldownUntil) || now.Before(state[repositoryKind].CooldownUntil) ||
 				attempted && now.Before(fallback) && !l.client.Authenticated() {
 				p.Done++
 				continue
@@ -141,15 +151,18 @@ func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id in
 		switch issue.Reason {
 		case keyCheckLimited:
 			p.Waiting++
-			remaining = 0
+			remaining = emptyCount
 		case keyRefreshFailed, keyIdentityChanged:
 			p.Failed++
 		}
 		p.Done++
 	}
 	if progress != nil {
-		p.Current = 0
+		p.Current = emptyCount
 		progress(p)
+	}
+	if after != nil && ctx.Err() == nil {
+		return after(ctx)
 	}
 	return nil
 }
@@ -202,6 +215,15 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		}
 	}
 	owner, name, _ := strings.Cut(c.Repo, slash)
+	if manual {
+		if cache, ok := l.client.(interface {
+			InvalidateReleasePreview(context.Context, string, string) error
+		}); ok {
+			if err := cache.InvalidateReleasePreview(ctx, owner, name); err != nil {
+				return CheckIssue{}, err
+			}
+		}
+	}
 	now := time.Now()
 	result := CheckIssue{Repo: c.Repo}
 	deferred := func(kind string) CheckIssue {
@@ -224,7 +246,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 			// A local quota refusal sends no request. Stop the import batch
 			// without persisting a per-repository failure across principals.
 			var status *network.StatusError
-			if !manual && !states["initial_release"].NextDueAt.IsZero() && c.Checked.IsZero() &&
+			if !manual && !states[initialReleaseKey].NextDueAt.IsZero() && c.Checked.IsZero() &&
 				errors.Is(err, network.ErrBudget) && !errors.As(err, &status) {
 				result = CheckIssue{Repo: c.Repo, Kind: kind, Reason: keyCheckLimited, Cause: err, RetryAt: network.RetryAt(err)}
 				return nil
@@ -233,7 +255,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 				state.LastError = problem(err)
 			}
 			state.FailureCount++
-			delay := min(6*time.Hour, (5*time.Minute)<<min(state.FailureCount-1, 7))
+			delay := min(maxBackoffHours*time.Hour, (initialBackoffMinutes*time.Minute)<<min(state.FailureCount-firstFailure, maxBackoffShift))
 			state.CooldownUntil = at.Add(delay + time.Duration(rand.Int64N(int64(time.Minute))))
 			if wait := network.RetryAt(err); wait.After(state.CooldownUntil) {
 				state.CooldownUntil = wait
@@ -252,14 +274,14 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		return nil
 	}
 	confirmed, merged := false, false
-	metaPeriod := time.Duration(policy.MetadataDays) * 24 * time.Hour
+	metaPeriod := time.Duration(policy.MetadataDays) * hoursPerDay * time.Hour
 	if due(now, states[repositoryKind], c.Metadata.FetchedAt, metaPeriod, false) {
 		err := run(repositoryKind, metaPeriod, func() error {
 			r, err := l.client.RepositoryIfChanged(ctx, owner, name, c.Metadata)
 			if err != nil {
 				return err
 			}
-			changed := c.RepositoryID != 0 && c.RepositoryID != r.ID
+			changed := c.RepositoryID != unsetID && c.RepositoryID != r.ID
 			if changed || c.SharedPath {
 				writeErr = l.db.BindReleaseCache(ctx, r.FullName, r.ID)
 				if writeErr != nil {
@@ -312,7 +334,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 	if policy.IncludePrereleases || l.client.Authenticated() {
 		kind := policy.releaseKind()
 		state := states[kind]
-		if due(now, state, c.Checked, period, manual) || (c.Latest.Tag == emptyString || c.Candidate != emptyString) && !now.Before(state.CooldownUntil) {
+		if due(now, state, c.Checked, period, manual) || (c.Latest.LegacyOrder || c.Latest.Tag == emptyString || c.Candidate != emptyString) && !now.Before(state.CooldownUntil) {
 			err := run(kind, period, func() error {
 				_, err := l.client.Latest(ctx, owner, name, policy.IncludePrereleases)
 				return err
@@ -324,7 +346,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		}
 		return result, nil
 	}
-	full := 7 * 24 * time.Hour
+	full := fullCheckDays * hoursPerDay * time.Hour
 	pending := c.Candidate != emptyString
 	needFull := due(now, states[releaseKind], c.Latest.FetchedAt, full, false) || c.Latest.Tag == emptyString && !now.Before(states[releaseKind].CooldownUntil)
 	checkTag := due(now, states[tagKind], c.Checked, period, manual)
@@ -377,3 +399,9 @@ func tagTransportFailure(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.As(err, &op) || errors.As(err, &dns)
 }
+
+const (
+	firstFailure      = 1
+	fullCheckDays     = 7
+	initialReleaseKey = "initial_release"
+)

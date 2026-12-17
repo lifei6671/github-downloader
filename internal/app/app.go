@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"os"
@@ -19,17 +20,18 @@ import (
 )
 
 type App struct {
-	Account   *auth.Service
-	dataDir   string
-	logMu     sync.Mutex
-	Library   *library.Library
-	prefs     preferences
-	wake      chan struct{}
-	Store     *store.Store
-	Hosts     *network.Hosts
-	Network   *network.Service
-	GitHub    *github.Client
-	Downloads *downloader.Engine
+	Account     *auth.Service
+	dataDir     string
+	scanSession string
+	logMu       sync.Mutex
+	Library     *library.Library
+	prefs       preferences
+	wake        chan struct{}
+	Store       *store.Store
+	Hosts       *network.Hosts
+	Network     *network.Service
+	GitHub      *github.Client
+	Downloads   *downloader.Engine
 }
 
 func (a *App) AccountAvatar(ctx context.Context, id int64) ([]byte, error) {
@@ -74,8 +76,8 @@ func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
 		return nil, errors.Join(err, db.Close())
 	}
 	client := &github.Client{HTTP: net, Store: db}
-	a := &App{dataDir: dataDir, Store: db, Hosts: hosts, Network: net, GitHub: client, Downloads: engine,
-		Library: library.New(db, client, library.NewIcons(db, net, dataDir)), wake: make(chan struct{}, 1)}
+	a := &App{dataDir: dataDir, scanSession: rand.Text(), Store: db, Hosts: hosts, Network: net, GitHub: client, Downloads: engine,
+		Library: library.New(db, client, library.NewIcons(db, net, dataDir)), wake: make(chan struct{}, signalBuffer)}
 	a.prefs.baseline = systemDNS
 	if err := a.load(ctx); err != nil {
 		return nil, errors.Join(err, a.Close())
@@ -116,11 +118,31 @@ func (a *App) SetFallback(ctx context.Context, enabled bool) error {
 // DefaultCategories creates editable presets for a new library.
 func DefaultCategories(lang string) []store.Category {
 	return []store.Category{
-		{Name: locales.T(lang, "category_development"), Icon: "code-s-slash", Color: "blue"},
-		{Name: locales.T(lang, "category_network"), Icon: "router", Color: "teal"},
-		{Name: locales.T(lang, "category_productivity"), Icon: "checkbox-circle", Color: "orange"},
-		{Name: locales.T(lang, "category_system"), Icon: "settings-3"},
-		{Name: locales.T(lang, "category_media"), Icon: "play", Color: "purple"},
-		{Name: locales.T(lang, "category_design"), Icon: "focus-3", Color: "pink"},
+		{Name: locales.T(lang, categoryDevelopment), Icon: iconCode, Color: colorBlue},
+		{Name: locales.T(lang, categoryNetwork), Icon: iconRouter, Color: colorTeal},
+		{Name: locales.T(lang, categoryProductivity), Icon: iconCheckbox, Color: colorOrange},
+		{Name: locales.T(lang, categorySystem), Icon: iconSettings},
+		{Name: locales.T(lang, categoryMedia), Icon: iconPlay, Color: colorPurple},
+		{Name: locales.T(lang, categoryDesign), Icon: iconFocus, Color: colorPink},
 	}
 }
+
+const (
+	categoryDesign       = "category_design"
+	categoryDevelopment  = "category_development"
+	categoryMedia        = "category_media"
+	categoryNetwork      = "category_network"
+	categoryProductivity = "category_productivity"
+	categorySystem       = "category_system"
+	colorBlue            = "blue"
+	colorOrange          = "orange"
+	colorPink            = "pink"
+	colorPurple          = "purple"
+	colorTeal            = "teal"
+	iconCheckbox         = "checkbox-circle"
+	iconCode             = "code-s-slash"
+	iconFocus            = "focus-3"
+	iconPlay             = "play"
+	iconRouter           = "router"
+	iconSettings         = "settings-3"
+)

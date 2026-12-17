@@ -10,9 +10,11 @@ import (
 	"github.com/lifei6671/github-downloader/internal/downloader"
 )
 
+const fixtureArchiveFolder = "Release Archives"
+
 func TestRateTickKeepsProgressIndependent(t *testing.T) {
 	var rate transferRate
-	task := downloader.Task{Generation: 1, Committed: 1 << 30}
+	task := downloader.Task{Generation: sampleRevision1, Committed: bitUnit << gibShift}
 	start := time.Now()
 	check := func(elapsed time.Duration, delta int64, tick bool, want int64) {
 		t.Helper()
@@ -21,20 +23,20 @@ func TestRateTickKeepsProgressIndependent(t *testing.T) {
 			t.Fatalf(msgAtGotBSWant, elapsed, got, want)
 		}
 	}
-	check(0, 0, false, 0)
+	check(sampleCount0, sampleCount0, false, sampleCount0)
 	task.Transferred = task.Committed
-	check(time.Second, 1000, true, 1000)
-	check(1250*time.Millisecond, 2000, false, 1000)
-	check(2*time.Second, 1000, true, 2000)
-	check(3*time.Second, 0, true, 1000)
-	check(4*time.Second, 0, true, 0)
-	check(6*time.Second, 5000, true, 2500)
+	check(time.Second, testDIP1000, true, testDIP1000)
+	check(testMilliseconds1250*time.Millisecond, testDIP2000, false, testDIP1000)
+	check(testSeconds2*time.Second, testDIP1000, true, testDIP2000)
+	check(testSeconds3*time.Second, sampleCount0, true, testDIP1000)
+	check(testSeconds4*time.Second, sampleCount0, true, sampleCount0)
+	check(testSeconds6*time.Second, testDIP5000, true, testDIP2500)
 	task.Generation++
-	check(7*time.Second, 100, true, 0)
+	check(testSeconds7*time.Second, testDIP100, true, sampleCount0)
 }
 
 func TestDiskCapacityAndFolderSelection(t *testing.T) {
-	for n, want := range map[int64]string{1 << 30: test10GiB, 1 << 40: test10TiB, 16764 << 30: test164TiB, 16169 << 30: test158TiB} {
+	for n, want := range map[int64]string{bitUnit << gibShift: test10GiB, bitUnit << wantCount40: test10TiB, testDIP16764 << gibShift: test164TiB, testDIP16169 << gibShift: test158TiB} {
 		if got := size(n); got != want {
 			t.Fatalf(msgWant, n, got, want)
 		}
@@ -52,7 +54,7 @@ func TestDiskCapacityAndFolderSelection(t *testing.T) {
 		}
 	}
 	blocked := t.TempDir()
-	if err := os.WriteFile(filepath.Join(blocked, downloadFolder), nil, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(blocked, downloadFolder), nil, privateFileMode); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := prepareDownloadDirectory(blocked); err == nil {
@@ -64,25 +66,24 @@ func TestStorageDirectoryKeepsDestinationOnResize(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	v.page.Set(pageDownloads)
-	const folder = "Release Archives"
-	path := filepath.Join(t.TempDir(), "Downloads", folder)
+	path := filepath.Join(t.TempDir(), sampleDownloads, fixtureArchiveFolder)
 	v.volume.Set(diskSnapshot{path: path})
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasExactText("Downloads") || !tt.HasExactText(folder) {
+	if !tt.HasExactText(sampleDownloads) || !tt.HasExactText(fixtureArchiveFolder) {
 		t.Fatal(tt.Texts())
 	}
-	v.tasks.Set([]downloader.Task{{ID: "1", State: downloader.StateQueued, Path: filepath.Join(path, testAZip)}})
-	tt.Resize(820, 820)
+	v.tasks.Set([]downloader.Task{{ID: oneText, State: downloader.StateQueued, Path: filepath.Join(path, testAZip)}})
+	tt.Resize(testDIP820, testDIP820)
 	tt.Frame()
 	tt.Frame()
-	if tt.HasExactText("Downloads") || !tt.HasExactText(folder) || v.directoryLabel() != path {
+	if tt.HasExactText(sampleDownloads) || !tt.HasExactText(fixtureArchiveFolder) || v.directoryLabel() != path {
 		t.Fatal(tt.Texts())
 	}
-	tt.Resize(1180, 840)
+	tt.Resize(testDIP1180, testDIP840)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasExactText("Downloads") || !tt.HasExactText(folder) {
+	if !tt.HasExactText(sampleDownloads) || !tt.HasExactText(fixtureArchiveFolder) {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -94,33 +95,33 @@ func TestDirectoryActionsSurviveDashboardChanges(t *testing.T) {
 			tt.SetReduceMotion(true)
 			v.page.Set(pageDownloads)
 			v.volume.Set(diskSnapshot{path: t.TempDir()})
-			tasks := []downloader.Task{{ID: "1", State: downloader.StateQueued, Path: testAZip}}
+			tasks := []downloader.Task{{ID: oneText, State: downloader.StateQueued, Path: testAZip}}
 			v.tasks.Set(tasks)
-			tt.Resize(1180, 840)
+			tt.Resize(testDIP1180, testDIP840)
 			tt.Frame()
 			label := v.tr(key)()
 			if err := tt.Focus(label); err != nil {
 				t.Fatal(err)
 			}
 			// Hold the native operation pending without opening a system window.
-			jobs := 0
+			jobs := sampleCount0
 			v.background = func(func()) { jobs++ }
 			click(t, tt, label)
 			check := func() {
 				t.Helper()
 				tt.Frame()
 				if !tt.Focused(label) || !tt.HasExactText(v.tr(keyWaitingIo)()) {
-					t.Fatal("directory button lost focus or progress", tt.Texts())
+					t.Fatal(msgDirectoryButtonLostFocusOrProgress, tt.Texts())
 				}
 				click(t, tt, label)
-				if jobs != 1 {
+				if jobs != wantCount1 {
 					t.Fatal(msgDuplicateDispatch, jobs)
 				}
 			}
 			check()
-			tt.Resize(1180, 680)
+			tt.Resize(testDIP1180, testDIP680)
 			check()
-			tt.Resize(1180, 840)
+			tt.Resize(testDIP1180, testDIP840)
 			check()
 			v.tasks.Set(nil)
 			check()
@@ -132,13 +133,13 @@ func TestDirectoryActionsSurviveDashboardChanges(t *testing.T) {
 
 func TestQuitDownloadConfirmation(t *testing.T) {
 	var c windowControls
-	calls := 0
+	calls := sampleCount0
 	tt := ui.NewTester(func() {
 		light, _ := themes()
 		ui.Current().SetTheme(light)
 		v := &desktopShell{language: ui.NewSignal(languageChinese)}
 		v.quitDialog(&c, func() { calls++ })
-	}, 820, 600)
+	}, testDIP820, testDIP600)
 	defer tt.Close()
 	tt.Frame()
 	open := func() {
@@ -149,14 +150,14 @@ func TestQuitDownloadConfirmation(t *testing.T) {
 	}
 	open()
 	click(t, tt, wantQuitKeep)
-	if calls != 0 || c.confirmed || c.prompt.Peek() {
+	if calls != wantCount0 || c.confirmed || c.prompt.Peek() {
 		t.Fatal(msgDismissalMustNotQuit)
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
 	open()
 	click(t, tt, wantQuit)
-	if calls != 1 || !c.confirmed || c.prompt.Peek() {
+	if calls != wantCount1 || !c.confirmed || c.prompt.Peek() {
 		t.Fatal(msgExpectedASingleConfirmedQuit)
 	}
 }
@@ -164,7 +165,7 @@ func TestQuitDownloadConfirmation(t *testing.T) {
 func TestSpeedAxisUsesLocalClock(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.page.Set(pageDownloads)
-	v.clock.Set(time.Date(2026, 12, 12, 0, 0, 15, 0, time.Local))
+	v.clock.Set(time.Date(timeField2026, timeField12, timeField12, timeField0, timeField0, timeField15, timeField0, time.Local))
 	tt.Frame()
 	tt.Frame()
 	for _, label := range []string{test235915, test235945, wantTaskNow} {
@@ -173,3 +174,9 @@ func TestSpeedAxisUsesLocalClock(t *testing.T) {
 		}
 	}
 }
+
+const (
+	msgDirectoryButtonLostFocusOrProgress = "directory button lost focus or progress"
+	sampleDownloads                       = "Downloads"
+	sampleRevision1                       = 1
+)

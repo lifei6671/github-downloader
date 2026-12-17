@@ -17,8 +17,6 @@ import (
 
 const ReleasesPageSize = 20
 
-// Limit background checks to one small page of complete releases.
-const trackingPageSize = 5
 const releaseTimeout = 8 * time.Second
 
 type Repository struct {
@@ -50,12 +48,12 @@ func validateRelease(r *Release, q Query) error {
 }
 
 func validateReleaseContent(r *Release, q Query, web bool) error {
-	if r.Tag == emptyString || (q.Tag != emptyString && q.Tag != r.Tag) || (q.Tag == emptyString && r.Prerelease && !q.includePrereleases) || r.Draft || len(r.Assets) > 1000 {
+	if r.Tag == emptyString || (q.Tag != emptyString && q.Tag != r.Tag) || (q.Tag == emptyString && r.Prerelease && !q.includePrereleases) || r.Draft || len(r.Assets) > maxReleaseAssets {
 		return errors.New(errMsgInvalidReleaseResponse)
 	}
-	minSize := int64(0)
+	minSize := int64(emptyBytes)
 	if web {
-		minSize = -1 // The official page does not provide exact asset sizes.
+		minSize = unknownSize // The official page does not provide exact asset sizes.
 	}
 	prefix := releaseDownloadPath + r.Tag + slash
 	for _, a := range r.Assets {
@@ -89,7 +87,7 @@ func (c *Client) requestRelease(ctx context.Context, q Query) (Release, error) {
 	key := releaseKey(q)
 	a := c.account()
 	if a.Active {
-		key = fmt.Sprintf("%d:%d:%s", a.ID, a.Generation, key)
+		key = fmt.Sprintf(releaseCacheKeyFormat, a.ID, a.Generation, key)
 	}
 	c.mu.Lock()
 	call := c.pending[key]
@@ -108,7 +106,7 @@ func (c *Client) requestRelease(ctx context.Context, q Query) (Release, error) {
 	case <-ctx.Done():
 		c.mu.Lock()
 		call.waiters--
-		last := call.waiters == 0
+		last := call.waiters == emptyCount
 		if last && c.pending[key] == call {
 			delete(c.pending, key)
 			call.cancel()
@@ -156,11 +154,29 @@ func (c *Client) Latest(ctx context.Context, owner, repo string, includePrerelea
 	if !validRepo(owner, repo) {
 		return Release{}, errors.New(errMsgInvalidRepository)
 	}
-	prefix, err := c.releasePrefix(ctx, owner, repo)
+	prefix, id, err := c.releaseIdentity(ctx, owner, repo)
 	if err != nil {
 		return Release{}, err
 	}
-	return c.requestRelease(network.Background(ctx), Query{Owner: owner, Repo: repo, cachePrefix: prefix, includePrereleases: includePrereleases})
+	check := currentCheck(ctx)
+	var p *previewRepository
+	if check != nil {
+		p = c.previewFor(owner, repo, id, c.account())
+	}
+	r, err := c.requestRelease(network.Background(ctx), Query{Owner: owner, Repo: repo, cachePrefix: prefix, repositoryID: id, includePrereleases: includePrereleases})
+	if err == nil && p != nil && r.ID > previewUnknownID && !r.PublishedAt.IsZero() {
+		summary := r
+		summary.Assets = nil
+		summary.Body = emptyString
+		c.mu.Lock()
+		if includePrereleases {
+			p.mixedCheck, p.mixed = check, summary
+		} else {
+			p.latestCheck, p.latest = check, summary
+		}
+		c.mu.Unlock()
+	}
+	return r, err
 }
 
 func (c *Client) CachedLatest(ctx context.Context, owner, repo string, includePrereleases bool) (Release, bool) {
@@ -179,12 +195,23 @@ func (c *Client) CachedRelease(ctx context.Context, q Query) (Release, bool) {
 		return Release{}, false
 	}
 	r, ok := c.readRelease(ctx, q, emptyString)
+	// The previous two formats both tracked five entries. Only reuse the
+	// selected release for display, never the page size or its validators.
+	if !ok && q.includePrereleases && q.Tag == emptyString {
+		r, ok = c.readReleaseAt(ctx, q, emptyString, mixedReleaseCachePrefix, legacyTrackingPageSize)
+		if !ok {
+			r, ok = c.readReleaseAt(ctx, q, emptyString, releaseCachePrefix, legacyTrackingPageSize)
+			r.LegacyOrder = true
+		}
+		ok = ok && r.ID > previewUnknownID && !r.PublishedAt.IsZero() && !r.FetchedAt.IsZero()
+		r.ETag, r.LastModified = emptyString, emptyString
+	}
 	ok = ok && r.Provider == sourceOfficialAPI
 	if q.Tag != emptyString {
 		latest := q
 		latest.Tag = emptyString
 		if other, found := c.readRelease(ctx, latest, emptyString); found && other.Provider == sourceOfficialAPI &&
-			other.Tag == q.Tag && other.ID > 0 && (!ok || r.ID <= 0 || other.FetchedAt.After(r.FetchedAt)) {
+			other.Tag == q.Tag && other.ID > unsetID && (!ok || r.ID <= unsetID || other.FetchedAt.After(r.FetchedAt)) {
 			r, ok = other, true
 		}
 	}
@@ -203,7 +230,7 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 	if !validRepo(owner, repo) {
 		return Repository{}, errors.New(errMsgInvalidRepository)
 	}
-	ctx, cancel := context.WithTimeout(network.Background(ctx), 8*time.Second)
+	ctx, cancel := context.WithTimeout(network.Background(ctx), releaseTimeout)
 	defer cancel()
 	full := owner + slash + repo
 	req, err := apiRequest(ctx, repositoryAPIBase+full)
@@ -211,7 +238,7 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 		return Repository{}, err
 	}
 	a := c.account()
-	conditional := !a.Active && previous.ID > 0 && strings.EqualFold(full, previous.FullName) && (previous.ETag != emptyString || previous.LastModified != emptyString)
+	conditional := !a.Active && previous.ID > unsetID && strings.EqualFold(full, previous.FullName) && (previous.ETag != emptyString || previous.LastModified != emptyString)
 	if conditional {
 		setValidators(req, previous.ETag, previous.LastModified)
 	}
@@ -233,11 +260,12 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 		return Repository{}, err
 	}
 	if a.Active && (!wire.public() || c.account().Generation != a.Generation) {
+		c.discardPreview(owner, repo)
 		return Repository{}, errors.New(errMsgInvalidRepositoryMetadata)
 	}
 	r := wire.Repository
 	o, n, found := strings.Cut(r.FullName, slash)
-	if !found || !validRepo(o, n) || r.ID <= 0 || (r.Stars != nil && *r.Stars < 0) {
+	if !found || !validRepo(o, n) || r.ID <= unsetID || (r.Stars != nil && *r.Stars < emptyCount) {
 		return Repository{}, errors.New(errMsgInvalidRepositoryMetadata)
 	}
 	if !strings.EqualFold(full, r.FullName) && previous.ID != r.ID {
@@ -246,6 +274,9 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 	r.ETag = res.Header.Get(headerETag)
 	r.LastModified = res.Header.Get(headerLastModified)
 	r.FetchedAt = time.Now()
+	if wire.public() {
+		c.verifiedParent(ctx, c.previewFor(o, n, r.ID, a))
+	}
 	return r, nil
 }
 
@@ -258,15 +289,24 @@ func setValidators(req *http.Request, etag, modified string) {
 	}
 }
 
+const responseOverflowByte = 1
+
 func decodeAPI(res *http.Response, dst any) error {
+	return decodeLimitedAPI(res, dst, network.MetadataResponseLimit)
+}
+
+func decodeLimitedAPI(res *http.Response, dst any, limit network.APIResponseLimit) error {
 	if err := network.CheckStatus(res); err != nil {
 		return err
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+responseOverflowByte))
 	if err != nil {
 		return &metadataTransportError{err}
 	}
-	if len(data) > 2<<20 {
+	if len(data) > int(limit) {
+		if limit == network.ReleaseListResponseLimit {
+			return network.ErrSubscriptionPageSize
+		}
 		return errors.New(errMsgGitHubResponseExceeds2MiB)
 	}
 	if err := json.Unmarshal(data, dst); err != nil {
@@ -281,7 +321,7 @@ func (c *Client) CheckLatest(ctx context.Context, owner, repo string) (string, e
 	if !validRepo(owner, repo) {
 		return emptyString, errors.New(errMsgInvalidRepository)
 	}
-	ctx, cancel := context.WithTimeout(network.FirstHop(network.Background(ctx)), 8*time.Second)
+	ctx, cancel := context.WithTimeout(network.FirstHop(network.Background(ctx)), releaseTimeout)
 	defer cancel()
 	endpoint := githubBaseURL + owner + slash + repo + latestReleasePath
 	for _, method := range []string{http.MethodHead, http.MethodGet} {
@@ -297,7 +337,7 @@ func (c *Client) CheckLatest(ctx context.Context, owner, repo string) (string, e
 			return emptyString, errors.Join(network.CheckStatus(res), closeErr)
 		}
 		switch res.StatusCode {
-		case 301, 302, 303, 307, 308:
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 			if loc := res.Header.Get(headerLocation); loc != emptyString {
 				target, err := req.URL.Parse(loc)
 				if err != nil || network.ValidateURL(target) != nil || target.Host != githubHost || target.RawQuery != emptyString || target.Fragment != emptyString {
@@ -308,9 +348,15 @@ func (c *Client) CheckLatest(ctx context.Context, owner, repo string) (string, e
 				if !same || !ok || tag == emptyString || strings.ContainsAny(tag, invalidLineChars) {
 					return emptyString, errors.New(errMsgUnexpectedLatestReleaseTag)
 				}
+				if check := currentCheck(ctx); check != nil {
+					p := c.previewFor(owner, repo, previewUnknownID, c.account())
+					c.mu.Lock()
+					p.tagCheck, p.tag = check, tag
+					c.mu.Unlock()
+				}
 				return tag, nil
 			}
-		case 200, 405, 501:
+		case http.StatusOK, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		default:
 			if err := network.CheckStatus(res); err != nil {
 				return emptyString, err
@@ -320,84 +366,6 @@ func (c *Client) CheckLatest(ctx context.Context, owner, repo string) (string, e
 	return emptyString, errors.New(errMsgLatestReleaseDidNotRedirectToATag)
 }
 
-type releasePage struct {
-	Items              []Release
-	ETag, LastModified string
-	FetchedAt          time.Time
-}
-
-// ListReleases returns one page. Cache only data required for the version
-// chooser. Selection uses Fetch to obtain the complete release and digests.
-func (c *Client) ListReleases(ctx context.Context, owner, repo string, page int) (result []Release, returnErr error) {
-	if !validRepo(owner, repo) || page < 1 || page > 100 {
-		return nil, errors.New(errMsgInvalidReleasePage)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	endpoint := fmt.Sprintf(releasePageURLFormat, owner, repo, ReleasesPageSize, page)
-	req, err := apiRequest(ctx, endpoint)
-	if err != nil {
-		return nil, err
-	}
-	prefix, err := c.releasePrefix(ctx, owner, repo)
-	if err != nil {
-		return nil, err
-	}
-	key := prefix + releasePageCachePrefix + endpoint
-	a := c.account()
-	if a.Active {
-		bound, stop := c.Account.Bind(ctx, a.Generation)
-		defer stop()
-		ctx = bound
-	}
-	var saved releasePage
-	if c.Store != nil && c.loadCache(ctx, key, &saved) {
-		if time.Since(saved.FetchedAt) < 5*time.Minute {
-			return saved.Items, nil
-		}
-		if !a.Active {
-			setValidators(req, saved.ETag, saved.LastModified)
-		}
-	} else {
-		saved = releasePage{}
-	}
-	res, err := c.releaseREST(req.WithContext(ctx), a, owner, repo)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if closeErr := res.Body.Close(); closeErr != nil {
-			returnErr = errors.Join(returnErr, closeErr)
-		}
-	}()
-	if !a.Active && res.StatusCode == 304 && (saved.ETag != emptyString || saved.LastModified != emptyString) {
-		saved.FetchedAt = time.Now()
-	} else {
-		var releases []Release
-		if err := decodeAPI(res, &releases); err != nil {
-			return nil, err
-		}
-		if releases == nil || len(releases) > ReleasesPageSize {
-			return nil, errors.New(errMsgInvalidReleaseList)
-		}
-		saved = releasePage{ETag: res.Header.Get(headerETag), LastModified: res.Header.Get(headerLastModified), FetchedAt: time.Now()}
-		for _, r := range releases {
-			if r.Draft {
-				continue
-			}
-			if err := validateRelease(&r, Query{Owner: owner, Repo: repo, Tag: r.Tag}); err != nil {
-				return nil, err
-			}
-			r.Assets = nil
-			r.Body = emptyString
-			r.FetchedAt = saved.FetchedAt
-			saved.Items = append(saved.Items, r)
-		}
-	}
-	if c.Store != nil {
-		if err := c.Store.Put(ctx, key, saved); err != nil {
-			return nil, err
-		}
-	}
-	return saved.Items, nil
-}
+const (
+	releaseCacheKeyFormat = "%d:%d:%s"
+)

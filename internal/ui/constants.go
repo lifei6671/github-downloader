@@ -128,7 +128,6 @@ const (
 	singleSpace     = " "
 	spacedSlash     = " / "
 	tripleSpace     = "   "
-	twoDigitSample  = "88"
 	versionPrefix   = "v"
 	zeroPercent     = "0%"
 	zeroText        = "0"
@@ -449,4 +448,46 @@ const (
 	hexFFFFFF21 = "#ffffff21"
 	hexFFFFFF27 = "#ffffff27"
 	hexFFFFFFDF = "#ffffffdf"
+)
+
+// Shared values
+const (
+	bitUnit         = 1
+	centerDivisor   = 2
+	decimalBase     = 10
+	directoryMode   = 0755
+	emptyCount      = 0
+	firstIndex      = 0
+	flexUnit        = 1
+	hairlineWidth   = .5
+	indexStep       = 1
+	kibShift        = 10
+	lastIndexOffset = 1
+	mibShift        = 20
+	noHTTPStatus    = 0
+	percentScale    = 100
+	privateDirMode  = 0700
+	secondIndex     = 1
+	singleItem      = 1
+	unsetID         = 0
+)
+
+// Test inputs and expectations
+const (
+	cornerCount = 4
+)
+
+const (
+	missingIndex     = -1
+	emptyBytes       = 0
+	unknownSize      = -1
+	fullOpacity      = 1
+	noModifiers      = 0
+	transparentAlpha = 0
+	fullProgress     = 1
+	noProgress       = 0
+	noLatency        = 0
+	nativeScale      = 1
+	noDelay          = 0
+	unlimitedSpeed   = 0
 )

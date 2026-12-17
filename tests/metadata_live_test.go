@@ -21,10 +21,10 @@ type pageOnlyClient struct{ service *network.Service }
 // Exercise the public path in an isolated profile. Never consult the desktop
 // credential store or modify the user's library, even in an oauthdev build.
 func TestLivePublicStarImport(t *testing.T) {
-	if os.Getenv("GHD_STARS_LIVE") != "1" {
-		t.Skip("set GHD_STARS_LIVE=1 to check the public GitHub Star API")
+	if os.Getenv(sampleGHDSTARSLIVE) != oneText {
+		t.Skip(msgSetGHDSTARSLIVE1ToCheck)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), testSeconds40*time.Second)
 	defer cancel()
 	a, err := app.Open(ctx, t.TempDir(), true)
 	if err != nil {
@@ -35,7 +35,7 @@ func TestLivePublicStarImport(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	p, err := a.PreviewStars(ctx, "octocat", false)
+	p, err := a.PreviewStars(ctx, sampleOctocat, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,19 +43,19 @@ func TestLivePublicStarImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) == 0 {
-		t.Skip("public sample has no visible stars")
+	if len(rows) == emptyCount {
+		t.Skip(msgPublicSampleHasNoVisibleStars)
 	}
-	t.Logf("public page returned %d rows, more=%t", len(rows), more)
-	ids := []int64{rows[0].ID}
-	for round := 0; round < 2; round++ {
-		r, err := a.Library.ImportStars(ctx, p, ids, 0)
-		if err != nil || r.Added != 1-round || r.Skipped != round {
+	t.Logf(msgPublicPageReturnedDRowsMoreT, len(rows), more)
+	ids := []int64{rows[firstIndex].ID}
+	for round := sampleCount0; round < wantCount2; round++ {
+		r, err := a.Library.ImportStars(ctx, p, ids, sampleCount0)
+		if err != nil || r.Added != wantCount1-round || r.Skipped != round {
 			t.Fatal(r, err)
 		}
 	}
-	if len(a.Downloads.Tasks()) != 0 {
-		t.Fatal("unexpected download")
+	if len(a.Downloads.Tasks()) != emptyCount {
+		t.Fatal(msgUnexpectedDownload)
 	}
 }
 
@@ -70,7 +70,7 @@ func TestLiveOfficialPageFallback(t *testing.T) {
 	if os.Getenv(envPAGELIVE) != oneText {
 		t.Skip(msgSetGHDPAGELIVE1ForPublicOfficialPageVerification)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testSeconds30*time.Second)
 	defer cancel()
 	a, err := app.Open(ctx, t.TempDir(), false)
 	if err != nil {
@@ -97,7 +97,7 @@ func TestLiveOfficialPageFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Provider != sourceOfficialWeb || len(r.Assets) == 0 {
+	if r.Provider != sourceOfficialWeb || len(r.Assets) == emptyCount {
 		t.Fatalf(msgWrongProvider, r)
 	}
 	for _, asset := range r.Assets {
@@ -116,7 +116,7 @@ func TestLiveLibraryMetadataAndLogo(t *testing.T) {
 	if os.Getenv(envLibraryLIVE) != oneText {
 		t.Skip(msgSetGHDLibraryLIVE1ForThePublicRepositorySample)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), testSeconds40*time.Second)
 	defer cancel()
 	a, err := app.Open(ctx, t.TempDir(), false)
 	if err != nil {
@@ -150,7 +150,7 @@ func TestLiveLibraryMetadataAndLogo(t *testing.T) {
 		t.Error(err)
 	}
 	before := len(a.Network.Observations())
-	data, err := a.Library.Icons.Refresh(ctx, 1, r.FullName, r.DefaultBranch, nil)
+	data, err := a.Library.Icons.Refresh(ctx, sampleCount1, r.FullName, r.DefaultBranch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,9 +164,18 @@ func TestLiveLibraryMetadataAndLogo(t *testing.T) {
 			t.Fatal(msgIconRequestedREST)
 		}
 	}
-	cached, err := a.Library.Icons.Refresh(ctx, 1, r.FullName, r.DefaultBranch, nil)
+	cached, err := a.Library.Icons.Refresh(ctx, sampleCount1, r.FullName, r.DefaultBranch, nil)
 	if err != nil || !bytes.Equal(data, cached) || len(a.Network.Observations()) != len(after) {
 		t.Fatal(msgCacheMiss, err)
 	}
 	t.Logf(msgRepoBranchTagThumbnailX, r.FullName, r.DefaultBranch, tag, img.Width, img.Height)
 }
+
+const (
+	msgPublicPageReturnedDRowsMoreT  = "public page returned %d rows, more=%t"
+	msgPublicSampleHasNoVisibleStars = "public sample has no visible stars"
+	msgSetGHDSTARSLIVE1ToCheck       = "set GHD_STARS_LIVE=1 to check the public GitHub Star API"
+	msgUnexpectedDownload            = "unexpected download"
+	sampleGHDSTARSLIVE               = "GHD_STARS_LIVE"
+	sampleOctocat                    = "octocat"
+)

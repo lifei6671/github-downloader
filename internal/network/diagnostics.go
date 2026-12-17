@@ -60,8 +60,8 @@ func (p *endpointProbe) trace() *httptrace.ClientTrace {
 			if c, ok := info.Conn.(*tls.Conn); ok {
 				state := c.ConnectionState()
 				m.TLSVersion = tls.VersionName(state.Version)
-				if len(state.PeerCertificates) > 0 {
-					m.Issuer = state.PeerCertificates[0].Issuer.CommonName
+				if len(state.PeerCertificates) > emptyCount {
+					m.Issuer = state.PeerCertificates[firstIndex].Issuer.CommonName
 				}
 			}
 		},
@@ -86,7 +86,7 @@ func (p *endpointProbe) trace() *httptrace.ClientTrace {
 // deadline. Do not double the rate-limit probe or retry a denied request
 // through another route.
 func (s *Service) CompareEndpoint(ctx context.Context, host string) Check {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, diagnosticSeconds*time.Second)
 	defer cancel()
 	if host == apiHost && ctx.Err() == nil {
 		s.mu.Lock()
@@ -106,7 +106,7 @@ func (s *Service) CompareEndpoint(ctx context.Context, host string) Check {
 		return current
 	}
 	switch current.Status {
-	case 401, 403, 429, 503:
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		return current
 	}
 	baseline := s.checkEndpoint(ctx, host, &endpointProbe{direct: true})
@@ -139,7 +139,7 @@ func (s *Service) checkEndpoint(ctx context.Context, host string, probe *endpoin
 		result.Error = textUnsupportedDiagnosticHost
 		return result
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, diagnosticSeconds*time.Second)
 	defer cancel()
 	if probe != nil {
 		ctx = httptrace.WithClientTrace(FirstHop(ctx), probe.trace())
@@ -196,3 +196,7 @@ func (s *Service) RefreshRoutes() {
 	s.mu.Unlock()
 	s.transport.CloseIdleConnections()
 }
+
+const (
+	diagnosticSeconds = 8
+)

@@ -17,141 +17,143 @@ import (
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
+const fixtureSafeReasonRaw = "https://example.test/file?token=private"
+
 func TestCancelPreservesProgress(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	v.page.Set(pageDownloads)
-	calls := 0
+	calls := sampleCount0
 	v.cancel = func(id string) { calls++ }
-	v.tasks.Set([]downloader.Task{{ID: testA, Path: testDownloadsToolZip, State: downloader.StateDownloading, Resource: downloader.Resource{Size: 10000}, Committed: 5000}})
+	v.tasks.Set([]downloader.Task{{ID: testA, Path: testDownloadsToolZip, State: downloader.StateDownloading, Resource: downloader.Resource{Size: sampleBytes10000}, Committed: sampleBytes5000}})
 	tt.Frame()
 	tt.Frame()
 	r, ok := tt.Find(v.tr(keyCancel)())
 	if !ok {
-		t.Fatal("missing cancel")
+		t.Fatal(msgMissingCancel)
 	}
 	p := r.Center()
-	tt.Press(p, 0)
+	tt.Press(p, primaryPointerButton)
 	tt.Frame()
-	if calls != 0 {
-		t.Fatal("cancel dispatched on press")
+	if calls != wantCount0 {
+		t.Fatal(msgCancelDispatchedOnPress)
 	}
-	tt.MoveTo(ui.Point{X: p.X - 65, Y: p.Y})
-	tt.Release(ui.Point{X: p.X - 65, Y: p.Y})
+	tt.MoveTo(ui.Point{X: p.X - testDIP65, Y: p.Y})
+	tt.Release(ui.Point{X: p.X - testDIP65, Y: p.Y})
 	tt.Frame()
 	if tt.HasText(v.tr(keyCancelTaskNow)()) {
-		t.Fatal("cancel followed pointer outside")
+		t.Fatal(msgCancelFollowedPointerOutside)
 	}
 	tt.ClickAt(p)
 	tt.Frame()
 	if !tt.HasText(v.tr(keyCancelTaskNow)()) {
-		t.Fatal("no confirmation")
+		t.Fatal(msgNoConfirmation)
 	}
 	tt.ClickAt(p)
 	tt.Frame()
-	if calls != 0 {
-		t.Fatalf("cancel dispatched %d times before confirmation", calls)
+	if calls != wantCount0 {
+		t.Fatalf(msgCancelDispatchedDTimesBeforeConfirmation, calls)
 	}
 	click(t, tt, v.tr(keyCancel)())
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
-	if calls != 0 || tt.HasText(v.tr(keyCancelTaskNow)()) {
-		t.Fatal("escape did not dismiss")
+	if calls != wantCount0 || tt.HasText(v.tr(keyCancelTaskNow)()) {
+		t.Fatal(msgEscapeDidNotDismiss)
 	}
 	click(t, tt, v.tr(keyCancel)())
-	updated := v.tasks.Peek()[0]
+	updated := v.tasks.Peek()[firstIndex]
 	updated.Generation++
 	v.tasks.Set([]downloader.Task{updated})
 	tt.Frame()
 	if tt.HasText(v.tr(keyCancelTaskNow)()) {
-		t.Fatal("stale confirmation")
+		t.Fatal(msgStaleConfirmation)
 	}
 	click(t, tt, v.tr(keyCancel)())
 	click(t, tt, v.tr(keyCancelTaskNow)())
-	if calls != 1 {
+	if calls != wantCount1 {
 		t.Fatal(calls)
 	}
 }
 
 func TestNotesKeepPositionWhenChecked(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	cards := sampleCards(6)
+	cards := sampleCards(cardCount6)
 	var b strings.Builder
-	for i := 0; i < 100; i++ {
-		fmt.Fprintf(&b, "## Heading%03d\n\nLine%03d\n\n", i, i)
+	for i := firstIndex; i < wantCount100; i++ {
+		fmt.Fprintf(&b, formatHeading03DNNLine03, i, i)
 	}
-	cards[0].Latest.Body = b.String()
+	cards[firstIndex].Latest.Body = b.String()
 	v.cards.Set(cards)
-	v.inspecting.Set(appInspection{id: 1, tab: keyReleaseNotes})
+	v.inspecting.Set(appInspection{id: sampleID1, tab: keyReleaseNotes})
 	tt.Frame()
 	tt.Advance(time.Second)
-	tt.Scroll(ui.Point{X: 520, Y: 410}, 0, 920)
+	tt.Scroll(ui.Point{X: testDIP520, Y: testDIP410}, testDIP0, testDIP920)
 	tt.Advance(time.Second)
 	// Platform font metrics change which heading is visible after scrolling.
 	var anchor string
 	var before ui.Rect
-	for i := 10; i < 100; i++ {
-		title := fmt.Sprintf("Heading%03d", i)
-		if r, ok := tt.Find(title); ok && r.Y >= 220 && r.Y+r.H <= 640 {
+	for i := sampleCount10; i < wantCount100; i++ {
+		title := fmt.Sprintf(formatHeading03D, i)
+		if r, ok := tt.Find(title); ok && r.Y >= testDIP220 && r.Y+r.H <= testDIP640 {
 			anchor, before = title, r
 			break
 		}
 	}
-	if anchor == "" {
-		t.Fatal("notes did not scroll to a visible heading", anchor, before)
+	if anchor == emptyString {
+		t.Fatal(msgNotesDidNotScrollToAVisible, anchor, before)
 	}
 	cards = append([]library.Card{}, cards...)
-	cards[0].Checked = time.Now()
+	cards[firstIndex].Checked = time.Now()
 	v.cards.Set(cards)
 	tt.Frame()
 	tt.Advance(time.Second)
 	if r, ok := tt.Find(anchor); !ok || r.Y != before.Y {
-		t.Fatal("reading position lost", r)
+		t.Fatal(msgReadingPositionLost, r)
 	}
 }
 func TestAssetNameTogglesSelection(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: 8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: 1, Name: testWinX64Zip, Size: 20, URL: "https://github.com/o/r/releases/download/v2/windows.zip"}}})
+	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20, URL: urlGithubComORReleasesDownloadInteraction}}})
 	tt.Frame()
 	click(t, tt, v.tr(keyMultiSelect)())
 	name := fmt.Sprintf(v.tr(keySelectAsset)(), testWinX64Zip)
 	tt.ClickAt(categoryPoint(t, tt, testWinX64Zip))
 	tt.Frame()
 	if !tt.Checked(name) {
-		t.Fatal("filename did not select")
+		t.Fatal(msgFilenameDidNotSelect)
 	}
 	click(t, tt, name)
 	if tt.Checked(name) {
-		t.Fatal("box did not clear")
+		t.Fatal(msgBoxDidNotClear)
 	}
 }
 
 func TestAppDraftAfterDismiss(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	click(t, tt, v.tr(keyAddApp)())
-	tt.Type("testrepo")
-	tt.ClickAt(ui.Point{X: 10, Y: 410})
+	tt.Type(sampleTestrepo)
+	tt.ClickAt(ui.Point{X: testDIP10, Y: testDIP410})
 	tt.Advance(time.Second)
 	if v.categories.adding.Peek() {
-		t.Fatal("outside click did not dismiss the add form")
+		t.Fatal(msgOutsideClickDidNotDismissTheAdd)
 	}
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyAddApp)())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != "testrepo" {
-		t.Fatal("input lost")
+	if tt.Clipboard() != sampleTestrepo {
+		t.Fatal(msgInputLost)
 	}
 }
 
 func TestAssetRefreshKeepsSelection(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	cards := sampleCards(6)
-	cards[0].Latest = github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: 8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: 1, Name: testWinX64Zip, Size: 20, URL: "https://github.com/o/r/releases/download/v2/windows.zip"}}}
+	cards := sampleCards(cardCount6)
+	cards[firstIndex].Latest = github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20, URL: urlGithubComORReleasesDownloadInteraction}}}
 	v.cards.Set(cards)
-	v.inspecting.Set(appInspection{id: 1, tab: keyReleaseAssets})
+	v.inspecting.Set(appInspection{id: sampleID1, tab: keyReleaseAssets})
 	tt.Frame()
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyMultiSelect)())
@@ -159,72 +161,72 @@ func TestAssetRefreshKeepsSelection(t *testing.T) {
 	click(t, tt, name)
 	tt.Frame()
 	if !tt.Checked(name) {
-		t.Fatal("initial selection")
+		t.Fatal(msgInitialSelection)
 	}
 	cards = append([]library.Card{}, cards...)
-	cards[0].Checked = time.Now()
+	cards[firstIndex].Checked = time.Now()
 	v.cards.Set(cards)
 	tt.Frame()
 	tt.Advance(time.Second)
 	if !tt.Checked(name) || !tt.HasText(v.tr(keyDownloadSelected)()) {
-		t.Fatal("selection reset")
+		t.Fatal(msgSelectionReset)
 	}
 }
 
 func TestRenameDraftKeepsLaterAppearance(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
-	click(t, tt, "Dev")
-	tt.Key(0, ui.KeyF2)
-	tt.Type("Compiler")
-	click(t, tt, "Tools")
-	c := v.categories.list.Peek()[0]
-	c.Color = "#258abc"
+	click(t, tt, sampleDev)
+	tt.Key(noModifiers, ui.KeyF2)
+	tt.Type(sampleCompiler)
+	click(t, tt, sampleTools)
+	c := v.categories.list.Peek()[firstIndex]
+	c.Color = sample258Abc
 	c.Icon = iconStar
 	v.categories.save(c, func(store.Category) {}, nil)
 	run()
-	click(t, tt, "Dev")
-	tt.Key(0, ui.KeyF2)
+	click(t, tt, sampleDev)
+	tt.Key(noModifiers, ui.KeyF2)
 	tt.Frame()
-	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
 	run()
 	categories, err := db.Categories(t.Context())
-	if err != nil || categories[0].Name != "Compiler" || !strings.EqualFold(categories[0].Color, c.Color) || categories[0].Icon != iconStar {
+	if err != nil || categories[firstIndex].Name != sampleCompiler || !strings.EqualFold(categories[firstIndex].Color, c.Color) || categories[firstIndex].Icon != iconStar {
 		t.Fatal(err, categories)
 	}
 }
 
 func TestCategoryDeletionFocus(t *testing.T) {
 	tt, v, _, run := categoryDBFixture(t)
-	tt.RightClickAt(categoryPoint(t, tt, "Dev"))
+	tt.RightClickAt(categoryPoint(t, tt, sampleDev))
 	tt.Frame()
 	click(t, tt, v.tr(keyDeleteCategory)())
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyDeleteCategory)())
 	run()
-	if !tt.Focused("Tools") {
-		t.Fatal("focus not restored")
+	if !tt.Focused(sampleTools) {
+		t.Fatal(sampleFocusNotRestored)
 	}
 }
 
 func TestSettingsLabelTogglesOnce(t *testing.T) {
 	tt, v := shellFixture(t)
-	tt.Resize(1180, 840)
+	tt.Resize(testDIP1180, testDIP840)
 	v.openSettings(keyAppearance)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.ClickAt(categoryPoint(t, tt, v.tr(keyWorkspaceHint)()))
 	tt.Frame()
 	if !v.prefs.Peek().RestoreWorkspace {
-		t.Fatal("switch label inactive")
+		t.Fatal(msgSwitchLabelInactive)
 	}
 	v.openSettings(keyNetwork)
 	tt.Frame()
 	v.busy.Set(true)
-	calls := 0
+	calls := sampleCount0
 	v.setFallback = func(bool) { calls++ }
 	tt.Frame()
 	click(t, tt, v.tr(keyFallbackToggle)())
-	if calls != 1 {
+	if calls != wantCount1 {
 		t.Fatal(calls)
 	}
 }
@@ -232,14 +234,14 @@ func TestSettingsLabelTogglesOnce(t *testing.T) {
 func TestNewCategoryUsesLatestTarget(t *testing.T) {
 	tt, v, _, run := categoryDBFixture(t)
 	a := &v.categories
-	target := 0
-	a.startEdit(store.Category{}, func(int64) { target = 1 })
+	target := sampleCount0
+	a.startEdit(store.Category{}, func(int64) { target = sampleCount1 })
 	tt.Frame()
-	tt.Type("Resources")
-	a.startEdit(store.Category{}, func(int64) { target = 2 })
-	tt.KeyPress(0, ui.KeyEnter)
+	tt.Type(sampleResourcesTitle)
+	a.startEdit(store.Category{}, func(int64) { target = sampleCount2 })
+	tt.KeyPress(sampleCount0, ui.KeyEnter)
 	run()
-	if target != 2 {
+	if target != wantCount2 {
 		t.Fatal(target)
 	}
 }
@@ -247,37 +249,37 @@ func TestNewCategoryUsesLatestTarget(t *testing.T) {
 func TestCategoryReopenDraft(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	click(t, tt, v.tr(keyNewCategory)())
-	tt.Type("待保存")
-	click(t, tt, "Dev")
+	tt.Type(text待保存)
+	click(t, tt, sampleDev)
 	click(t, tt, v.tr(keyNewCategory)())
-	if e := v.categories.edit.Peek(); e == nil || e.name.Peek() != "待保存" {
-		t.Fatal("category draft lost")
+	if e := v.categories.edit.Peek(); e == nil || e.name.Peek() != text待保存 {
+		t.Fatal(msgCategoryDraftLost)
 	}
 }
 func TestResultInputMismatch(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	v.input.Set("different/thing")
-	v.publishRelease("jqlang/jq", github.Release{Owner: "jqlang", Repo: "jq", Tag: testV2, ID: 8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: 1, Name: testWinX64Zip, Size: 20, URL: "https://github.com/jqlang/jq/releases/download/v2/windows.zip"}}})
+	v.input.Set(sampleDifferentThing)
+	v.publishRelease(testJqlangJq, github.Release{Owner: testJqlang, Repo: testJq, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20, URL: urlGithubComJqlangJqReleasesDownload}}})
 	tt.Frame()
 	if tt.HasText(testWinX64Zip) {
-		t.Fatal("old assets still active")
+		t.Fatal(msgOldAssetsStillActive)
 	}
-	v.input.Set("https://github.com/jqlang/jq/issues")
+	v.input.Set(urlGithubComJqlangJqIssues)
 	tt.Frame()
 	if !tt.HasText(testWinX64Zip) {
-		t.Fatal("equivalent repository not restored")
+		t.Fatal(msgEquivalentRepositoryNotRestored)
 	}
 }
 
 func TestFailedActionsFollowReason(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: 8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: 2, Name: testWinX64Zip, Size: 2}}})
-	task := downloader.Task{ID: testB, State: downloader.StateFailed, Path: testWinX64Zip, Resource: downloader.Resource{AssetID: 2, ReleaseID: 8, Size: 2}}
+	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID2, Name: testWinX64Zip, Size: sampleBytes2}}})
+	task := downloader.Task{ID: testB, State: downloader.StateFailed, Path: testWinX64Zip, Resource: downloader.Resource{AssetID: sampleID2, ReleaseID: sampleID8, Size: sampleBytes2}}
 	for _, page := range []string{pageRelease, pageDownloads} {
 		v.page.Set(page)
-		for _, cause := range []string{network.ErrNoRange.Error(), "other", network.ErrNoRange.Error()} {
+		for _, cause := range []string{network.ErrNoRange.Error(), systemOther, network.ErrNoRange.Error()} {
 			task.Error = cause
 			v.tasks.Set([]downloader.Task{task})
 			tt.Frame()
@@ -299,7 +301,7 @@ func TestCardDiscreteSelection(t *testing.T) {
 		tt.Release(p)
 		tt.Frame()
 	}
-	if v.inspecting.Peek().id != 0 || !v.categories.selected.PeekHas(1) || !v.categories.selected.PeekHas(5) || v.categories.selected.PeekLen() != 2 {
+	if v.inspecting.Peek().id != unsetID || !v.categories.selected.PeekHas(sampleCount1) || !v.categories.selected.PeekHas(sampleCount5) || v.categories.selected.PeekLen() != wantCount2 {
 		t.Fatal(v.categories.selected.PeekKeys())
 	}
 }
@@ -307,12 +309,12 @@ func TestCardDiscreteSelection(t *testing.T) {
 func TestGridKeyboardRange(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	click(t, tt, v.tr(keyOrganizeApps)())
-	tt.Key(0, ui.KeyRight)
+	tt.Key(noModifiers, ui.KeyRight)
 	tt.Frame()
 	for _, step := range []struct {
 		key  ui.Key
 		want int
-	}{{ui.KeyRight, 2}, {ui.KeyRight, 3}, {ui.KeyLeft, 2}} {
+	}{{ui.KeyRight, sampleCount2}, {ui.KeyRight, sampleCount3}, {ui.KeyLeft, sampleCount2}} {
 		tt.Key(ui.Shift, step.key)
 		tt.Frame()
 		if n := v.categories.selected.PeekLen(); n != step.want {
@@ -325,14 +327,14 @@ func TestLibraryCommands(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	tt.Key(ui.Cmd, ui.KeyF)
 	if !tt.Focused(v.tr(keySearchApps)()) {
-		t.Error("find command")
+		t.Error(msgFindCommand)
 	}
-	click(t, tt, "Dev")
-	tt.Key(0, ui.KeyF2)
+	click(t, tt, sampleDev)
+	tt.Key(noModifiers, ui.KeyF2)
 	if v.categories.edit.Peek() == nil {
-		t.Error("rename command")
+		t.Error(msgRenameCommand)
 	}
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	click(t, tt, v.tr(keyLibraryAll)())
 	click(t, tt, v.tr(keyOrganizeApps)())
 	pressCard(t, tt, testMotrix)
@@ -340,38 +342,38 @@ func TestLibraryCommands(t *testing.T) {
 	tt.Press(p, ui.Shift)
 	tt.Release(p)
 	tt.Frame()
-	if v.categories.selected.PeekLen() < 3 {
-		t.Error("no range", v.categories.selected.PeekKeys())
+	if v.categories.selected.PeekLen() < wantCount3 {
+		t.Error(msgNoRange, v.categories.selected.PeekKeys())
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
-	if v.categories.selected.PeekLen() != 6 {
-		t.Error("not all selected", v.categories.selected.PeekKeys())
+	if v.categories.selected.PeekLen() != wantCount6 {
+		t.Error(msgNotAllSelected, v.categories.selected.PeekKeys())
 	}
 	click(t, tt, v.tr(keySearchApps)())
-	tt.Type("Motrix")
+	tt.Type(testMotrix)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(ui.Cmd, ui.KeyC)
-	if tt.Clipboard() != "Motrix" || v.categories.selected.PeekLen() != 1 {
-		t.Fatal("text selection stolen")
+	if tt.Clipboard() != testMotrix || v.categories.selected.PeekLen() != wantCount1 {
+		t.Fatal(msgTextSelectionStolen)
 	}
 }
 func TestStableCategoryGeometry(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	r, _ := tt.Find("Dev")
+	r, _ := tt.Find(sampleDev)
 	tt.MoveTo(r.Center())
 	tt.Frame()
-	r2, _ := tt.Find("Dev")
-	b, _ := tt.Find(fmt.Sprintf(v.tr(keyCategoryMore)(), "Dev"))
-	if r != r2 || b.W < 28 || b.H < 28 {
+	r2, _ := tt.Find(sampleDev)
+	b, _ := tt.Find(fmt.Sprintf(v.tr(keyCategoryMore)(), sampleDev))
+	if r != r2 || b.W < testDIP28 || b.H < testDIP28 {
 		t.Fatal(r, r2, b)
 	}
 }
 
 func TestCategoryCountAlignment(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	cards := sampleCards(14)
-	for i := range 10 {
-		cards[i].CategoryID = 1
+	cards := sampleCards(cardCount14)
+	for i := range sampleCount10 {
+		cards[i].CategoryID = sampleID1
 	}
 	v.cards.Set(cards)
 	tt.Frame()
@@ -380,72 +382,72 @@ func TestCategoryCountAlignment(t *testing.T) {
 		t.Helper()
 		r, ok := tt.Find(count)
 		if !ok {
-			t.Fatal("missing count", count)
+			t.Fatal(msgMissingCount, count)
 		}
 		return r.X + r.W
 	}
-	for _, width := range []float32{1180, 820} {
-		tt.Resize(width, 840)
+	for _, width := range []float32{testDIP1180, testDIP820} {
+		tt.Resize(width, testDIP840)
 		if v.categories.narrow() {
 			click(t, tt, v.tr(keyCategoryNav)())
 		}
-		end := right("10")
-		for _, label := range []string{v.tr(keyUncategorized)(), "Dev"} {
+		end := right(text10)
+		for _, label := range []string{v.tr(keyUncategorized)(), sampleDev} {
 			tt.MoveTo(categoryPoint(t, tt, label))
 			tt.Frame()
-			for _, count := range []string{"4", "10", "14"} {
-				if x := right(count); x < end-.5 || x > end+.5 {
-					t.Fatal("misaligned counts", width, label, count, x, end)
+			for _, count := range []string{test4, text10, text14} {
+				if x := right(count); x < end-testRatiop5 || x > end+testRatiop5 {
+					t.Fatal(msgMisalignedCounts, width, label, count, x, end)
 				}
 			}
 		}
-		menuPreview(t, tt, fmt.Sprintf("category-counts-%.0f", width))
+		menuPreview(t, tt, fmt.Sprintf(formatCategoryCounts0F, width))
 	}
 }
 
 func TestLibraryViewOffset(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	cards := sampleCards(150)
+	cards := sampleCards(cardCount150)
 	for i := range cards {
-		cards[i].CategoryID = int64(1 + i%2)
+		cards[i].CategoryID = int64(sampleCount1 + i%sampleCount2)
 	}
 	v.cards.Set(cards)
 	tt.Frame()
-	click(t, tt, "Dev")
-	tt.Scroll(ui.Point{X: 700, Y: 440}, 0, 1420)
+	click(t, tt, sampleDev)
+	tt.Scroll(ui.Point{X: testDIP700, Y: testDIP440}, testDIP0, testDIP1420)
 	tt.Advance(time.Second)
-	prev, ok := tt.Find(cards[30].Repo)
+	prev, ok := tt.Find(cards[sampleCount30].Repo)
 	if !ok {
-		t.Fatal("anchor missing")
+		t.Fatal(msgAnchorMissing)
 	}
-	click(t, tt, "Tools")
-	tt.Scroll(ui.Point{X: 700, Y: 440}, 0, 590)
+	click(t, tt, sampleTools)
+	tt.Scroll(ui.Point{X: testDIP700, Y: testDIP440}, testDIP0, testDIP590)
 	tt.Advance(time.Second)
-	click(t, tt, "Dev")
+	click(t, tt, sampleDev)
 	tt.Advance(time.Second)
-	if after, ok := tt.Find(cards[30].Repo); !ok || after.Y != prev.Y {
+	if after, ok := tt.Find(cards[testDIP30].Repo); !ok || after.Y != prev.Y {
 		t.Fatal(prev, after)
 	}
 	changed := append([]library.Card(nil), cards...)
-	for i := 90; i < 110; i++ {
+	for i := testDIP90; i < wantCount110; i++ {
 		changed[i].Pinned = true
 	}
 	v.cards.Set(changed)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if after, ok := tt.Find(cards[30].Repo); !ok || after.Y != prev.Y {
-		t.Fatal("moved during refresh", prev, after)
+	if after, ok := tt.Find(cards[testDIP30].Repo); !ok || after.Y != prev.Y {
+		t.Fatal(msgMovedDuringRefresh, prev, after)
 	}
 }
 func TestSearchCategory(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	v.categories.list.Set([]store.Category{{ID: 1, Name: "开发工具"}, {ID: 2, Name: "Tools"}})
+	v.categories.list.Set([]store.Category{{ID: sampleID1, Name: text开发工具}, {ID: sampleID2, Name: sampleTools}})
 	click(t, tt, v.tr(keySearchApps)())
-	tt.Type("开发")
+	tt.Type(text开发)
 	if !tt.HasExactText(testMotrix) || tt.HasExactText(testLocalSend) {
-		t.Fatal("category search")
+		t.Fatal(msgCategorySearch)
 	}
-	for _, term := range []string{" KFGJ ", "kaifagongju"} {
+	for _, term := range []string{sampleKFGJ, sampleKaifagongju} {
 		tt.Key(ui.Cmd, ui.KeyA)
 		tt.Type(term)
 		tt.Frame()
@@ -457,67 +459,67 @@ func TestSearchCategory(t *testing.T) {
 
 func TestFindOnlyVisibleAssets(t *testing.T) {
 	tt, v := categoryFixture(t, false)
-	cards := sampleCards(1)
-	cards[0].Latest = github.Release{Owner: testO, Repo: testR, Tag: testV2, Body: "Test notes", Assets: []github.Asset{{ID: 1, Name: testWinX64Zip, Size: 20}}}
+	cards := sampleCards(cardCount1)
+	cards[firstIndex].Latest = github.Release{Owner: testO, Repo: testR, Tag: testV2, Body: sampleTestNotes, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20}}}
 	v.cards.Set(cards)
-	v.inspecting.Set(appInspection{id: 1, tab: keyReleaseNotes})
+	v.inspecting.Set(appInspection{id: sampleID1, tab: keyReleaseNotes})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
 	click(t, tt, v.tr(keyReleaseAssets)())
 	if tt.HasText(v.tr(keyCloseSearch)()) {
-		t.Fatal("hidden search activated")
+		t.Fatal(msgHiddenSearchActivated)
 	}
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
 	if !tt.Focused(v.tr(keyFindAsset)()) {
-		t.Fatal("no attachment search")
+		t.Fatal(msgNoAttachmentSearch)
 	}
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
-	if v.inspecting.Peek().id == 0 {
-		t.Fatal("closed inspector while searching")
+	if v.inspecting.Peek().id == unsetID {
+		t.Fatal(msgClosedInspectorWhileSearching)
 	}
 }
 
 func TestAssetFindAndEscape(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, Assets: []github.Asset{{ID: 1, Name: testWinX64Zip, Size: 20}}})
+	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20}}})
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
 	if !tt.Focused(v.tr(keyFindAsset)()) {
-		t.Fatal("search did not take focus")
+		t.Fatal(msgSearchDidNotTakeFocus)
 	}
-	tt.Type("nothing-here")
+	tt.Type(sampleNothingHere)
 	tt.Frame()
 	if !tt.HasText(v.tr(keyReleaseNoMatches)()) || tt.HasExactText(testWinX64Zip) {
-		t.Fatal("incorrect results")
+		t.Fatal(msgIncorrectResults)
 	}
-	tt.Key(0, ui.KeyEscape)
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
 	if !tt.HasText(testWinX64Zip) || tt.HasText(v.tr(keyCloseSearch)()) {
-		t.Fatal("escape did not restore assets")
+		t.Fatal(msgEscapeDidNotRestoreAssets)
 	}
 }
 
 func TestWorkspaceRestoration(t *testing.T) {
 	p := app.Defaults()
-	p.Workspace = app.Workspace{Page: pageLibrary, Order: keyByName, Category: 18}
+	p.Workspace = app.Workspace{Page: pageLibrary, Order: keyByName, Category: sampleCount18}
 	if w := restoreWorkspace(p, nil); w.Page != pageOverview || w.Category != allCategories || w.Order != keyByAdded {
 		t.Fatal(w)
 	}
 	p.RestoreWorkspace = true
 	for _, order := range []string{keyByName, keyByCustom} {
 		p.Workspace.Order = order
-		if w := restoreWorkspace(p, []store.Category{{ID: 18}}); w != p.Workspace {
+		if w := restoreWorkspace(p, []store.Category{{ID: sampleID18}}); w != p.Workspace {
 			t.Fatal(w)
 		}
 	}
 	p.Workspace.Page = pageIPs
-	p.Workspace.Order = "obsolete"
+	p.Workspace.Order = sampleObsolete
 	if w := restoreWorkspace(p, nil); w.Page != pageOverview || w.Category != allCategories || w.Order != keyByAdded {
 		t.Fatal(w)
 	}
@@ -527,29 +529,28 @@ func TestDownloadFindAndWindowedRows(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	v.page.Set(pageDownloads)
-	tasks := make([]downloader.Task, 1000)
+	tasks := make([]downloader.Task, testDIP1000)
 	for i := range tasks {
-		tasks[i] = downloader.Task{ID: fmt.Sprint(i), Path: fmt.Sprintf("file-%04d.zip", i), State: downloader.StateCompleted}
+		tasks[i] = downloader.Task{ID: fmt.Sprint(i), Path: fmt.Sprintf(fileFile04DZip, i), State: downloader.StateCompleted}
 	}
 	v.tasks.Set(tasks)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("file-0000.zip") || tt.HasText("file-0999.zip") {
-		t.Fatal("expected only mounted rows")
+	if !tt.HasText(fileFile0000Zip) || tt.HasText(fileFile0999Zip) {
+		t.Fatal(msgExpectedOnlyMountedRows)
 	}
 	tt.Key(ui.Cmd, ui.KeyF)
-	tt.Type("0999")
+	tt.Type(text0999)
 	tt.Frame()
-	if !tt.Focused(v.tr(keySearchTasks)()) || !tt.HasText("file-0999.zip") || tt.HasText("file-0000.zip") {
-		t.Fatal("find did not isolate last row")
+	if !tt.Focused(v.tr(keySearchTasks)()) || !tt.HasText(fileFile0999Zip) || tt.HasText(fileFile0000Zip) {
+		t.Fatal(msgFindDidNotIsolateLastRow)
 	}
 }
 
 func TestSafeReason(t *testing.T) {
 	_, v := shellFixture(t)
-	const raw = "https://example.test/file?token=private"
-	for _, msg := range []string{v.taskError(raw), errorText(languageChinese, errors.New(raw), false)} {
-		if msg == "" || strings.Contains(msg, "private") {
+	for _, msg := range []string{v.taskError(fixtureSafeReasonRaw), errorText(languageChinese, errors.New(fixtureSafeReasonRaw), false)} {
+		if msg == emptyString || strings.Contains(msg, samplePrivate) {
 			t.Fatal(msg)
 		}
 	}
@@ -557,41 +558,110 @@ func TestSafeReason(t *testing.T) {
 
 func TestPinUndo(t *testing.T) {
 	tt, v, db, run := categoryDBFixture(t)
-	v.changeApp(1, keyPinApp, nil)
+	v.changeApp(sampleCount1, keyPinApp, nil)
 	run()
 	entries, err := db.Library(t.Context())
-	if err != nil || !entries[0].Pinned {
+	if err != nil || !entries[firstIndex].Pinned {
 		t.Fatal(err)
 	}
 	click(t, tt, v.tr(keyUndoPin)())
 	run()
 	entries, err = db.Library(t.Context())
-	if err != nil || entries[0].Pinned {
+	if err != nil || entries[firstIndex].Pinned {
 		t.Fatal(err)
 	}
 }
 
 func TestArtLeaseCleanup(t *testing.T) {
 	tt, v, _, _ := categoryDBFixture(t)
-	v.cards.Set(sampleCards(150))
+	v.cards.Set(sampleCards(cardCount150))
 	tt.Frame()
-	if len(v.artUsers) == 0 || len(v.artUsers) >= 150 {
+	if len(v.artUsers) == emptyCount || len(v.artUsers) >= wantCount150 {
 		t.Fatal(len(v.artUsers))
 	}
 	var leases []*artLease
 	for _, l := range v.artUsers {
-		l.image.Set(ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 3, 3))))
+		l.image.Set(ui.NewBitmap(image.NewRGBA(image.Rect(sampleCount0, sampleCount0, testDIP3, testDIP3))))
 		leases = append(leases, l)
 	}
 	tt.Frame()
 	v.page.Set(pageDownloads)
 	tt.Frame()
 	for _, l := range leases {
-		if l.users != 0 || l.image.Peek() != nil {
-			t.Fatal("lease retained after leaving library")
+		if l.users != wantCount0 || l.image.Peek() != nil {
+			t.Fatal(msgLeaseRetainedAfterLeavingLibrary)
 		}
 	}
-	if len(v.artUsers) != 0 {
-		t.Fatal("bitmap retained after leaving library")
+	if len(v.artUsers) != emptyCount {
+		t.Fatal(msgBitmapRetainedAfterLeavingLibrary)
 	}
 }
+
+const (
+	cardCount14                                 = 14
+	cardCount150                                = 150
+	fileFile0000Zip                             = "file-0000.zip"
+	fileFile04DZip                              = "file-%04d.zip"
+	fileFile0999Zip                             = "file-0999.zip"
+	formatCategoryCounts0F                      = "category-counts-%.0f"
+	formatHeading03D                            = "Heading%03d"
+	formatHeading03DNNLine03                    = "## Heading%03d\n\nLine%03d\n\n"
+	msgAnchorMissing                            = "anchor missing"
+	msgBitmapRetainedAfterLeavingLibrary        = "bitmap retained after leaving library"
+	msgBoxDidNotClear                           = "box did not clear"
+	msgCancelDispatchedDTimesBeforeConfirmation = "cancel dispatched %d times before confirmation"
+	msgCancelDispatchedOnPress                  = "cancel dispatched on press"
+	msgCancelFollowedPointerOutside             = "cancel followed pointer outside"
+	msgCategoryDraftLost                        = "category draft lost"
+	msgCategorySearch                           = "category search"
+	msgClosedInspectorWhileSearching            = "closed inspector while searching"
+	msgEquivalentRepositoryNotRestored          = "equivalent repository not restored"
+	msgEscapeDidNotDismiss                      = "escape did not dismiss"
+	msgEscapeDidNotRestoreAssets                = "escape did not restore assets"
+	msgExpectedOnlyMountedRows                  = "expected only mounted rows"
+	msgFilenameDidNotSelect                     = "filename did not select"
+	msgFindCommand                              = "find command"
+	msgFindDidNotIsolateLastRow                 = "find did not isolate last row"
+	msgHiddenSearchActivated                    = "hidden search activated"
+	msgIncorrectResults                         = "incorrect results"
+	msgInitialSelection                         = "initial selection"
+	msgInputLost                                = "input lost"
+	msgLeaseRetainedAfterLeavingLibrary         = "lease retained after leaving library"
+	msgMisalignedCounts                         = "misaligned counts"
+	msgMissingCancel                            = "missing cancel"
+	msgMissingCount                             = "missing count"
+	msgMovedDuringRefresh                       = "moved during refresh"
+	msgNoAttachmentSearch                       = "no attachment search"
+	msgNoConfirmation                           = "no confirmation"
+	msgNoRange                                  = "no range"
+	msgNotAllSelected                           = "not all selected"
+	msgNotesDidNotScrollToAVisible              = "notes did not scroll to a visible heading"
+	msgOldAssetsStillActive                     = "old assets still active"
+	msgOutsideClickDidNotDismissTheAdd          = "outside click did not dismiss the add form"
+	msgReadingPositionLost                      = "reading position lost"
+	msgRenameCommand                            = "rename command"
+	msgSearchDidNotTakeFocus                    = "search did not take focus"
+	msgSelectionReset                           = "selection reset"
+	msgStaleConfirmation                        = "stale confirmation"
+	msgSwitchLabelInactive                      = "switch label inactive"
+	msgTextSelectionStolen                      = "text selection stolen"
+	sample258Abc                                = "#258abc"
+	sampleCompiler                              = "Compiler"
+	sampleDifferentThing                        = "different/thing"
+	sampleKFGJ                                  = " KFGJ "
+	sampleKaifagongju                           = "kaifagongju"
+	sampleNothingHere                           = "nothing-here"
+	sampleObsolete                              = "obsolete"
+	sampleResourcesTitle                        = "Resources"
+	sampleTestNotes                             = "Test notes"
+	sampleTestrepo                              = "testrepo"
+	text10                                      = "10"
+	text14                                      = "14"
+	text0999                                    = "0999"
+	text开发                                      = "开发"
+	text开发工具                                    = "开发工具"
+	text待保存                                     = "待保存"
+	urlGithubComJqlangJqIssues                  = "https://github.com/jqlang/jq/issues"
+	urlGithubComJqlangJqReleasesDownload        = "https://github.com/jqlang/jq/releases/download/v2/windows.zip"
+	urlGithubComORReleasesDownloadInteraction   = "https://github.com/o/r/releases/download/v2/windows.zip"
+)

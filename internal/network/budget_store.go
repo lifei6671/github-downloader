@@ -39,7 +39,7 @@ func (s *Service) RestoreBudget(ctx context.Context) error {
 	b.reserveUntil, b.cooldown = snapshot.ReserveUntil, snapshot.Cooldown
 	b.primary = snapshot.Primary
 	maps.DeleteFunc(b.primary, func(_ int64, q Quota) bool { return !q.Reset.After(time.Now()) })
-	b.changed = make(chan struct{}, 1)
+	b.changed = make(chan struct{}, signalBuffer)
 	stop, done := make(chan struct{}), make(chan struct{})
 	b.flush = sync.OnceFunc(func() { close(stop); <-done })
 	save := func() {
@@ -49,7 +49,7 @@ func (s *Service) RestoreBudget(ctx context.Context) error {
 			ReserveUntil: b.reserveUntil, Cooldown: maps.Clone(b.cooldown),
 		}
 		b.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), budgetSaveSeconds*time.Second)
 		defer cancel()
 		if err := db.Put(ctx, budgetKey, state); err != nil {
 			slog.Warn(textSaveRequestBudget, fieldError, err)
@@ -80,3 +80,7 @@ func (b *requestBudget) markChanged() {
 	default:
 	}
 }
+
+const (
+	budgetSaveSeconds = 5
+)

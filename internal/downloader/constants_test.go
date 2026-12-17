@@ -168,3 +168,63 @@ const (
 	msgTaskRequestsErr      = "task=%+v requests=%d err=%v"
 	test4611686018427387904 = "4611686018427387904"
 )
+
+// Shared values
+const (
+	bitUnit       = 1
+	directoryMode = 0755
+	fifthIndex    = 4
+	fourthIndex   = 3
+	signalBuffer  = 1
+	singleItem    = 1
+	thirdIndex    = 2
+	unitStep      = 1
+)
+
+// Test inputs and expectations
+const (
+	sampleBytes0        = 0
+	sampleBytes2        = 2
+	sampleBytes4        = 4
+	sampleBytes6        = 6
+	sampleBytes8        = 8
+	sampleBytes10       = 10
+	sampleBytes4096     = 4096
+	sampleCount0        = 0
+	sampleCount1        = 1
+	sampleCount2        = 2
+	sampleCount3        = 3
+	sampleCount4        = 4
+	sampleCount5        = 5
+	sampleCount6        = 6
+	sampleCount7        = 7
+	sampleCount9        = 9
+	sampleCount10       = 10
+	sampleCount16       = 16
+	sampleCount32       = 32
+	sampleID1           = 1
+	sampleID2           = 2
+	sampleID3           = 3
+	sampleID7           = 7
+	sampleID9           = 9
+	sampleSize1024      = 1024
+	sampleSize4096      = 4096
+	sampleSize4097      = 4097
+	sampleSize10000     = 10000
+	sampleSize32768     = 32768
+	sampleSize40000     = 40000
+	testMilliseconds300 = 300
+	testMilliseconds440 = 440
+	testSeconds3        = 3
+	testSeconds5        = 5
+	testSeconds8        = 8
+	testSeconds10       = 10
+	wantCount0          = 0
+	wantCount1          = 1
+	wantCount2          = 2
+	wantCount3          = 3
+	wantCount4          = 4
+	wantCount5          = 5
+	wantCount8          = 8
+	wantCount62         = 62
+)

@@ -43,7 +43,7 @@ type Library struct {
 }
 
 func New(db *store.Store, client Client, icons *Icons) *Library {
-	return &Library{db: db, client: client, Icons: icons, Changed: make(chan struct{}, 1)}
+	return &Library{db: db, client: client, Icons: icons, Changed: make(chan struct{}, signalBuffer)}
 }
 
 func (l *Library) Notify() {
@@ -110,18 +110,19 @@ type Card struct {
 	Latest                    github.Release
 	State, Problem, Candidate string
 	Checked                   time.Time
+	targets                   []Target
 }
 
 func (c Card) Name() string { _, name, _ := strings.Cut(c.Repo, slash); return name }
 func (c Card) Last() store.History {
-	if len(c.History) > 0 {
-		return c.History[0]
+	if len(c.History) > emptyCount {
+		return c.History[firstIndex]
 	}
 	return store.History{}
 }
 
 func (s Schedule) Version(latest github.Release, history []store.History) string {
-	if latest.Tag == emptyString || latest.Draft || latest.Prerelease && !s.IncludePrereleases || len(history) == 0 {
+	if latest.LegacyOrder || latest.Tag == emptyString || latest.Draft || latest.Prerelease && !s.IncludePrereleases || len(history) == emptyCount {
 		return keyUnknownVersion
 	}
 	// History is newest first. Re-downloading one asset supersedes only
@@ -129,7 +130,7 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 	downloaded := false
 	seen := make(map[int64]bool)
 	for _, h := range history {
-		if h.ReleaseID > 0 && latest.ID > 0 && h.ReleaseID != latest.ID {
+		if h.ReleaseID > unsetID && latest.ID > unsetID && h.ReleaseID != latest.ID {
 			continue
 		}
 		if h.Tag != latest.Tag {
@@ -137,11 +138,11 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 		}
 		// A preview can be promoted in place, but its tag alone does not
 		// establish that the user downloaded the stable release.
-		if h.Prerelease && !latest.Prerelease && (latest.ID == 0 || h.ReleaseID != latest.ID) {
+		if h.Prerelease && !latest.Prerelease && (latest.ID == unsetID || h.ReleaseID != latest.ID) {
 			continue
 		}
 		downloaded = true
-		if h.AssetID > 0 && !seen[h.AssetID] {
+		if h.AssetID > unsetID && !seen[h.AssetID] {
 			seen[h.AssetID] = true
 			found := false
 			for _, a := range latest.Assets {
@@ -154,7 +155,7 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 				}
 				break
 			}
-			if !found && latest.ID > 0 && latest.Assets != nil {
+			if !found && latest.ID > unsetID && latest.Assets != nil {
 				return keyAssetChanged
 			}
 		}
@@ -163,7 +164,7 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 		return keyDownloadedLatest
 	}
 	last := slices.IndexFunc(history, func(h store.History) bool { return s.IncludePrereleases || !h.Prerelease })
-	if last < 0 || history[last].Tag == emptyString {
+	if last < firstIndex || history[last].Tag == emptyString {
 		return keyUnknownVersion
 	}
 	normalize := func(v string) string { return versionPrefix + strings.TrimPrefix(v, versionPrefix) }
@@ -177,15 +178,15 @@ func (s Schedule) Version(latest github.Release, history []store.History) string
 		if h.Prerelease && !s.IncludePrereleases {
 			continue
 		}
-		if latest.ID > 0 && latest.ID == h.ReleaseID {
+		if latest.ID > unsetID && latest.ID == h.ReleaseID {
 			return keyDifferentVersion
 		}
 		v := normalize(h.Tag)
-		if semver.IsValid(v) && (s.IncludePrereleases || semver.Prerelease(v) == emptyString) && (highest == emptyString || semver.Compare(v, highest) > 0) {
+		if semver.IsValid(v) && (s.IncludePrereleases || semver.Prerelease(v) == emptyString) && (highest == emptyString || semver.Compare(v, highest) > equalOrder) {
 			highest = v
 		}
 	}
-	if highest != emptyString && semver.Compare(current, highest) > 0 {
+	if highest != emptyString && semver.Compare(current, highest) > equalOrder {
 		return keyUpdateAvailable
 	}
 	return keyDifferentVersion
@@ -207,35 +208,36 @@ func (l *Library) SaveAppOrder(ctx context.Context, ids []int64) error {
 }
 
 type Filter struct {
-	Search, Order   string
-	CustomOrder     []int64
-	Categories      map[int64]string
-	Updates, Pinned bool
+	Search, Order               string
+	Target                      Target
+	CustomOrder                 []int64
+	Categories                  map[int64]string
+	Updates, Pinned, Subscribed bool
 }
 
 // Match short abbreviations only inside the repository name. A large gap
 // between letters otherwise turns unrelated descriptions into matches.
 func abbreviated(name, term string) bool {
-	if len(term) < 3 || len(term) > len(name) {
+	if len(term) < minFuzzyLength || len(term) > len(name) {
 		return false
 	}
-	for i := 0; i < len(term); i++ {
-		if term[i] < 'a' || term[i] > 'z' {
+	for i := firstIndex; i < len(term); i++ {
+		if term[i] < firstLowercase || term[i] > lastLowercase {
 			return false
 		}
 	}
-	for i := 0; i < len(name); i++ {
-		if name[i] != term[0] {
+	for i := firstIndex; i < len(name); i++ {
+		if name[i] != term[firstIndex] {
 			continue
 		}
-		next := i + 1
-		for j := 1; j < len(term); j++ {
-			gap := strings.IndexByte(name[next:min(len(name), next+5)], term[j])
-			if gap < 0 {
+		next := i + indexStep
+		for j := secondIndex; j < len(term); j++ {
+			gap := strings.IndexByte(name[next:min(len(name), next+fuzzyWindow)], term[j])
+			if gap < firstIndex {
 				break
 			}
-			next += gap + 1
-			if j == len(term)-1 {
+			next += gap + indexStep
+			if j == len(term)-lastIndexOffset {
 				return true
 			}
 		}
@@ -244,7 +246,7 @@ func abbreviated(name, term string) bool {
 }
 
 func matchesSearch(c Card, category string, terms []string) bool {
-	if len(terms) == 0 {
+	if len(terms) == emptyCount {
 		return true
 	}
 	repo := strings.ToLower(c.Repo)
@@ -260,32 +262,33 @@ func matchesSearch(c Card, category string, terms []string) bool {
 
 func (f Filter) Apply(cards []Card) []Card {
 	needle := strings.Fields(strings.ToLower(f.Search))
-	out := make([]Card, 0, len(cards))
+	out := make([]Card, emptyCount, len(cards))
 	for _, c := range cards {
-		if f.Updates && c.State != keyUpdateAvailable || f.Pinned && !c.Pinned || !matchesSearch(c, f.Categories[c.CategoryID], needle) {
+		if f.Updates && c.State != keyUpdateAvailable || f.Pinned && !c.Pinned || f.Subscribed && !c.Subscribed ||
+			!c.supports(f.Target) || !matchesSearch(c, f.Categories[c.CategoryID], needle) {
 			continue
 		}
 		out = append(out, c)
 	}
 	var ranks map[int64]int
-	if f.Order == keyByCustom && len(f.CustomOrder) > 0 {
+	if f.Order == keyByCustom && len(f.CustomOrder) > emptyCount {
 		ranks = make(map[int64]int, len(f.CustomOrder))
 		for i, id := range f.CustomOrder {
-			ranks[id] = i + 1
+			ranks[id] = i + indexStep
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Card) int {
 		// Rank zero puts new apps before the saved sequence. Among them,
 		// fall through to date added without promoting favorites.
 		if f.Order == keyByCustom {
-			if d := cmp.Compare(ranks[a.ID], ranks[b.ID]); d != 0 {
+			if d := cmp.Compare(ranks[a.ID], ranks[b.ID]); d != equalOrder {
 				return d
 			}
 		} else if a.Pinned != b.Pinned {
 			if a.Pinned {
-				return -1
+				return sortBefore
 			}
-			return 1
+			return sortAfter
 		}
 		var d int
 		switch f.Order {
@@ -293,25 +296,25 @@ func (f Filter) Apply(cards []Card) []Card {
 		case keyByStars:
 			stars := func(c Card) int64 {
 				if c.Metadata.Stars == nil {
-					return -1
+					return unknownStars
 				}
 				return *c.Metadata.Stars
 			}
 			if stars(a) > stars(b) {
-				return -1
+				return sortBefore
 			}
 			if stars(b) > stars(a) {
-				return 1
+				return sortAfter
 			}
 		case keyByRelease:
 			d = b.Latest.PublishedAt.Compare(a.Latest.PublishedAt)
 		default:
 			d = b.AddedAt.Compare(a.AddedAt)
-			if d == 0 {
+			if d == equalOrder {
 				d = cmp.Compare(b.ID, a.ID)
 			}
 		}
-		if d != 0 {
+		if d != equalOrder {
 			return d
 		}
 		return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
@@ -344,7 +347,7 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 		}
 	}
 	kind := policy.releaseKind()
-	cards := make([]Card, 0, len(entries))
+	cards := make([]Card, emptyCount, len(entries))
 	for _, e := range entries {
 		c := Card{Entry: e}
 		if err := l.db.Get(ctx, store.RepositoryMetadataKey(e.ID), &c.Metadata); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -394,7 +397,7 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 			c.Problem = keyTrackingPaused
 		}
 		c.State = policy.Version(c.Latest, e.History)
-		if len(e.History) == 0 {
+		if len(e.History) == emptyCount {
 			c.State = keyNotDownloaded
 		}
 		cards = append(cards, c)
@@ -402,38 +405,32 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 	return cards, nil
 }
 
-var ErrAlreadyAdded = errors.New("repository already in library")
+var ErrAlreadyAdded = errors.New(errMsgAlreadyInLibrary)
 
 // Add requires a confirmed public GitHub identity, even for a repository
 // without a stable release. A later download attaches to that same entry.
 func (l *Library) Add(ctx context.Context, q github.Query, categoryID int64) (int64, error) {
-	entries, err := l.db.Library(ctx)
+	found, err := l.db.HasRepository(ctx, q.Owner+slash+q.Repo, unsetID)
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
-	for _, e := range entries {
-		if strings.EqualFold(e.Repo, q.Owner+slash+q.Repo) && !e.SharedPath {
-			state, err := l.db.Refresh(ctx, e.ID, repositoryKind)
-			if err != nil {
-				return 0, err
-			}
-			if state.LastError != keyIdentityChanged {
-				return 0, ErrAlreadyAdded
-			}
-		}
+	if found {
+		return unsetID, ErrAlreadyAdded
 	}
 	r, err := l.client.RepositoryIfChanged(ctx, q.Owner, q.Repo, github.Repository{})
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
-	for _, e := range entries {
-		if e.RepositoryID == r.ID && strings.EqualFold(e.Repo, r.FullName) {
-			return 0, ErrAlreadyAdded
-		}
+	found, err = l.db.HasRepository(ctx, r.FullName, r.ID)
+	if err != nil {
+		return unsetID, err
+	}
+	if found {
+		return unsetID, ErrAlreadyAdded
 	}
 	id, err := l.db.AddRepository(ctx, r.FullName, r.ID, categoryID, r)
 	if err != nil {
-		return 0, err
+		return unsetID, err
 	}
 	l.Notify()
 	return id, nil
@@ -471,3 +468,15 @@ func problem(err error) string {
 	}
 	return keyRefreshFailed
 }
+
+const (
+	equalOrder             = 0
+	errMsgAlreadyInLibrary = "repository already in library"
+	firstLowercase         = 'a'
+	fuzzyWindow            = 5
+	lastLowercase          = 'z'
+	minFuzzyLength         = 3
+	sortAfter              = 1
+	sortBefore             = -1
+	unknownStars           = -1
+)

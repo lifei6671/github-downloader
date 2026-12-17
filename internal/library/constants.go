@@ -164,3 +164,24 @@ const (
 	keyNotDownloaded    = "not_downloaded"
 	tagKind             = "tag"
 )
+
+// Shared values
+const (
+	emptyCount      = 0
+	firstIndex      = 0
+	indexStep       = 1
+	lastIndexOffset = 1
+	noHTTPStatus    = 0
+	privateDirMode  = 0700
+	secondIndex     = 1
+	signalBuffer    = 1
+	unsetID         = 0
+)
+
+const (
+	maxBackoffHours       = 6
+	initialBackoffMinutes = 5
+	maxBackoffShift       = 7
+	hoursPerDay           = 24
+	minIconSize           = 32
+)
