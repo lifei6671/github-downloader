@@ -163,3 +163,9 @@ M0/M1 的 SQLite schema v1 只有 settings 和 tasks 两张表。映射、候选
 ## DevSidecar 第三方通道融合（2026-12-11）
 
 根据本地参考仓库锁定的 ds-core 配置、proxy/backup 和实际下载增强脚本，接入 GH-Proxy 主站、CDN、EdgeOne 及 GHProxy.net。默认关闭，固定顺序及完成传输后的入口优先复用，同运营方限流和并发共享，断流后携带失败来源避开原节点。UI/CLI 提供逐项分段检测和实际来源显示。四入口分别完成小文件中断/续传、完整摘要及 404 实测；详见 [融合记录](2026-12-11-devsidecar-proxies.md)。
+
+## 2026-12-15 发行版订阅与自动下载
+
+已接入规则匹配、原生配置、最新模式、全版本归档和独立历史批量。Windows x64 的测试、原生界面、真实公开附件下载及恢复结果按任务记录。macOS 原生交互和打包仍待在对应平台验证。
+
+详见[技术方案](2026-12-15-release-subscription-auto-download.md)和[执行计划与验收记录](2026-12-15-release-subscription-auto-download-plan.md#records)。

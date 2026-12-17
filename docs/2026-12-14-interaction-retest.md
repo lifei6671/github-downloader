@@ -65,7 +65,7 @@ PASS 表示表中指定路径有本轮证据。PARTIAL 逐项列明仍未覆盖�
 |01-09|相邻热区不重叠|P2|PASS|整理覆盖层左中右点击只切换一次，任务子操作与摘要互斥。|[cardSelection](../internal/ui/categories.go#L610)<br>[TestGridHitAndEscapeDuringDrag](../internal/ui/interaction_followup_test.go#L111)|
 |02-04|五态反馈|P2|PARTIAL|补了悬停、按下与键盘边框。未逐态量测全主题自绘控件的焦点和禁用对比。|[cardSelection](../internal/ui/categories.go#L610)<br>[TestGridHitAndEscapeDuringDrag](../internal/ui/interaction_followup_test.go#L111)|
 |02-06|连点去重|P1|PASS|同一任务连续 20 次停止只派发一次，完成后可重试，另一个任务可独立启动。|[claimLaunch](../internal/ui/tasks.go#L20)<br>[TestConcurrentControls](../internal/ui/interaction_followup_test.go#L321)|
-|03-03|悬停延迟|P2|PARTIAL|托盘开启等待 300 ms，离开宽限 140 ms，容许抖动。MyGo 子菜单仍采用框架开启时机，缺真实鼠标斜移实测。|[previewVisible](../internal/ui/tray_preview.go#L103)<br>[TestTrayJitterAndResetBounds](../internal/ui/interaction_followup_test.go#L200)|
+|03-03|悬停延迟|P2|PARTIAL|托盘开启等待 300 ms，离开宽限 140 ms，容许抖动。MyGo 子菜单仍采用框架开启时机，缺真实鼠标斜移实测。|[previewVisible](../internal/ui/tray_preview.go#L103)<br>[TestTrayJitter](../internal/ui/interaction_followup_test.go#L205)|
 |03-13|快捷提示和方向键|P1|PASS|分类菜单声明 F2，批量移动按钮提示平台组合键。键盘打开、方向键、Esc 返回整理模式通过。|[toolbar](../internal/ui/categories.go#L508)<br>[TestGridPageAndMoveShortcut](../internal/ui/interaction_followup_test.go#L417)|
 |04-03|放置资格|P2|PASS|同类、智能视图和忙态降亮，合法目标高亮。相同归属不写库，混合选择仅移动需变更的项。|[navItem](../internal/ui/category_navigation.go#L185)<br>[TestCategoryDragApp](../internal/ui/categories_test.go#L415)|
 |05-02|三种滚动输入|P2|PARTIAL|滚轮、精确与惯性滚动事件、末像素拖动均走过。缺实体触控板手势。|[edgeScroll](../internal/ui/layout.go#L55)<br>[TestDialogScrollOwnership](../internal/ui/interaction_followup_test.go#L265)|
@@ -101,7 +101,7 @@ PASS 表示表中指定路径有本轮证据。PARTIAL 逐项列明仍未覆盖�
 |10-01|尺寸位置|P2|PASS|最终可执行文件连续三次冷启动，普通、最大化与还原的尺寸位置均有系统回读。|[mainWindowOptions](../internal/ui/window.go#L16)<br>[TestWorkspaceRestoration](../internal/ui/interaction_test.go#L460)|
 |10-04|返回选择和滚动|P1|PASS|切走暂停整理，回来恢复，剔除已删除应用，Esc 清空临时选区。|[applicationGrid](../internal/ui/library.go#L515)<br>[TestSelectionAcrossFiltersAndPages](../internal/ui/interaction_followup_test.go#L383)|
 |10-06|初始目录|P3|PASS|选择器依次尝试有效已选目录、应用默认子目录、系统下载目录。失效路径不创建目录。|[pickerDirectory](../internal/ui/settings.go#L656)<br>[TestDirectoryPickerFallback](../internal/ui/interaction_followup_test.go#L295)|
-|10-11|布局重置|P3|PASS|复位使用当前显示器工作区中心，缩小到可用尺寸且遵守窗口下限。已测负坐标和副屏矩形。|[resetBounds](../internal/ui/window.go#L182)<br>[TestTrayJitterAndResetBounds](../internal/ui/interaction_followup_test.go#L200)|
+|10-11|布局重置|P3|PASS|复位使用当前显示器工作区中心，缩小到可用尺寸且遵守窗口下限。已测负坐标和副屏矩形。|历史验收记录，2026-12-17 已移除该入口。|
 |11-05|错误位置|P2|PASS|仓库地址下固定提示行，分类名旁也保留错误行。错误出现前后操作坐标稳定。|[addAppDialog](../internal/ui/library.go#L394)<br>[TestAddAppErrorKeepsLayout](../internal/ui/release_test.go#L200)|
 |12-05|开关状态|P1|PASS|外点和 Esc 可恢复草稿，明确取消重置，关闭中止请求。明确取消后重开只含新输入。|[addAppDialog](../internal/ui/library.go#L394)<br>[TestKeyboardMoveAndEmpty](../internal/ui/interaction_followup_test.go#L23)|
 |12-08|平台按钮顺序|P2|PARTIAL|自绘弹窗按平台排序，危险操作默认保留。Windows 已抽查，其他平台原生对话框未实测。|[dialogActions](../internal/ui/window.go#L172)<br>[TestCancelPreservesProgress](../internal/ui/interaction_test.go#L20)|
@@ -154,7 +154,7 @@ PASS 表示表中指定路径有本轮证据。PARTIAL 逐项列明仍未覆盖�
 |18-10|命名一致|P2|PASS|附件、任务列表和批量失败均使用重试语义，已暂停和不可续传的动作各有区分。|[taskRow](../internal/ui/tasks.go#L449)<br>[TestFailedActionsFollowReason](../internal/ui/interaction_test.go#L264)|
 |19-02|非必要重建|P1|PASS|相同卡片快照减少重建，正文按内容更新，重复检查不改变已读位置和同版附件选择。|[details](../internal/ui/library.go#L1178)<br>[TestNotesKeepPositionWhenChecked](../internal/ui/interaction_test.go#L76)|
 |19-03|销毁清理|P2|PARTIAL|图标最后一个使用者离开时取消请求并清空位图。未逐个计量系统监听释放。|[watchArt](../internal/ui/library.go#L309)<br>[TestArtLeaseCleanup](../internal/ui/interaction_test.go#L525)|
-|19-04|计时器生命周期|P2|PARTIAL|退出时停止托盘轮询，等待计时器随作用域清理。未做系统托盘长时间休眠唤醒。|[watchTray](../internal/ui/tray_preview.go#L64)<br>[TestTrayJitterAndResetBounds](../internal/ui/interaction_followup_test.go#L200)|
+|19-04|计时器生命周期|P2|PARTIAL|退出时停止托盘轮询，等待计时器随作用域清理。未做系统托盘长时间休眠唤醒。|[watchTray](../internal/ui/tray_preview.go#L64)<br>[TestTrayJitter](../internal/ui/interaction_followup_test.go#L205)|
 |19-05|重复开关增长|P2|PARTIAL|1800 次开关在关闭检查器的对照中没有观察到单调增长。原生 GPU 和长期驻留待测。|[details](../internal/ui/library.go#L1178)<br>[TestNotesKeepPositionWhenChecked](../internal/ui/interaction_test.go#L76)|
 |19-06|资源管理|P2|PASS|150 张卡片只为挂载项持有图片，切页清空图像和租用计数，Markdown 同文、异文分别采样。|[watchArt](../internal/ui/library.go#L309)<br>[TestArtLeaseCleanup](../internal/ui/interaction_test.go#L525)|
 |19-08|高频开销|P2|PASS|拖动开始预计算原分类，进入各目标不再扫描整批，滚动和拖动均有事件回归。|[bindCardDrag](../internal/ui/category_navigation.go#L134)<br>[TestGridHitAndEscapeDuringDrag](../internal/ui/interaction_followup_test.go#L111)|

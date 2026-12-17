@@ -53,14 +53,16 @@
 | 2026-12-14 | [88 项交互优化与验证](2026-12-14-interaction-retest.md) | 后续优化与分项复测结果 |
 | 2026-12-15 | [GitHub 账号授权与收藏导入验收记录](2026-12-15-github-account-auth-verification.md) | 协议原型、账号服务、收藏导入及桌面交互的分阶段验收 |
 | 2026-12-15 | [47 项交互复核与 Windows 实测](2026-12-15-interaction-windows.md) | 部分完成和未验证条目的 Windows 实测结果 |
+| 2026-12-15 | [发行版订阅与自动下载执行计划](2026-12-15-release-subscription-auto-download-plan.md) | S1 至 S5 任务清单、阶段验收标准与验证记录 |
 | 2026-12-15 | [发行版订阅与自动下载](2026-12-15-release-subscription-auto-download.md) | 最新版订阅、全版本归档、附件匹配、历史批量、入队与恢复（专项设计） |
+| 2026-12-15 | [个人软件源与软件包分发](2026-12-15-package-distribution.md) | 公开 GitHub 软件源协议、清单导出、订阅同步、附件选择及官方下载（专项设计） |
 
 ### 设计入口
 
 | 文档 | 用途 |
 | --- | --- |
 | [桌面设计基准](../DESIGN.md) | UI 开发入口，确定视觉来源和导航结构 |
-| [Stitch 界面索引](design/README.md) | 27 组视觉基准，按页面、主题、状态和平台选择 PNG 与对应 HTML |
+| [Stitch 界面索引](design/README.md) | 27 组原稿和 9 组自动下载补充稿，按页面、主题、状态和平台选择 PNG 与对应 HTML |
 
 ## 设计状态
 

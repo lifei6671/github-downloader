@@ -2,7 +2,7 @@
 
 **这里的 PNG 是桌面端视觉验收基准。** 按[设计基准](../../DESIGN.md)选择对应稿件，先看 PNG，再查同名 HTML。截图与 HTML 有出入时以 PNG 的可见结果为准。Windows 和 macOS 的标题栏分别看下方平台稿，主导航统一为顶部六项胶囊。
 
-共 27 组。每组 HTML 和 PNG 在同一目录下，只有扩展名不同。点击截图查看原图，点击 HTML 查看对应源码。表中「—」表示本次未提供该主题。
+共 36 组 Stitch 稿，含 27 组原稿和 9 组[我的应用 / 自动下载](#auto-download)补充稿。每组 HTML 和 PNG 在同一目录下，只有扩展名不同。点击截图查看原图，点击 HTML 查看对应源码。表中「—」表示本次未提供该主题。GitHub 账号与收藏的 MyGo 离屏截图单独列出，不计入配对数。
 
 浏览器预览可能依赖 Tailwind CDN 与 Google Fonts。MyGo 不加载这些在线资源。原生适配按 [UI 设计规范](../2026-12-13-ui-design.md) 执行，[Stitch 设计说明](github_accelerator_glassmorphism_design_system.md)用于查阅视觉变量。功能范围和实际取数见[产品需求](../2026-12-11-product-requirements.md)和[数据盘点](../2026-12-12-ui-data-inventory.md)。
 
@@ -17,6 +17,24 @@
 | 我的应用 / Clash Verge Rev 详情 | [![我的应用 / Clash Verge Rev 详情，浅色](my-apps/detail-light.png)](my-apps/detail-light.png)<br>[HTML](my-apps/detail-light.html)　[原图](my-apps/detail-light.png) | [![我的应用 / Clash Verge Rev 详情，深色](my-apps/detail-dark.png)](my-apps/detail-dark.png)<br>[HTML](my-apps/detail-dark.html)　[原图](my-apps/detail-dark.png) |
 | 网络诊断 / 高级详情收起 | [![网络诊断 / 高级详情收起，浅色](diagnostics/collapsed-light.png)](diagnostics/collapsed-light.png)<br>[HTML](diagnostics/collapsed-light.html)　[原图](diagnostics/collapsed-light.png) | [![网络诊断 / 高级详情收起，深色](diagnostics/collapsed-dark.png)](diagnostics/collapsed-dark.png)<br>[HTML](diagnostics/collapsed-dark.html)　[原图](diagnostics/collapsed-dark.png) |
 | 网络诊断 / 高级详情展开 | [![网络诊断 / 高级详情展开，浅色](diagnostics/expanded-light.png)](diagnostics/expanded-light.png)<br>[HTML](diagnostics/expanded-light.html)　[原图](diagnostics/expanded-light.png) | [![网络诊断 / 高级详情展开，深色](diagnostics/expanded-dark.png)](diagnostics/expanded-dark.png)<br>[HTML](diagnostics/expanded-dark.html)　[原图](diagnostics/expanded-dark.png) |
+
+<a id="auto-download"></a>
+
+## 我的应用 / 自动下载
+
+2026-12-16 补充稿，均为应用详情中「自动下载」页签的浅色状态。部分弹窗沿用了底层页面的 HTML 标题，按弹窗内容和选中状态区分。
+
+| 功能 | 浅色预览 | 界面状态 | 源码 |
+| --- | --- | --- | --- |
+| 匹配规则 | [<img src="my-apps/auto-download/single-rule-light.png" alt="单条规则展开，浅色" width="220">](my-apps/auto-download/single-rule-light.png) | **单条规则展开**<br>已生效，匹配 2 个文件，共 46.8 MB | [HTML](my-apps/auto-download/single-rule-light.html) |
+| 匹配规则 | [<img src="my-apps/auto-download/multiple-rules-collapsed-light.png" alt="多条规则收起，浅色" width="220">](my-apps/auto-download/multiple-rules-collapsed-light.png) | **多条规则收起**<br>3 条规则中启用 2 条，匹配 3 个文件 | [HTML](my-apps/auto-download/multiple-rules-collapsed-light.html) |
+| 下载策略 | [<img src="my-apps/auto-download/advanced-expanded-light.png" alt="高级设置展开，浅色" width="220">](my-apps/auto-download/advanced-expanded-light.png) | **高级设置展开**<br>显示下载目录、目录组织方式和单版本限额 | [HTML](my-apps/auto-download/advanced-expanded-light.html) |
+| 匹配预览 | [<img src="my-apps/auto-download/no-match-light.png" alt="没有匹配文件，浅色" width="220">](my-apps/auto-download/no-match-light.png) | **没有匹配文件**<br>筛选 `ipa`，显示文件格式不符的原因 | [HTML](my-apps/auto-download/no-match-light.html) |
+| 生成规则 | [<img src="my-apps/auto-download/select-assets-light.png" alt="选择发行附件，浅色" width="220">](my-apps/auto-download/select-assets-light.png) | **选择发行附件**<br>从 6 个附件中勾选 2 个 ARM64 安装包 | [HTML](my-apps/auto-download/select-assets-light.html) |
+| 推导规则 | [<img src="my-apps/auto-download/rule-preview-a-light.png" alt="方案 A，精确架构匹配，浅色" width="220">](my-apps/auto-download/rule-preview-a-light.png) | **方案 A，精确架构匹配**<br>最近 4 个版本的匹配数量均符合预期 | [HTML](my-apps/auto-download/rule-preview-a-light.html) |
+| 推导规则 | [<img src="my-apps/auto-download/rule-preview-b-light.png" alt="方案 B，仅正式版过滤，浅色" width="220">](my-apps/auto-download/rule-preview-b-light.png) | **方案 B，仅正式版过滤**<br>额外匹配 2 个文件，历史验证已完成 3/4，详情展开 | [HTML](my-apps/auto-download/rule-preview-b-light.html) |
+| 推导规则 | [<img src="my-apps/auto-download/rule-preview-custom-light.png" alt="自定义规则，浅色" width="220">](my-apps/auto-download/rule-preview-custom-light.png) | **自定义规则**<br>新增 `meta` 关键词后遗漏 1 个文件，显示调整建议 | [HTML](my-apps/auto-download/rule-preview-custom-light.html) |
+| 历史批量下载 | [<img src="my-apps/auto-download/history-batch-light.png" alt="选择历史版本，浅色" width="220">](my-apps/auto-download/history-batch-light.png) | **选择历史版本**<br>已选 3 个版本，共 6 个附件，预计 139.3 MB | [HTML](my-apps/auto-download/history-batch-light.html) |
 
 ## 应用设置
 
@@ -40,7 +58,7 @@
 | 我的应用导入入口 | [并排按钮](github-account/toolbar-light.png) | [小窗口](github-account/toolbar-dark.png) |
 | 行内输入用户名 | [公开收藏](github-account/source-light.png) | [小窗口](github-account/source-dark.png) |
 | 行内选择本人收藏 | [已登录](github-account/mine-light.png) | [小窗口](github-account/mine-dark.png) |
-| 账号设置行内导入 | [已登录](github-account/account-source-light.png) | [小窗口](github-account/account-source-dark.png) |
+| GitHub 登录授权 | [未登录](github-account/account-login-light.png) | [小窗口](github-account/account-login-dark.png) |
 | 收藏导入 | [预览](github-account/import-light.png) | [小窗口](github-account/import-dark.png) |
 | 收藏筛选 | [筛选图标与 Star 数量](github-account/filters-light.png) | [小窗口](github-account/filters-dark.png) |
 | 收藏语言多选 | [编程语言筛选](github-account/languages-light.png) | [小窗口](github-account/languages-dark.png) |
@@ -87,5 +105,14 @@
 | `settings/downloads-light` | `settingsdownloadslagom.html` | `settingsiplibrarylagom.html/WinShun_20261212_104533.png` |
 | `settings/data-light` | `settingsdatalagom.html` | `settingsnetworklagom.html/WinShun_20261212_104547.png` |
 | `settings/about-light` | `settingsaboutlagom.html` | `settingsnetworklagom.html/WinShun_20261212_104556.png` |
+| `my-apps/auto-download/single-rule-light` | `_1` | `_1/WinShun_20261216_093325.png` |
+| `my-apps/auto-download/multiple-rules-collapsed-light` | `_2` | `_1/WinShun_20261216_093403.png` |
+| `my-apps/auto-download/advanced-expanded-light` | `_5` | `_1/WinShun_20261216_093410.png` |
+| `my-apps/auto-download/no-match-light` | `_7` | `_1/WinShun_20261216_093416.png` |
+| `my-apps/auto-download/select-assets-light` | `_3` | `_1/WinShun_20261216_093446.png` |
+| `my-apps/auto-download/rule-preview-a-light` | `_4` | `_1/WinShun_20261216_093440.png` |
+| `my-apps/auto-download/rule-preview-b-light` | `_6` | `_1/WinShun_20261216_093433.png` |
+| `my-apps/auto-download/rule-preview-custom-light` | `_8` | `_1/WinShun_20261216_093428.png` |
+| `my-apps/auto-download/history-batch-light` | `_9` | `_1/WinShun_20261216_093422.png` |
 
 </details>

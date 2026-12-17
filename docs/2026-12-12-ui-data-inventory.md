@@ -31,12 +31,16 @@
 
 ### 2.1 已建表和实际键名
 
-[App.Open](../internal/app/app.go) 默认打开 `os.UserConfigDir()/GitHubDownloader/state.db`，指定数据目录时使用该目录下的 `state.db`。[Store.Open](../internal/store/store.go) 使用[事务迁移](../internal/store/schema.go)升级至 `user_version=5`、WAL、外键和单连接。下列 BLOB 存储 JSON。
+[App.Open](../internal/app/app.go) 默认打开 `os.UserConfigDir()/GitHubDownloader/state.db`，指定数据目录时使用该目录下的 `state.db`。[Store.Open](../internal/store/store.go) 使用[事务迁移](../internal/store/schema.go)升级至 `user_version=7`、WAL、外键和单连接。下列 BLOB 存储 JSON。新库直接创建 [v7 表结构](../internal/store/schema_v7.go)，旧库在同一事务中迁移数据、自增序列、索引与触发器。迁移失败时保留旧版本。所有业务表字段均有 `NOT NULL` 约束。可选 ID 用 0，缺省文本和二进制分别用空字符串与零长度 BLOB。时间存 UTC 纳秒，缺失时保留最小有符号 64 位整数，0 仍表示 Unix 纪元。JSON 内部的可选属性沿用原协议。
+
+升级前若 `settings.key`、`tasks.id` 或 `download_history.task_id` 为 SQL NULL，[主键修复](../internal/store/legacy_keys.go)会逐行保留原始内容。缺少任务或历史主键时，迁移检查全部任务快照的 ID。仅当 ID 唯一、存储键未被占用且与已有历史无冲突时才恢复任务主键。旧二进制任务键转为文本时，如果同名文本键已存在，保留原二进制记录，恢复时以文本键为准。
+
+缺键历史仅与双向唯一匹配的已完成任务关联。仓库、发行版和附件 ID 必须为正，文件路径和完成时间必须已知，这些字段及文件大小都要相同，双方已有的最终摘要也必须一致。其余缺键记录按表和旧 rowid 生成 `legacy-null:setting:`、`legacy-null:task:` 或 `legacy-null:history:` 开头的独立键，重名时追加冒号。缺键配置不自动套用，历史保留在原应用下，无法确认身份的任务快照保留在原表中，不参与下载引擎恢复。修复和表重建一起提交或回滚。
 
 | 表及主键 | 目前内容 | 读取与写入 |
 | --- | --- | --- |
-| `settings(key TEXT PRIMARY KEY, value BLOB NOT NULL)` | 用户偏好、网络快照和元数据共用的键值表 | `Store.Get/Put`，不同种类必须按键处理 |
-| `tasks(id TEXT PRIMARY KEY, payload BLOB NOT NULL)` | 每任务一份完整快照，含当前代次唯一的连续前缀检查点 | `Store.Tasks/SaveTask`，下载引擎负责写入和恢复 |
+| `settings(key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL)` | 用户偏好、网络快照和元数据共用的键值表 | `Store.Get/Put`，不同种类必须按键处理 |
+| `tasks(id TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL)` | 每任务一份完整快照，含当前代次唯一的连续前缀检查点 | `Store.Tasks/SaveTask`，下载引擎负责写入和恢复 |
 
 | `settings.key` | 值、时效和用途 | 代码入口 |
 | --- | --- | --- |
@@ -65,10 +69,10 @@
 
 | 实际表 | 最小字段和约束 | 支持的界面行为 |
 | --- | --- | --- |
-| `library_categories` | `id` 自增主键，`name` 唯一，`icon` 为本地图标名，`color` 为可空颜色标识（预设名或 `#RRGGBB`、`#RRGGBBAA` 色值），`sort_order` 持久排序 | 单层本地分类，删除时关联的应用改为未分类 |
-| `library_entries` | 本地 `id` 主键，可空 `repository_id` 有值时唯一，`repo` 存 owner/name 并按 NOCASE 比较，另有 `added_at`、`removed_at`、`tracking`、`pinned` 和可空外键 `category_id` | 一仓库一卡。未知 ID 按规范路径临时聚合。官方 ID 相同可合并，路径复用但 ID 不同须分开 |
-| `download_history` | `task_id` 唯一，`entry_id` 关联库条目，release ID/tag、预发行标记 `prerelease`、asset ID、完成时间、文件名、路径、大小、来源与校验依据。按 `(entry_id, completed_at)` 索引 | 按任务幂等收录，支持详情和最近下载。允许清除任务行时保留最小历史记录，不对任务删除做级联删除 |
-| `refresh_state` | `(entry_id, kind)` 唯一，`next_due_at`、`last_attempt_at`、`last_success_at`、`last_error`、`failure_count`、`cooldown_until`。按到期时间索引 | 标签、完整发行、仓库资料分开调度。重启恢复退避，卡片能区分上次成功、待刷新、失败、限流 |
+| `library_categories` | `id` 自增主键，`name` 唯一，`icon` 为本地图标名，`color` 为空字符串或颜色标识（预设名或 `#RRGGBB`、`#RRGGBBAA` 色值），`sort_order` 持久排序 | ID 0 为内置未分类，用户分类列表排除该行。删除分类后由外键恢复默认值 0 |
+| `library_entries` | 本地 `id` 主键，`repository_id` 为正时唯一，未知时为 0，`repo` 存 owner/name 并按 NOCASE 比较，另有 `added_at`、`removed_at`、`tracking`、`pinned` 和非空外键 `category_id` | 一仓库一卡。未知 ID 按规范路径临时聚合。官方 ID 相同可合并，路径复用但 ID 不同须分开 |
+| `download_history` | `task_id` 唯一，`entry_id` 关联库条目，release ID/tag、预发行标记 `prerelease`、asset ID、完成时间、文件名、路径、大小、来源与校验依据。按 `(entry_id, completed_at DESC, task_id)` 索引 | 按任务幂等收录，支持详情和最近下载。允许清除任务行时保留最小历史记录，不对任务删除做级联删除 |
+| `refresh_state` | `(entry_id, kind)` 唯一，`next_due_at`、`last_attempt_at`、`last_success_at`、`last_error`、`failure_count`、`cooldown_until`。按应用和资源类型查询，调度器批量读取 | 标签、完整发行、仓库资料分开调度。重启恢复退避，卡片能区分上次成功、待刷新、失败、限流 |
 
 目前在 `settings` 存以下小型数据，查询量增大后再评估独立表。每类数据只保留一个权威写入位置。
 
@@ -211,3 +215,9 @@ GitHub 业务请求走共享 [network.Service](../internal/network/network.go)�
 | 复制诊断 / 打开日志 | 在后台生成脱敏摘要或定位本地目录 | 不包含认证头、完整个人路径或签名查询串，不自动上传 |
 
 建议开发时按三条路径验收。先验证跨页设置一致、重启恢复和清理隔离，再验证查询、下载、发布、历史收录与移除，最后验证断网、限流、缓存过期、无摘要、分段检测与完整校验的不同展示。所有原型中的统计数字、文件路径、服务状态均应由真实数据产生。
+
+## 2026-12-15 发行版订阅与自动下载
+
+SQLite v6 增加 `release_subscriptions`、`subscription_scan_jobs`、`subscription_releases`、`subscription_assets`、`subscription_job_assets`。保存规则生效时间、扫描断点、计划范围、确认指纹与共享任务关联。偏好 `PauseSubscriptions` 控制全局自动下载。后台通过官方 REST 核对公开仓库、最新或指定 Release、发行版列表及附件分页，预览编辑不发送关键词。
+
+详见[技术方案](2026-12-15-release-subscription-auto-download.md)和[执行计划与验收记录](2026-12-15-release-subscription-auto-download-plan.md#records)。
