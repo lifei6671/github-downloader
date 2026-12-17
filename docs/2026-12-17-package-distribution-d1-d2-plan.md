@@ -243,7 +243,7 @@ D2-08 和 D2-09 可直接使用 D1-12 的交接物。依据[订阅与同步](202
 
   **验收**　断网、未上传完、缺页、大小未知、过期缓存、网页或第三方数据不能构造最终计划。真实 0 字节与缺大小分开。次页才出现第二个候选时 unique 必须报歧义。无匹配可转入独立的官方手动选择流程。
 
-- [ ] **D2-16 形成不可被后台改写的确认计划**（客户端，前置 D2-15）
+- [x] **D2-16 形成不可被后台改写的确认计划**（客户端，前置 D2-15）
 
   固定来源、发布提交、修订、协议、快照与包摘要、选中模板、规则组和官方资源身份。列出版本、文件、大小、摘要来源、命中理由及总量。新版本或附件变化由用户重新选择确认。源展示只保留前三项时，不把未展示项误判为新文件。
 
@@ -267,7 +267,7 @@ D2-08 和 D2-09 可直接使用 D1-12 的交接物。依据[订阅与同步](202
 
   **验收**　同附件多规则、重复点击、与普通手动或自动任务并发时无重复写入。同尺寸文件被改后不得跳过校验。磁盘不足、文件冲突、部分入队失败逐项反馈，已入队项可继续，重试不重复提交。
 
-- [ ] **D2-20 接通原生预览到成功历史**（客户端，前置 D2-13、D2-14、D2-19）
+- [x] **D2-20 接通原生预览到成功历史**（客户端，前置 D2-13、D2-14、D2-19）
 
   在源详情提供显式实时查询、历史版本和下载入口，复用既有附件预览、目标目录选择、队列及完成收录。保留来源、锁定状态和差异提示。源内未收录软件也可发起手动下载。
 
@@ -349,7 +349,6 @@ D1 [验收报告及回放说明](2026-12-17-package-distribution-d1-report.md)�
 | 2026-12-17 | D1-10 | 两仓工作区 | Windows 官方只读采集 31 个公开项目，Linux 断网回放 | 30 ready、1 no_release，其中 2 个发布无附件。两端结果相同，反向建树、重放和无变化修订字节一致，错误定义无部分输出 | build/registry-d1 下 facts.json、rows.json、catalog.json、linux-replay.log，覆盖见 D1 报告 | 通过 |
 | 2026-12-17 | D1-11 | 两仓工作区 | 1d94f0f 归档、当前客户端、锁定 CLI，31 包 53 模板 | 零未解释差异。35,390 字节，最大单包 1,717 字节。800 包和 6,710,887 字节预警，1,001 包或 8 MiB + 1 拒绝 | build/registry-d1 的 comparison.json、capacity.log、compact.log | 通过 |
 | 2026-12-17 | D1-12 | 两仓工作区，见 [D1 验收与交接](2026-12-17-package-distribution-d1-report.md) | 工程检查、锁、样本、回放、摘要及报告 | 全量 vet、test、race、模糊测试、Windows 两项回归构建通过。96 项交接归档通过解压及哈希核验，D2 固定使用候选 revision 1 | build/registry-d1/D1-handoff.zip，SHA-256 为 22902faa31de3ece2eea4e8db82e784aa6c216b41e560124dba789935b52b7dc | 通过 |
-
 | 2026-12-17 | D2-08 | 主仓库 b3b719c + 工作区 | TestReadCatalog | 未变 2 次、变化 4 次，匿名、拒绝错 ref、无缓存 304、跨域及解压超限 | internal/github/catalog_test.go，定向 test、vet | 通过 |
 | 2026-12-17 | D2-03 | 主仓库 43faf4e、源仓库 2d71d36 | 预览工具 31 包，92 次官方请求 | 无重试和身份冲突。TestRotate、TestLivePagination、TestPageBoundaries 覆盖 304、补发、缺页、限流、草稿与身份隔离 | build/registry-d2/rows.json、next.json 及 internal/catalog 测试 | 通过 |
 | 2026-12-17 | D2-04 | 两仓预览联调 | D1 上版和 31 包定义，TestRotate 决策表 | 无变化，修订仍为 1，SHA-256 仍为 2ed84716…d896c。变更、空源、撤回与恢复按条件递增 | build/registry-d2/catalog.json、internal/catalog/rotation_test.go | 通过 |
@@ -363,5 +362,7 @@ D1 [验收报告及回放说明](2026-12-17-package-distribution-d1-report.md)�
 | 2026-12-17 | D2-18 | 下载引擎 | 无摘要、单方、双方相同及冲突，退出续传和发布恢复 | 必须全部匹配才可发布，源锁不能提升信任 | TestCatalogDigests、TestCatalogExitResume、TestCatalogRecoverLock | 通过 |
 | 2026-12-17 | D2-19 | 官方队列 | 重复确认、锁定冲突、同尺寸变更、部分失败 | 同一文件不重复写入，锁定复用重算摘要 | TestCatalogInteractive、TestCatalogDigests、internal/downloader/destination.go | 通过 |
 | 2026-12-17 | D2-13 | 客户端 | Windows 原生窗口两主题、中英文、窄窗、300 项、加载/空/失败/身份/不兼容/限流/歧义/无匹配 | 20 幅原生截图核验，保留筛选与详情选择 | TestNativeCatalogWindow、TestCatalogViews、build/registry-d2/native.log | 通过 |
+| 2026-12-17 | D2-20 | 客户端 | 原生组件、测试目录对话框与隔离 SQLite，另实测 jq CDN | 取消不入队、选中后完成入库，移除源不影响任务、不创建自动订阅 | TestCatalogConfirmDialog（catalogdialog）、TestCatalogInteractive、TestPublishedCatalogTransfer | 通过 |
+| 2026-12-17 | D2-16 | 客户端 | 最新版前移、附件替换、切换选择、只刷新展示、删除和修改定义 | 复核时复制选择，旧定义失效，原修订随已确认文件保存 | TestCatalogConfirmation、TestCatalogInteractive、TestCatalogConfirmDialog | 通过 |
 
 阶段结论分别记录 D1 样本与协议、D2 测试源、D2 正式源、D2 客户端分平台实测。未获得的权限、未执行的真实网络步骤和未覆盖平台保持待验证。
