@@ -31,7 +31,7 @@
 
 ### 2.1 已建表和实际键名
 
-[App.Open](../internal/app/app.go) 默认打开 `os.UserConfigDir()/GitHubDownloader/state.db`，指定数据目录时使用该目录下的 `state.db`。[Store.Open](../internal/store/store.go) 使用[事务迁移](../internal/store/schema.go)升级至 `user_version=7`、WAL、外键和单连接。下列 BLOB 存储 JSON。新库直接创建 [v7 表结构](../internal/store/schema_v7.go)，旧库在同一事务中迁移数据、自增序列、索引与触发器。迁移失败时保留旧版本。所有业务表字段均有 `NOT NULL` 约束。可选 ID 用 0，缺省文本和二进制分别用空字符串与零长度 BLOB。时间存 UTC 纳秒，缺失时保留最小有符号 64 位整数，0 仍表示 Unix 纪元。JSON 内部的可选属性沿用原协议。
+[App.Open](../internal/app/app.go) 默认打开 `os.UserConfigDir()/GitHubDownloader/state.db`，指定数据目录时使用该目录下的 `state.db`。[Store.Open](../internal/store/store.go) 使用[事务迁移](../internal/store/schema.go)升级至 `user_version=8`、WAL、外键和单连接。下列 BLOB 存储 JSON。新库创建 [v7 基础表](../internal/store/schema_v7.go)后执行 v8 增量迁移，旧库在同一事务中迁移数据、自增序列、索引与触发器。迁移失败时保留旧版本。所有业务表字段均有 `NOT NULL` 约束。可选 ID 用 0，缺省文本和二进制分别用空字符串与零长度 BLOB。时间存 UTC 纳秒，缺失时保留最小有符号 64 位整数，0 仍表示 Unix 纪元。JSON 内部的可选属性沿用原协议。
 
 升级前若 `settings.key`、`tasks.id` 或 `download_history.task_id` 为 SQL NULL，[主键修复](../internal/store/legacy_keys.go)会逐行保留原始内容。缺少任务或历史主键时，迁移检查全部任务快照的 ID。仅当 ID 唯一、存储键未被占用且与已有历史无冲突时才恢复任务主键。旧二进制任务键转为文本时，如果同名文本键已存在，保留原二进制记录，恢复时以文本键为准。
 
@@ -62,6 +62,10 @@
 | 失败与校验详情 | 稳定错误码、重试次数、最后回退原因。批量复验如需跨重启展示，另记复验时间和结果 | 状态变化时写入脱敏摘要。文件复验不改变当初的下载事实。实时速度、每次连接和校验已读字节留在内存 |
 
 现有 `Source` 为官方或实际备用入口 ID，不能单靠它判断官方优选 IP 或系统 DNS。需要在请求执行时把任务、代次和连接观测关联起来。文件 Sync 后才提交连续偏移和前缀摘要。遵循[下载恢复协议](2026-12-11-download-engine.md)，不另建分块表、代次历史表或第二份检查点。
+
+#### 软件源与任务来源
+
+[v8 迁移](../internal/store/catalog.go) 将原始字节、绑定、提交及调度保存在 catalog_sources。catalog_packages 以源 ID、包 ID 为联合主键，分别保存定义和展示 JSON、两项哈希及独立的 verified_repo。重建索引直接回读已有展示。清理普通网络缓存不影响订阅。历史表增加 catalog_origin 与 expected_sha256，空字符串表示没有软件源来源或维护者摘要。
 
 ### 2.2 应用库增量表
 
@@ -151,6 +155,8 @@
 GitHub 业务请求走共享 [network.Service](../internal/network/network.go)，保留官方 Host、SNI 与证书验证，逐跳校验 HTTPS 和目标地址。HelloGitHub 使用独立客户端。首期匿名访问公开资源，原型的 Tailwind CDN、Google Fonts、示例仓库和图标不构成原生程序的运行依赖。
 
 ### 4.1 GitHub 官方元数据
+
+「我的应用」中的软件源通过匿名 REST 先查公开仓库身份，再查 `refs/heads/catalog`。提交变化时取该提交的 `catalog.json` 原始表示，入库前再查身份。无变化通常 2 次，变化通常 4 次，重试另算。搜索、分类、平台筛选与详情不发请求。
 
 下表 G1–G4 的基址为 `https://api.github.com/repos/{owner}/{repo}`，路径参数按原始身份编码。字段依据 [GitHub Releases](https://docs.github.com/en/rest/releases/releases)、[Release Assets](https://docs.github.com/en/rest/releases/assets) 和 [Repositories](https://docs.github.com/en/rest/repos/repos#get-a-repository) 核对。
 

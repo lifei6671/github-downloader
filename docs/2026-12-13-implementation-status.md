@@ -4,6 +4,10 @@
 
 > **界面基准已于 2026-12-12 更新。** 下文的全局侧栏、Bettbox 风格和底部查询框属于旧版实现。后续开发使用[设计基准](../DESIGN.md)、[Stitch 原稿](design/README.md)和 [MyGo 验收要求](2026-12-13-ui-design.md#acceptance)。
 
+## 2026-12-17 软件源与独立工具
+
+[实施计划](2026-12-17-package-distribution-d1-d2-plan.md)按任务记录证据。[D1 报告](2026-12-17-package-distribution-d1-report.md)记录协议和 31 份样本，[D2 报告](2026-12-17-package-distribution-d2-acceptance.md)记录 v0.4.1 工具、公开测试源、离线浏览、真实附件与三平台验收范围。
+
 ## 2026-12-13 macOS 桌面与打包
 
 - Go 1.27.5、MyGo v1.0.0-beta.12，macOS 27.0.1 arm64。对照 [macOS 标题栏 PNG](design/overview/macos-light.png) 和 [HTML](design/overview/macos-light.html)，使用系统窗口按钮，保留项目品牌与居中六项导航。原生窗口截图保存在本次本地构建的 `build/macos-evidence/`，分别为跟随系统浅色简中 1180×840（`overview.png`）、深色英文 820×600（`dark-en.png`）、深色英文 1412×900（`wide.png`），均为 2× 显示。窄窗隐藏品牌文字。未完成其他缩放及全页面视觉验收。

@@ -22,9 +22,15 @@ P0 是应用库自身验收范围，不改变网络优化、基础下载的全�
 
 ## 2. 当前工程接入点
 
-本轮开发已接入 [App.Library](../internal/app/app.go)、[收录与版本比较](../internal/library/library.go)、[调度器](../internal/library/scheduler.go) 和 [MyGo 应用库](../internal/ui/library.go)。SQLite 当前版本为 v7。实际表名和设置键以[数据盘点](2026-12-12-ui-data-inventory.md#storage)为准，下文保留设计目标及验收标准。[实施记录](2026-12-13-implementation-status.md#library-v2)单列尚未交付的部分。
+本轮开发已接入 [App.Library](../internal/app/app.go)、[收录与版本比较](../internal/library/library.go)、[调度器](../internal/library/scheduler.go) 和 [MyGo 应用库](../internal/ui/library.go)。SQLite 当前版本为 v8。实际表名和设置键以[数据盘点](2026-12-12-ui-data-inventory.md#storage)为准，下文保留设计目标及验收标准。[实施记录](2026-12-13-implementation-status.md#library-v2)单列尚未交付的部分。
 
 桌面端退出时先取消并等待后台工作，再关闭下载、网络及数据库。CLI 共享偏好与历史，不启动定时检查。
+
+### 2.1 软件源与应用库
+
+目录包按源和包 ID 存储。用户点击收录时只查目标公开仓库，核对官方 ID 后复用 ImportBatch。已有应用的分类、别名、固定状态、历史和自动下载规则保持原样。尚未下载的条目不写成功历史。移除源只清除源数据，移除应用后刷新源也不会重新收录。
+
+源的手动和每日刷新共享匿名请求预算并合并同源请求。全局自动检查关闭或源暂停时停止周期刷新。手动刷新仍遵守限流冷却。单次刷新只更新目录，不逐包检查上游。详见[同步及移除](2026-12-15-package-distribution.md#6-订阅者端添加浏览同步与删除)。
 
 ## 3. 数据获取：轻量检查和完整信息分离
 

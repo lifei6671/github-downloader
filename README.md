@@ -37,7 +37,7 @@
   <img src="docs/screenshots/library.png" width="100%" alt="我的应用按分类展示项目卡片，可对比最近下载版本和最新稳定版，或从顶部导入 GitHub 收藏">
 </picture>
 
-> [v0.4.0](https://github.com/lifei6671/github-downloader/releases/tag/v0.4.0) 新增发行版订阅和历史批量下载。可按规则自动下载新版本，也可一次性选择多个历史版本。截图中的收藏、应用库和下载任务为示例数据。
+> [v0.4.1](https://github.com/lifei6671/github-downloader/releases/tag/v0.4.1) 新增软件源。在「我的应用」中打开「软件源」，选择「使用项目源」，预览并确认订阅[公开测试源](https://github.com/lifei6671/github-downloader-registry)。同步后可离线查看版本和附件，下载时再次核对 GitHub 上的实际文件。截图中的收藏、应用库和下载任务为示例数据。
 
 ## 项目介绍
 
@@ -131,12 +131,12 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 
 | 平台 | 版本 | 下载 |
 | --- | --- | --- |
-| Windows x64 | EXE 安装版（推荐） | [下载 EXE](https://github.com/lifei6671/github-downloader/releases/download/v0.4.0/github-downloader-setup-0.4.0-amd64.exe) |
-| Windows x64 | ZIP 免安装版 | [下载 ZIP](https://github.com/lifei6671/github-downloader/releases/download/v0.4.0/github-downloader-0.4.0-windows-amd64.zip) |
-| macOS | Universal DMG（Apple Silicon / Intel） | [下载 DMG](https://github.com/lifei6671/github-downloader/releases/download/v0.4.0/github-downloader-0.4.0.dmg) |
+| Windows x64 | EXE 安装版（推荐） | [下载 EXE](https://github.com/lifei6671/github-downloader/releases/download/v0.4.1/github-downloader-setup-0.4.1-amd64.exe) |
+| Windows x64 | ZIP 免安装版 | [下载 ZIP](https://github.com/lifei6671/github-downloader/releases/download/v0.4.1/github-downloader-0.4.1-windows-amd64.zip) |
+| macOS | Universal DMG（Apple Silicon / Intel） | [下载 DMG](https://github.com/lifei6671/github-downloader/releases/download/v0.4.1/github-downloader-0.4.1.dmg) |
 | Windows / macOS | 独立命令行工具 | [查看 CLI 下载](https://github.com/lifei6671/github-downloader/releases/latest) |
 
-表中的直链对应 v0.4.0。其他版本及文件校验清单 `SHA256SUMS` 请在发行页面获取。macOS 构建目标为 13.0 及以上，已在 Apple Silicon 上运行验证，Intel 实机及较低版本系统的兼容性仍待验证。
+表中的直链对应 v0.4.1。其他版本及文件校验清单 `SHA256SUMS` 请在发行页面获取。macOS 构建目标为 13.0 及以上，已在 Apple Silicon 上运行验证，Intel 实机及较低版本系统的兼容性仍待验证。
 
 ## 安装与首次打开
 
