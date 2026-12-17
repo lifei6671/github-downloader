@@ -4,6 +4,26 @@
 
 从源码开发时，请先阅读[设计基准](../DESIGN.md)、[界面规范](2026-12-13-ui-design.md)和[技术文档索引](README.md)。界面参考 [Stitch 视觉稿](design/README.md)，各阶段的实测范围见[实施记录](2026-12-13-implementation-status.md)。
 
+## 软件源维护工具
+
+`cmd/registry` 与下载命令行分开交付。维护者从 [v0.4.1](https://github.com/lifei6671/github-downloader/releases/tag/v0.4.1) 下载对应的 `github-downloader-registry-0.4.1-<平台>`。平台为 linux-amd64、darwin-universal 或 windows-amd64，Windows 文件加 .exe。核对 SHA256SUMS、[版本锁](https://github.com/lifei6671/github-downloader-registry/blob/master/automation/tool-version.json)和 version 输出后再运行。客户端无需安装此工具。Linux 附件仅用于目录维护。
+
+在主仓库根目录可以用已验工具离线重放内置样本。下面以 Linux 为例，将附件放在当前目录，确认摘要后授予执行权限。
+
+```sh
+tool=./github-downloader-registry-0.4.1-linux-amd64
+data=internal/catalog/testdata
+out=$(mktemp -d)
+"$tool" version
+"$tool" validate "$data/source"
+"$tool" resolve "$data/source" --init "$data/facts.json" "$out/rows.json"
+"$tool" build "$data/source" --init "$out/rows.json" 2026-12-15T12:00:00Z "$out/catalog.json"
+"$tool" validate "$out/catalog.json"
+"$tool" diff "$data/catalog.json" "$out/catalog.json"
+```
+
+正式采集、权限分离与故障恢复见[源仓库维护手册](https://github.com/lifei6671/github-downloader-registry/tree/master/automation)。
+
 ## 开发与构建
 
 依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.13、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。

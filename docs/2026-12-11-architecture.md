@@ -85,12 +85,18 @@ NetworkService 与 AddressProvider 契约见 [2026-12-11-network-optimization.md
 
 网络层不解析 Release、不写磁盘附件；元数据层编排提供者但不直接拨号或实现独立传输；下载器不自行扫描 IP，不依赖 MyGo。应用启动时组装共享网络服务、资源解析器与存储。提供者切换和重试共享查询预算，不各自重置截止时间或重复计算重试额度。响应流所有权由调用方负责关闭；任务暂停/取消等待工作协程终止。
 
+### 4.1 软件源
+
+[Registry CLI](../cmd/registry) 与桌面端共用 [catalog](../internal/catalog)、github 和 assetmatch。元数据仓库只运行固定版本的独立程序，按审核后的定义生成目录。客户端的 catalog-read 通过 NetworkService 匿名读取公开仓库、分支和指定提交的根文件。提交前核对仓库及所有者，SQLite 事务再核对代次、身份和修订。列表与详情只读展示索引。收录、实时查询和确认下载才访问选中的上游。
+
 ## 5. 数据存储
 
 SQLite 使用迁移版本、foreign_keys=ON、WAL、busy_timeout、事务与受控写入。网络健康数据为可丢弃缓存，任务检查点须满足崩溃一致性。
 
 | 表 | 主要字段 |
 | --- | --- |
+| catalog_sources | 单源身份、代次、提交、协议、修订、原始快照、摘要、条件请求及调度状态 |
+| catalog_packages | source_id 和 package_id 联合主键、定义、展示、两项摘要、核验关联 |
 | hosts_snapshot | source_url、fetched_at、last_confirmed_at、etag、last_modified、content_sha256、payload |
 | host_candidates | host、ip、family、origin、expires_at |
 | host_health | host、ip、last_success、latency、success_rate、cooldown_until |
@@ -115,7 +121,7 @@ HelloGitHub 为固定默认映射数据源，由独立 HTTPS 客户端刷新；�
 
 ## 7. 应用库扩展
 
-「我的应用」使用 App 组装的共享 Store、GitHub Client、NetworkService 和下载完成记录。新增仓库级历史视图与统一元数据刷新调度；以现有 settings/tasks JSON 存储为迁移基线，按实际查询需求新增表，不改变连续前缀检查点协议。仓库 ID 优先去重。SQLite v7 的业务表全部采用非空列，未知值编码见[数据盘点](2026-12-12-ui-data-inventory.md#storage)。应用库后台刷新采用官方 latest 网页轻量检查、低频 REST 核对、缓存优先及共享请求预算，当前附件回退服务不承担元数据请求。生命周期、迁移、版本状态及接口见 [我的应用](2026-12-12-application-library.md)。
+「我的应用」使用 App 组装的共享 Store、GitHub Client、NetworkService 和下载完成记录。新增仓库级历史视图与统一元数据刷新调度；以现有 settings/tasks JSON 存储为迁移基线，按实际查询需求新增表，不改变连续前缀检查点协议。仓库 ID 优先去重。SQLite v8 的业务表全部采用非空列，未知值编码见[数据盘点](2026-12-12-ui-data-inventory.md#storage)。应用库后台刷新采用官方 latest 网页轻量检查、低频 REST 核对、缓存优先及共享请求预算，当前附件回退服务不承担元数据请求。生命周期、迁移、版本状态及接口见 [我的应用](2026-12-12-application-library.md)。
 
 ### 可选 GitHub 账号与收藏导入
 

@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15
 - 修订：2026-12-17，主仓库编译独立 Registry CLI，元数据仓库按固定版本校验并运行。见[第 10 节](#10-接入现有工程)和 [D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md)。
-- 状态：第一阶段专项设计，待开发及验收
+- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。D3～D5 保留为后续设计。
 - 目标仓库：[github-downloader](https://github.com/lifei6671/github-downloader)（桌面客户端、内部解析与工具构建）和 [github-downloader-registry](https://github.com/lifei6671/github-downloader-registry)（元数据、工作流与目录发布）
 - 技术栈：Go、MyGo 原生 UI、SQLite、现有 GitHub 网络服务及下载引擎
 
@@ -563,6 +563,10 @@ catalog.source.json 只保存第 3.3 节定义的静态源级字段（schema_ver
 
 ### 5.4 社区投稿与维护者审核
 
+D2 [维护手册](https://github.com/lifei6671/github-downloader-registry/tree/master/automation)定义引导、单包与维护 PR 的实际审核方式。master 使用最新基线检查 `registry/validated`。catalog 只接受带 `registry/publication` 成功状态的提交，两项均限定 GitHub Actions 应用。校验与回报使用不同作业和权限，发布环境限制在 master。单人维护例外只适用于 PR 的人工批准，不能跳过必需状态、禁删和禁强推规则。
+
+公开仓库的[默认事件策略](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)可能在作业启动前阻止可信校验。测试源在仓库级 Actions 策略中仅允许 pull_request、pull_request_target、push、workflow_dispatch 和 schedule。新建源时先复核基线代码、权限和未受信任数据的处理，再配置策略。不能将启动失败当成有效的负例。
+
 1. 贡献者 Fork 软件源仓库，在其分支新增或修改对应的 packages/<owner>/<repo>.json。可通过客户端生成单包 JSON，也可参考 CONTRIBUTING.md 或手动编辑；无需安装 Go 工具，也不需要软件源写权限。
 2. 向维护者的默认分支提交 Pull Request（PR，合并请求）。提交模板列出官方仓库地址、软件用途、分类、版本及平台匹配规则、规则生效区间与历史/当前测试过的 Release/附件示例；没有适用附件时说明情况。原则上一个 PR 对应一个软件包；批量整理或分类变更由维护者单独处理。
 3. GitHub Actions 校验通过后，维护者检查包归属、是否重复、介绍是否准确、分类、发行版与附件规则、来源可信度及与现有包的差异。必要时要求贡献者修改，或者由维护者按 GitHub 权限规则编辑 PR。
@@ -630,12 +634,14 @@ Homebrew/homebrew-cask 的 autobump 工作流提供了软件包定时维护的�
 
 #### 5.7.2 调度与资源预算
 
+D2 的目录刷新独立于 D5 健康检查。测试源以 UTC 12:47 为每日轮转时段。其余每三小时时段，100 包以内仅在可信检查点显示有包到期时补查，超过 100 包按批量轮转。正常包成功后至少间隔 24 小时。CLI 最多用 470 次请求、13 分钟，为工作流恢复预留余量。合并变更或手动触发也会检查，只有定义或有效展示发生变化才递增修订。发布失败不能推进轮转游标，已记录的全局限流仍然有效。
+
 一个软件源使用一条共享任务队列，不为每个上游仓库建立独立定时工作流。按 next_due_at、稳定 package_id 排序分批检查；成功后安排下次到期，失败按冷却/退避时间调整，剩余未处理项留待后续运行。新收录或规则变更的包可优先安排，但应保留周期检查额度，避免其他软件饥饿。
 
 | 源内软件包数量 | 建议触发频率 | 每次工作 |
 | --- | --- | --- |
 | 1～100 | 每日一次，例如 UTC 01:17 | 在预算范围内检查全部到期包 |
-| 101～1000 | 每三小时一次，例如 UTC 每 3 小时第 17 分钟 | 最多选 150 个到期包，目标约一天轮转一轮 |
+| 101～1000 | 每三小时一次，例如 UTC 每 3 小时第 47 分钟 | 最多选 150 个到期包，目标约一天轮转一轮 |
 | 大于 1000 | 先评估并调整协议包数/体积限制，再扩展 | 更低频的批处理或独立受控调度服务，不增加重复仓库绕开平台额度 |
 
 首版协议上限仍为 1000 包；轮转覆盖率取决于实际请求次数和额度，非实时同步承诺。对长期稳定包可适当延长间隔，对近期活跃或确有维护价值的包缩短到允许的下限；设置每包最短检查时间（建议 24 小时，维护者显式手动重检也必须遵守请求预算和服务端冷却），不频繁追踪每次发布。
@@ -867,6 +873,8 @@ README 和仓库简介按不可信资料处理，模型不得调用工具、跟�
 
 ### 6.1 添加软件源
 
+**D2 交付范围**　同一客户端只绑定一个远程源，选择项目源或填写地址，预览后确认。更换来源须先显式移除。以下多源并列、本地文件导入与草稿编辑属于后续范围。项目源当前用于公开测试。
+
 1. 用户显式打开添加软件源，选择项目源或输入并校验 GitHub 仓库链接，客户端向官方 API 核实公开源仓库身份和规范名称。
 2. 按第 7.1 节核对 catalog 分支并按提交 SHA 抓取完整 catalog.json；限制传输体积、验证源身份及协议，收集目录摘要。不对目录中的每一项立即请求 Release 或下载任何附件。
 3. 预览发布者自述、官方源仓库、目录 revision、数据协议/匹配版本、兼容性、分类、包数、声明的平台和包列表；清楚区分「清单中声明」与已核实数据。用户确认后原子保存源和有效快照。
@@ -1004,7 +1012,7 @@ P0 使用 GitHub 官方 HTTPS、源身份绑定、清单协议校验、摘要和
 
 package_id 中的数字由严格解析器检查并与 package.repository.id 一致，但未官方核验时仍是声明 ID。官方确认记录与清单声明分开；确认后才用于应用库归并。来源关联与本地应用是否存在可通过已确认的官方 repo ID 查询现有 library_entries，必要的索引需验证查询计划，不单独创建伪安装表。包移出源时不级联删除 library_entries、download_history 或 tasks。
 
-### 9.3 catalog_drafts
+### 9.3 catalog_drafts（D3）
 
 | 字段 | 用途 |
 | --- | --- |
@@ -1018,7 +1026,7 @@ package_id 中的数字由严格解析器检查并与 package.repository.id 一�
 
 ### 9.4 迁移与状态一致性
 
-当前项目已具备 library_entries 的身份去重、移除标记、分类及下载历史，新增迁移仅为软件源与草稿所需数据。旧版本升级之后目录缺省为空，既有应用库和设置不发生自动导入/发布。迁移失败事务回滚；源同步提交前再次检查 source generation、身份、有效 revision 与当前状态，防止暂停、删除旧源或并发刷新时晚到结果覆盖新状态。
+当前项目已具备 library_entries 的身份去重、移除标记、分类及下载历史，D2 追加 [v8 迁移](../internal/store/catalog.go)，落库表为 catalog_sources 和 catalog_packages。download_history 增加来源和锁定摘要。草稿表留到 D3。旧版本升级之后目录缺省为空，既有应用库和设置不发生自动导入/发布。迁移失败事务回滚；源同步提交前再次检查 source generation、身份、有效 revision 与当前状态，防止暂停、删除旧源或并发刷新时晚到结果覆盖新状态。
 
 删除源时保留必要防止旧工作复活的记录或代次，清理快照和派生表范围明确；清理普通网络缓存只影响可重建的网络数据，不误清用户的已订阅源和未导出的草稿。本地草稿/清单导出是用户的数据，不能作为可丢弃缓存管理。无数据库写事务跨越 HTTP 请求或用户文件选择器。
 
@@ -1026,7 +1034,7 @@ package_id 中的数字由严格解析器检查并与 package.repository.id 一�
 
 ### 10.1 共享实现与依赖方向
 
-主仓库在现有 Go module 下新增独立入口 `cmd/registry`，产物名为 `github-downloader-registry`。它与 `cmd/desktop`、现有下载命令行 `cmd/cli` 分开构建。桌面端与 Registry CLI 在同一仓库内直接复用 [internal/assetmatch](../internal/assetmatch)、[internal/github](../internal/github) 和计划中的 `internal/catalog`，无需公开 Go 包或第三个仓库。
+主仓库在现有 Go module 下新增独立入口 `cmd/registry`，产物名为 `github-downloader-registry`。它与 `cmd/desktop`、现有下载命令行 `cmd/cli` 分开构建。桌面端与 Registry CLI 在同一仓库内直接复用 [internal/assetmatch](../internal/assetmatch)、[internal/github](../internal/github) 和`internal/catalog`，无需公开 Go 包或第三个仓库。
 
 版本选择、标签比较和附件匹配沿用现有实现。只有判断逻辑被界面、调度器或用户状态绑定时，才把有关的纯函数移到两端都能调用的内部包。协议校验与展示计算分开，普通目录读取不进入计算路径。工具的在线请求复用共享 NetworkService，按作业使用独立预算和只读凭据。工具不启动桌面应用、不打开用户 SQLite、不依赖桌面 OAuth、MyGo 或下载队列，不安装或执行上游附件。
 

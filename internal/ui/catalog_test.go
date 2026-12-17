@@ -3,13 +3,15 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/store"
-	"os"
-	"path/filepath"
-	"testing"
 )
 
 const (
@@ -71,7 +73,37 @@ func TestCatalogViews(t *testing.T) {
 		d.view.Set(&next)
 		capture(catalogFull)
 		first := next.Items[firstIndex]
-		d.query.Set(first.Package.Name)
+		start, ok := tt.Find(first.Package.Name)
+		if !ok {
+			t.Fatal(first.Package.Name)
+		}
+		tt.Scroll(ui.Point{X: testDIP520, Y: testDIP410}, testDIP0, testDIP920)
+		tt.Frame()
+		tt.Frame()
+		if r, ok := tt.Find(first.Package.Name); ok && r.Y >= start.Y {
+			t.Fatal(first.Package.Name, start, r)
+		}
+		var visible string
+		var before ui.Rect
+		for _, row := range next.Items {
+			if r, ok := tt.Find(row.Package.Name); ok && r.Y > testDIP300 && r.Y < testDIP440 {
+				visible, before = row.Package.Name, r
+				break
+			}
+		}
+		if visible == emptyString || visible == first.Package.Name {
+			t.Fatal(visible)
+		}
+		click(t, tt, visible)
+		if d.item.Peek() == nil || d.item.Peek().Package.Name != visible {
+			t.Fatal(visible)
+		}
+		click(t, tt, v.tr(catBack)())
+		if after, ok := tt.Find(visible); !ok || after.Y != before.Y {
+			t.Fatal(visible, before, after)
+		}
+		click(t, tt, v.tr(catSearch)())
+		tt.Type(first.Package.Name)
 		tt.Frame()
 		click(t, tt, first.Package.Name)
 		capture(catalogDetail)
