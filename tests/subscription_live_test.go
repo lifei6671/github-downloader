@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,7 +19,10 @@ func TestLiveSubscription(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), testMinutes2*time.Minute)
 	defer cancel()
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	a, err := app.Open(ctx, dir, false)
 	if err != nil {
 		t.Fatal(err)

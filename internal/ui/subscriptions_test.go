@@ -679,7 +679,11 @@ func TestSubscriptionPartialConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Enabled, cfg.MaxFiles, cfg.Start, cfg.Directory = true, singleItem, app.StartCurrent, t.TempDir()
+	cfg.Directory, err = filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Enabled, cfg.MaxFiles, cfg.Start = true, singleItem, app.StartCurrent
 	cfg, err = a.SaveSubscription(ctx, cfg, []assetmatch.Rule{{ID: testR, Enabled: true, Extension: sampleDmg, Policy: assetmatch.All}}, nil)
 	if err != nil {
 		t.Fatal(err)

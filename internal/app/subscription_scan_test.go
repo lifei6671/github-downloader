@@ -104,9 +104,20 @@ func (f *subscriptionFixture) Do(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data)), Request: req}, err
 }
 
+// macOS temporary paths can start with /var, a symlink to /private/var.
+// Resolve only the fixture root so links created inside it are still tested.
+func subscriptionTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func subscriptionDraft(t *testing.T) *subscriptionFixture {
 	t.Helper()
-	f := &subscriptionFixture{dir: t.TempDir(), ctx: t.Context(), now: time.Now().UTC().Add(-time.Hour * testHours24), version: sampleRevision3, latest: sampleRevision3, repoID: sampleID42, entries: []string{fileAppArm64Dmg, fileAppAarch64Dmg, fileAppArm64DmgSha256, fileAppArm64V8AAPK, fileAppArmeabiV7AApk, fileAppV8ADebugApk}}
+	f := &subscriptionFixture{dir: subscriptionTempDir(t), ctx: t.Context(), now: time.Now().UTC().Add(-time.Hour * testHours24), version: sampleRevision3, latest: sampleRevision3, repoID: sampleID42, entries: []string{fileAppArm64Dmg, fileAppAarch64Dmg, fileAppArm64DmgSha256, fileAppArm64V8AAPK, fileAppArmeabiV7AApk, fileAppV8ADebugApk}}
 	a, err := Open(f.ctx, f.dir, true)
 	f.batchTime = time.Now().UTC()
 	if err != nil {
@@ -324,21 +335,21 @@ func TestSubscriptionApprovalAndStaleConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := f.a.Preferences()
-	p.Directory = t.TempDir()
+	p.Directory = subscriptionTempDir(t)
 	if err = f.a.Save(f.ctx, p); err != nil {
 		t.Fatal(err)
 	}
 	if r = f.check(t, true, f.now); len(r.Tasks) != singleItem || len(r.Pending) != wantCount2 {
 		t.Fatal(r)
 	}
-	p.Directory = t.TempDir()
+	p.Directory = subscriptionTempDir(t)
 	if err = f.a.Save(f.ctx, p); err != nil {
 		t.Fatal(err)
 	}
 	if r = f.check(t, true, f.now); len(r.Tasks) != emptyCount || len(r.Pending) != wantCount2 {
 		t.Fatal(r)
 	}
-	f.s.Directory = t.TempDir()
+	f.s.Directory = subscriptionTempDir(t)
 	f.s, err = f.a.SaveSubscription(f.ctx, f.s, f.s.Rules(), nil)
 	if err != nil {
 		t.Fatal(err)
