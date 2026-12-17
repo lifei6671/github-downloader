@@ -37,7 +37,7 @@
   <img src="docs/screenshots/library.png" width="100%" alt="我的应用按分类展示项目卡片，可对比最近下载版本和最新稳定版，或从顶部导入 GitHub 收藏">
 </picture>
 
-> [v0.3.0](https://github.com/lifei6671/github-downloader/releases/tag/v0.3.0) 新增 GitHub 登录、收藏导入和卡片拖动排序。导入时可直接为项目指定分类。截图中的收藏、应用库和下载任务为示例数据。
+> [v0.4.0](https://github.com/lifei6671/github-downloader/releases/tag/v0.4.0) 新增发行版订阅和历史批量下载。可按规则自动下载新版本，也可一次性选择多个历史版本。截图中的收藏、应用库和下载任务为示例数据。
 
 ## 项目介绍
 
@@ -76,6 +76,13 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 - **拖动整理**　将单张卡片拖到左侧分类即可归类。在卡片之间拖动可以自定义排列顺序，也可以通过卡片菜单移动项目。
 - **快速查找**　可按项目名、仓库路径或中文分类名的全拼、首字母搜索。窄窗口可从搜索框左侧切换分类。
 - **跟踪更新**　选择「有新版本」对比最近下载版本和最新发行版。可将常用项目收藏置顶，或暂停单个项目的检查。默认跟踪稳定版，可在「应用设置 → 下载与应用」中加入预发布版。
+
+### 自动下载与历史版本
+
+在「我的应用」中打开项目详情，切换版本即可查看更新说明和附件。选择一个常用安装包，点击「以后自动下载此类文件」，用最近 4 个版本验证匹配结果，再启用自动下载。
+
+- **订阅新版本**　可选择「仅最新版本」或「全版本归档」，并设置保存目录、预发布版范围和下载上限。
+- **批量下载历史版本**　选择最近 N 版、指定起始版本、日期范围或全部版本，预览并勾选所需文件后确认下载。此操作不会启用长期订阅。
 
 ### 网络连接优化
 
@@ -124,12 +131,12 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 
 | 平台 | 版本 | 下载 |
 | --- | --- | --- |
-| Windows x64 | EXE 安装版（推荐） | [下载 EXE](https://github.com/lifei6671/github-downloader/releases/download/v0.3.0/github-downloader-setup-0.3.0-amd64.exe) |
-| Windows x64 | ZIP 免安装版 | [下载 ZIP](https://github.com/lifei6671/github-downloader/releases/download/v0.3.0/github-downloader-0.3.0-windows-amd64.zip) |
-| macOS | Universal DMG（Apple Silicon / Intel） | [下载 DMG](https://github.com/lifei6671/github-downloader/releases/download/v0.3.0/github-downloader-0.3.0.dmg) |
+| Windows x64 | EXE 安装版（推荐） | [下载 EXE](https://github.com/lifei6671/github-downloader/releases/download/v0.4.0/github-downloader-setup-0.4.0-amd64.exe) |
+| Windows x64 | ZIP 免安装版 | [下载 ZIP](https://github.com/lifei6671/github-downloader/releases/download/v0.4.0/github-downloader-0.4.0-windows-amd64.zip) |
+| macOS | Universal DMG（Apple Silicon / Intel） | [下载 DMG](https://github.com/lifei6671/github-downloader/releases/download/v0.4.0/github-downloader-0.4.0.dmg) |
 | Windows / macOS | 独立命令行工具 | [查看 CLI 下载](https://github.com/lifei6671/github-downloader/releases/latest) |
 
-表中的直链对应 v0.3.0。其他版本及文件校验清单 `SHA256SUMS` 请在发行页面获取。macOS 构建目标为 13.0 及以上，已在 Apple Silicon 上运行验证，Intel 实机及较低版本系统的兼容性仍待验证。
+表中的直链对应 v0.4.0。其他版本及文件校验清单 `SHA256SUMS` 请在发行页面获取。macOS 构建目标为 13.0 及以上，已在 Apple Silicon 上运行验证，Intel 实机及较低版本系统的兼容性仍待验证。
 
 ## 安装与首次打开
 
@@ -229,7 +236,7 @@ IP 优选结果与实际下载速度受运营商、地区、线路及目标服�
 <details>
 <summary>我的应用会自动安装新版软件吗？</summary>
 
-「我的应用」跟踪的是下载记录和 GitHub 最新发行版，不扫描电脑上的已安装软件，也不自动安装其他软件。是否下载及安装新版由用户决定。
+「我的应用」跟踪下载记录和 GitHub 发行版，不扫描电脑上的已安装软件。启用自动下载后，应用只按规则下载文件，安装仍由你手动完成。
 
 GitHub Downloader 自身可在「应用设置 → 关于软件」检查更新。详见[应用更新说明](docs/2026-12-13-software-updates.md)。
 
