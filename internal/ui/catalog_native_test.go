@@ -76,6 +76,8 @@ func TestNativeCatalogWindow(t *testing.T) {
 							}
 							if screen == catNoMatch {
 								display.Profiles[firstIndex].Status = catalog.NoMatch
+								display.Profiles[firstIndex].Count = emptyCount
+								display.Profiles[firstIndex].Assets = nil
 							}
 							view.Items = append(view.Items, app.CatalogItem{Package: p, Display: display})
 						}

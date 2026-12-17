@@ -37,17 +37,23 @@ func canonical(v string) bool {
 func before(lower, upper string) bool {
 	return lower == empty || upper == empty || semver.Compare(github.ComparableTag(lower), github.ComparableTag(upper)) < zero
 }
+
+// Bounds are canonical schema values. They are never release tags, so
+// checking interval structure does not consult the upstream tag parser.
+func validInterval(lower, upper string) bool {
+	return lower == empty || upper == empty || semver.Compare(semverPrefix+lower, semverPrefix+upper) < zero
+}
 func (s Selector) valid() bool {
 	if s.Tag != empty {
 		return raw(s.Tag) && s.Min == empty && s.Max == empty
 	}
-	return (s.Min != empty || s.Max != empty) && (s.Min == empty || canonical(s.Min)) && (s.Max == empty || canonical(s.Max)) && before(s.Min, s.Max)
+	return (s.Min != empty || s.Max != empty) && (s.Min == empty || canonical(s.Min)) && (s.Max == empty || canonical(s.Max)) && validInterval(s.Min, s.Max)
 }
 func (s Selector) overlaps(b Selector) bool {
 	if s.Tag != empty || b.Tag != empty {
 		return s.Tag == b.Tag
 	}
-	return before(s.Min, b.Max) && before(b.Min, s.Max)
+	return validInterval(s.Min, b.Max) && validInterval(b.Min, s.Max)
 }
 func validateRules(rules []assetmatch.Rule) error {
 	for i, r := range rules {
