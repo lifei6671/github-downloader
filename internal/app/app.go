@@ -20,6 +20,7 @@ import (
 )
 
 type App struct {
+	catalog     catalogSync
 	Account     *auth.Service
 	dataDir     string
 	scanSession string
@@ -102,6 +103,7 @@ func (a *App) EnableAccount(ctx context.Context) {
 	a.GitHub.Account = a.Account
 }
 func (a *App) Close() error {
+	a.closeCatalog()
 	a.Account.Close()
 	a.Downloads.Shutdown()
 	a.Network.Close()

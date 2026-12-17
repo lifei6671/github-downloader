@@ -88,7 +88,7 @@ func checkVersion(b []byte) error {
 		if !ok || !canonical(version) {
 			return ErrInvalid
 		}
-		if version != ClientVersion {
+		if !SupportsMinimum(version) {
 			return ErrVersion
 		}
 	}

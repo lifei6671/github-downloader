@@ -19,6 +19,7 @@ import (
 // SubscriptionSource binds one bounded scan to a verified public repository
 // and a single account generation. It never requests web or relay metadata.
 type SubscriptionSource struct {
+	parent      Repository
 	client      *Client
 	account     auth.Snapshot
 	owner, repo string
@@ -69,8 +70,19 @@ func (c *Client) subscriptionSource(ctx context.Context, owner, repo string, id 
 		c.mu.Unlock()
 		return nil, ErrSubscriptionIdentity
 	}
+	s.parent = parent.Repository
 	c.verifiedParent(ctx, s.preview)
 	return s, nil
+}
+
+// CatalogSource always binds a user request to fresh public repository metadata.
+func (c *Client) CatalogSource(ctx context.Context, owner, repo string, id int64) (*SubscriptionSource, Repository, error) {
+	fresh := &Client{HTTP: c.HTTP, Account: c.Account}
+	src, err := fresh.HistoryPreviewSource(ctx, owner, repo, id)
+	if err != nil {
+		return nil, Repository{}, err
+	}
+	return src, src.parent, nil
 }
 
 func (s *SubscriptionSource) Valid() bool {

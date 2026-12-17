@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/lifei6671/github-downloader/internal/network"
@@ -65,10 +66,16 @@ func CatalogName(input string) (string, error) {
 // Client.rest, the authenticated transport, a relay or an upstream package API.
 type CatalogReader struct{ HTTP HTTPDoer }
 
+const repositoryByID = "https://api.github.com/repositories/"
+
 func (c CatalogReader) read(ctx context.Context, repo, tail string, prior CatalogBinding) (data []byte, h http.Header, err error) {
 	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
 	defer cancel()
-	req, err := apiRequest(network.FirstHop(ctx), repositoryAPIBase+repo+tail)
+	endpoint := repositoryAPIBase + repo + tail
+	if repo == emptyString && prior.RepoID > unsetID {
+		endpoint = repositoryByID + strconv.FormatInt(prior.RepoID, decimalBase)
+	}
+	req, err := apiRequest(network.FirstHop(ctx), endpoint)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,8 +124,8 @@ func (c CatalogReader) read(ctx context.Context, repo, tail string, prior Catalo
 	}
 	return data, res.Header, nil
 }
-func (c CatalogReader) identity(ctx context.Context, name string) (CatalogBinding, error) {
-	b, _, e := c.read(ctx, name, emptyString, CatalogBinding{})
+func (c CatalogReader) identity(ctx context.Context, name string, prior CatalogBinding) (CatalogBinding, error) {
+	b, _, e := c.read(ctx, name, emptyString, prior)
 	if e != nil {
 		return CatalogBinding{}, e
 	}
@@ -128,7 +135,10 @@ func (c CatalogReader) identity(ctx context.Context, name string) (CatalogBindin
 			ID int64 `json:"id"`
 		} `json:"owner"`
 	}
-	if json.Unmarshal(b, &parent) != nil || !parent.public() || parent.ID <= unsetID || parent.Owner.ID <= unsetID || !strings.EqualFold(name, parent.FullName) {
+	if json.Unmarshal(b, &parent) != nil || !parent.public() || parent.ID <= unsetID || parent.Owner.ID <= unsetID || name != emptyString && prior.RepoID == unsetID && !strings.EqualFold(name, parent.FullName) {
+		return CatalogBinding{}, ErrCatalogIdentity
+	}
+	if full, err := CatalogName(parent.FullName); err != nil || full != parent.FullName {
 		return CatalogBinding{}, ErrCatalogIdentity
 	}
 	return CatalogBinding{RepoID: parent.ID, OwnerID: parent.Owner.ID, Name: parent.FullName, Representation: CatalogMedia}, nil
@@ -140,7 +150,13 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 	if e != nil {
 		return CatalogFile{}, e
 	}
-	binding, e := c.identity(ctx, name)
+	binding, e := c.identity(ctx, name, prior)
+	var status *network.StatusError
+	if prior.RepoID > unsetID && errors.As(e, &status) && status.Status == http.StatusMovedPermanently {
+		// Never follow Location. Only a previously accepted numeric ID can
+		// establish the new canonical name and owner.
+		binding, e = c.identity(ctx, emptyString, prior)
+	}
 	if e != nil {
 		return CatalogFile{}, e
 	}
@@ -178,7 +194,7 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 	if e != nil {
 		return CatalogFile{}, e
 	}
-	after, e := c.identity(ctx, binding.Name)
+	after, e := c.identity(ctx, binding.Name, CatalogBinding{})
 	if e != nil {
 		return CatalogFile{}, e
 	}

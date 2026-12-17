@@ -17,7 +17,7 @@ const (
 	LEFT JOIN release_subscriptions s ON s.entry_id=e.id AND s.repository_id=e.repository_id
 	ORDER BY e.id`
 	sqlLibraryHistory = `SELECT e.id,h.task_id,h.path,h.tag,h.source,h.asset_id,h.release_id,
-		h.size,h.completed_at,h.verified,h.updated_at,h.sha256,h.digest_source,h.final_sha256,h.prerelease
+		h.size,h.completed_at,h.verified,h.updated_at,h.sha256,h.digest_source,h.final_sha256,h.prerelease,h.catalog_origin,h.expected_sha256
 	FROM active_library_entries e JOIN download_history h ON h.entry_id=e.id
 	ORDER BY e.id,h.completed_at DESC,h.task_id`
 	sqlLibraryPaths         = `SELECT h.path FROM active_library_entries e JOIN download_history h ON h.entry_id=e.id`
@@ -62,8 +62,8 @@ const (
 	FROM library_entries AS src WHERE src.id=? AND dst.id=?`
 	sqlRecordDownloadInsertDownloadHistory = `INSERT INTO download_history(
 		task_id,entry_id,completed_at,path,tag,release_id,asset_id,size,source,verified,
-		updated_at,sha256,digest_source,final_sha256,prerelease)
-	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+		updated_at,sha256,digest_source,final_sha256,prerelease,catalog_origin,expected_sha256)
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 	sqlRecordDownloadSelectDownloadHistory = `SELECT EXISTS(SELECT 1 FROM download_history WHERE task_id=?)`
 	sqlRecordDownloadUpdateLibraryEntries  = `UPDATE library_entries SET removed_at=-9223372036854775808,tracking=1,added_at=?
 	WHERE id=? AND removed_at<>-9223372036854775808 AND removed_at<?`

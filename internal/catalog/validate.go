@@ -13,29 +13,30 @@ import (
 )
 
 const (
-	SchemaVersion  = 1
-	MatchVersion   = 1
-	ClientVersion  = "0.4.0"
-	Prefix         = "github:"
-	MaxDescription = 1024
-	maxDigest      = 64
-	uuidPattern    = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-	ownerPattern   = "^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$"
-	repoPattern    = "^[A-Za-z0-9_.-]{1,100}$"
-	parent         = ".."
-	current        = "."
-	slash          = "/"
-	separators     = "/\\"
-	utcSuffix      = "Z"
-	errVersion     = "unsupported schema_version, match_version or min_client_version"
-	errSource      = "invalid catalog_id or source metadata"
-	errRepository  = "invalid id, name or repository"
-	errPolicy      = "invalid release or locked_assets"
-	errCategory    = "invalid category_id"
-	errProfile     = "profiles[%d]: %w"
-	errPackage     = "packages[%d]: %w"
-	errDisplay     = "display[%d]: %w"
-	errDuplicate   = "duplicate repository or package id"
+	SchemaVersion      = 1
+	MatchVersion       = 1
+	ClientVersion      = "0.4.1"
+	firstClientVersion = "0.4.0"
+	Prefix             = "github:"
+	MaxDescription     = 1024
+	maxDigest          = 64
+	uuidPattern        = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	ownerPattern       = "^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$"
+	repoPattern        = "^[A-Za-z0-9_.-]{1,100}$"
+	parent             = ".."
+	current            = "."
+	slash              = "/"
+	separators         = "/\\"
+	utcSuffix          = "Z"
+	errVersion         = "unsupported schema_version, match_version or min_client_version"
+	errSource          = "invalid catalog_id or source metadata"
+	errRepository      = "invalid id, name or repository"
+	errPolicy          = "invalid release or locked_assets"
+	errCategory        = "invalid category_id"
+	errProfile         = "profiles[%d]: %w"
+	errPackage         = "packages[%d]: %w"
+	errDisplay         = "display[%d]: %w"
+	errDuplicate       = "duplicate repository or package id"
 )
 
 var (
@@ -50,8 +51,11 @@ func utc(s string) bool {
 	return e == nil && strings.HasSuffix(s, utcSuffix)
 }
 func optionalText(v string) bool { return utf8.RuneCountInString(v) <= MaxText }
+func SupportsMinimum(v string) bool {
+	return v == empty || v == firstClientVersion || v == ClientVersion
+}
 func (s Source) validate() error {
-	if s.Schema != SchemaVersion || s.Match != MatchVersion || s.Minimum != empty && s.Minimum != ClientVersion {
+	if s.Schema != SchemaVersion || s.Match != MatchVersion || !SupportsMinimum(s.Minimum) {
 		return ErrVersion
 	}
 	if !uuid.MatchString(s.ID) || !label(s.Name) || !optionalText(s.Publisher) || utf8.RuneCountInString(s.Description) > MaxDescription || len(s.Categories) > MaxCategories {

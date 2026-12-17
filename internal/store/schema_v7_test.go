@@ -11,7 +11,7 @@ import (
 
 const (
 	schemaV6           = 6
-	v7TableCount       = 11
+	currentTableCount  = 13
 	sqlNullableColumns = `SELECT m.name,p.name FROM sqlite_schema m,pragma_table_info(m.name) p
  WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND p."notnull"=0`
 	sqlTableCount      = `SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'`
@@ -72,7 +72,7 @@ func assertNonNullSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
 	var tables int
 	requireOK(t, db.QueryRow(sqlTableCount).Scan(&tables))
-	if tables != v7TableCount {
+	if tables != currentTableCount {
 		t.Fatal(tables)
 	}
 	var table, field string

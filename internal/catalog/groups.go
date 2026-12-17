@@ -27,9 +27,12 @@ func label(s string) bool {
 	return strings.TrimSpace(s) != empty && utf8.RuneCountInString(s) <= MaxText
 }
 func raw(s string) bool { return strings.TrimSpace(s) != empty && len(s) <= MaxRaw }
+
+const semverPrefix = "v"
+
 func canonical(v string) bool {
-	tag := github.ComparableTag(v)
-	return v != empty && v != tag && semver.Canonical(tag) == tag && semver.Prerelease(tag) == empty
+	tag := semverPrefix + v
+	return v != empty && semver.Canonical(tag) == tag && semver.Prerelease(tag) == empty
 }
 func before(lower, upper string) bool {
 	return lower == empty || upper == empty || semver.Compare(github.ComparableTag(lower), github.ComparableTag(upper)) < zero

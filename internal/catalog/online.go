@@ -49,7 +49,7 @@ func (t Tree) Collect(ctx context.Context, client *github.Client, old Catalog, n
 	return f, nil
 }
 func (o *Observation) collect(ctx context.Context, src *github.SubscriptionSource) error {
-	r, err := selectRelease(ctx, src, o.Policy)
+	r, err := OfficialRelease(ctx, src, o.Policy, zero)
 	if err != nil {
 		return err
 	}
@@ -58,24 +58,43 @@ func (o *Observation) collect(ctx context.Context, src *github.SubscriptionSourc
 		o.Complete = true
 		return nil
 	}
+	o.Status = Ready
+	o.Complete = true
+	o.Release = &Release{digits(r.ID), r.Tag, r.Prerelease, r.PublishedAt.UTC().Format(time.RFC3339)}
+	for _, a := range r.Assets {
+		o.Assets = append(o.Assets, Asset{digits(a.ID), a.Name, a.Size, a.SHA256()})
+	}
+	return nil
+}
+
+// OfficialRelease is shared by the publisher and interactive downloads. A
+// nonzero historical release is only available on unpinned packages.
+func OfficialRelease(ctx context.Context, src *github.SubscriptionSource, p Policy, history int64) (github.Release, error) {
+	var r github.Release
+	var err error
+	if history == zero {
+		r, err = selectRelease(ctx, src, p)
+	} else if p.Mode == Pinned {
+		return github.Release{}, ErrChanged
+	} else {
+		r, err = src.Release(ctx, history)
+	}
+	if err != nil || r.ID == zero {
+		return r, err
+	}
 	scan := src.NewAssetScan(r, network.SubscriptionAssetPageSize)
 	for range scanLimit {
 		more, err := src.ReadAssets(ctx, &scan)
 		if err != nil {
-			return err
+			return github.Release{}, err
 		}
 		if !more {
 			break
 		}
 	}
 	if scan.Status != github.AssetsComplete {
-		return ErrIncomplete
+		return github.Release{}, ErrIncomplete
 	}
-	o.Status = Ready
-	o.Complete = true
-	o.Release = &Release{digits(r.ID), r.Tag, r.Prerelease, r.PublishedAt.UTC().Format(time.RFC3339)}
-	for _, a := range scan.Assets {
-		o.Assets = append(o.Assets, Asset{digits(a.ID), a.Name, a.Size, a.SHA256()})
-	}
-	return nil
+	r.Assets = scan.Assets
+	return r, nil
 }

@@ -220,6 +220,15 @@ func TestQueuedProgressNotDurable(t *testing.T) {
 }
 
 func TestDesktopExitResumesCheckedPrefix(t *testing.T) {
+	checkExitResume(t, emptyString)
+}
+
+func TestCatalogExitResume(t *testing.T) {
+	checkExitResume(t, digest(testAbcdefgh))
+}
+
+func checkExitResume(t *testing.T, lock string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), testSeconds5*time.Second)
 	defer cancel()
 	exitCtx, exit := context.WithCancel(ctx)
@@ -251,6 +260,13 @@ func TestDesktopExitResumesCheckedPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if lock != emptyString {
+		task.CatalogOrigin = sampleCatalogOrigin
+		task.ExpectedSHA256 = lock
+		if err = e.save(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := e.Enqueue(ctx, Resource{URL: s.URL, Size: sampleBytes8}, path+extCli); err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +290,13 @@ func TestDesktopExitResumesCheckedPrefix(t *testing.T) {
 	}
 	if err := next.RunQueued(ctx, pending[firstIndex].ID, nil); err != nil {
 		t.Fatal(err)
+	}
+	if lock != emptyString {
+		for _, finished := range next.Tasks() {
+			if finished.ID == task.ID && (!finished.CatalogVerified() || finished.Verified()) {
+				t.Fatal(finished)
+			}
+		}
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != testAbcdefgh || len(next.StartupTasks()) != emptyCount {
 		t.Fatalf(msgPublishedErr, data, err)

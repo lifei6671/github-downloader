@@ -56,6 +56,8 @@ const (
 )
 
 type Task struct {
+	CatalogOrigin        string `json:",omitempty"`
+	ExpectedSHA256       string `json:",omitempty"`
 	Origin               string `json:",omitempty"`
 	SubscriptionIntentID string `json:",omitempty"`
 	ID                   string
@@ -557,7 +559,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 	// A relay can be rejected before we have a digest. Its source belongs to
 	// the rejected generation and is cleared by reset, including after restart.
 	rejectedRelay := t.OfficialOnly && network.RelayName(t.Source) != emptyString
-	if rejectedRelay || (t.FinalSHA256 != emptyString && t.Resource.SHA256 != emptyString && t.FinalSHA256 != t.Resource.SHA256) {
+	if rejectedRelay || (t.FinalSHA256 != emptyString && !t.acceptsDigest()) {
 		t.OfficialOnly = true
 		if err := e.reset(ctx, t); err != nil {
 			return err
@@ -959,13 +961,22 @@ func (e *Engine) verify(ctx context.Context, t *Task, f *os.File, progress func(
 		}
 	}
 	t.FinalSHA256 = hex.EncodeToString(h.Sum(nil))
-	if t.Resource.SHA256 != emptyString && t.FinalSHA256 != t.Resource.SHA256 {
+	if !t.acceptsDigest() {
 		return errors.New(errMsgSHA256Mismatch)
 	}
 	return f.Sync()
 }
 
+func (t Task) acceptsDigest() bool {
+	return (t.Resource.SHA256 == emptyString || t.Resource.SHA256 == t.FinalSHA256) && (t.ExpectedSHA256 == emptyString || strings.EqualFold(t.ExpectedSHA256, t.FinalSHA256))
+}
+func (t Task) CatalogVerified() bool {
+	return t.State == StateCompleted && t.ExpectedSHA256 != emptyString && t.acceptsDigest()
+}
 func (e *Engine) publish(ctx context.Context, t *Task) error {
+	if !t.acceptsDigest() {
+		return errors.New(errMsgSHA256Mismatch)
+	}
 	// Hard-link publication is atomic and cannot replace an existing destination.
 	if err := os.Link(t.TempPath, t.Path); err != nil {
 		matched, checkErr := matchesFile(ctx, *t, t.Path)
