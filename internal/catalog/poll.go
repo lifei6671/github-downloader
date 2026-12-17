@@ -16,9 +16,12 @@ import (
 )
 
 const (
-	MaxRequests      = 500
+	// Reserve part of the workflow budget for restoring and publishing state.
+	workflowRequests = 500
+	controlRequests  = 30
+	MaxRequests      = workflowRequests - controlRequests
 	MaxBatch         = 150
-	MaxRun           = 15 * time.Minute
+	MaxRun           = 13 * time.Minute
 	Interval         = 24 * time.Hour
 	MaxStateBytes    = 5 << 20
 	maxStateAge      = 14 * Interval

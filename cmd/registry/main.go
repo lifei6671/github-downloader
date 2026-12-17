@@ -188,11 +188,13 @@ func run(ctx context.Context, args []string) (any, error) {
 }
 
 type summary struct {
-	Requests     int      `json:"requests"`
-	SourceCommit string   `json:"source_commit,omitempty"`
-	Packages     int      `json:"packages"`
-	Retry        []string `json:"retry"`
-	Changed      []string `json:"identity_changed"`
+	Boundaries   []catalog.Boundary `json:"boundaries,omitempty"`
+	ManualReview []string           `json:"review_boundaries,omitempty"`
+	Requests     int                `json:"requests"`
+	SourceCommit string             `json:"source_commit,omitempty"`
+	Packages     int                `json:"packages"`
+	Retry        []string           `json:"retry"`
+	Changed      []string           `json:"identity_changed"`
 }
 
 func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args []string) (any, error) {
@@ -278,6 +280,13 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 		case catalog.Changed:
 			s.Changed = append(s.Changed, r.Display.ID)
 		}
+	}
+	if batched && args[first] == changes && len(s.Changed) == first && len(s.Retry) == first {
+		s.Boundaries, s.ManualReview, err = t.CheckBoundaries(ctx, poll, old)
+		if err != nil {
+			return nil, err
+		}
+		s.Requests = poll.Requests
 	}
 	return s, saveJSON(args[len(args)-one], result)
 }
