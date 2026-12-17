@@ -128,7 +128,7 @@ func (d *catalogUI) detail(i *app.CatalogItem) {
 				}
 			}
 			preferenceDivider()
-			profile := ui.NewSignal(emptyString)
+			recommended := emptyString
 			for _, candidate := range p.Profiles {
 				if candidate.OS != catalog.AnyOS && string(candidate.OS) != runtime.GOOS {
 					continue
@@ -136,12 +136,13 @@ func (d *catalogUI) detail(i *app.CatalogItem) {
 				if candidate.Arch != catalog.AnyArch && candidate.Arch != catalog.Universal && string(candidate.Arch) != runtime.GOARCH {
 					continue
 				}
-				if profile.Peek() != emptyString {
-					profile.Set(emptyString)
+				if recommended != emptyString {
+					recommended = emptyString
 					break
 				}
-				profile.Set(candidate.ID)
+				recommended = candidate.ID
 			}
+			profile := ui.NewSignal(recommended)
 			line(func() {
 				v.categories.menuButton(func() string {
 					for _, p := range p.Profiles {
@@ -274,7 +275,7 @@ func (d *catalogUI) files(i *app.CatalogItem, p app.CatalogPlan, closePlan func(
 		}).Style(labelStyle, flexible)
 		ui.Button(v.tr(keyDownload)).Style(primaryStyle).Disabled(func() bool { return selected.Len() == emptyCount || d.busy.Get() }).OnClick(func() {
 			ids := selected.PeekKeys()
-			title := v.tr(keyDirectory)()
+			title := v.tr(catDestination)()
 			preferred := v.prefs.Peek().Directory
 			origin := v.navigation
 			d.run(func(ctx context.Context) (func(), error) {

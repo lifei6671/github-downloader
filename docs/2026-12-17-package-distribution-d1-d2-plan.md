@@ -220,7 +220,7 @@ D2-08 和 D2-09 可直接使用 D1-12 的交接物。依据[订阅与同步](202
 
   **验收**　按[离线验收步骤](#offline)检查首次打开、分页、筛选、详情和重启。强制重建索引时只解码保存的展示字段。不得用延迟加载把业务解析移到首屏后、滚动时或后台。
 
-- [ ] **D2-13 接入 MyGo 软件源子视图**（客户端，前置 D2-11、D2-12）
+- [x] **D2-13 接入 MyGo 软件源子视图**（客户端，前置 D2-11、D2-12）
 
   在「我的应用」保留原默认视图和顶部导航。接入添加确认、列表、分类与平台筛选、搜索、详情、刷新、暂停、移除及错误重试。区分源内记录与实时版本。用既有组件、国际化和快照通知，详情返回保留选择、筛选与滚动。
 
@@ -362,5 +362,6 @@ D1 [验收报告及回放说明](2026-12-17-package-distribution-d1-report.md)�
 | 2026-12-17 | D2-14 | 按官方 ID 复用 ImportBatch | 公开、私有、错误 ID、重复、曾移除及撤源 | 无任务副作用，保留既有条目及配置 | TestCatalogInteractive、internal/store/import_stars_test.go | 通过 |
 | 2026-12-17 | D2-18 | 下载引擎 | 无摘要、单方、双方相同及冲突，退出续传和发布恢复 | 必须全部匹配才可发布，源锁不能提升信任 | TestCatalogDigests、TestCatalogExitResume、TestCatalogRecoverLock | 通过 |
 | 2026-12-17 | D2-19 | 官方队列 | 重复确认、锁定冲突、同尺寸变更、部分失败 | 同一文件不重复写入，锁定复用重算摘要 | TestCatalogInteractive、TestCatalogDigests、internal/downloader/destination.go | 通过 |
+| 2026-12-17 | D2-13 | 客户端 | Windows 原生窗口两主题、中英文、窄窗、300 项、加载/空/失败/身份/不兼容/限流/歧义/无匹配 | 20 幅原生截图核验，保留筛选与详情选择 | TestNativeCatalogWindow、TestCatalogViews、build/registry-d2/native.log | 通过 |
 
 阶段结论分别记录 D1 样本与协议、D2 测试源、D2 正式源、D2 客户端分平台实测。未获得的权限、未执行的真实网络步骤和未覆盖平台保持待验证。

@@ -1,0 +1,43 @@
+name: Catalog windows
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'internal/ui/catalog*.go'
+      - '.github/workflows/catalog-window.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 xvfb xauth dbus-x11 libvulkan1 mesa-vulkan-drivers
+      - shell: bash
+        run: |
+          set -euo pipefail
+          export STITCH_PREVIEW="$RUNNER_TEMP/catalog"
+          mkdir -p "$STITCH_PREVIEW"
+          prefix=()
+          if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run -a dbus-run-session --); fi
+          "${prefix[@]}" go test ./internal/ui -run '^TestCatalogViews$' -count=1
+          "${prefix[@]}" go test -tags catalogwindow ./internal/ui -run '^TestNativeCatalogWindow$' -count=1 -timeout 2m -v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: catalog-${{ runner.os }}
+          path: ${{ runner.temp }}/catalog/*.png
+          retention-days: 7
+          if-no-files-found: error

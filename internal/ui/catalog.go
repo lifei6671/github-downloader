@@ -201,7 +201,7 @@ func (d *catalogUI) actions() {
 			b := d.view.Peek().Binding
 			d.reload(func(ctx context.Context) error { return v.app.ChangeCatalog(ctx, b, false) })
 		})
-		ui.Button(v.tr(keyRefresh)).Style(primaryStyle).Disabled(d.busy).OnClick(func() { d.reload(func(ctx context.Context) error { return v.app.RefreshCatalog(ctx, true) }) })
+		ui.Button(v.tr(keyRefreshPage)).Style(primaryStyle).Disabled(d.busy).OnClick(func() { d.reload(func(ctx context.Context) error { return v.app.RefreshCatalog(ctx, true) }) })
 	})
 }
 func (d *catalogUI) add() {

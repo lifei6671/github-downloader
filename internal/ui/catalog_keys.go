@@ -1,6 +1,7 @@
 package ui
 
 const (
+	catDestination   = "catalog_destination"
 	catTitle         = "catalog_title"
 	catBack          = "catalog_back"
 	catIntro         = "catalog_intro"
