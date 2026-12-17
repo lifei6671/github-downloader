@@ -187,6 +187,20 @@ func TestDisconnectDuringRefresh(t *testing.T) {
 		t.Fatal(msgResurrectedCredentials)
 	}
 }
+func TestRefreshCooldownPreservesCause(t *testing.T) {
+	for _, cause := range []error{network.ErrNotSent, network.ErrBudget} {
+		s, _, n := accountFixture(t)
+		s.pair.ExpiresAt = time.Now()
+		n.failure = cause
+		for range wantCount2 {
+			_, err := s.Get(t.Context(), s.Snapshot().Generation, emptyString)
+			if !errors.Is(err, cause) || errors.Is(err, ErrRefreshNotSent) != (cause == network.ErrNotSent) || n.rotations.Load() != singleIncrement || n.gets.Load() != wantCount0 {
+				t.Fatal(cause, err, n.rotations.Load(), n.gets.Load())
+			}
+		}
+	}
+}
+
 func TestFailedRotationAndRecovery(t *testing.T) {
 	for _, mode := range []string{sampleLost, sampleLocked, sampleExpired, text401, text403, text429, sampleUnsent} {
 		t.Run(mode, func(t *testing.T) {
@@ -215,7 +229,7 @@ func TestFailedRotationAndRecovery(t *testing.T) {
 				return
 			}
 			if mode == sampleUnsent {
-				if !errors.Is(err, network.ErrNotSent) || !s.Snapshot().Active {
+				if !errors.Is(err, network.ErrNotSent) || errors.Is(err, ErrRefreshNotSent) || !s.Snapshot().Active {
 					t.Fatal(msgLostActiveAccount)
 				}
 				return

@@ -137,6 +137,9 @@ func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *rel
 		ctx = bound
 	}
 	call.result, call.err = c.fetchFor(ctx, q, a)
+	if q.Tag != emptyString && canReadPublicRelease(ctx, call.err) {
+		call.result, call.err = c.fetchFor(ctx, q, auth.Snapshot{})
+	}
 	if a.Active && c.account().Generation != a.Generation && call.err == nil {
 		call.result, call.err = Release{}, auth.ErrChanged
 	}

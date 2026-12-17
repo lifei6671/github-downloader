@@ -134,7 +134,7 @@ func (h *Hosts) candidates(host, local string) []string {
 	if local != emptyString && !slices.Contains(result, local) {
 		result = append(result, local)
 	}
-	if !h.snapshot.ConfirmedAt.IsZero() && time.Since(h.snapshot.ConfirmedAt) <= mappingFreshHours*time.Hour {
+	if h.snapshot.fresh() {
 		for _, ip := range h.snapshot.Entries[host] {
 			if !slices.Contains(result, ip) {
 				result = append(result, ip)
@@ -142,6 +142,10 @@ func (h *Hosts) candidates(host, local string) []string {
 		}
 	}
 	return result
+}
+
+func (s HostsSnapshot) fresh() bool {
+	return !s.ConfirmedAt.IsZero() && time.Since(s.ConfirmedAt) <= mappingFreshHours*time.Hour
 }
 
 // ParseHosts validates the upstream array and keeps only supported business hosts.

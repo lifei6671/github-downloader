@@ -251,6 +251,9 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			return nil, errors.New(errMsgNonPublicDestination)
 		}
 		var start time.Time
+		if probe != nil && probe.tlsConfig != nil {
+			probe.stage = DialTCP
+		}
 		if probe != nil {
 			start = time.Now()
 		}
@@ -264,6 +267,10 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		}
 		if err == nil && secure {
 			config := s.transport.TLSClientConfig
+			if probe != nil && probe.tlsConfig != nil {
+				config = probe.tlsConfig
+				probe.stage = DialTLS
+			}
 			if config == nil {
 				config = &tls.Config{MinVersion: tls.VersionTLS12}
 			} else {

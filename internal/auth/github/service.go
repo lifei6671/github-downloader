@@ -68,12 +68,13 @@ type Service struct {
 	browserURL            string
 	flight                *refreshCall
 	cooldown              time.Time
+	cooldownCause         error
 	closed, cleanupFailed bool
 	workers               sync.WaitGroup
 }
 
-func NewDesktop(ctx context.Context, db settings, n *network.Service) *Service {
-	return newService(ctx, desktopConfig(), db, systemVault{}, n.NewAccountTransport())
+func NewDesktop(ctx context.Context, db settings, transport *network.AccountTransport) *Service {
+	return newService(ctx, desktopConfig(), db, systemVault{}, transport)
 }
 
 func newService(ctx context.Context, c Config, db settings, v vault, n transport) *Service {
@@ -269,6 +270,7 @@ func (s *Service) resetLocked() {
 	s.generation++
 	s.pair, s.candidate = Pair{}, Pair{}
 	s.cooldown = time.Time{}
+	s.cooldownCause = nil
 	s.flight = nil
 }
 

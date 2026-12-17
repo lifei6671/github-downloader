@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	auth "github.com/lifei6671/github-downloader/internal/auth/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
@@ -225,6 +226,66 @@ func TestMenuShrinksLargePageAndKeepsNextOffset(t *testing.T) {
 	again, err := c.MenuReleases(t.Context(), anchorTag, testB, previewFirstPage, ReleasesPageSize)
 	if err != nil || calls != listTestParentAndPages || again.Size != reducedReleasePageSize {
 		t.Fatal(again, calls, err)
+	}
+}
+
+type pickerFailureAccount struct {
+	mockAccount
+	err error
+}
+
+func (a *pickerFailureAccount) Get(context.Context, uint64, string) (*http.Response, error) {
+	return nil, a.err
+}
+
+func TestPickerDuringUnsentRefresh(t *testing.T) {
+	account := &pickerFailureAccount{err: auth.ErrRefreshNotSent}
+	var calls int
+	q := Query{Owner: anchorTag, Repo: testB, Tag: testV1}
+	c := Client{Account: account, HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.Method != http.MethodGet || req.Header.Get(sampleAuthorization) != emptyString || len(req.Cookies()) != emptyCount {
+			t.Fatal(sampleUnexpectedAnonymousRequest)
+		}
+		switch req.URL.String() {
+		case fmt.Sprintf(releasePageURLFormat, q.Owner, q.Repo, ReleasesPageSize, previewFirstPage):
+			return apiResult(http.StatusOK, listTestRows), nil
+		case apiEndpoint(q):
+			return apiResult(http.StatusOK, fixtureOfficialDigestAndAccessFailure), nil
+		}
+		return nil, ErrSubscriptionPage
+	})}
+	page, err := c.MenuReleases(t.Context(), q.Owner, q.Repo, previewFirstPage, ReleasesPageSize)
+	if err != nil || len(page.Items) != wantCount2 || page.Items[firstIndex].Tag != q.Tag {
+		t.Fatal(page, err)
+	}
+	if _, ok := c.previewPage(c.previewFor(q.Owner, q.Repo, previewUnknownID, account.Snapshot()), previewFirstPage, pickerPageTTL); ok {
+		t.Fatal(page)
+	}
+	r, err := c.Fetch(t.Context(), q)
+	if err != nil || r.Tag != q.Tag || len(r.Assets) != wantCount1 || r.Provider != sourceOfficialAPI || calls != wantCount2 {
+		t.Fatal(r, err, calls)
+	}
+	if _, err = c.Latest(t.Context(), q.Owner, q.Repo, true); !errors.Is(err, auth.ErrRefreshNotSent) || calls != wantCount2 {
+		t.Fatal(err, calls)
+	}
+	if _, err = c.MenuReleases(network.Background(t.Context()), q.Owner, q.Repo, previewFirstPage, ReleasesPageSize); !errors.Is(err, auth.ErrRefreshNotSent) || calls != wantCount2 {
+		t.Fatal(err, calls)
+	}
+}
+
+func TestPickerDoesNotBypassAccountErrors(t *testing.T) {
+	for _, cause := range []error{network.ErrBudget, network.ErrNotSent, auth.ErrReconnect, auth.ErrStorage, auth.ErrChanged, &network.StatusError{Status: http.StatusForbidden}} {
+		c := Client{Account: &pickerFailureAccount{err: cause}, HTTP: doerFunc(func(*http.Request) (*http.Response, error) {
+			t.Fatal(sampleUnexpectedAnonymousRequest)
+			return nil, cause
+		})}
+		if _, err := c.MenuReleases(t.Context(), anchorTag, testB, previewFirstPage, ReleasesPageSize); !errors.Is(err, cause) {
+			t.Fatal(cause, err)
+		}
+		if _, err := c.Fetch(t.Context(), Query{Owner: anchorTag, Repo: testB, Tag: testV1}); !errors.Is(err, cause) {
+			t.Fatal(cause, err)
+		}
 	}
 }
 
