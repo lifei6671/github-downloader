@@ -38,6 +38,8 @@ var (
 	validCommit        = regexp.MustCompile(catalogHash)
 )
 
+func ValidCommit(sha string) bool { return validCommit.MatchString(sha) }
+
 type CatalogBinding struct {
 	RepoID, OwnerID                              int64
 	Name, Commit, ETag, Modified, Representation string

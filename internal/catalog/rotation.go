@@ -6,16 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"regexp"
 	"slices"
 	"time"
 
 	"github.com/lifei6671/github-downloader/internal/github"
 )
-
-const commitExpression = "^[0-9a-f]{40}$"
-
-var commitPattern = regexp.MustCompile(commitExpression)
 
 type Rotation struct {
 	CatalogID    string     `json:"catalog_id"`
@@ -91,7 +86,7 @@ type work struct {
 }
 
 func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) (Resolution, Rotation, error) {
-	if old.ID != empty && old.ID != t.ID || number(b.SourceID) == zero || !commitPattern.MatchString(b.Commit) {
+	if old.ID != empty && old.ID != t.ID || number(b.SourceID) == zero || !github.ValidCommit(b.Commit) {
 		return Resolution{}, Rotation{}, errors.New(errBinding)
 	}
 	now := poller.Now()
