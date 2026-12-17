@@ -20,27 +20,34 @@ import (
 type command string
 
 const (
-	version  command = "version"
-	validate command = "validate"
-	resolve  command = "resolve"
-	build    command = "build"
-	diff     command = "diff"
-	online           = "--online"
-	initial          = "--init"
-	tokenKey         = "GITHUB_TOKEN"
-	empty            = ""
-	dash             = "-"
-	dev              = "dev"
-	unknown          = "unknown"
-	failure          = 1
-	first            = 0
-	one              = 1
-	two              = 2
-	three            = 3
-	four             = 4
-	five             = 5
-	fileMode         = 0600
-	usage            = "version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
+	version   command = "version"
+	validate  command = "validate"
+	resolve   command = "resolve"
+	build     command = "build"
+	diff      command = "diff"
+	online            = "--online"
+	rotate            = "--rotate"
+	changes           = "--changes"
+	stateEnv          = "REGISTRY_STATE"
+	commitEnv         = "REGISTRY_COMMIT"
+	sourceEnv         = "REGISTRY_SOURCE_ID"
+	freshEnv          = "REGISTRY_NEXT_STATE"
+	clockEnv          = "REGISTRY_UPDATED_AT"
+	initial           = "--init"
+	tokenKey          = "GITHUB_TOKEN"
+	empty             = ""
+	dash              = "-"
+	dev               = "dev"
+	unknown           = "unknown"
+	failure           = 1
+	first             = 0
+	one               = 1
+	two               = 2
+	three             = 3
+	four              = 4
+	five              = 5
+	fileMode          = 0600
+	usage             = "version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
 )
 
 var (
@@ -181,26 +188,64 @@ func run(ctx context.Context, args []string) (any, error) {
 }
 
 type summary struct {
-	Packages int      `json:"packages"`
-	Retry    []string `json:"retry"`
-	Changed  []string `json:"identity_changed"`
+	Requests     int      `json:"requests"`
+	SourceCommit string   `json:"source_commit,omitempty"`
+	Packages     int      `json:"packages"`
+	Retry        []string `json:"retry"`
+	Changed      []string `json:"identity_changed"`
 }
 
 func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args []string) (any, error) {
+	ctx, cancel := context.WithTimeout(ctx, catalog.MaxRun)
+	defer cancel()
 	var facts catalog.Facts
 	var err error
-	live := args[first] == online
+	batched := args[first] == rotate || args[first] == changes
+	live := args[first] == online || batched
+	var result catalog.Resolution
+	var poll *catalog.Poller
 	if live {
-		if len(args) != three {
+		if batched && len(args) != two || !batched && len(args) != three {
 			return nil, errArgs
 		}
 		svc := network.New(&network.Hosts{}, true)
 		defer svc.Close()
-		c := &github.Client{HTTP: svc}
-		if token := os.Getenv(tokenKey); token != empty {
-			c.HTTP = svc.NewRegistryReader(token)
+		c := &github.Client{HTTP: svc.NewRegistryReader(os.Getenv(tokenKey))}
+		poll = &catalog.Poller{Reader: c.HTTP, Now: time.Now, Authenticated: os.Getenv(tokenKey) != empty}
+		if batched {
+			b := catalog.Batch{SourceID: os.Getenv(sourceEnv), Commit: os.Getenv(commitEnv), ChangesOnly: args[first] == changes}
+			if path := os.Getenv(stateEnv); path != empty {
+				if prev, e := readFile(path, catalog.ReadRotation); e == nil {
+					b.Previous = prev
+				}
+			}
+			var next catalog.Rotation
+			result, next, err = t.Rotate(ctx, poll, old, b)
+			if err != nil {
+				if poll.Cooldown > time.Now().Unix() && next.CatalogID == t.ID {
+					next.Entries = []catalog.Progress{}
+					next.Cooldown = poll.Cooldown
+					if e := next.Bind(old); e != nil {
+						return nil, errors.Join(err, e)
+					}
+					return nil, errors.Join(err, saveJSON(os.Getenv(freshEnv), next))
+				}
+				return nil, err
+			}
+			candidate, _, e := t.Build(result, old, os.Getenv(clockEnv))
+			if e != nil {
+				return nil, e
+			}
+			if e = next.Bind(candidate); e != nil {
+				return nil, e
+			}
+			if e = saveJSON(os.Getenv(freshEnv), next); e != nil {
+				return nil, e
+			}
+		} else {
+			c.HTTP = poll
+			facts, err = t.Collect(ctx, c, old, time.Now)
 		}
-		facts, err = t.Collect(ctx, c, old, time.Now)
 	} else {
 		if len(args) != two {
 			return nil, errArgs
@@ -210,16 +255,22 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 	if err != nil {
 		return nil, err
 	}
-	result, err := t.Resolve(facts, old)
+	if !batched {
+		result, err = t.Resolve(facts, old)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if live {
+	if live && !batched {
 		if err = saveJSON(args[one], facts); err != nil {
 			return nil, err
 		}
 	}
 	s := summary{Packages: len(result.Rows), Retry: []string{}, Changed: []string{}}
+	if poll != nil {
+		s.Requests = poll.Requests
+		s.SourceCommit = result.SourceCommit
+	}
 	for _, r := range result.Rows {
 		switch r.Issue {
 		case catalog.Retry:

@@ -489,7 +489,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 		observationMu.Unlock()
 		// Surface a service cooldown before a metadata deadline can turn it into a transport error.
 		cooling := res.StatusCode == http.StatusServiceUnavailable && !limitUntil(res, time.Now()).IsZero()
-		if attempt == firstIndex && !cooling && (&StatusError{Status: res.StatusCode}).Retryable() && (setup == nil || !setup.retried && res.Header.Get(headerRetryAfter) == emptyString) {
+		if attempt == firstIndex && ctx.Value(registryValidators{}) == nil && !cooling && (&StatusError{Status: res.StatusCode}).Retryable() && (setup == nil || !setup.retried && res.Header.Get(headerRetryAfter) == emptyString) {
 			if setup != nil {
 				setup.retried = true
 			}

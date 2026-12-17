@@ -153,6 +153,12 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	} else {
 		req.Header.Set(headerAuthorization, bearerPrefix+token)
 		req.Header.Set(headerAPIVersion, githubAPIVersion)
+		if p.registryOnly {
+			validators, _ := ctx.Value(registryValidators{}).(http.Header)
+			for k, v := range validators {
+				req.Header[k] = v
+			}
+		}
 	}
 	var connected atomic.Bool
 	if form != nil {
@@ -184,7 +190,7 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 		}
 		return nil, res.StatusCode, ErrOAuthTransport
 	}
-	if res.StatusCode/statusClassDivisor == redirectClass {
+	if res.StatusCode/statusClassDivisor == redirectClass && !(p.registryOnly && res.StatusCode == http.StatusNotModified) {
 		return nil, res.StatusCode, ErrAccountEndpoint
 	}
 	if method == http.MethodGet && res.StatusCode == http.StatusOK && res.Header.Get(headerSelectedVersion) != githubAPIVersion {
@@ -194,6 +200,13 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 		return nil, res.StatusCode, errors.New(errMsgScopes)
 	}
 	if out != nil {
+		if p.registryOnly {
+			for _, k := range []string{headerETag, headerLastModified, registryPollHeader} {
+				if v := res.Header.Get(k); v != emptyString {
+					out.Set(k, v)
+				}
+			}
+		}
 		for _, k := range []string{headerLink, headerRetryAfter, headerXRateLimitRemaining, headerXRateLimitLimit, headerXRateLimitUsed, headerXRateLimitReset, headerXRateLimitResource} {
 			if v := res.Header.Values(k); len(v) > emptyCount {
 				out[http.CanonicalHeaderKey(k)] = v

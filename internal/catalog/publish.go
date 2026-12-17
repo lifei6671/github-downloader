@@ -111,9 +111,10 @@ func Diff(old, next Catalog) (Delta, error) {
 }
 
 type Resolution struct {
-	ID       string `json:"catalog_id"`
-	Previous string `json:"previous_hash"`
-	Rows     []Row  `json:"rows"`
+	SourceCommit string `json:"source_commit,omitempty"`
+	ID           string `json:"catalog_id"`
+	Previous     string `json:"previous_hash"`
+	Rows         []Row  `json:"rows"`
 }
 type Row struct {
 	Selected    []string   `json:"selected,omitempty"`

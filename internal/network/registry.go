@@ -1,6 +1,13 @@
 package network
 
-import "net/http"
+import (
+	"context"
+	"net/http"
+)
+
+type registryValidators struct{}
+
+const registryPollHeader = "X-Poll-Interval"
 
 // RegistryReader is a process-local, read-only API session. A runner token
 // has its own scopes and is never bound to a desktop OAuth account.
@@ -26,5 +33,18 @@ func (r *RegistryReader) Do(req *http.Request) (*http.Response, error) {
 	if !allowedSubscriptionURL(ctx, req.URL) && path != parent && path != parent+releasesPath+slash+latestSegment {
 		return nil, ErrAccountEndpoint
 	}
+	if r.token == emptyString {
+		if !allowedAccountURL(req.URL) && !allowedSubscriptionURL(ctx, req.URL) {
+			return nil, ErrAccountEndpoint
+		}
+		return r.transport.service.Do(req.WithContext(FirstHop(context.WithValue(ctx, registryValidators{}, http.Header{}))))
+	}
+	conditional := make(http.Header)
+	for _, key := range []string{headerIfNoneMatch, headerIfModifiedSince} {
+		if value := req.Header.Get(key); value != emptyString {
+			conditional.Set(key, value)
+		}
+	}
+	ctx = context.WithValue(ctx, registryValidators{}, conditional)
 	return r.transport.API(ctx, registryPrincipal, req.URL.String(), r.token)
 }
