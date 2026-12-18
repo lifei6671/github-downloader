@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"bytes"
+	"encoding/json"
 	"github.com/lifei6671/github-downloader/internal/assetmatch"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"net/http"
@@ -203,6 +204,39 @@ func TestHealthRepair(t *testing.T) {
 	if out.Candidate == nil || out.Proof == empty || len(out.Before[zero].Extra) != one || len(out.After[zero].Extra) != zero {
 		t.Fatal(out)
 	}
+	replayed := RepairReport{Track: confirmed}
+	replayed.propose(source, p, s, out.Candidate)
+	if replayed.Proof != out.Proof || replayed.NewHash != out.NewHash {
+		t.Fatal(replayed)
+	}
+	build := func(definition Package, prior Catalog) Catalog {
+		tree := Tree{Source: source, Packages: []Package{definition}}
+		if err := tree.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		facts := Facts{ID: source.ID, Observations: []Observation{healthFact(definition, s.Releases[zero])}}
+		rows, err := tree.Resolve(facts, prior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, _, err := tree.Build(rows, prior, newTime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	before := build(p, Catalog{})
+	after := build(*out.Candidate, before)
+	delta, err := Diff(before, after)
+	if err != nil || delta.SourceChanged || len(delta.Removed) != zero ||
+		len(delta.Definitions) != one || delta.Definitions[zero] != p.ID ||
+		len(delta.Displays) != one || delta.Displays[zero] != p.ID ||
+		after.Display[zero].Profiles[zero].Status != Matched {
+		t.Fatal(delta, err)
+	}
+	if repeated := build(*out.Candidate, after); repeated.Revision != after.Revision {
+		t.Fatal(repeated)
+	}
 	wrong := *out.Candidate
 	wrong.Name = newName
 	verify := RepairReport{Track: confirmed}
@@ -278,6 +312,30 @@ func TestRepairConstraints(t *testing.T) {
 	if track.eligible() {
 		t.Fatal(track)
 	}
+	for _, change := range []func(*Package){
+		func(q *Package) { q.Policy.Mode = Pinned },
+		func(q *Package) { q.Profiles[zero].OS = Linux },
+		func(q *Package) { q.Profiles[zero].Product = newName },
+		func(q *Package) { q.Profiles[zero].Build = repairDebug },
+		func(q *Package) { q.Profiles[zero].Rules[zero].Policy = assetmatch.All },
+		func(q *Package) { q.Profiles[zero].Groups = nil },
+		func(q *Package) { q.Profiles = append(q.Profiles, Profile{ID: newName}) },
+		func(q *Package) { q.Repository.Name = newName },
+	} {
+		_, original, _ := editorSamples(t)
+		valid := RepairReport{Track: track}
+		valid.propose(source, original, s, nil)
+		if valid.Candidate == nil {
+			t.Fatal(valid)
+		}
+		q := *valid.Candidate
+		change(&q)
+		proposal := RepairReport{Track: track}
+		proposal.propose(source, p, s, &q)
+		if proposal.Candidate != nil || proposal.Reason != repairDiff {
+			t.Fatal(proposal)
+		}
+	}
 	p.Profiles[zero].OS = Linux
 	out := RepairReport{Track: track}
 	out.propose(source, p, s, nil)
@@ -341,5 +399,80 @@ func TestRepairDriftAndMissing(t *testing.T) {
 		if out.Candidate == nil {
 			t.Fatal(out)
 		}
+	}
+}
+
+func TestRepairRecheck(t *testing.T) {
+	const (
+		editorRepo = `{"id":987654321,"private":false,"full_name":"example-owner/editor"}`
+		editorURL  = "https://github.com/example-owner/editor/releases/download/"
+	)
+	source, p, s := editorSamples(t)
+	c := Catalog{Source: source, Revision: one, Packages: []Package{p}}
+	in := checkInput(c)
+	marshal := func(v any) string {
+		b, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(b)
+	}
+	releases := s.Releases
+	for i := range releases {
+		r := &releases[i]
+		r.PublishedAt = time.Unix(testAt, zero).UTC().Add(-time.Duration(i) * Interval)
+		for j := range r.Assets {
+			a := &r.Assets[j]
+			a.URL = editorURL + r.Tag + slash + a.Name
+		}
+	}
+	queue := func(i int) []string {
+		r := releases[i]
+		assets := r.Assets
+		r.Assets = nil
+		return []string{marshal(r), marshal(assets)}
+	}
+	var prior CheckState
+	at := time.Unix(testAt, zero).UTC()
+	for _, index := range []int{one, zero, zero} {
+		at = at.Add(Interval + time.Hour)
+		reader, _ := fakePoll(http.StatusOK, append([]string{editorRepo}, queue(index)...)...)
+		reader.Now = func() time.Time { at = at.Add(time.Second); return at }
+		next, report, e := c.Check(t.Context(), in, healthCheckerTest, prior, Rotation{}, reader)
+		if e != nil || report.Complete != one {
+			t.Fatal(e, report)
+		}
+		prior = next
+	}
+	track := prior.Entries[zero].track(editorProfile)
+	if !track.eligible() {
+		t.Fatal(track)
+	}
+	in.Mode, in.IDs, in.Profile, in.Fingerprint = ProposeCheck, []string{p.ID}, editorProfile, track.Fingerprint
+	recheck := func() RepairReport {
+		responses := append([]string{editorRepo}, queue(zero)...)
+		responses = append(responses, marshal(releases))
+		for i := one; i < len(releases); i++ {
+			responses = append(responses, queue(i)...)
+		}
+		reader, _ := fakePoll(http.StatusOK, responses...)
+		reader.Now = func() time.Time { at = at.Add(time.Second); return at }
+		report, e := c.Repair(t.Context(), in, healthCheckerTest, prior, reader)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return report
+	}
+	out := recheck()
+	if out.Candidate == nil {
+		t.Fatal(out)
+	}
+	in.Mode, in.Candidate = VerifyCheck, out.Candidate
+	if checked := recheck(); checked.Proof != out.Proof {
+		t.Fatal(checked)
+	}
+	releases[zero].Assets[zero].Size++
+	if stale := recheck(); stale.Candidate != nil || stale.Reason != repairCurrent {
+		t.Fatal(stale)
 	}
 }
