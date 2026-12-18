@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15
 - 修订：2026-12-17，主仓库编译独立 Registry CLI，元数据仓库按固定版本校验并运行。见[第 10 节](#10-接入现有工程)和 [D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md)。
-- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已验收通过并合入主线，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。[D4 自动发现与投稿实施计划](2026-12-18-package-distribution-d4-plan.md)已完成两条受限投稿的人工拒绝、合并发布和读者验收。D4-22 仍待真实定时只读运行，长期定时投稿未启用。[D5 维护与信任实施计划](2026-12-18-package-distribution-d5-plan.md)已拆分，待实施。发布者签名单独评审。
+- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已验收通过并合入主线，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。[D4 自动发现与投稿实施计划](2026-12-18-package-distribution-d4-plan.md)已完成两条受限投稿的人工拒绝、合并发布和读者验收。D4-22 仍待真实定时只读运行，长期定时投稿未启用。[D5 维护与信任实施计划](2026-12-18-package-distribution-d5-plan.md)已完成 26/32 项。v0.4.3 与源仓工具锁、手动健康检查、修复试跑已验收。定时触发及真实修复闭环待验，定时检查和写入均关闭。发布者签名仅交付[协议与兼容评审稿](2026-12-18-package-distribution-d5-signature-review.md)，现有 v1 未启用签名。
 - 目标仓库：[github-downloader](https://github.com/lifei6671/github-downloader)（桌面客户端、内部解析与工具构建）和 [github-downloader-registry](https://github.com/lifei6671/github-downloader-registry)（元数据、工作流与目录发布）
 - 技术栈：Go、MyGo 原生 UI、SQLite、现有 GitHub 网络服务及下载引擎
 
@@ -681,17 +681,19 @@ GitHub 文档列出的普通 GITHUB_TOKEN 主限额为每仓库每小时 1000 �
 
 #### 5.7.4 持久状态、任务恢复与权限
 
+源仓按[维护手册](https://github.com/lifei6671/github-downloader-registry/blob/master/automation/health.md)调用[固定工具](../cmd/registry/README.md)。`health-check.yml` 只调用 `check`，`repair.yml` 从完成的健康检查读取同一运行的状态和报告，在当前 master 与发布修订上执行 `repair`。工具、源身份、样本或基线变化时重新取证。只读作业永远不接触投稿凭据。
+
 托管 runner 不是持久文件系统。初版使用同一可信健康检查工作流的 Actions artifacts 保存受限的 health-state.json 与报告（health-report.md / health-report.json），不为每次扫描创建 Git commit、不新增数据库或状态分支。状态存储仅用于优化和恢复，不是可信资产来源。
 
 | 状态字段 | 用途 |
 | --- | --- |
 | state_version、source_repo_id、catalog_id | 检查器内部格式和源身份 |
-| source_revision、snapshot_hash、schema_version、match_version、checker_version | 状态对应的清单及检查器版本 |
+| revision、catalog_commit、snapshot_hash、schema_version、match_version、checker_version | 状态对应的清单及检查器版本 |
 | package_id、package_hash | 单包身份及规则定义摘要 |
 | endpoint_cache | 绑定请求身份的验证器及最小必要官方事实，含分页完整性 |
 | release_id、tag、assets_fingerprint、result | 已确认 Release/附件身份摘要及匹配结果 |
 | last_checked_at、last_success_at、next_due_at、retry_at、failure_count | 检查进度、实际成功时间、到期及失败退避 |
-| diagnostic_fingerprint、first_seen_at、last_seen_at | 维护诊断去重、问题出现/恢复时间 |
+| profiles 内的 fingerprint、first_seen_at、last_seen_at、recovered_at | 维护诊断去重、问题出现/恢复时间 |
 | run_started_at、run_completed_at、global_cooldown_until | 运行基线、跨任务恢复冷却 |
 
 - 只从同一源仓库、指定可信 health-check 工作流、受保护默认分支且已完成的运行恢复指定 artifact；校验来源、内部格式、源身份、状态体积及时间。禁止从 fork PR、其他仓库或不可信工作流读取状态；解压也需限制路径、文件数及实际体积。手动重跑旧作业不得让检查进度倒退。
@@ -1051,13 +1053,15 @@ package_id 中的数字由严格解析器检查并与 package.repository.id 一�
 | `resolve` | 按给定包和上一快照读取官方事实，生成展示结果、完整性诊断及轮转状态候选。离线回放可直接读固定输入 | 在线只读官方 API。回放模式禁止补网 |
 | `build` | 从已审核定义、同一基线的解析结果及上一清单生成候选文件，回读校验，报告修订和摘要 | 离线，只写指定临时输出 |
 | `diff` | 比较旧清单与候选，区分定义、展示和移除，输出是否需要发布及差异报告 | 离线，无差异属于正常结果 |
-| `discover`、`check` | v0.4.2 增加候选发现，健康检查留在 D5，沿用相同的版本锁和样本 | 非 D1、D2 前置 |
+| `discover` | v0.4.2 起可发现新包并对照历史目标 | 采集或离线回放 |
+| `check` | v0.4.3 起按到期队列、已发布 ID 或离线样本生成健康报告和恢复状态 | 联网模式核验源和当前清单。离线状态禁止投稿 |
+| `repair` | v0.4.3 起从已确认故障重建原目标，提出建议或独立复验单包 | 两种模式都重新采集官方事实，无 Git 写权限 |
 
 输入与输出文件约定由主仓库随工具版本维护，批处理使用结构化 JSON 结果，诊断不混入清单。非法输入、协议不兼容、聚合失败等返回非零退出状态并阻止发布。单包暂时不可用按第 5.5.1 节处理，报告待重试项。工作流负责调度和 Git 写入，CLI 不直接推送分支或创建 PR。
 
 ### 10.3 工具构建、版本锁与升级
 
-**主仓库交付。** [现有发布工作流](../.github/workflows/release.yml)打包 Windows 和 macOS，Ubuntu 作业负责汇总。计划增加独立的 Linux AMD64 工具构建和实际运行检查，供元数据仓库的 Linux runner 使用。Windows AMD64 和 macOS Universal 用于本地维护，按平台单独验证和登记摘要。工具不接收桌面 OAuth 密钥或更新签名私钥。
+**主仓库交付。** [现有发布工作流](../.github/workflows/release.yml)打包 Windows 和 macOS，Ubuntu 作业负责汇总。工作流另有独立的 Linux AMD64 工具构建和实际运行检查，供元数据仓库的 Linux runner 使用。Windows AMD64 和 macOS Universal 用于本地维护，按平台单独验证和登记摘要。工具不接收桌面 OAuth 密钥或更新签名私钥。
 
 工具随主仓库的 `vX.Y.Z` 发行，版本取自 mygo.json。各平台提供可直接执行的独立附件，例如 `github-downloader-registry-<版本>-linux-amd64`，Windows 附件带 .exe 后缀。对最终文件计算 SHA-256，将结果汇总到主仓库 Release 的 SHA256SUMS，不加入桌面自更新清单。D1 可先用主仓库受控预览制品在隔离环境联调，D2 正式工作流只能使用已公开的固定 Release 附件。预览和草稿不作为正式下载入口。
 
