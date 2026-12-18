@@ -1,6 +1,6 @@
 # 软件包分发 D2 联合验收
 
-**2026-12-18 结论**　测试源通过，正式源待启用。主仓 v0.4.1 已公开发行。[公开测试源](https://github.com/lifei6671/github-downloader-registry/tree/catalog)当前为修订 2，共 31 包。首次同步和断网重启均可直接展示，未运行本地版本选择或附件匹配。只有用户请求实时版本或下载时才核验所选上游的发行版与附件。
+**2026-12-18 结论**　测试源通过，正式源待启用。主仓 v0.4.1 已公开发行。[公开测试源](https://github.com/lifei6671/github-downloader-registry/tree/catalog)当前为修订 2，共 31 包。首次同步和断网重启均可直接展示，未运行本地版本选择或附件匹配。用户主动查询实时或历史版本、准备下载时，才按需核验所选上游的发行版与附件。
 
 范围见[实施计划](2026-12-17-package-distribution-d1-d2-plan.md)和[技术方案第 13 节](2026-12-15-package-distribution.md#13-测试和验收)。[D1 报告](2026-12-17-package-distribution-d1-report.md)保留了原始解析基线、样本和预览版本。本文分开记录固定输入与公开网络结果。
 
