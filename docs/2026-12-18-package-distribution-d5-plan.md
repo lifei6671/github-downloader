@@ -1,6 +1,6 @@
 # 软件源 D5 维护与信任实施计划
 
-创建于 2026-12-18。**实施中，主线 11/32 项通过。** 可选签名单独评审，尚未启用。依据[分发技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，承接 [D4 验收记录](2026-12-18-package-distribution-d4-plan.md#records)。
+创建于 2026-12-18。**实施中，主线 26/32 项通过。** 可选签名单独评审，尚未启用。依据[分发技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，承接 [D4 验收记录](2026-12-18-package-distribution-d4-plan.md#records)。
 
 D5 要让维护者回答三个问题。哪些已发布软件的下载规则失效了？哪些故障有足够证据提交一个小范围修复？人工合并后，原来的下载目标是否真的恢复了？先交付能独立停用的只读检查，再接入修复建议和人工审核。发布者签名另行决定。
 
@@ -120,31 +120,31 @@ D5 要让维护者回答三个问题。哪些已发布软件的下载规则失�
 <a id="health"></a>
 ## 12～17 在源仓接入只读健康检查
 
-- [ ] **D5-12 交付检查工具并单独升级版本锁**（两仓，前置 11）
+- [x] **D5-12 交付检查工具并单独升级版本锁**（两仓，前置 11）
 
   按[工具交付约定](2026-12-15-package-distribution.md#103-工具构建版本锁与升级)由主仓构建 Windows AMD64、macOS Universal、Linux AMD64 独立工具。用下一获批版本交付，不覆盖 v0.4.2。源仓通过维护 PR 更新 [tool-version.json](https://github.com/lifei6671/github-downloader-registry/blob/0a2dddd/automation/tool-version.json)，新工作流另行审核。
 
   **验收**　三平台实物运行 version、check 离线样本和旧命令回归。对照构建提交、平台、双版本、SHA256SUMS 及实际文件摘要。源仓移除 Go 环境后仍可调用。缺件、错平台、摘要或版本不符立即失败，不使用 latest 或临时编译。记录旧工具能否读当前定义和清单。
 
-- [ ] **D5-13 共享发布观测，隔离进度写入**（两仓，前置 11）
+- [x] **D5-13 共享发布观测，隔离进度写入**（两仓，前置 11）
 
   检查 [publish.py](https://github.com/lifei6671/github-downloader-registry/blob/0a2dddd/automation/publish.py) 的 rotation 产物。仅复用可信发布运行已成功发布或确认无变化、且与当前快照和包绑定一致的完整观测。显式关联观测来源、采集时间、页完整性、请求量及冷却。现有游标或展示样例不够时，由 CLI 输出最小只读观测，缺失或过期才补查。
 
   **验收**　同一有效观测只计一次，完整可用时对应上游请求为零。发布与诊断共用到期计划和配额，发布优先。并发或余额不确定时诊断推迟补查，不占用发布写锁。失败候选不提供成功进度，可信限流截止仍生效。诊断不能回写发布游标、发布输入或 catalog，关闭诊断不改变原轮转。
 
-- [ ] **D5-14 恢复可信检查点**（源仓，前置 03、13）
+- [x] **D5-14 恢复可信检查点**（源仓，前置 03、13）
 
   复用 [D4 状态恢复经验](https://github.com/lifei6671/github-downloader-registry/blob/0a2dddd/automation/discovery_state.py)。检查进度仅从本源受保护 master 上指定 health-check 工作流已完成的可信运行恢复。核对事件、运行与尝试、工作流身份、提交、产物名、源及内部时间，按运行顺序防倒退。D5-13 的发布观测只作独立只读输入。
 
   **验收**　保留期初设 14 天。拒绝 fork、其他仓库或工作流、旧重跑覆盖、路径逃逸、额外文件、解压超限、未来时间和伪造源。首次、过期、损坏或取消时从上次有效状态或有限冷启动继续。新包与变更包重新排期，移除包清理，未变包复用合法事实。不得因状态缺失补造首次确认或清除已知冷却。
 
-- [ ] **D5-15 配置手动和定时入口**（源仓，前置 12～14）
+- [x] **D5-15 配置手动和定时入口**（源仓，前置 12～14）
 
   新增 `health-check.yml` 与受审策略。仅允许授权源仓默认分支的 workflow_dispatch 和显式启用的 schedule。手动输入仅接受有限已发布 ID 或到期批次。固定 Actions 完整提交、同源固定并发组、运行中不取消、15 分钟作业超时。小源每日一次，101～1000 包按每三小时一次规划，结合发布观测选择非整点时段。
 
   **验收**　检查默认关闭、越权仓库、非默认分支、错误事件、非法参数和并发触发。确认无写权限、私钥或模型凭据。Job Summary 与下载报告同源，展示覆盖、上次成功、下次到期、配额和延迟。未触发、跳过、取消和成功空批次可区分。手动恢复不追补所有错过时段。
 
-- [ ] **D5-16 真实手动只读验收**（源仓，前置 15）
+- [x] **D5-16 真实手动只读验收**（源仓，前置 15）
 
   在授权测试源先选当前目录中的动态包和浏览包，若有固定包则一并核对，再执行到期批次和一次恢复。记录每次运行 URL、触发事件、master 与 catalog 提交、锁、报告、状态摘要和实际请求数。人工提前重检不伪造到期时间。
 
@@ -159,31 +159,31 @@ D5 要让维护者回答三个问题。哪些已发布软件的下载规则失�
 <a id="proposal"></a>
 ## 18～22 从故障生成可复验的修复建议
 
-- [ ] **D5-18 选择可处理故障**（两仓，前置 10、11、14）
+- [x] **D5-18 选择可处理故障**（两仓，前置 10、11、14）
 
   修复入口只接受同源受保护 master 上指定健康检查成功运行、未过期且可验证的报告和状态。源仓按报告定位问题，主仓核对两次独立到期观测、最后成功目标及故障指纹。重读当前发布修订、源身份、默认分支目标包、工具锁和匹配语义，再查官方完整附件。
 
   **验收**　篡改报告、首次异常、重复观测、过期证据、已恢复、同路径换仓、定义与已发布包不一致、已合并待发布均无候选。运行期间基线变化则停止并排入复查。报告中的下载地址、文件路径、规则片段不能直接成为操作指令。
 
-- [ ] **D5-19 重建原目标并保留人工定义**（主仓，前置 18）
+- [x] **D5-19 重建原目标并保留人工定义**（主仓，前置 18）
 
   复用 [D4 目标推导](../internal/catalog/discovery_rules.go)及历史对应能力，以最近成功版本的真实目标为基准，保持产品、系统、架构、格式及构建类型一致。仅为可证明一一对应的动态目标提议修复。优先稳定关键词和排除词，仅在真实命名分界需要时拆分版本区间。
 
   **验收**　验证 Editor 与 Viewer、win 与 darwin、ARM 与其他架构、正式包与 debug、不同格式及附件乱序。没有唯一对应、平台停发、固定版本或锁定资产变化、原目标不清时返回人工原因，不凭文件顺序、名称相似度或模型猜测。
 
-- [ ] **D5-20 强制字段差异白名单**（主仓，前置 19）
+- [x] **D5-20 强制字段差异白名单**（主仓，前置 19）
 
   只允许在同一包的故障 profile 内改 `rules` 和 `release_rules`。以已审核定义重建候选，逐字段比较前后结构并给出变更路径。保持其他 profile、产品、构建类型、平台、架构、匹配策略、仓库和包身份、渠道、锁定条件、人工文案及协议版本。
 
   **验收**　拒绝 unique 改 all、删除平台限制、无条件全选、借调整区间覆盖无关版本、丢失精确例外、增加新模板、修改来源和夹带字段。配置表面合法但实际扩大下载范围时仍由下一项拒绝。不能用完整 discover 新包替换原定义。
 
-- [ ] **D5-21 逐版本比较目标与命中集合**（主仓，前置 20）
+- [x] **D5-21 逐版本比较目标与命中集合**（主仓，前置 20）
 
   对故障版、同频道最近三个可用历史版、每个受影响分界两侧和已有精确例外取并集。逐版读取完整事实，分别运行旧、新规则，列出 tag、Release ID、规则组、目标 ID、两套实际 ID、额外命中和漏选。以独立目标为基准，不能用新规则自身的结果定义正确答案。
 
   **验收**　Editor v2.1 旧规则选中正式包与 debug，新规则只选正式包，v2.0、v1.9 和补充历史版正确目标不变。另验零匹配、命中数不变但目标漂移、跨版改名、精确例外和预发布。必要样本不足、分页不全、历史映射不明或新增误选均只报告。完整集合按 ID 比较，附件排序变化不影响结论。
 
-- [ ] **D5-22 输出候选、差异与独立复验入口**（主仓，前置 21）
+- [x] **D5-22 输出候选、差异与独立复验入口**（主仓，前置 21）
 
   单独输出候选单包、结构化新旧差异和样本指纹，绑定任务类型、源与发布提交、修订、工具、旧包和新包摘要、故障及两轮证据。复验入口接收实际候选和可信基线，独立重新采集、核算允许差异和样本结果。CLI 不推送 Git 或创建 PR。
 
@@ -192,31 +192,31 @@ D5 要让维护者回答三个问题。哪些已发布软件的下载规则失�
 <a id="write"></a>
 ## 23～27 接入受限修复投稿
 
-- [ ] **D5-23 建立默认只读的修复工作流**（两仓，前置 12、16、22）
+- [x] **D5-23 建立默认只读的修复工作流**（两仓，前置 12、16、22）
 
   核对锁定工具具备 D5-22 能力，缺失时按 D5-12 重新交付。源仓新增 `repair.yml`，仅接受受审默认分支的手动或显式启用的定时事件。将定时复核、真实写入和受限测试名单分别控制。先运行只读复核，检查当前包、报告来源和预算，输出候选或逐项跳过原因。
 
   **验收**　无凭据时能完成回放与试跑，普通手动入口不能请求写令牌。健康诊断无权限启动任意写入。错误工作流、旧提交、超预算和试跑模式下均无分支、PR 或标签变化。关闭发现不阻断修复试跑，开启修复也不启用发现。
 
-- [ ] **D5-24 扩展共享投稿历史与去重**（源仓，前置 18、23）
+- [x] **D5-24 扩展共享投稿历史与去重**（源仓，前置 18、23）
 
   扩展 [discovery_state.py](https://github.com/lifei6671/github-downloader-registry/blob/0a2dddd/automation/discovery_state.py) 的真实 PR 对账。区分新增与修复，按数字仓库 ID 关联社区 PR、机器人分支、实际文件、维护者决定、规则和故障指纹。为关闭后冷启动保留能从可信 GitHub 历史核实的指纹依据，不能只依赖短期 artifact 或可编辑正文。
 
   **验收**　发现与修复共用 `registry-submissions` 串行组，合计每 UTC 日最多新建 3 条、同时最多 10 条待审，手动也计入。已有同包投稿或待发布变更时停止。修复关闭后抑制同规则同故障，相关规则或附件实质变化后才重评，不套用新增的 30 天重试。验证冷启动、跨日、重开、并发、缺页及人工改动，历史不足只读。保留 D4 的拒绝和排除规则。
 
-- [ ] **D5-25 为修复 PR 增加独立必需检查**（源仓，前置 22、24）
+- [x] **D5-25 为修复 PR 增加独立必需检查**（源仓，前置 22、24）
 
   在 [registry.py](https://github.com/lifei6671/github-downloader-registry/blob/0a2dddd/automation/registry.py) 和 [submit.py](https://github.com/lifei6671/github-downloader-registry/blob/0a2dddd/automation/submit.py) 区分现有新增流程与修复流程。按真实 App 身份、同仓分支和实际 Git 树确认仅修改一份既有普通 JSON。读取受保护基线工具和定义，重新执行 D5-22，独立回报与最新 head 绑定的 `registry/validated`。
 
   **验收**　覆盖冒用 bot 分支、外来仓库、改名删除、软链接、额外文件、替换工具、修改其他模板、篡改回放、审核中基线变化及新推提交。拒绝后无成功状态。旧批准不能覆盖新 head。普通社区 PR、D4 新包和维护 PR 仍走各自路径，修复没有维护豁免。
 
-- [ ] **D5-26 限制写入权限及处理不确定结果**（源仓，前置 25）
+- [x] **D5-26 限制写入权限及处理不确定结果**（源仓，前置 25）
 
   写入前核对受限 App 的安装范围、专用环境、分支保护、必需检查和最新对账。只对本次可信运行重建的文件、允许的 `bot/repair/<数字仓库 ID>` 分支及目标 master 建草稿。只读阶段不接触 App 私钥。创建前再次比较当前 master、catalog、目标包、额度、样本与已审候选摘要。
 
   **验收**　模拟推送前中止、推送成功但响应丢失、PR 创建超时、重复触发、孤立分支和人工更新。先查实际引用与所有相关 PR，仅完全一致且确认从未建 PR 的孤立分支可补建。旧分支冲突交人工处理，不强推、不删除、不重复建单。App 无状态回报、规则绕过、自动批准或合并能力。
 
-- [ ] **D5-27 审核材料和受限试跑**（源仓，前置 26）
+- [x] **D5-27 审核材料和受限试跑**（源仓，前置 26）
 
   标题采用“修复规则”加规范仓库名。正文列出来源、许可证、受影响模板、故障首次与再次确认、最近成功目标、两套规则逐版命中、漏选与误选、未覆盖平台、风险和证据链接。转义外部文本，链接由经核验的身份构造。设计维护者拒绝、要求修改、批准及发布后重检的操作说明。
 
@@ -258,7 +258,7 @@ D5 要让维护者回答三个问题。哪些已发布软件的下载规则失�
 <a id="signing"></a>
 ## S01～S04 可选的发布者签名
 
-依据[信任分层](2026-12-15-package-distribution.md#73-信任分层)。默认沿用当前未签名的 v1 读取方式。以下为独立工作包，先评审再决定是否实施。未启用时不得宣称已验证发布者。
+依据[信任分层](2026-12-15-package-distribution.md#73-信任分层)。见[签名协议与兼容评审稿](2026-12-18-package-distribution-d5-signature-review.md)。默认沿用当前未签名的 v1 读取方式。以下为独立工作包，先评审再决定是否实施。未启用时不得宣称已验证发布者。
 
 - [ ] **D5-S01 评审签名协议与兼容方案**（两仓，独立决策）
 
@@ -296,6 +296,41 @@ D5 要让维护者回答三个问题。哪些已发布软件的下载规则失�
 | 并发投稿、关闭、名额、审核中变化、响应丢失 | 23～29 | 可恢复人工决定，每个上游至多一条待审 |
 | 发布失败、停用诊断、恢复、离线阅读与下载 | 13、29～32 | 只发布有效变更，客户端继续直显与独立核验 |
 
+## 两仓交接与真实运行
+
+主仓 [PR #11](https://github.com/lifei6671/github-downloader/pull/11) 合并为 `22878cfefe13027a22ce63d2d985d8d1bc0d17f53d35ee04841e88422a8951c2`，由 [v0.4.3 构建](https://github.com/lifei6671/github-downloader/actions/runs/50258049631)交付。源仓 [PR #14](https://github.com/lifei6671/github-downloader-registry/pull/14) 仅升级工具锁，合并为 `f6587a8e267895b1e90562ea74de1084676c1830c20aec8c928a87efb596bb0f`。[PR #15](https://github.com/lifei6671/github-downloader-registry/pull/15) 接入工作流，合并为 `4753b9d7e9dd59fd03ba4a62f6c2b673486893ab3e201f4585e21a2e046e0653`。两次均按维护流程审核，普通单包门禁按预期拒绝维护文件。两次 master push 的[发布检查一](https://github.com/lifei6671/github-downloader-registry/actions/runs/50262789395)和[发布检查二](https://github.com/lifei6671/github-downloader-registry/actions/runs/50263170320)均未产生新修订。
+
+| v0.4.3 工具平台 | [锁定 SHA-256](https://github.com/lifei6671/github-downloader-registry/blob/f6587a8/automation/tool-version.json) |
+| --- | --- |
+| windows-amd64 | 3ccab0c6387ff651f05092e9a3bc2a95e270c5cbc7d573a25a1ca0541295f13d |
+| darwin-universal | d883c143d47d40ee9c71443776916a2bbbe59ccd8499d58827cb586772d89743 |
+| linux-amd64 | ebe7699e201e8928d55928b73d3b453d67420fe6b0fba4feb6b3dd7057ddbf6a |
+
+### 测试源实测
+
+下表运行于 2026-12-18，均为源仓 master 4753b9d 的首次尝试，工具为 v0.4.3。健康检查仅读取 contents 和 actions。catalog 提交 `aa69464b2cdf1d3315e8ee74610788a495e5ded653c536d2ab98d7959a901f49`，修订、包数、字节数和 SHA-256 与 D5-01 一致。请求数按工具和含编排的总计分别列出，冷却均为 0。目录核验每次占 4 个请求。恢复了发布轮转 50263170320，旧轮转没有可直接复用的完整观测。本次未实测 304，条件请求另以隔离测试覆盖。
+
+| 运行与事件 | 处理范围和结果 | CLI / 总请求 | 报告 JSON 与状态 JSON 的 SHA-256（依次） |
+| --- | --- | --- | --- |
+| [50263353334](https://github.com/lifei6671/github-downloader-registry/actions/runs/50263353334) workflow_dispatch | 首次指定 scrcpy、glow、Linux，3/32 正常，其余未选 | 12 / 21 | b0459037b84358329f11733911a05876b7560c66f59e2778a357c86ef4b43bb9<br>78c5233e7c48648eac033b109a4453b9bce0fd6c4e235064fd06dc39ec340942 |
+| [50263485027](https://github.com/lifei6671/github-downloader-registry/actions/runs/50263485027) workflow_dispatch | 恢复上轮，29/32 完整，其中 25 正常、4 异常，3 未到期 | 91 / 102 | 661ecddb67584b8124af9826a9c13d9ddb22fe4aaa5c53703eaa449794ef5718<br>99a3241a5c53c4819896174e12955f4b23de6f5798b48fb4347e57bfb7e03411 |
+| [50263871551](https://github.com/lifei6671/github-downloader-registry/actions/runs/50263871551) workflow_dispatch | 恢复上轮，0/32 到期，全部逐包状态原样保留 | 4 / 15 | 11bfa2596cdd78eba2f75a2e5f2ad7747290223daa4281c41b3cd89f603ef07f<br>2310feec6d47f6a7f9e356fdb0b43490a5567da5a9e545a00b5e249ce78a6960 |
+
+四项首次异常均无已确认成功目标。NewPipe v0.29.3 的 android-any 命中两个 APK，PowerShell v7.7.1 的 linux-amd64 命中三个压缩包，KeePassXC 2.8.0 的 linux-amd64 命中两个 AppImage，AntennaPod 3.13.0 没有附件。[只读修复试跑](https://github.com/lifei6671/github-downloader-registry/actions/runs/50264071588)为 workflow_dispatch 首次尝试，另有 PR、Issue 读取权限。使用恢复运行 50263871551，0 个已确认候选，未上传建议，submit 跳过。逐包状态仍有四项异常，不能因空批次将其判为恢复。
+
+### 调度观察与开关终态
+
+D5-17 保留待验。2026-12-18 UTC 09:13～09:47 开启 HEALTH_ACTIVE，观察包含 UTC 09:17 的每日时段。截止 09:47 未查到 health-check.yml 的 schedule 事件，最后一次成功运行仍是手动的 50263871551。同期源仓可见的最后一次定时事件是 UTC 01:00 的普通发布，不能代替本项。隔离测试覆盖长冷却、跨日延迟、旧修订、500 次预算和上传失败。已关闭 HEALTH_ACTIVE 并回读 false。
+
+CATALOG_ACTIVE 保持 true。DISCOVERY_ACTIVE 与 DISCOVERY_WRITE 均为 false，发现环境无密钥。未创建 repair-submission 环境，REPAIR_ACTIVE 和 REPAIR_WRITE 均未设置，repair-policy.json 保持 dry_run 和空名单。沿用基线暂停的 App，未申请令牌或更改保护规则。无开放 PR、无 bot/repair 分支或在途修复。保留 D4 已关闭和已合并两条发现分支。
+
+### 未完成的联合验收
+
+- D5-28、29 尚无满足双次到期确认和历史目标的故障。未恢复投稿 App，未创建修复分支或草稿，未占用本轮两条授权额度。当天 UTC 日共用额度受 D4 两条记录影响，只余一条。即便出现合格样本，拒绝或批准仍由维护者决定。
+- D5-30 已验证当前修订。Windows 隔离目录实际读取 32 包，上游请求和新增任务均为 0。断网重启无请求。20 源千包切换和隔离通过，浏览时版本选择、规则组和附件解析覆盖均为 0。作者复核和主动下载有正向覆盖，jq 1.8.2 的 Linux AMD64 附件实际经 302、200、206 从 65536 字节续传，文件共 2267912 字节，SHA-256 为 `b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f`。仍缺真实修复前后两版目录的用户任务与订阅对照。
+- D5-31 已在隔离环境验证状态丢失、工具不兼容、发布失败和 v0.4.2 退锁兼容。未实施线上退锁，未进行真实修复后更正及停写演练。
+- D5-32 本地 gofmt、go vet ./...、go test ./...、go test -race ./internal/... ./cmd/registry、桌面与两套 CLI 构建通过。新增 TestRepairRecheck 以受控官方响应验证从首次成功到双次故障、独立复验和附件替换失效。源仓 47 项 Python 测试、actionlint、工具交接正反例通过。尚缺前置联合验收。签名仅提交评审材料，不计入主线。
+
 <a id="records"></a>
 ## 验收记录
 
@@ -314,3 +349,18 @@ D5 要让维护者回答三个问题。哪些已发布软件的下载规则失�
 | 2026-12-18 | D5-09 | D5 主仓 v0.4.3 候选 / 源仓 0a2dddd | Windows x64 | 复用实际版本与匹配语义，浏览包无 Release 合法，固定附件替换告警 | TestHealthLimitsAndExceptions、TestHealthRepair、internal/catalog 全包 | 通过 |
 | 2026-12-18 | D5-10 | D5 主仓 v0.4.3 候选 / 源仓 0a2dddd | Windows x64 | 首次、提前重检、独立到期确认、恢复、再现及漂移回放，重复运行不累计 | TestHealthRepair、TestRepairConstraints、TestRepairDriftAndMissing、TestHealthPublished | 通过 |
 | 2026-12-18 | D5-11 | D5 主仓 v0.4.3 候选 / 源仓 0a2dddd | Windows x64 | 状态与两份报告输出完整，超限丢缓存保进度、截断标记、32 包手动选择覆盖 3 包 | TestHealthBounds、TestCheckReplay、TestHealthBudget，真实摘要 3 healthy、29 outside | 通过 |
+| 2026-12-18 | D5-13 | 1365d1e / 源仓 health.py | 增量发布模拟与只读队列 | 完整观测零次上游请求且只计一次，保留失败冷却。发布作业优先，健康检查不写发布游标 | TestHealthPublished、TestHealthLimitsAndExceptions、Health.test_resume 及工作流权限核对 | 通过 |
+| 2026-12-18 | D5-14 | 1365d1e / 源仓 health.py | 隔离模拟成功、失败与旧尝试 | 跨源、过期、乱序、额外文件、超限、错误工具拒绝，最新冷却未丢失 | Health.test_sources、test_resume、test_artifact，36 项自动化与 actionlint | 通过 |
+| 2026-12-18 | D5-18 | 22878cf / 源仓 repair.py | Windows 隔离回放 | 同源、同尝试和当前修订必需。首次、提前重查、过期、缺失、基线变化及恢复不生成候选 | Repairs.test_evidence、test_changed_publication、TestHealthRepair | 通过 |
+| 2026-12-18 | D5-19 | 22878cf / 源仓 repair.py | Windows 隔离回放 | 独立重建 Editor 目标，产品、构建、系统、格式和架构不明时停止 | TestHealthRepair、TestDiscoveryProof、TestRepairDriftAndMissing、TestRepairConstraints | 通过 |
+| 2026-12-18 | D5-20 | 22878cf / 源仓 repair.py | Windows 隔离回放 | 从有效建议再篡改平台、策略、构建、精确例外、来源或其他模板均被拒绝，只回填故障模板规则 | TestRepairConstraints、Repairs.test_rebuild | 通过 |
+| 2026-12-18 | D5-21 | 22878cf / 源仓 repair.py | Windows 隔离回放 | v2.1 排除 debug，三版历史及 portable 精确例外保持正确。缺样本拒绝，零命中与等量漂移另验 | TestHealthRepair、TestRepairDriftAndMissing、TestDiscoveryBoundary、TestBoundaryNeighbours | 通过 |
+| 2026-12-18 | D5-22 | 22878cf / 源仓 repair.py | Windows 隔离回放 | 独立复验候选摘要与样本指纹相同。validate、resolve、build、diff 仅改变目标定义与展示，无删除，重复生成不增修订 | TestHealthRepair、TestRepairRecheck、TestPublishBoundaries、Repairs.test_independent_validation，真实投稿另验 | 通过 |
+| 2026-12-18 | D5-12 | 22878cf / f6587a8 | [发行构建](https://github.com/lifei6671/github-downloader/actions/runs/50258049631)与[单独锁定](https://github.com/lifei6671/github-downloader-registry/pull/14) | 三平台实物 version、check、discover、resolve、build、diff 通过。19 附件，三份工具摘要与实物一致。新旧版空 PATH 复现相同目录，均可读 32 包 | [v0.4.3](https://github.com/lifei6671/github-downloader/releases/tag/v0.4.3)、源仓 test_tool_gate、维护审核 50262648257、发布 50262789395 无变化 | 通过 |
+| 2026-12-18 | D5-15 | 22878cf / 4753b9d | [工作流 PR](https://github.com/lifei6671/github-downloader-registry/pull/15) | 手动仅维护者 master 首次尝试，定时默认关闭，15 分钟、串行、仅内容和运行只读，摘要与可下载 Markdown 同源 | 47 项测试与 actionlint，Health.test_permissions、test_list、test_publish_priority，维护审核 50262973852 | 通过 |
+| 2026-12-18 | D5-16 | 22878cf / 4753b9d | 真实 workflow_dispatch 三次，运行和摘要见上方交接表 | 分批 3+29 项，28 正常、4 异常。恢复后 32 项均未到期，逐包状态不变。前后 refs、PR 和标签相同 | 50263353334、50263485027、50263871551，CLI 分别 12、91、4 次请求 | 通过 |
+| 2026-12-18 | D5-23 | 22878cf / 4753b9d | [只读复核](https://github.com/lifei6671/github-downloader-registry/actions/runs/50264071588) | 读取 50263871551，review 成功，submit 跳过。没有令牌申请、候选文件或引用变更 | Repairs.test_scope、test_evidence、repair-policy.json 保持 dry_run、空名单 | 通过 |
+| 2026-12-18 | D5-24 | 22878cf / 4753b9d | 模拟及真实 API 冷启动 | 恢复 15 条 PR、32 个包。D4 的 #11 拒绝、#12 合并仍可辨认。UTC 当日 3 条已占 2 条，剩 1 条；未占用修复名额 | ledger、test_closed、test_partial_resume、test_limits、统一 registry-submissions | 通过 |
+| 2026-12-18 | D5-25 | 22878cf / 4753b9d | 独立复验和可信检查隔离测试 | 冒名、错误父提交、来源、票据或摘要不符、软链接、多文件和 head 变化拒绝。单包检查仍与维护审批分离 | Repairs.test_independent_validation、test_changed_publication、test_pr、TestRepairRecheck。真实 bot 修复留给 28、29 | 通过 |
+| 2026-12-18 | D5-26 | 22878cf / 4753b9d | 模拟写入、核对真实关停配置 | 仅重建文件，先复查实际分支再建草稿。旧决定、孤立分支冲突、超时后已有单均停止。无强推、自动审核或合并 | test_branch、test_write、test_scope、test_disconnect。5 条保护规则保持有效，未恢复 App | 通过 |
+| 2026-12-18 | D5-27 | 22878cf / 4753b9d | 隔离投稿与真实只读复核 | 审核正文转义、失效再核验、单文件草稿、关闭抑制与断线恢复通过。真实检查 4 项异常均无历史目标，复核 0 候选，提交作业跳过 | 50264071588。9 份状态及报告文件、4 份作业日志未检出令牌、私钥、签名参数或本机用户目录，refs 和 PR 未变 | 通过 |
