@@ -16,15 +16,16 @@ const (
 )
 
 type Observation struct {
-	ID         string     `json:"package_id"`
-	Repository Repository `json:"repository"`
-	Policy     Policy     `json:"policy"`
-	Observed   string     `json:"observed_at"`
-	Status     Status     `json:"status"`
-	Complete   bool       `json:"complete"`
-	Release    *Release   `json:"release,omitempty"`
-	Assets     []Asset    `json:"assets"`
-	Issue      Issue      `json:"issue,omitempty"`
+	Fingerprint string     `json:"assets_fingerprint,omitempty"`
+	ID          string     `json:"package_id"`
+	Repository  Repository `json:"repository"`
+	Policy      Policy     `json:"policy"`
+	Observed    string     `json:"observed_at"`
+	Status      Status     `json:"status"`
+	Complete    bool       `json:"complete"`
+	Release     *Release   `json:"release,omitempty"`
+	Assets      []Asset    `json:"assets"`
+	Issue       Issue      `json:"issue,omitempty"`
 }
 type Facts struct {
 	ID           string        `json:"catalog_id"`

@@ -58,6 +58,7 @@ func (o *Observation) collect(ctx context.Context, src *github.SubscriptionSourc
 		o.Complete = true
 		return nil
 	}
+	o.Fingerprint = assetFingerprint(r)
 	o.Status = Ready
 	o.Complete = true
 	o.Release = &Release{digits(r.ID), r.Tag, r.Prerelease, r.PublishedAt.UTC().Format(time.RFC3339)}

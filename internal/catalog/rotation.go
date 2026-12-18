@@ -24,11 +24,13 @@ type Rotation struct {
 	Entries      []Progress `json:"entries"`
 }
 type Progress struct {
-	ID         string `json:"package_id"`
-	Definition string `json:"package_hash"`
-	Due        int64  `json:"next_due_at"`
-	Failures   int    `json:"failures"`
-	Cache      []Page `json:"cache,omitempty"`
+	Poll       int64        `json:"poll_at,omitempty"`
+	Fact       *Observation `json:"observation,omitempty"`
+	ID         string       `json:"package_id"`
+	Definition string       `json:"package_hash"`
+	Due        int64        `json:"next_due_at"`
+	Failures   int          `json:"failures"`
+	Cache      []Page       `json:"cache,omitempty"`
 }
 
 func ReadRotation(r io.Reader) (Rotation, error) {
@@ -68,6 +70,7 @@ func (s *Rotation) Bind(c Catalog) error {
 	if len(b) > MaxStateBytes {
 		for i := range s.Entries {
 			s.Entries[i].Cache = nil
+			s.Entries[i].Fact = nil
 		}
 	}
 	return nil
@@ -151,11 +154,17 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 				row.Display = d
 			}
 			row.DisplayHash = row.Display.Hash()
+			progress.Poll = poller.poll
 			if row.Issue == empty {
 				progress.Due = max(poller.Now().Add(Interval).Unix(), poller.poll)
 				progress.Failures = zero
 				progress.Cache = poller.pages
+				progress.Fact = nil
+				if len(obs.Assets) <= maxCachedAssets {
+					progress.Fact = &obs
+				}
 			} else {
+				progress.Fact = nil
 				progress.Failures = min(progress.Failures+one, maxFailures)
 				progress.Due = max(poller.Now().Add(time.Minute<<progress.Failures).Unix(), poller.Cooldown, poller.poll)
 				if row.Issue == Changed {

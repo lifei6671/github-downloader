@@ -20,6 +20,8 @@ import (
 type command string
 
 const (
+	check     command = "check"
+	repair    command = "repair"
 	discover  command = "discover"
 	version   command = "version"
 	validate  command = "validate"
@@ -48,7 +50,7 @@ const (
 	four              = 4
 	five              = 5
 	fileMode          = 0600
-	usage             = "discover TREE REQUEST RESULT | version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
+	usage             = "check|repair CATALOG REQUEST OUTPUT | discover TREE REQUEST RESULT | version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
 )
 
 var (
@@ -137,6 +139,11 @@ func run(ctx context.Context, args []string) (any, error) {
 	}
 	cmd, params := command(args[first]), args[one:]
 	switch cmd {
+	case check, repair:
+		if len(params) != three {
+			return nil, errArgs
+		}
+		return maintain(ctx, cmd, params)
 	case discover:
 		if len(params) != three {
 			return nil, errArgs

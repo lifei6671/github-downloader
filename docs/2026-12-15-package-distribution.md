@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15
 - 修订：2026-12-17，主仓库编译独立 Registry CLI，元数据仓库按固定版本校验并运行。见[第 10 节](#10-接入现有工程)和 [D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md)。
-- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已验收通过并合入主线，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。[D4 自动发现与投稿实施计划](2026-12-18-package-distribution-d4-plan.md)已完成两条受限投稿的人工拒绝、合并发布和读者验收。D4-22 仍待真实定时只读运行，长期定时投稿未启用。D5 保留为后续设计。
+- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已验收通过并合入主线，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。[D4 自动发现与投稿实施计划](2026-12-18-package-distribution-d4-plan.md)已完成两条受限投稿的人工拒绝、合并发布和读者验收。D4-22 仍待真实定时只读运行，长期定时投稿未启用。[D5 维护与信任实施计划](2026-12-18-package-distribution-d5-plan.md)已拆分，待实施。发布者签名单独评审。
 - 目标仓库：[github-downloader](https://github.com/lifei6671/github-downloader)（桌面客户端、内部解析与工具构建）和 [github-downloader-registry](https://github.com/lifei6671/github-downloader-registry)（元数据、工作流与目录发布）
 - 技术栈：Go、MyGo 原生 UI、SQLite、现有 GitHub 网络服务及下载引擎
 
