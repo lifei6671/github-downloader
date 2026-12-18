@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
-	"net/http"
-	"strconv"
-	"strings"
 )
 
 type CatalogAlternative struct {
@@ -159,6 +160,7 @@ func (a *App) CommitImport(ctx context.Context, p CatalogImport) (store.ImportRe
 		result.Canceled -= n
 		if r.Added > emptyCount {
 			a.Library.Notify()
+			a.Wake()
 		}
 		p.entries = p.entries[n:]
 	}

@@ -31,6 +31,9 @@ func (d *catalogUI) sourceMenu() {
 		if view := d.view.Peek(); view != nil && (view.Binding.Local || !view.Binding.Enabled) {
 			menuAction(m, v.tr(catBindSource)(), iconBox3).OnClick(func() { d.startAdd(d.current) })
 		}
+		if view := d.view.Peek(); view != nil && !view.Binding.Local && view.Binding.Name != emptyString {
+			menuAction(m, v.tr(catShareAddress)(), iconClipboard).OnClick(func() { v.window.WriteClipboard(sourceURL + view.Binding.Name) })
+		}
 		for _, b := range d.sources {
 			name := b.Name
 			if b.Local {
@@ -117,6 +120,9 @@ func (d *catalogUI) openFile(id int64) {
 		p, e := v.app.PreviewFile(ctx, paths[firstIndex], id)
 		if e != nil {
 			return nil, e
+		}
+		if p.ExistingID != unsetID {
+			return func() { d.switchSource(p.ExistingID) }, app.ErrExistingCatalog
 		}
 		return func() { d.startAdd(unsetID); d.preview.Set(&p) }, nil
 	})

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -92,6 +93,8 @@ func (d *catalogUI) back() {
 }
 func catalogProblem(err error) string {
 	switch {
+	case errors.Is(err, os.ErrPermission), errors.Is(err, os.ErrExist):
+		return catWriteFailed
 	case errors.Is(err, store.ErrCatalogLimit):
 		return catSourceLimit
 	case errors.Is(err, app.ErrExistingCatalog):
@@ -227,8 +230,6 @@ func (d *catalogUI) update(view *app.CatalogView) {
 		case view.Items[j].Package.Hash() != prev.Package.Hash():
 			d.item.Set(&view.Items[j])
 			d.problem.Set(catStale)
-		case view.Items[j].Display.Hash() != prev.Display.Hash() || view.Items[j].Display.Observed != prev.Display.Observed:
-			d.item.Set(&view.Items[j])
 		}
 	}
 }
@@ -350,7 +351,7 @@ func (d *catalogUI) add() {
 				ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(d.back)
 				key := catSubscribe
 				if preview.Local {
-					key = catLocalFile
+					key = catLocalImport
 				} else if d.bind != unsetID {
 					key = catBindSource
 				}

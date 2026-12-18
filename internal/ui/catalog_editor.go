@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -39,8 +40,11 @@ type catalogEditor struct {
 	stars       *library.StarPreview
 	more        bool
 	dirty       bool
+	selected    map[string]bool
+	issues      []string
 }
 type sourcePick struct {
+	id             int64
 	repo, category string
 	selected       *ui.Signal[bool]
 }
@@ -66,15 +70,21 @@ func (d *catalogUI) editCatalog(item *app.CatalogItem) {
 	copy.Tree.Publisher = emptyString
 	copy.Tree.Description = emptyString
 	e.draft = &copy
+	e.issues = nil
 	e.dirty = true
 	e.redraw()
 }
 func (e *catalogEditor) redraw() { e.version.Set(e.version.Peek() + singleItem) }
 func (e *catalogEditor) changed() {
+	e.issues = nil
 	e.dirty = true
 	e.d.result.Set(emptyString)
 	e.plan = nil
 	e.suggestion = nil
+	if e.samples != nil {
+		e.resetSamples()
+		e.redraw()
+	}
 }
 func (e *catalogEditor) resetSamples() {
 	e.samples = nil
@@ -82,7 +92,22 @@ func (e *catalogEditor) resetSamples() {
 	e.sampleIndex = firstIndex
 	e.picked = map[int64]bool{}
 }
+func (e *catalogEditor) fork(next app.AuthorDraft) {
+	if !e.dirty {
+		e.set(next)
+		return
+	}
+	original := *e.draft
+	e.d.run(func(ctx context.Context) (func(), error) {
+		if _, err := e.d.v.app.SaveDraft(ctx, original); err != nil {
+			return nil, err
+		}
+		return func() { e.set(next) }, nil
+	})
+}
 func (e *catalogEditor) set(d app.AuthorDraft) {
+	e.issues = nil
+	e.selected = nil
 	e.draft = &d
 	e.active = emptyString
 	e.choices = nil
@@ -169,7 +194,7 @@ func (e *catalogEditor) render() {
 		ui.Text(v.tr(catEditSource)).Style(pageTitleStyle, flexible)
 		ui.Show(d.busy, func() { ui.Spinner().Label(v.tr(catLoading)) })
 		ui.DynamicOn(e.version.Get, func(_ int) {
-			if e.draft != nil && e.plan == nil && e.choices == nil {
+			if e.draft != nil && e.plan == nil && e.choices == nil && len(e.draft.Record.Pending) == emptyCount {
 				e.button(catSaveDraft, func() { e.save(false) })
 			}
 		})
@@ -188,6 +213,10 @@ func (e *catalogEditor) render() {
 					e.pick()
 				case e.plan != nil:
 					e.confirm()
+				case len(e.draft.Record.Pending) > emptyCount:
+					ui.Text(e.draft.Tree.Name).Style(labelStyle)
+					ui.Text(v.tr(catRestoreWrite)).Style(captionStyle)
+					e.button(catExportFull, func() { e.export(app.Complete, emptyString) })
 				case e.active != emptyString:
 					for i, p := range e.draft.Tree.Packages {
 						if p.ID == e.active {
@@ -266,15 +295,30 @@ func (e *catalogEditor) fromFile(resume int64) {
 func (e *catalogEditor) overview() {
 	t := &e.draft.Tree
 	v := e.d.v
+	if e.selected == nil {
+		e.selected = map[string]bool{}
+	}
+	if len(e.issues) > emptyCount {
+		ui.Text(v.tr(catVerifyItems)).Style(labelStyle, s.TextColor(s.Palette.Danger))
+		ui.Text(strings.Join(e.issues, catalogSeparator)).Style(captionStyle)
+	}
 	line(func() {
 		e.field(catNameField, &t.Name)
 		e.field(catPublisher, &t.Publisher)
 		e.field(catDescription, &t.Description)
-		e.button(catCopyDraft, func() { e.set(app.NewDraft(*t)) })
+		e.button(catCopyDraft, func() { e.fork(app.NewDraft(*t)) })
 	})
 	line(func() {
 		e.button(catExportFull, func() { e.export(app.Complete, emptyString) })
 		e.button(catExportTree, func() { e.export(app.Directory, emptyString) })
+		e.button(catShareSelected, func() {
+			next := e.draft.Subset(e.selected)
+			if len(next.Tree.Packages) == emptyCount {
+				e.d.problem.Set(catSelection)
+				return
+			}
+			e.fork(next)
+		})
 		ui.Checkbox(e.refresh, emptyString).Label(v.tr(catRefreshFacts)).Disabled(e.d.busy).Children(func() { ui.Text(v.tr(catRefreshFacts)).Style(captionStyle) })
 	})
 	for n := range t.Categories {
@@ -307,7 +351,7 @@ func (e *catalogEditor) overview() {
 				if c.CategoryID != uncategorizedID {
 					name = v.categories.name(c.CategoryID)
 				}
-				e.choices = append(e.choices, sourcePick{c.Repo, name, ui.NewSignal(false)})
+				e.choices = append(e.choices, sourcePick{c.RepositoryID, c.Repo, name, ui.NewSignal(false)})
 			}
 			e.redraw()
 		})
@@ -319,11 +363,13 @@ func (e *catalogEditor) overview() {
 	})
 	for n, item := range t.Packages {
 		line(func() {
+			pick := ui.NewSignal(e.selected[item.ID])
+			ui.Checkbox(pick, emptyString).Label(item.ID).Disabled(e.d.busy).OnChange(func() { e.selected[item.ID] = pick.Peek() })
 			ui.Button(item.Name+tripleSpace+item.Repository.Owner+pathSlash+item.Repository.Name).Style(quietButtonStyle, flexible).Disabled(e.d.busy).OnClick(func() { e.active = item.ID; e.resetSamples(); e.redraw() })
 			e.button(catExportOne, func() {
 				copy := e.draft.Subset(map[string]bool{item.ID: true})
 				copy.Tree.Name = item.Name
-				e.set(copy)
+				e.fork(copy)
 			})
 			e.button(catExportPost, func() { e.export(app.Submission, item.ID) })
 			e.button(catExclude, func() { t.Packages = slices.Delete(t.Packages, n, n+singleItem); e.changed(); e.redraw() })
@@ -352,18 +398,25 @@ func (e *catalogEditor) nextStars() {
 			e.stars = preview
 			e.more = more
 			for _, row := range rows {
-				e.choices = append(e.choices, sourcePick{repo: row.Name, selected: ui.NewSignal(false)})
+				e.choices = append(e.choices, sourcePick{id: row.ID, repo: row.Name, selected: ui.NewSignal(false)})
 			}
 			e.redraw()
 		}, nil
 	})
 }
 func (e *catalogEditor) pick() {
+	copyCategory := ui.NewSignal(false)
+	if e.stars == nil {
+		ui.Checkbox(copyCategory, emptyString).Label(e.d.v.tr(catCopyCategory)).Disabled(e.d.busy).Children(func() { ui.Text(e.d.v.tr(catCopyCategory)).Style(labelStyle) })
+	}
 	line(func() {
 		e.button(catAddChecked, func() {
 			var selected []sourcePick
 			for _, c := range e.choices {
 				if c.selected.Peek() {
+					if !copyCategory.Peek() {
+						c.category = emptyString
+					}
 					selected = append(selected, c)
 				}
 			}
@@ -400,6 +453,9 @@ func (e *catalogEditor) add(selected []sourcePick) {
 			p, err := e.d.v.app.DraftPackage(ctx, c.repo)
 			if err != nil {
 				return nil, err
+			}
+			if c.id != unsetID && p.Repository.ID != strconv.FormatInt(c.id, editorDecimal) {
+				return nil, github.ErrSubscriptionIdentity
 			}
 			items = append(items, p)
 		}
@@ -577,10 +633,13 @@ func (e *catalogEditor) showSamples(p *catalog.Package) {
 			e.redraw()
 		})
 		e.button(catPinVersion, func() {
+			if p.Policy.Mode == catalog.Pinned {
+				return
+			}
 			p.Policy = catalog.Policy{Mode: catalog.Pinned, ID: strconv.FormatInt(r.ID, editorDecimal), Tag: r.Tag}
 			e.resetSamples()
-			e.samples = &catalog.Samples{Releases: []github.Release{r}}
 			e.changed()
+			e.samples = &catalog.Samples{Releases: []github.Release{r}}
 			e.redraw()
 		})
 	})
@@ -687,11 +746,17 @@ func (e *catalogEditor) export(kind app.ExportKind, pkg string) {
 			e.draft.Record = draft.Record
 			e.dirty = false
 			if err != nil {
+				var issues *catalog.DraftProblems
+				if errors.As(err, &issues) {
+					e.issues = issues.IDs
+					e.redraw()
+				}
 				if draft.Tree.Validate() != nil {
 					d.problem.Set(catIncomplete)
 				}
 				return
 			}
+			e.address.Set(emptyString)
 			e.written = false
 			e.plan = &plan
 			e.redraw()
@@ -702,6 +767,7 @@ func (e *catalogEditor) confirm() {
 	d := e.d
 	v := d.v
 	p := *e.plan
+	pRecord := e.draft.Record
 	ui.Text(p.Path).Style(headingStyle)
 	ui.Text(fmt.Sprintf(v.tr(catSummary)(), p.Revision, p.Count) + tripleSpace + p.Digest).Style(captionStyle)
 	if p.Relative != emptyString {
@@ -720,7 +786,7 @@ func (e *catalogEditor) confirm() {
 			e.button(key, func() {
 				d.run(func(ctx context.Context) (func(), error) {
 					err := v.app.PublishDraft(ctx, p)
-					updated, loadErr := v.app.OpenDraft(ctx, e.draft.Record.ID)
+					updated, loadErr := v.app.OpenDraft(context.WithoutCancel(ctx), pRecord.ID)
 					if loadErr != nil {
 						return nil, loadErr
 					}
@@ -737,6 +803,17 @@ func (e *catalogEditor) confirm() {
 				})
 			})
 		})
+		if p.Kind == app.Complete {
+			var full catalog.Catalog
+			if json.Unmarshal([]byte(p.Content()), &full) == nil {
+				for _, display := range full.Display {
+					ui.Text(display.ID + tripleSpace + d.version(display)).Style(labelStyle)
+					for _, profile := range display.Profiles {
+						ui.Text(profile.ID + tripleSpace + profile.Group + tripleSpace + d.status(profile)).Style(captionStyle)
+					}
+				}
+			}
+		}
 		if p.Kind == app.Submission {
 			ui.Text(p.Content()).Style(bodyStyle)
 			return
@@ -764,9 +841,12 @@ func (e *catalogEditor) confirm() {
 			e.button(catCopyPath, func() { v.window.WriteClipboard(p.Relative) })
 		}
 	})
+	verified := ui.NewSignal(emptyString)
 	line(func() {
-		ui.TextInput(e.address).Placeholder(v.tr(catHint)).Label(v.tr(catHint)).Style(searchStyle, flexible).Disabled(d.busy)
+		ui.TextInput(e.address).Placeholder(v.tr(catHint)).Label(v.tr(catHint)).Style(searchStyle, flexible).Disabled(d.busy).OnChange(func() { d.result.Set(emptyString); verified.Set(emptyString) })
 		e.button(catVerifyRemote, func() {
+			d.result.Set(emptyString)
+			verified.Set(emptyString)
 			name := e.address.Peek()
 			d.run(func(ctx context.Context) (func(), error) {
 				result, err := v.app.CheckPublication(ctx, name, p)
@@ -776,16 +856,10 @@ func (e *catalogEditor) confirm() {
 				return func() {
 					d.result.Set(fmt.Sprintf(v.tr(catPublished)(), result.Revision))
 					e.address.Set(result.Repository())
+					verified.Set(result.Repository())
 				}, nil
 			})
 		})
-		e.button(catCopySource, func() {
-			name, err := github.CatalogName(e.address.Peek())
-			if err != nil {
-				d.problem.Set(catInvalid)
-				return
-			}
-			v.window.WriteClipboard(sourceURL + name)
-		})
+		ui.Button(v.tr(catCopySource)).Style(controlStyle).Disabled(func() bool { return d.busy.Get() || verified.Get() == emptyString }).OnClick(func() { v.window.WriteClipboard(sourceURL + verified.Peek()) })
 	})
 }

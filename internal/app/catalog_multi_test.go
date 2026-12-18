@@ -3,20 +3,24 @@ package app
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/lifei6671/github-downloader/internal/catalog"
-	"github.com/lifei6671/github-downloader/internal/github"
-	"github.com/lifei6671/github-downloader/internal/store"
 	"io"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/store"
 )
 
 const (
@@ -205,5 +209,190 @@ func TestCatalogBatches(t *testing.T) {
 		if got.Added != n-store.MaxImportBatch || got.Skipped != store.MaxImportBatch {
 			t.Fatal(got)
 		}
+	}
+}
+
+const (
+	pressureLog   = "sources=%d packages=%d index=%s first=%s switch=%s peak_alloc_bytes=%d"
+	sourceBudget  = 60
+	sourceReserve = 15
+)
+
+func TestCatalogPressure(t *testing.T) {
+	a, r, _ := setupCatalog(t)
+	defer a.Close()
+	ctx := t.Context()
+	s, e := a.Store.CatalogSource(ctx)
+	mustCatalog(t, e)
+	c := manyPackages(t, r.data, catalog.MaxPackages)
+	c.Revision++
+	s.Revision = c.Revision
+	body, e := json.Marshal(c)
+	mustCatalog(t, e)
+	s.Snapshot = body
+	s.Hash = catalog.Digest(body)
+	rows, e := indexSource(c)
+	mustCatalog(t, e)
+	var peak uint64
+	measure := func() { var m runtime.MemStats; runtime.ReadMemStats(&m); peak = max(peak, m.Alloc) }
+	start := time.Now()
+	for n := range store.MaxCatalogSources {
+		if n > firstIndex {
+			s.ID = unsetID
+			s.RepoID++
+		}
+		mustCatalog(t, a.Store.ReplaceCatalog(ctx, s, rows))
+		measure()
+	}
+	index := time.Since(start)
+	list, e := a.Store.CatalogSources(ctx)
+	mustCatalog(t, e)
+	if len(list) != store.MaxCatalogSources {
+		t.Fatal(len(list))
+	}
+	var first, slowest time.Duration
+	for n, source := range list {
+		start = time.Now()
+		view, e := a.CatalogView(ctx, source.ID)
+		mustCatalog(t, e)
+		elapsed := time.Since(start)
+		measure()
+		if n == firstIndex {
+			first = elapsed
+		} else {
+			slowest = max(slowest, elapsed)
+		}
+		if len(view.Items) != catalog.MaxPackages {
+			t.Fatal(len(view.Items))
+		}
+	}
+	if r.calls.Load() != sourceRequests {
+		t.Fatal(r.calls.Load())
+	}
+	t.Logf(pressureLog, len(list), len(rows), index, first, slowest, peak)
+}
+
+type catalogQuota struct {
+	parent    *catalogHTTP
+	remaining int
+}
+
+func (q *catalogQuota) Do(req *http.Request) (*http.Response, error) {
+	if q.remaining == sourceReserve {
+		return nil, network.ErrBackgroundBudget
+	}
+	q.remaining--
+	return q.parent.Do(req)
+}
+
+const (
+	quotaPrefix = `"id":`
+	quotaLog    = "first=%d reserved=%d second=%d final=%d"
+)
+
+func TestCatalogQuotaWindows(t *testing.T) {
+	a, r, _ := setupCatalog(t)
+	defer a.Close()
+	ctx := t.Context()
+	base, e := a.Store.CatalogSource(ctx)
+	mustCatalog(t, e)
+	source := base
+	for n := singleItem; n < store.MaxCatalogSources; n++ {
+		source.ID = unsetID
+		source.RepoID++
+		mustCatalog(t, a.Store.ReplaceCatalog(ctx, source, nil))
+	}
+	now := base.Due.Add(time.Hour)
+	a.catalog.now = func() time.Time { return now }
+	a.prefs.value.Library.Auto = true
+	q := &catalogQuota{remaining: sourceBudget, parent: r}
+	a.catalog.reader = q
+	r.sha = nextHashChar
+	run := func() int {
+		completed := emptyCount
+		for range store.MaxCatalogSources {
+			next, e := a.Store.NextCatalog(ctx, now)
+			if errors.Is(e, sql.ErrNoRows) {
+				break
+			}
+			mustCatalog(t, e)
+			r.parent = strings.ReplaceAll(sampleParent, catalogFirstRepo, quotaPrefix+strconv.FormatInt(next.RepoID, catalogBase))
+			e = a.RefreshCatalog(ctx, false)
+			if errors.Is(e, network.ErrBackgroundBudget) {
+				break
+			}
+			mustCatalog(t, e)
+			completed++
+		}
+		return completed
+	}
+	first := run()
+	if q.remaining != sourceReserve || first != (sourceBudget-sourceReserve)/sourceRequests {
+		t.Fatal(first, q.remaining)
+	}
+	q.remaining = sourceBudget
+	now = now.Add(time.Hour)
+	second := run()
+	if first+second != store.MaxCatalogSources || q.remaining < sourceReserve {
+		t.Fatal(first, second)
+	}
+	list, e := a.Store.CatalogSources(ctx)
+	mustCatalog(t, e)
+	for _, s := range list {
+		if s.Commit != strings.Repeat(nextHashChar, shaLength) || !s.Due.After(now) {
+			t.Fatal(s.ID)
+		}
+	}
+	t.Logf(quotaLog, first, sourceReserve, second, q.remaining)
+}
+
+func TestMultiSourceIsolation(t *testing.T) {
+	a, r, root := setupCatalog(t)
+	defer a.Close()
+	ctx := t.Context()
+	first, e := a.CatalogView(ctx)
+	mustCatalog(t, e)
+	c, e := catalog.Read(bytes.NewReader(r.data))
+	mustCatalog(t, e)
+	p := &c.Packages[firstIndex]
+	p.Policy = catalog.Policy{Mode: catalog.Pinned, ID: editorRelease, Tag: oldTag}
+	c.Display[firstIndex].Release.Tag = oldTag
+	p.Profiles[firstIndex].Rules[firstIndex].Include = []string{authorChanged}
+	body, e := json.Marshal(c)
+	mustCatalog(t, e)
+	file := filepath.Join(root, catalogLocalFile)
+	mustCatalog(t, os.WriteFile(file, body, catalogLocalMode))
+	preview, e := a.PreviewFile(ctx, file, unsetID)
+	mustCatalog(t, e)
+	mustCatalog(t, a.ConfirmCatalog(ctx, preview))
+	rows, e := a.CompareCatalog(ctx, p.ID)
+	mustCatalog(t, e)
+	if len(rows) != joined || rows[firstIndex].Item.Package.Policy.Mode != catalog.Latest || rows[joined-singleItem].Item.Display.Release.Tag != oldTag || rows[firstIndex].Item.Package.Hash() == p.Hash() {
+		t.Fatal(rows)
+	}
+	a.GitHub.HTTP = &interactiveHTTP{catalogParent, catalogRelease, catalogAssets}
+	firstPick := first.Items[firstIndex].Package
+	sel := map[string]string{firstPick.ID: firstPick.Hash()}
+	batch, e := a.PreviewImport(ctx, first.Binding.ID, sel, unsetID)
+	mustCatalog(t, e)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, e = a.CommitImport(canceled, batch); !errors.Is(e, context.Canceled) {
+		t.Fatal(e)
+	}
+	if got, e := a.CommitImport(ctx, batch); e != nil || got.Added != singleItem {
+		t.Fatal(got, e)
+	}
+	local := rows[joined-singleItem].Source
+	next, e := a.PreviewImport(ctx, local.ID, map[string]string{p.ID: p.Hash()}, unsetID)
+	mustCatalog(t, e)
+	if len(next.Existing) != singleItem {
+		t.Fatal(next)
+	}
+	mustCatalog(t, a.ChangeCatalog(ctx, first.Binding, true))
+	kept, e := a.CatalogView(ctx, local.ID)
+	mustCatalog(t, e)
+	if !kept.Items[firstIndex].Verified || kept.Items[firstIndex].Package.Hash() != p.Hash() {
+		t.Fatal(kept)
 	}
 }

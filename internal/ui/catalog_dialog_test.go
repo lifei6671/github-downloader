@@ -123,7 +123,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if d.preview.Peek() == nil {
 		t.Fatal(catLocalFile, d.problem.Peek())
 	}
-	hit(catLocalFile)
+	hit(catLocalImport)
 	if d.view.Peek() == nil || !d.view.Peek().Binding.Local || d.query.Peek() != emptyString {
 		t.Fatal(catLocalCopy, d.problem.Peek())
 	}
@@ -157,6 +157,17 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		t.Fatal(err, d.problem.Peek())
 	}
 	hit(catBack)
+	apptest.AnswerSave(path)
+	hit(catExportFull)
+	if d.author.Peek().plan == nil || !d.author.Peek().plan.Overwrite() {
+		t.Fatal(catOverwrite, d.problem.Peek())
+	}
+	hit(catBack)
+	apptest.AnswerSave(filepath.Dir(path))
+	hit(catExportFull)
+	if d.author.Peek().plan != nil || d.problem.Peek() == emptyString {
+		t.Fatal(catWriteFailed)
+	}
 	hit(catBack)
 	hit(catBack)
 	click(t, tt, p.Name)

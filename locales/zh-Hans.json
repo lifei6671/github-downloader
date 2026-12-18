@@ -1,4 +1,11 @@
 {
+  "catalog_shareSelected": "另存所选为新源",
+  "catalog_verifyItems": "以下条目需要处理",
+  "catalog_restoreWrite": "上次导出未完成，请用原始内容重新导出",
+  "catalog_targetChanged": "目标或目录已变化，请重新预览",
+  "catalog_writeFailed": "无法写入所选位置，请另存",
+  "catalog_localImport": "确认导入",
+  "catalog_shareAddress": "复制源地址",
   "catalog_removeCategory": "移除分类",
   "catalog_removeRule": "移除",
   "catalog_latestStable": "最新正式版",

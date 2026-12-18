@@ -155,3 +155,13 @@ const (
 	catShareCopy      = "catalog_shareCopy"
 	catCurrentVersion = "catalog_currentVersion"
 )
+
+const (
+	catShareSelected = "catalog_shareSelected"
+	catVerifyItems   = "catalog_verifyItems"
+	catRestoreWrite  = "catalog_restoreWrite"
+	catTargetChanged = "catalog_targetChanged"
+	catWriteFailed   = "catalog_writeFailed"
+	catLocalImport   = "catalog_localImport"
+	catShareAddress  = "catalog_shareAddress"
+)

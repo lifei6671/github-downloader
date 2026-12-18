@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +20,16 @@ type AuthorDraft struct {
 }
 
 func NewDraft(tree catalog.Tree) AuthorDraft {
+	// The protocol tree contains only JSON primitives. Drafts must own all
+	// nested rules, groups and locks independently of a subscribed snapshot.
+	raw, err := json.Marshal(tree)
+	if err != nil {
+		panic(err)
+	}
+	tree = catalog.Tree{}
+	if err = json.Unmarshal(raw, &tree); err != nil {
+		panic(err)
+	}
 	tree.ID = uuid.NewString()
 	tree.Schema, tree.Match = catalog.SchemaVersion, catalog.MatchVersion
 	return AuthorDraft{Tree: tree}
@@ -109,14 +118,15 @@ const (
 )
 
 type ExportPlan struct {
-	Kind                   ExportKind
-	Path, Relative, Digest string
-	Revision               int32
-	Count                  int
-	Warning                bool
-	draft                  AuthorDraft
-	data                   []byte
-	previous               string
+	Kind                         ExportKind
+	Path, Relative, Digest       string
+	Revision                     int32
+	Count                        int
+	Warning                      bool
+	draft                        AuthorDraft
+	data                         []byte
+	previous                     string
+	target, targetUUID, baseline string
 }
 
 func (p ExportPlan) Overwrite() bool { return p.previous != emptyString }
@@ -153,6 +163,9 @@ func (a *App) PlanExport(ctx context.Context, record store.Draft, kind ExportKin
 			if n < emptyCount {
 				return p, catalog.ErrInvalid
 			}
+			p.target = target
+			p.targetUUID = base.ID
+			p.baseline = base.Fingerprint()
 			item := t.Packages[n]
 			p.Relative = item.SubmissionPath()
 			p.Count = singleItem
@@ -167,12 +180,7 @@ func (a *App) PlanExport(ctx context.Context, record store.Draft, kind ExportKin
 			if e != nil || r.Digest != catalog.Digest(r.Snapshot) {
 				return p, ErrCatalogRevision
 			}
-			before, _ := json.Marshal(catalog.Tree{Source: prior.Source, Packages: prior.Packages})
-			sorted := t
-			sorted.Packages = append([]catalog.Package{}, t.Packages...)
-			slices.SortFunc(sorted.Packages, func(a, b catalog.Package) int { return strings.Compare(a.ID, b.ID) })
-			after, _ := json.Marshal(sorted)
-			if bytes.Equal(before, after) {
+			if (catalog.Tree{Source: prior.Source, Packages: prior.Packages}).Fingerprint() == t.Fingerprint() {
 				p.data = r.Snapshot
 			}
 		}
@@ -233,6 +241,13 @@ func (a *App) PublishDraft(ctx context.Context, p ExportPlan) error {
 		return p.draft.Tree.ExportDirectory(ctx, p.Path)
 	}
 	if p.Kind == Submission {
+		base, err := catalog.ReadTree(p.target)
+		if err != nil {
+			return err
+		}
+		if base.Fingerprint() != p.baseline {
+			return store.ErrCatalogStale
+		}
 		return catalog.Publish(ctx, p.Path, p.data, p.previous)
 	}
 	if p.Kind != Complete {
@@ -267,12 +282,15 @@ func (a *App) CheckPublication(ctx context.Context, repo string, p ExportPlan) (
 	} else {
 		wanted := p.draft.Tree.Packages
 		if p.Kind == Submission {
+			if fetched.Source.ID != p.targetUUID {
+				return fetched, ErrCatalogRevision
+			}
 			item, e := catalog.ParsePackage(p.data)
 			if e != nil {
 				return fetched, e
 			}
 			wanted = []catalog.Package{item}
-		} else if fetched.Source.ID != p.draft.Tree.ID {
+		} else if (catalog.Tree{Source: fetched.Source, Packages: fetched.Packages}).Fingerprint() != p.draft.Tree.Fingerprint() {
 			return fetched, ErrCatalogRevision
 		}
 		got := map[string]string{}

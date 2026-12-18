@@ -1,4 +1,11 @@
 {
+  "catalog_shareSelected": "Save selection as catalog",
+  "catalog_verifyItems": "Review these packages",
+  "catalog_restoreWrite": "Retry the interrupted export with the original snapshot",
+  "catalog_targetChanged": "Destination changed. Preview again.",
+  "catalog_writeFailed": "Cannot write here. Choose another location.",
+  "catalog_localImport": "Import",
+  "catalog_shareAddress": "Copy source URL",
   "catalog_removeCategory": "Remove category",
   "catalog_removeRule": "Remove",
   "catalog_latestStable": "Latest stable",

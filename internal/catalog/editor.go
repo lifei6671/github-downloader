@@ -2,9 +2,10 @@ package catalog
 
 import (
 	"context"
+	"slices"
+
 	"github.com/lifei6671/github-downloader/internal/assetmatch"
 	"github.com/lifei6671/github-downloader/internal/github"
-	"slices"
 )
 
 const historyExamples = 3

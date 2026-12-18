@@ -71,15 +71,16 @@ type CatalogView struct {
 }
 
 type catalogSync struct {
-	export  sync.Mutex
-	changes atomic.Uint64
-	epoch   uint64
-	mu      sync.Mutex
-	runs    map[int64]*catalogRun
-	closed  bool
-	wg      sync.WaitGroup
-	now     func() time.Time
-	reader  github.HTTPDoer
+	export      sync.Mutex
+	maintenance sync.Mutex
+	changes     atomic.Uint64
+	epoch       uint64
+	mu          sync.Mutex
+	runs        map[int64]*catalogRun
+	closed      bool
+	wg          sync.WaitGroup
+	now         func() time.Time
+	reader      github.HTTPDoer
 }
 type catalogRun struct {
 	id, generation int64
@@ -249,6 +250,16 @@ func (a *App) PreviewFile(ctx context.Context, path string, target int64) (Catal
 	}
 	if e != nil {
 		return p, e
+	}
+	list, err := a.Store.CatalogSources(ctx)
+	if err != nil {
+		return CatalogPreview{}, err
+	}
+	for _, src := range list {
+		if src.Local && src.Hash == p.Digest && src.ID != target {
+			p.ExistingID = src.ID
+			break
+		}
 	}
 	p.binding.Name = p.Source.Name
 	p.epoch = epoch
@@ -459,8 +470,11 @@ func (a *App) closeCatalog() {
 	a.catalog.wg.Wait()
 }
 func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) error {
-	if !manual && !a.Preferences().Library.Auto {
-		return nil
+	if !manual {
+		if !a.Preferences().Library.Auto || !a.catalog.maintenance.TryLock() {
+			return nil
+		}
+		defer a.catalog.maintenance.Unlock()
 	}
 	var s store.CatalogSource
 	var e error
