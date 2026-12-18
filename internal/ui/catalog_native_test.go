@@ -22,12 +22,13 @@ import (
 )
 
 const (
-	nativeDelay = 400 * time.Millisecond
-	nativeItem  = "item"
-	nativeList  = "list"
-	nativeFile  = "catalog-%s-%s-%s.png"
-	nativeMode  = 0600
-	nativeError = 1
+	nativeDelay  = 400 * time.Millisecond
+	nativeSystem = "system"
+	nativeItem   = "item"
+	nativeList   = "list"
+	nativeFile   = "catalog-%s-%s-%s.png"
+	nativeMode   = 0600
+	nativeError  = 1
 )
 
 func TestMain(m *testing.M) {
@@ -52,7 +53,7 @@ func TestNativeCatalogWindow(t *testing.T) {
 	}
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		dark := lang == languageEnglish
-		for _, screen := range []string{nativeList, nativeItem, catDrafts, catRuleDefault, catEmpty, catLimited, catUpgrade, catIdentity, catRetained, catLoading, catAmbiguous, catNoMatch} {
+		for _, screen := range []string{nativeList, nativeSystem, nativeItem, catDrafts, catRuleDefault, catEmpty, catLimited, catUpgrade, catIdentity, catRetained, catLoading, catAmbiguous, catNoMatch} {
 			opts := mainWindowOptions(lang, false, false)
 			opts.StateKey = emptyString
 			if dark {
@@ -60,6 +61,10 @@ func TestNativeCatalogWindow(t *testing.T) {
 			}
 			opts.Content = ui.View(func() {
 				v := renderFixture(dark)
+				if screen == nativeSystem {
+					mygo.Theme.SetSource(mygo.ThemeSystem)
+					ui.Current().SetThemes(v.light, v.dark)
+				}
 				ui.Current().Post(func() {
 					v.language.Set(lang)
 					v.page.Set(pageLibrary)

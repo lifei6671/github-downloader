@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,21 +22,25 @@ import (
 )
 
 const (
-	catalogUnicode  = "清单.json"
-	fixtureRepo     = `{"id":123456,"private":false,"full_name":"example-owner/example-app"}`
-	fixtureTag      = `{"id":234567,"tag_name":"v1.2.3","published_at":"2026-12-14T10:00:00Z"}`
-	fixtureTagName  = "v1.2.3"
-	fixtureReleases = "[" + fixtureTag + "]"
-	fixtureBinary   = "windows-x64.zip"
-	fixtureFiles    = `[{"id":345678,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.3/windows-x64.zip"}]`
-	fixtureBytes    = "x"
-	fixtureRoot     = "/repos/example-owner/example-app"
-	fixtureHistory  = fixtureRoot + "/releases"
-	fixtureLatest   = fixtureHistory + "/latest"
-	fixtureSingle   = fixtureHistory + "/234567"
-	fixtureAssets   = fixtureSingle + "/assets"
-	fixtureSourceID = 12
-	fixtureOwnerID  = 13
+	catalogReadOnly    = 0o400
+	catalogWritable    = 0o600
+	catalogLockedDir   = 0o500
+	catalogWritableDir = 0o700
+	catalogUnicode     = "清单.json"
+	fixtureRepo        = `{"id":123456,"private":false,"full_name":"example-owner/example-app"}`
+	fixtureTag         = `{"id":234567,"tag_name":"v1.2.3","published_at":"2026-12-14T10:00:00Z"}`
+	fixtureTagName     = "v1.2.3"
+	fixtureReleases    = "[" + fixtureTag + "]"
+	fixtureBinary      = "windows-x64.zip"
+	fixtureFiles       = `[{"id":345678,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.3/windows-x64.zip"}]`
+	fixtureBytes       = "x"
+	fixtureRoot        = "/repos/example-owner/example-app"
+	fixtureHistory     = fixtureRoot + "/releases"
+	fixtureLatest      = fixtureHistory + "/latest"
+	fixtureSingle      = fixtureHistory + "/234567"
+	fixtureAssets      = fixtureSingle + "/assets"
+	fixtureSourceID    = 12
+	fixtureOwnerID     = 13
 )
 
 func TestMain(m *testing.M) { os.Exit(apptest.Run(m)) }
@@ -146,6 +151,34 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if d.author.Peek().plan != nil {
 		t.Fatal(catExportFull)
 	}
+	// Windows denies replacement of a read-only file. Unix checks the parent directory.
+	denied := filepath.Join(t.TempDir(), catalogUnicode)
+	if err = os.WriteFile(denied, []byte(fixtureBytes), catalogWritable); err != nil {
+		t.Fatal(err)
+	}
+	locked, mode, restore := filepath.Dir(denied), os.FileMode(catalogLockedDir), os.FileMode(catalogWritableDir)
+	if runtime.GOOS == systemWindows {
+		locked, mode, restore = denied, catalogReadOnly, catalogWritable
+	}
+	if err = os.Chmod(locked, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(locked, restore); err != nil {
+			t.Error(err)
+		}
+	})
+	apptest.AnswerSave(denied)
+	hit(catExportFull)
+	prior := d.author.Peek().plan
+	if prior == nil || !prior.Overwrite() {
+		t.Fatal(catOverwrite, d.problem.Peek())
+	}
+	hit(catOverwrite)
+	original, err := os.ReadFile(denied)
+	if err != nil || string(original) != fixtureBytes || d.problem.Peek() != catWriteFailed || string(d.author.Peek().draft.Record.Pending) != prior.Content() {
+		t.Fatal(catWriteFailed, err, d.problem.Peek())
+	}
 	path := filepath.Join(t.TempDir(), catalogUnicode)
 	apptest.AnswerSave(path)
 	hit(catExportFull)
@@ -153,6 +186,9 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		t.Fatal(catExportFull, d.problem.Peek())
 	}
 	hit(catConfirmExport)
+	if digest, err := catalog.ExistingDigest(path); err != nil || digest != prior.Digest {
+		t.Fatal(catRestoreWrite, err)
+	}
 	if _, err = catalog.InspectFile(path); err != nil {
 		t.Fatal(err, d.problem.Peek())
 	}
