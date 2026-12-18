@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15
 - 修订：2026-12-17，主仓库编译独立 Registry CLI，元数据仓库按固定版本校验并运行。见[第 10 节](#10-接入现有工程)和 [D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md)。
-- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已在开发分支验收通过，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。[D4 自动发现与投稿实施计划](2026-12-18-package-distribution-d4-plan.md)已拆分，待实施。D5 保留为后续设计。
+- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已验收通过并合入主线，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。[D4 自动发现与投稿实施计划](2026-12-18-package-distribution-d4-plan.md)已完成两条受限投稿的人工拒绝、合并发布和读者验收。D4-22 仍待真实定时只读运行，长期定时投稿未启用。D5 保留为后续设计。
 - 目标仓库：[github-downloader](https://github.com/lifei6671/github-downloader)（桌面客户端、内部解析与工具构建）和 [github-downloader-registry](https://github.com/lifei6671/github-downloader-registry)（元数据、工作流与目录发布）
 - 技术栈：Go、MyGo 原生 UI、SQLite、现有 GitHub 网络服务及下载引擎
 
@@ -354,7 +354,7 @@ schema_version 与 match_version 采用整数版本而非应用版本字符串�
 | latest + stable | [官方版本查询](../internal/github/library.go)、[订阅扫描](../internal/app/subscription_pages.go) | 采用官方 latest 正式版，排除草稿和预发布。不能用最高版本号、最大 ID 或最晚发布时间替代 |
 | latest + include_prerelease | [版本列表](../internal/github/release_list.go)、[订阅扫描](../internal/app/subscription_pages.go) | 按 GitHub 原始顺序取首个有效非草稿版本。本页无候选且有合法下一页才继续，找到即停。上游查询不全不能冒充没有版本，附件不匹配不回溯旧版 |
 | pinned | [指定 Release 和身份核验](../internal/github/subscription.go) | 按 release_id 查询并核对原始 tag，拒绝草稿、私有仓库和被替换的资源。不能回退到 latest |
-| 标签比较 | [应用库 Schedule.Version](../internal/library/library.go#L124) | 保留原始 tag，仅比较时按现有方式规整小写 v 前缀并调用项目已用的 golang.org/x/mod/semver。用户下载历史、是否有更新等结论仅由客户端判断 |
+| 标签比较 | [应用库 Schedule.Version](../internal/library/library.go#L125) | 保留原始 tag，仅比较时按现有方式规整小写 v 前缀并调用项目已用的 golang.org/x/mod/semver。用户下载历史、是否有更新等结论仅由客户端判断 |
 | 文件特征与匹配 | [ParseFeatures](../internal/assetmatch/features.go#L109)、[MatchSubscription](../internal/assetmatch/preview.go#L90) | 原始文件名与真实 tag 共同参与识别。按现有顺序识别完整标签、去 v 的版本段和点分数字，再处理平台、架构、构建及模板。完整附件分页后才给出最终命中和歧义 |
 
 上游版本选择、版本大小比较和文件名里的版本提取各有用途。第 4.3 节新增的区间只决定用哪组附件规则，不改变上述行为。应用库用于轻量检查的网页线索不能证明附件列表完整。
@@ -875,7 +875,7 @@ README 和仓库简介按不可信资料处理，模型不得调用工具、跟�
 
 ### 6.1 添加软件源
 
-**D2 交付范围**　同一客户端只绑定一个远程源，选择项目源或填写地址，预览后确认。更换来源须先显式移除。D3 已在开发分支接入以下多源并列、本地文件导入与草稿编辑。项目源当前用于公开测试。
+**D2 交付范围**　同一客户端只绑定一个远程源，选择项目源或填写地址，预览后确认。更换来源须先显式移除。D3 已在 v0.4.2 接入以下多源并列、本地文件导入与草稿编辑。项目源当前用于公开测试。
 
 1. 用户显式打开添加软件源，选择项目源或输入并校验 GitHub 仓库链接，客户端向官方 API 核实公开源仓库身份和规范名称。
 2. 按第 7.1 节核对 catalog 分支并按提交 SHA 抓取完整 catalog.json；限制传输体积、验证源身份及协议，收集目录摘要。不对目录中的每一项立即请求 Release 或下载任何附件。
