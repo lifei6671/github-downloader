@@ -21,6 +21,7 @@ import (
 )
 
 type catalogUI struct {
+	filter        *ui.Signal[catalogFilter]
 	author        *ui.Signal[*catalogEditor]
 	sources       []store.CatalogSource
 	states        map[int64]catalogPage
@@ -45,7 +46,7 @@ type catalogUI struct {
 }
 
 func (v *desktopShell) libraryViews() {
-	d := &catalogUI{author: ui.NewSignal[*catalogEditor](nil), v: v, states: map[int64]catalogPage{}, selected: ui.NewSignalFunc(map[string]string{}, nil), batch: ui.NewSignal[*app.CatalogImport](nil), target: ui.NewSignal(int64(uncategorizedID)), result: ui.NewSignal(emptyString), open: ui.NewSignal(false), busy: ui.NewSignal(false), remove: ui.NewSignal(false),
+	d := &catalogUI{filter: ui.NewSignal(anyCatalogApp), author: ui.NewSignal[*catalogEditor](nil), v: v, states: map[int64]catalogPage{}, selected: ui.NewSignalFunc(map[string]string{}, nil), batch: ui.NewSignal[*app.CatalogImport](nil), target: ui.NewSignal(int64(uncategorizedID)), result: ui.NewSignal(emptyString), open: ui.NewSignal(false), busy: ui.NewSignal(false), remove: ui.NewSignal(false),
 		query: ui.NewSignal(emptyString), category: ui.NewSignal(emptyString), platform: ui.NewSignal(emptyString), address: ui.NewSignal(emptyString), problem: ui.NewSignal(emptyString),
 		view: ui.NewSignal[*app.CatalogView](nil), preview: ui.NewSignal[*app.CatalogPreview](nil), item: ui.NewSignal[*app.CatalogItem](nil)}
 	v.catalog = d
@@ -150,6 +151,7 @@ func (d *catalogUI) run(fn func(context.Context) (func(), error)) {
 }
 func (d *catalogUI) reload(action func(context.Context) error) {
 	a := d.v.app
+	before := d.view.Peek()
 	previous := d.problem.Peek()
 	current := d.current
 	preview := d.preview.Peek()
@@ -190,8 +192,27 @@ func (d *catalogUI) reload(action func(context.Context) error) {
 				}
 			}, readErr
 		}
+		changed := before != nil && before.Binding.ID == view.Binding.ID && before.Binding.Hash != view.Binding.Hash
+		var delta catalog.Delta
+		if changed {
+			snapshot := func(v *app.CatalogView) catalog.Catalog {
+				c := catalog.Catalog{Source: v.Source}
+				for _, item := range v.Items {
+					c.Packages = append(c.Packages, item.Package)
+					c.Display = append(c.Display, item.Display)
+				}
+				return c
+			}
+			delta, readErr = catalog.Diff(snapshot(before), snapshot(&view))
+			if readErr != nil {
+				return nil, readErr
+			}
+		}
 		return func() {
 			d.sources = list
+			if changed {
+				d.result.Set(fmt.Sprintf(d.v.tr(catSourceDiff)(), len(delta.Definitions), len(delta.Displays), len(delta.Removed)))
+			}
 			if preview != nil && err != nil {
 				return
 			}
@@ -423,9 +444,24 @@ func (d *catalogUI) browse() {
 		})
 		rows := ui.NewMemoFunc(func() []*app.CatalogItem {
 			var items []*app.CatalogItem
+			filter := d.filter.Get()
+			added := map[string]bool{}
+			if filter != anyCatalogApp {
+				for _, card := range v.cards.Get() {
+					if card.RepositoryID > unsetID {
+						added[fmt.Sprint(card.RepositoryID)] = len(card.History) > emptyCount
+					}
+				}
+			}
 			if view := d.view.Get(); view != nil {
 				for i := range view.Items {
 					item := &view.Items[i]
+					if filter != anyCatalogApp {
+						downloaded, exists := added[item.Package.Repository.ID]
+						if !item.Verified || filter == downloadedApp && !downloaded || filter == collectedApp && !exists || filter == missingApp && exists {
+							continue
+						}
+					}
 					if item.Matches(d.query.Get(), d.category.Get(), catalog.Platform(d.platform.Get())) {
 						items = append(items, item)
 					}

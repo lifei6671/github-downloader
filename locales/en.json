@@ -1,4 +1,8 @@
 {
+  "catalog_seenApps": "Library",
+  "catalog_historyApps": "Downloaded",
+  "catalog_libraryApps": "In library",
+  "catalog_pendingApps": "Not added",
   "catalog_shareSelected": "Save selection as catalog",
   "catalog_verifyItems": "Review these packages",
   "catalog_restoreWrite": "Retry the interrupted export with the original snapshot",

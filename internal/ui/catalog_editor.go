@@ -365,7 +365,13 @@ func (e *catalogEditor) overview() {
 		line(func() {
 			pick := ui.NewSignal(e.selected[item.ID])
 			ui.Checkbox(pick, emptyString).Label(item.ID).Disabled(e.d.busy).OnChange(func() { e.selected[item.ID] = pick.Peek() })
-			ui.Button(item.Name+tripleSpace+item.Repository.Owner+pathSlash+item.Repository.Name).Style(quietButtonStyle, flexible).Disabled(e.d.busy).OnClick(func() { e.active = item.ID; e.resetSamples(); e.redraw() })
+			repo := item.Repository.Owner + pathSlash + item.Repository.Name
+			ui.Button(emptyString).Label(item.Name+tripleSpace+repo).Style(quietButtonStyle, flexible, s.MinWidth(dip0)).Disabled(e.d.busy).OnClick(func() { e.active = item.ID; e.resetSamples(); e.redraw() }).Children(func() {
+				ui.Column().Style(flexible, s.Gap(dip2), s.Align(s.Start)).Children(func() {
+					ui.Text(item.Name).Style(labelStyle, s.SingleLine(true)).TooltipTruncated()
+					ui.Text(repo).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+				})
+			})
 			e.button(catExportOne, func() {
 				copy := e.draft.Subset(map[string]bool{item.ID: true})
 				copy.Tree.Name = item.Name
@@ -769,7 +775,10 @@ func (e *catalogEditor) confirm() {
 	p := *e.plan
 	pRecord := e.draft.Record
 	ui.Text(p.Path).Style(headingStyle)
-	ui.Text(fmt.Sprintf(v.tr(catSummary)(), p.Revision, p.Count) + tripleSpace + p.Digest).Style(captionStyle)
+	if p.Kind == app.Complete {
+		ui.Text(fmt.Sprintf(v.tr(catSummary)(), p.Revision, p.Count)).Style(captionStyle)
+	}
+	ui.Text(p.Digest).Style(captionStyle).TooltipTruncated()
 	if p.Relative != emptyString {
 		ui.Text(p.Relative).Style(labelStyle)
 	}

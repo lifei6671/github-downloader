@@ -165,3 +165,10 @@ const (
 	catLocalImport   = "catalog_localImport"
 	catShareAddress  = "catalog_shareAddress"
 )
+
+const (
+	catSeenApps    = "catalog_seenApps"
+	catHistoryApps = "catalog_historyApps"
+	catLibraryApps = "catalog_libraryApps"
+	catPendingApps = "catalog_pendingApps"
+)

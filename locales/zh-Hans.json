@@ -1,4 +1,8 @@
 {
+  "catalog_seenApps": "收录状态",
+  "catalog_historyApps": "已下载",
+  "catalog_libraryApps": "已收录",
+  "catalog_pendingApps": "未收录",
   "catalog_shareSelected": "另存所选为新源",
   "catalog_verifyItems": "以下条目需要处理",
   "catalog_restoreWrite": "上次导出未完成，请用原始内容重新导出",

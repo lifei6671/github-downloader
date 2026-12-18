@@ -14,7 +14,17 @@ import (
 	"github.com/lifei6671/github-downloader/internal/catalog"
 )
 
+type catalogFilter string
+
+const (
+	anyCatalogApp catalogFilter = catSeenApps
+	downloadedApp catalogFilter = catHistoryApps
+	collectedApp  catalogFilter = catLibraryApps
+	missingApp    catalogFilter = catPendingApps
+)
+
 type catalogPage struct {
+	filter                          catalogFilter
 	query, category, platform, item string
 	selected                        map[string]string
 	first                           int
@@ -47,7 +57,7 @@ func (d *catalogUI) remember() {
 	if d.view.Peek() == nil {
 		return
 	}
-	state := catalogPage{query: d.query.Peek(), category: d.category.Peek(), platform: d.platform.Peek(), selected: d.selected.Peek()}
+	state := catalogPage{filter: d.filter.Peek(), query: d.query.Peek(), category: d.category.Peek(), platform: d.platform.Peek(), selected: d.selected.Peek()}
 	if d.scroll != nil {
 		state.first = d.scroll()
 	}
@@ -90,6 +100,10 @@ func (d *catalogUI) applyPage(id int64, view *app.CatalogView) {
 		d.query.Set(state.query)
 		d.category.Set(state.category)
 		d.platform.Set(state.platform)
+		if state.filter == emptyString {
+			state.filter = anyCatalogApp
+		}
+		d.filter.Set(state.filter)
 	}
 	picks := map[string]string{}
 	for n, i := range view.Items {
@@ -139,6 +153,11 @@ func (d *catalogUI) toggle(p catalog.Package, on bool) {
 func (d *catalogUI) selectionBar(rows func() []*app.CatalogItem) {
 	v := d.v
 	line(func() {
+		v.categories.menuButton(func() string { return v.tr(string(d.filter.Get()))() }, ui.NewSignal(false), func(m *ui.MenuParts) {
+			for _, k := range []catalogFilter{anyCatalogApp, collectedApp, downloadedApp, missingApp} {
+				menuAction(m, v.tr(string(k))(), iconApps2).OnClick(func() { d.filter.Set(k) })
+			}
+		}).Disabled(d.busy)
 		ui.Button(v.tr(catPickAll)).Style(controlStyle).Disabled(d.busy).OnClick(func() {
 			picks := maps.Clone(d.selected.Peek())
 			for _, i := range rows() {
