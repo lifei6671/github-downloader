@@ -1,6 +1,6 @@
 # 软件源 D5 维护与信任实施计划
 
-创建于 2026-12-18。**实施中，主线 26/32 项通过。** 可选签名单独评审，尚未启用。依据[分发技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，承接 [D4 验收记录](2026-12-18-package-distribution-d4-plan.md#records)。
+创建于 2026-12-18。**实施中，主线 31/32 项通过。** 仅 D5-17 等待健康检查的真实定时事件，详见[调度观察与开关终态](#调度观察与开关终态)。 可选签名单独评审，尚未启用。依据[分发技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，承接 [D4 验收记录](2026-12-18-package-distribution-d4-plan.md#records)。
 
 D5 要让维护者回答三个问题。哪些已发布软件的下载规则失效了？哪些故障有足够证据提交一个小范围修复？人工合并后，原来的下载目标是否真的恢复了？先交付能独立停用的只读检查，再接入修复建议和人工审核。发布者签名另行决定。
 
@@ -225,31 +225,31 @@ D5 要让维护者回答三个问题。哪些已发布软件的下载规则失�
 <a id="joint"></a>
 ## 28～32 联合验收、停用与交付
 
-- [ ] **D5-28 验证真实拒绝和重复抑制**（源仓，前置 17、27）
+- [x] **D5-28 验证真实拒绝和重复抑制**（源仓，前置 27，独立源经授权与 17 分开验收）
 
   获单独授权后，选择限定测试源中已有且满足两次到期确认的动态模板。写入仅限一个数字 ID 和一条草稿，记录开关、剩余名额及发布前摘要。核对实际 App 作者、单文件差异和独立检查。由维护者决定是否关闭，之后进行正常和空缓存两次只读对账。
 
   **验收**　真实关闭后，相同规则和故障不会再次投稿，冷启动仍可解释抑制原因，已用名额不返还，发布目录无该变更。若维护者选择其他处置，按实际决定记录。无合适样本时可使用另行批准的隔离测试源，不故意破坏公开目录，也不把模拟拒绝记作真实验收。
 
-- [ ] **D5-29 验证人工合并、发布和独立恢复确认**（两仓，前置 17、27）
+- [x] **D5-29 验证人工合并、发布和独立恢复确认**（两仓，前置 27，独立源经授权与 17 分开验收）
 
   选另一项可证实故障或已发生实质变化的新指纹，独立核对授权范围和名额。维护者查看实际证据并明确批准对应 head 后才可合并。跟踪 master push 触发 publish.yml，记录发布前后提交、修订、包数、字节数、摘要及同期上游变化。下次独立健康检查重新获取官方事实。
 
   **验收**　审批前读者仍见旧定义。合并后仅有效差异产生新修订，同事实重跑无新增提交。发布失败保留前次快照，恢复不重复提交。只有新定义已发布且复查目标正确才标记恢复。无合适故障或未获批准时保留待验，不把 D4 新包发布算作修复发布。
 
-- [ ] **D5-30 验证桌面直显和既有用户选择**（主仓，前置 29）
+- [x] **D5-30 验证桌面直显和既有用户选择**（主仓，前置 29）
 
   在隔离数据目录用修复前后两版清单逐字段对照读者列表与详情。断网重启、搜索、筛选、多源切换，再以作者复核、读者主动预览和官方附件下载作正对照。模拟预览后包定义变更，检查正在下载的任务、历史、用户保存的订阅规则及自动下载开关。
 
   **验收**　读者浏览只使用已发布 display，上游请求、版本选择与附件匹配调用均为零，无额外下载任务。定义变化使相关未提交预览失效，已入队任务身份不变。源内修复不覆盖用户规则或开启自动下载。下载仍核验官方身份与可信摘要。维护报告不进入目录，不新增客户端后台巡检。
 
-- [ ] **D5-31 分别验证停用和回退**（两仓，前置 28～30）
+- [x] **D5-31 分别验证停用和回退**（两仓，前置 28～30）
 
   先关修复写入并核查在途作业、远端引用、PR 与名额，再停用修复调度和专用 App 访问。按授权单独关闭健康检查，不修改正常发布开关。演练状态丢失、工具不兼容、发布失败、错误规则和恢复启用。退锁先验证旧工具可读当前目录并停用依赖新命令的工作流，实际更换通过维护 PR。
 
   **验收**　停用后无新增投稿，D2 轮转、D3 手动维护、D4 只读发现和读者同步仍可用。错误规则经人工更正 PR 发布更高修订，不回退 catalog 引用。重新启用先只读对账，保留决定、名额和冷却，证据不足重新观察。分别记录演练环境、真实开关、凭据终态及残留 PR。
 
-- [ ] **D5-32 工程检查及交付复核**（两仓，前置 31）
+- [x] **D5-32 工程检查及交付复核**（两仓，前置 31）
 
   按[研发计划](2026-12-11-development-plan.md#6-工程门禁与发布)执行 gofmt、受影响包测试、`go vet ./...`、`go test ./...` 和支持环境的 `go test -race ./internal/... ./cmd/registry`。复核固定常量、错误分类、日志脱敏、依赖、桌面与两套 CLI 构建和三平台工具实物。源仓运行 `python3 -m unittest discover -s automation`、actionlint、策略和 Schema 正反例、无 Go 互验及权限测试。
 
@@ -320,16 +320,40 @@ D5 要让维护者回答三个问题。哪些已发布软件的下载规则失�
 
 ### 调度观察与开关终态
 
-D5-17 保留待验。2026-12-18 UTC 09:13～09:47 开启 HEALTH_ACTIVE，观察包含 UTC 09:17 的每日时段。截止 09:47 未查到 health-check.yml 的 schedule 事件，最后一次成功运行仍是手动的 50263871551。同期源仓可见的最后一次定时事件是 UTC 01:00 的普通发布，不能代替本项。隔离测试覆盖长冷却、跨日延迟、旧修订、500 次预算和上传失败。已关闭 HEALTH_ACTIVE 并回读 false。
+D5-17 单独验收。2026-12-18 UTC 09:13～09:47 开启 HEALTH_ACTIVE，观察包含 UTC 09:17 的每日时段。截止 09:47 未查到 health-check.yml 的 schedule 事件，最后一次成功运行仍是手动的 50263871551。同期源仓可见的最后一次定时事件是 UTC 01:00 的普通发布，不能代替本项。隔离测试覆盖长冷却、跨日延迟、旧修订、500 次预算和上传失败。已关闭 HEALTH_ACTIVE 并回读 false。
 
-CATALOG_ACTIVE 保持 true。DISCOVERY_ACTIVE 与 DISCOVERY_WRITE 均为 false，发现环境无密钥。未创建 repair-submission 环境，REPAIR_ACTIVE 和 REPAIR_WRITE 均未设置，repair-policy.json 保持 dry_run 和空名单。沿用基线暂停的 App，未申请令牌或更改保护规则。无开放 PR、无 bot/repair 分支或在途修复。保留 D4 已关闭和已合并两条发现分支。
+CATALOG_ACTIVE 保持 true。DISCOVERY_ACTIVE 与 DISCOVERY_WRITE 均为 false，发现环境无密钥。未创建 repair-submission 环境，REPAIR_ACTIVE 和 REPAIR_WRITE 均未设置，repair-policy.json 保持 dry_run 和空名单。正式源未申请投稿令牌或更改保护规则。独立源测试期间，App 在暂停状态下切换安装范围，结束后已还原并继续暂停。无开放 PR、无 bot/repair 分支或在途修复。保留 D4 已关闭和已合并两条发现分支。
 
-### 未完成的联合验收
+第二轮观察从 UTC 10:05 开始。[源仓维护 PR #16](https://github.com/lifei6671/github-downloader-registry/pull/16) 仅增加当日观测使用的 UTC 10、11 时第 23、43 分时段，沿用原工具锁、权限及到期策略。正常发布 [50273499917](https://github.com/lifei6671/github-downloader-registry/actions/runs/50273499917) 无有效变化。至 UTC 12:05 未收到健康检查定时事件，12:05:16 已关闭 HEALTH_ACTIVE 并回读 false。[恢复 PR #17](https://github.com/lifei6671/github-downloader-registry/pull/17) 通过[维护审核](https://github.com/lifei6671/github-downloader-registry/actions/runs/50286694121)并合入 `2ba4014`，目录树与 `4753b9d` 完全相同。两个只允许单包的检查按预期拒绝了工作流变更。恢复后的[正常发布](https://github.com/lifei6671/github-downloader-registry/actions/runs/50291748096)返回 unchanged，仍为修订 3。[手动只读发现](https://github.com/lifei6671/github-downloader-registry/actions/runs/50291992469)完成扫描和复核，模型和投稿均跳过。
 
-- D5-28、29 尚无满足双次到期确认和历史目标的故障。未恢复投稿 App，未创建修复分支或草稿，未占用本轮两条授权额度。当天 UTC 日共用额度受 D4 两条记录影响，只余一条。即便出现合格样本，拒绝或批准仍由维护者决定。
-- D5-30 已验证当前修订。Windows 隔离目录实际读取 32 包，上游请求和新增任务均为 0。断网重启无请求。20 源千包切换和隔离通过，浏览时版本选择、规则组和附件解析覆盖均为 0。作者复核和主动下载有正向覆盖，jq 1.8.2 的 Linux AMD64 附件实际经 302、200、206 从 65536 字节续传，文件共 2267912 字节，SHA-256 为 `b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f`。仍缺真实修复前后两版目录的用户任务与订阅对照。
-- D5-31 已在隔离环境验证状态丢失、工具不兼容、发布失败和 v0.4.2 退锁兼容。未实施线上退锁，未进行真实修复后更正及停写演练。
-- D5-32 本地 gofmt、go vet ./...、go test ./...、go test -race ./internal/... ./cmd/registry、桌面与两套 CLI 构建通过。新增 TestRepairRecheck 以受控官方响应验证从首次成功到双次故障、独立复验和附件替换失效。源仓 47 项 Python 测试、actionlint、工具交接正反例通过。尚缺前置联合验收。签名仅提交评审材料，不计入主线。
+第三轮在 UTC 12:06～12:47 临时开启 HEALTH_ACTIVE 与 HEALTH_LARGE，覆盖已有的 12:17 时段。UTC 12:47:48 关闭 HEALTH_ACTIVE 并移除 HEALTH_LARGE，已回读确认。至 UTC 12:48，三轮共六个时点均未收到 health-check.yml 的 schedule 事件，最后一次仍是手动 50263871551。D5-17 留空。后续在受控只读窗口取得真实首次运行后，核对事件、工具锁、恢复来源、修订和逐包到期覆盖再勾选。未启用长期健康检查或修复投稿。
+
+### 独立测试源与授权范围
+
+2026-12-18 经维护者授权，使用[独立公开测试源](https://github.com/lifei6671/github-downloader-registry-d5-test)模拟失效。仓库 ID `1501858042`，目录 ID `f48ed0a9-9bdb-4fe4-9c38-a5be90dd976c`。只包含模拟的 Editor，Windows AMD64 ZIP 内仅有 README.txt。测试源独立允许两条真实修复草稿，人工决定逐个绑定 head。测试投稿不使用正式源目录、访问权限或共享额度。
+
+测试基线 `ce1f38ec65c217dc9fa3a676f78fea16f6c289a7`。由于 v0.4.3 校验固定源地址，[隔离构建](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50273033725)从主仓 `22878cf` 仅替换 ProjectCatalog 常量，单独锁定 Linux 测试工具 SHA-256 `9bc2de10fc189cfce9fa2d1f57bcb0953e8ede71a45184f683892c57bf98a97b`。测试工具使用短期 Actions 产物，不替换正式工具或发布附件。仅独立源的手动检查可将上轮观测和到期时间前移 24 小时，保留真实网络冷却及服务端限制，每轮重新采集上游。以下双次确认均采用此测试时钟，真实经过时间不满 24 小时。
+
+| 阶段 | 独立源运行与证据 |
+| --- | --- |
+| [初始化](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50273761686) | catalog `21db4dd906ab74058dfff785266cd70684207085`，修订 1，1 包，1359 字节，SHA-256 `47066ca786f147a197bf7a4e569bde4df4b8f046a43d8524e05a06573e1a36e0` |
+| [成功基准](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50274071242) | v2.0 唯一目标为 `editor-2.0-windows-amd64.zip`，附件 ID 900496980 |
+| [首次异常](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50274272631)与[独立确认](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50274431913) | 三次检查各 7 个工具请求。v2.1 新增 debug ZIP，首次未确认，第二次相同故障才确认。指纹 `3a1f42e1878902fbacd48590964325c99b93faca23f46b2ce5cd4b682170cf98` |
+| [只读建议](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50274576485) | 仅增加 debug 排除词，v2.1 从 900517227、900517233 收窄为 900517233。v2.0、v1.9、v1.8 的目标不变，分别为 900496980、900496755、900496527。投稿作业跳过 |
+| [第一次投稿](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50283161791)与[独立检查](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50283695851) | App 仅授权本测试仓，令牌可见仓库数为 1。首次运行 50282763851 在复验时收到 403，未创建引用或草稿。冷却后重跑创建 [#1](https://github.com/lifei6671/github-downloader-registry-d5-test/pull/1)，作者 ID 370553769，head `e788b1915c24634a7a3bb1fd9f11be862ed8a114`。已停写、清空专用密钥并暂停 App。默认事件策略拦截 50283404775，测试仓策略 35682 仅放行 validate.yml 的 pull_request_target，经授权转待审再恢复草稿。原提交的单包语义差异和 registry/validated 均通过 |
+| [拒绝后复查](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50283989259)与[再次复查](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50284069503) | 维护者拒绝 #1，UTC 11:16:33 关闭，未合并。两次均报告 previous decision on this failure，跳过写入。另从 GitHub 重建空缓存并复用账本再查，均保留 1 条决定、剩余 1/2 名额。目录仍是 `21db4dd`，字节和摘要未变。按维护者单独授权，以 `d5-rejected-1` 标签归档原 head 并核对后，仅删除已关闭的旧测试分支 |
+| [变更后首检](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50284239536)、[再次确认](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50284371823)与[只读回放](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50284512226) | v2.1 新增 ID 900738875 的 debug-extra ZIP。两次各 7 个请求。指纹 `e55a40caad221ff45734b10e9f880313922a5b3c74fcad3be8e00cb74e69a7ef` 首次未确认，次轮确认。排除 debug 后，3 个命中仅剩 900517233，旧三版各保留原目标。删除旧分支后从空缓存仍恢复第一次决定和 1/2 剩余额度 |
+| [失败演练](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50284520458) | 仅在独立源请求重复初始化。生成阶段按预期拒绝 catalog already initialized，stage、attest、publish 均跳过，远程目录仍为 `21db4dd` |
+| [第二次投稿](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50284716861)、[独立检查](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50285046514)和[转待审复验](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50285298422) | [#2](https://github.com/lifei6671/github-downloader-registry-d5-test/pull/2) 仅改同一包排除词。作者 ID 370553769，head `7f7b84d170b6d5a6e43ca3afc0e86af0836f6992`。已停写、清空环境密钥、暂停 App，剩余 0/2 名额。维护者批准该提交，审核记录 6409610462。两次必需检查通过，合并前目录仍是 `21db4dd`。UTC 11:26:16 合并为 `dac7beb5b853e0c5db9ba14796e1808cd1a116a9` |
+| [合并发布](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50285530076)与[相同事实重跑](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50285783648) | master push 成功，目录 `913f2d167b41e5a8099136c824c420835ec03578` 直接承接 `21db4dd`。修订 2，1 包，1388 字节，SHA-256 `c043d3b2d2795a7b6987e15ddb3405c16ee8c7be55595ac8a5a356483ae466fa`。同期仅上述模拟 Release 和附件变化，v2.0 更新至 v2.1，唯一附件 900517233。再跑返回 unchanged，未再发布 |
+| [独立健康复查](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50285928628)和[停写后只读对账](https://github.com/lifei6671/github-downloader-registry-d5-test/actions/runs/50286080371) | 修订 2 重新请求 7 次，1 包正常，最新成功目标 `editor-2.1-windows-amd64.zip`，无故障指纹。修复只读复查为 0 个已确认故障，写入跳过。冷启动保留一关一合、剩余名额 0，无开放 PR 或在途任务。保留 #2 已合并分支及 #1 标签 |
+
+### 联合验收结果
+
+- D5-28、29 使用上表独立源实测。维护者于 2026-12-18 明确同意 D5-28～32 独立验收。D5-17 仍须真实定时事件，手动、模拟时钟和其他工作流均不能代替。
+- D5-30 已验证正式源修订 3 和独立源修订 1、2。Windows 隔离目录实际读取 32 包，上游请求和新增任务均为 0。断网重启无请求。20 源千包切换和隔离通过，浏览时版本选择、规则组和附件解析覆盖均为 0。作者复核和主动下载有正向覆盖，jq 1.8.2 的 Linux AMD64 附件实际经 302、200、206 从 65536 字节续传，文件共 2267912 字节，SHA-256 为 `b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f`。[主仓 PR #13](https://github.com/lifei6671/github-downloader/pull/13) 增加该项回归，Windows、macOS CI 通过。对独立源真实修订 1、2 执行 `go test -race ./internal/app -run '^TestPublishedRepair$' -count=1` 通过。历史 v2.0 和队列中的 v2.1 均经官方校验，后者 SHA-256 为 `7beba13d811fc0ea1a164244f889d06f214b888584af3112b85881b6bdcaed99`。旧预览失效，历史和队列身份不变，离线重启后保留两条历史、原订阅和关闭的自动下载开关。
+- D5-31 已在隔离环境验证状态丢失、工具不兼容、发布失败和 v0.4.2 退锁兼容。未实施线上退锁。失效规则由人工审核 #2 后发布更高修订，未回退引用。独立源的 REPAIR_WRITE、CATALOG_ACTIVE 已回读 false，已移除 REPAIR_TEST_ID 和专用密钥，五个临时工作流全部停用。App 在 UTC 11:23:26 暂停，删除测试仓授权并恢复原两仓选择，全程保持暂停直至还原完成。
+- D5-32 按主仓 `790563e` 及其已发布基线验收，源仓 `2ba4014` 与 `4753b9d` 树相同。主仓本地 gofmt、go vet ./...、go test ./...、go test -race ./internal/... ./cmd/registry、桌面与两套 CLI 构建通过。新增 TestRepairRecheck 以受控官方响应验证从首次成功到双次故障、独立复验和附件替换失效。源仓 47 项 Python 测试、actionlint、工具交接正反例通过。复查独立源 17 份 JSON，未检出令牌、私钥、签名参数或本机用户目录。签名仅提交评审材料，不计入主线。
 
 <a id="records"></a>
 ## 验收记录
@@ -361,6 +385,11 @@ CATALOG_ACTIVE 保持 true。DISCOVERY_ACTIVE 与 DISCOVERY_WRITE 均为 false�
 | 2026-12-18 | D5-16 | 22878cf / 4753b9d | 真实 workflow_dispatch 三次，运行和摘要见上方交接表 | 分批 3+29 项，28 正常、4 异常。恢复后 32 项均未到期，逐包状态不变。前后 refs、PR 和标签相同 | 50263353334、50263485027、50263871551，CLI 分别 12、91、4 次请求 | 通过 |
 | 2026-12-18 | D5-23 | 22878cf / 4753b9d | [只读复核](https://github.com/lifei6671/github-downloader-registry/actions/runs/50264071588) | 读取 50263871551，review 成功，submit 跳过。没有令牌申请、候选文件或引用变更 | Repairs.test_scope、test_evidence、repair-policy.json 保持 dry_run、空名单 | 通过 |
 | 2026-12-18 | D5-24 | 22878cf / 4753b9d | 模拟及真实 API 冷启动 | 恢复 15 条 PR、32 个包。D4 的 #11 拒绝、#12 合并仍可辨认。UTC 当日 3 条已占 2 条，剩 1 条；未占用修复名额 | ledger、test_closed、test_partial_resume、test_limits、统一 registry-submissions | 通过 |
-| 2026-12-18 | D5-25 | 22878cf / 4753b9d | 独立复验和可信检查隔离测试 | 冒名、错误父提交、来源、票据或摘要不符、软链接、多文件和 head 变化拒绝。单包检查仍与维护审批分离 | Repairs.test_independent_validation、test_changed_publication、test_pr、TestRepairRecheck。真实 bot 修复留给 28、29 | 通过 |
+| 2026-12-18 | D5-25 | 22878cf / 4753b9d | 独立复验和可信检查隔离测试 | 冒名、错误父提交、来源、票据或摘要不符、软链接、多文件和 head 变化拒绝。单包检查仍与维护审批分离 | Repairs.test_independent_validation、test_changed_publication、test_pr、TestRepairRecheck。真实 bot 修复见 28、29 | 通过 |
 | 2026-12-18 | D5-26 | 22878cf / 4753b9d | 模拟写入、核对真实关停配置 | 仅重建文件，先复查实际分支再建草稿。旧决定、孤立分支冲突、超时后已有单均停止。无强推、自动审核或合并 | test_branch、test_write、test_scope、test_disconnect。5 条保护规则保持有效，未恢复 App | 通过 |
 | 2026-12-18 | D5-27 | 22878cf / 4753b9d | 隔离投稿与真实只读复核 | 审核正文转义、失效再核验、单文件草稿、关闭抑制与断线恢复通过。真实检查 4 项异常均无历史目标，复核 0 候选，提交作业跳过 | 50264071588。9 份状态及报告文件、4 份作业日志未检出令牌、私钥、签名参数或本机用户目录，refs 和 PR 未变 | 通过 |
+| 2026-12-18 | D5-28 | 22878cf / 独立源 ce1f38e | 模拟失效，真实 App 与人工拒绝 | #1 仅改一包，独立检查通过。关闭后两轮均抑制同一指纹，空缓存与已有记录一致，名额 2→1，目录未变 | 50283161791、50283695851、50283989259、50284069503，归档 d5-rejected-1 | 通过 |
+| 2026-12-18 | D5-29 | 22878cf / 独立源 dac7beb | 同 tag 新附件与新指纹，人工批准 #2 | 两次确认后复验。合并前仍为修订 1，失败演练保留旧版，发布修订 2 后重跑无变化。独立检查重新确认唯一目标 900517233 | 50285298422、50284520458、50285530076、50285783648、50285928628，摘要见上表 | 通过 |
+| 2026-12-18 | D5-30 | 790563e / 独立源 21db4dd→913f2d1 | Windows 隔离数据，真实下载，断网重启 | 无解析直显。原预览失效，任务身份和订阅不变，自动下载仍关闭，两条历史均通过官方摘要验证 | TestPublishedRepair -race 通过，主仓 #13，续传与多源覆盖见联合验收结果 | 通过 |
+| 2026-12-18 | D5-31 | 790563e / 2ba4014 / 独立源 dac7beb | 停写、隔离回退与只读恢复 | 正式源正常发布开启，健康与投稿关闭。独立源五个工作流停用、无环境密钥和在途任务，App 已暂停。两条决定可恢复，无开放 PR | 50286080371、50291748096、50291992469。TestAuthorRoundTrip、TestAuthorRecovery、TestAuthorIndependence 与离线、多源及修订测试通过 | 通过，未实际退锁 |
+| 2026-12-18 | D5-32 | 790563e / 2ba4014 / v0.4.3 | 工程门禁、交付对照、开关回读 | 三平台工具与锁一致，Go 测试、竞态、构建、源仓 47 测试、actionlint 及文档核对通过。真实修复联验仅在独立源执行 | 见 D5-12、联合验收结果、源仓 automation/health.md 和主仓方案第 13 节 | 通过。经授权 D5-17 单独待验，签名未实施 |
