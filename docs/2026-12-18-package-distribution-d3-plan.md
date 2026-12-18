@@ -1,6 +1,6 @@
 # 个人软件源与软件包分发 D3 实施计划
 
-创建于 2026-12-18。**实施中，29/31 项通过。** 依据[技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，接续 [D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md)和 [D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。
+创建于 2026-12-18。**开发分支验收通过，31/31 项通过。** 依据[技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，接续 [D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md)和 [D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。
 
 D3 要走通两条用户流程。作者从已核验的公开仓库制作软件源，测试规则，导出后交给另一位用户或提交给维护者。读者可以同时保留多个远程源和本地清单，离线对照同一软件在各源的版本和规则，按自己的选择批量收录或从指定来源下载。
 
@@ -259,13 +259,13 @@ D3 要走通两条用户流程。作者从已核验的公开仓库制作软件�
 
   **验收**　逐行记录实际结果，包含空清单、无源、上限和超限。对照 D3-01 逐项检查旧数据和恢复能力。真实公开源与上游附件抽样另记环境、提交、请求和摘要，模拟数据只用于可重复验证。
 
-- [ ] **D3-30 验收原生界面和系统文件交互**（主仓库，前置 28）
+- [x] **D3-30 验收原生界面和系统文件交互**（主仓库，前置 28）
 
   依据[设计基准](../DESIGN.md)、[UI 规范](2026-12-13-ui-design.md#acceptance)和 [Stitch 索引](design/README.md)，先看对应 PNG，再对照同名 HTML。新增状态沿用「我的应用」子视图、现有六项导航、公共表单、对话框和反馈组件。使用国际化资源和既有主题，IO 在后台执行。
 
   **验收**　Windows、macOS、Linux 分别记录原生窗口及打开、另存、重名、取消、无权限和非 ASCII 路径。覆盖浅深及跟随系统、中英文、键盘焦点、窄窗、缩放、减少动态效果、大列表滚动及切换。核对编辑返回位置、错误定位和导出反馈。标明实机、托管运行器或虚拟显示，缺测平台不代签。
 
-- [ ] **D3-31 完成工程检查与两仓交付复核**（两仓，前置 29、30）
+- [x] **D3-31 完成工程检查与两仓交付复核**（两仓，前置 29、30）
 
   主仓按[研发与测试计划](2026-12-11-development-plan.md)执行 `gofmt -l .`、`go vet ./...`、`go test ./...`、支持环境的 `go test -race ./internal/... ./cmd/registry`，构建下载 CLI、Registry CLI 和 MyGo 桌面端。复查迁移、协议夹具、并发与用户可见文案。源仓执行样例、Schema、固定工具和受影响的自动化测试。同步两仓使用说明和主仓相关设计文档。
 
@@ -307,3 +307,38 @@ D3 要走通两条用户流程。作者从已核验的公开仓库制作软件�
 | 2026-12-18 | D3-27 | 08fc29f、c0ba682 基线，工具 0.4.1 | Windows x64 | 源仓 13d2bdf，在空 PATH 运行 v0.4.1，validate、resolve、build、diff 一致，产物 ac5ab603c7500ce40699c3995f74c4b91b493e773b063a92a4c89cf6c72d78fd | 见本行用例及下方复验说明 | 通过 |
 | 2026-12-18 | D3-28 | 08fc29f、c0ba682 基线，工具 0.4.1 | Windows x64 | 两份独立数据目录、源仓固定工具和受控上游回放通过。浏览组 7 个解析函数覆盖率均为零，作者和下载组均有调用。最终样本 f8ff42ca4a88e794bcb6e74140bb101bb5e28bc356861e2931d05f85a1bd9937 | 见本行用例及下方复验说明 | 通过 |
 | 2026-12-18 | D3-29 | 08fc29f、c0ba682 基线，工具 0.4.1 | Windows x64 | CatalogPressure 20×1000，CatalogQuotaWindows 11 + 9，AuthorLimits、Capacity、CatalogBatches、PublishBoundaries、真实 jq 附件 CDN 200/206 均通过 | 见本行用例及下方复验说明 | 通过 |
+| 2026-12-18 | D3-30 | 6392110、13d2bdf，工具 0.4.1 | Windows、macOS、Ubuntu | 运行 50211748691 三平台通过，96 张截图。真实临时目录验证只读目标、恢复、重名、中文路径和取消。选择器响应由 apptest 提供 | 见本行用例及下方复验说明 | 通过 |
+| 2026-12-18 | D3-31 | 6392110、13d2bdf，工具 0.4.1 | Windows x64 | 主仓格式、vet、全量测试、竞态检查及三种构建通过。两仓差异与文档检查、源仓样例与自动化通过 | 见本行用例及下方复验说明 | 通过 |
+
+## 复验说明
+
+本次工作仅推送到两仓的 `dev/catalog-d3`，没有合并、创建标签、发布软件、修改仓库保护或写入公开测试源。记录表中的两仓基线用于重建升级样本，最终代码对应[主仓 a296b17](https://github.com/lifei6671/github-downloader/commit/a296b17) 和[源仓 13d2bdf](https://github.com/lifei6671/github-downloader-registry/commit/13d2bdf)。后续文档提交不改变运行行为。
+
+### 数据与多源
+
+- [迁移测试](../internal/store/catalog_test.go)主动制造建表冲突，检查回滚至 v8、再次升级、原有订阅 ID、核验关联、退避和自增上界。更早数据库、下载检查点、任务及历史沿用原有测试。所有操作使用临时数据库，未打开用户库。
+- [多源测试](../internal/app/catalog_multi_test.go)覆盖独立来源、同包不同规则、本地副本关联、预览失效、201 项分批收录及已完成批次保留。在 Windows 开启覆盖率统计的受控回放中，20 源各 1000 包，写入索引约 945 ms，首个源读取约 31 ms，其余源最长约 36 ms。采样到的 Go 堆分配量最高约 7.2 MiB。此处只统计应用服务读取和离散采样，不代表窗口绘制耗时或进程峰值。
+- 模拟匿名窗口 60 次，预留 15 次。第一轮成功 11 个源，下一源用完后台可用的最后一次请求后推迟。第二轮成功 9 个源，余 24 次。80 次完整请求外另有一次中断前请求。实际限流仍由共享网络层处理。
+- [协议容量](../internal/catalog/capacity_test.go)和[作者端边界](../internal/catalog/export_test.go)覆盖 8 MiB、1000 包、预警、分类、模板、分组、规则和关键词。文件测试核对已存在目标、取消、临时文件、路径限制和中断恢复。故障用受控目标冲突、取消、无效目录、数据库冲突和临时只读目标复现，未实际耗尽磁盘或更改本机 ACL。
+
+### 直显、制作与真实下载
+
+- 在 Windows 上设置 `GHD_CATALOG_LIVE=1`，清除 `GHD_CATALOG_FIXTURE` 后单独运行以下公开源测试。远端内容会随修订变化。在 [TestPublishedCatalogOffline](../internal/app/catalog_live_test.go) 中读取项目测试源修订 2，对应提交 `7bec9fb2a87afef620f33b38274713b5fc0070ee7df9f380399c9dfbba5be69c`。首次目录请求 4 次，上游 0 次。重启后请求 0 次，展示 31 个条目。离线复验可取[固定清单](https://github.com/lifei6671/github-downloader-registry/blob/7bec9fb2a87afef620f33b38274713b5fc0070ee7df9f380399c9dfbba5be69c/catalog.json)的原始字节，核对长度 35415 和 D3-01 的摘要，将 `GHD_CATALOG_FIXTURE` 指向该文件后运行 `TestPublishedCatalogOffline`。
+- 在主仓用 `go test` 的 `-covermode=count` 和 `-coverpkg=./internal/assetmatch,./internal/catalog,./internal/github` 分组测量。读者组选择 `^Test(PublishedCatalogOffline|CatalogLocal|CatalogMulti|CatalogPressure|MultiSourceIsolation)$`，正对照组选择 `^Test(PublishedCatalogTransfer|AuthorIndependence|AuthorRoundTrip)$`。使用 `go tool cover -func` 复核。ComparableTag、selectRelease、OfficialRelease、SelectGroup、MatchProfile、MatchSubscription、ParseFeatures 在读者组均无执行，正对照均有执行。身份核验请求和目录读取分别计量。
+- 真实抽样为 `jqlang/jq` 的 `jq-1.8.2`，附件 `jq-linux-amd64`，ID 453012752。观察到 GitHub 302、CDN 200、在 131072 字节处恢复后的 206。最终 2267912 字节，SHA-256 为 `b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f`。没有运行下载物。
+- [作者端测试](../internal/app/catalog_author_test.go)使用独立目录和可控 GitHub 响应，覆盖复制隔离、身份失效、锁定附件被更换、修改目标树后拒绝投稿、上游单独变化、导出回读和接管。同一原稿重试复用字节。不同测试运行会创建独立 UUID，因此记录中的两次演练摘要不同。
+
+### 两仓互验方法
+
+1. 在 Windows 主仓准备空目录，将 `GHD_D3_OUTPUT` 设为该目录的绝对路径，单独执行 `go test ./internal/app -run '^TestAuthorRoundTrip$' -count=1`。测试输出清单、维护目录、单包文件和受控观察事实。目录仅供验证，不进入生产输入。
+2. 在源仓按[演练说明](https://github.com/lifei6671/github-downloader-registry/blob/13d2bdf/examples/README.md)执行 `python examples/check.py <工具绝对路径> <演练目录>`。二进制子进程使用空 PATH。工具取自主仓 v0.4.1 的 Windows amd64 附件，摘要 `ff785cb802befa5b80f7bc66d885d790a54ea53b3e614a68b45fad4e6ce57bc5`。校验工具报告的构建提交、协议及平台。篡改附件和不匹配的版本锁在执行解析前被拒绝。
+3. 检查 resolve、build、diff，确认首次生成和已有文件接管均与同一桌面快照字节一致。源仓另执行 `python -m unittest discover -s automation`。演练覆盖静态输入与本地生成，未代替个人仓库实际权限配置或创建对外投稿。
+
+
+### 原生界面与工程检查
+
+- [三平台运行 50211748691](https://github.com/lifei6671/github-downloader/actions/runs/50211748691) 对应主仓 `6392110`，在 `a296b17` 上只增加带构建标签的测试。Windows 和 macOS 使用 GitHub 托管桌面，Ubuntu 使用 Xvfb 和 D-Bus。各平台运行作者、多源、文件用例，编译并运行 MyGo 原生测试窗口。各 26 张窗口截图和 6 张组件截图，共 96 张 PNG，工作流保留 7 天。
+- [原生窗口](../internal/ui/catalog_native_test.go)覆盖列表、详情、草稿、规则、空状态、限流和身份变更等状态。初版窄窗中草稿名称和仓库地址挤在同一行，改成上下两行后抽查三平台截图。浅色中文、深色英文和跟随系统分别检查。[组件交互](../internal/ui/catalog_test.go)覆盖 820 × 600、1.5 倍缩放、减少动态效果、搜索框键盘输入、300 行滚动及返回位置。
+- [文件交互](../internal/ui/catalog_dialog_test.go)通过 MyGo apptest 提供打开和另存对话框的选择结果，文件操作和 SQLite 使用真实临时目录。验证取消、切源、编辑、保存、同名提示、无效目标和中文名。Windows 设目标文件只读，macOS 和 Linux 去掉临时父目录写权限。确认写入失败后原文件不变、待写内容仍在，更换路径后正文摘要一致。未手工操作系统选择器或更改个人系统主题。新建文件使用硬链接避免覆盖同名文件，未验证不支持硬链接的文件系统。
+- Windows amd64 使用 Go 1.27.5。`gofmt -l .` 无输出，`go vet ./...`、`go test ./...`、`go test -race ./internal/... ./cmd/registry` 通过。额外对 `catalogdialog` 和 `catalogwindow` 标签分别执行 `go vet`。构建 `./cmd/cli`、`./cmd/registry` 及 `go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -skip-installer` 成功。桌面版本沿用 0.4.1，未签名或生成安装包。macOS、Linux 验证原生测试程序，未构建发行安装包。
+- 两仓核对相对链接、锚点、任务编号、记录和 `git diff --check`。数据库迁移和示例演练均在隔离目录执行，未修改个人应用库。
