@@ -140,6 +140,10 @@ jobs:
           "$tool" version | jq -e --arg version "$version" --arg sha "$GITHUB_SHA" --arg platform "$TARGET" '.version==$version and .commit==$sha and .platform==$platform and .schema_version==1 and .match_version==1'
           data=internal/catalog/testdata
           "$tool" validate "$data/source"
+          "$tool" discover "$data/source" "$data/discovery.json" build/discovery | jq -e '.rows==1 and .requests==0'
+          jq -e '.rows[0].status=="ready" and (.rows[0].reviews|length)==8' build/discovery/report.json
+          "$tool" discover "$data/source" build/discovery/replay.json build/replayed
+          cmp build/discovery/packages/example-owner/editor.json build/replayed/packages/example-owner/editor.json
           "$tool" resolve "$data/source" --init "$data/facts.json" build/rows.json
           "$tool" build "$data/source" --init build/rows.json 2026-12-15T12:00:00Z build/catalog.json
           "$tool" diff "$data/catalog.json" build/catalog.json | jq -e '.changed==false'

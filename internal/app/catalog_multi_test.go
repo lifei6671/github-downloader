@@ -373,8 +373,12 @@ func TestMultiSourceIsolation(t *testing.T) {
 	a.GitHub.HTTP = &interactiveHTTP{catalogParent, catalogRelease, catalogAssets}
 	firstPick := first.Items[firstIndex].Package
 	sel := map[string]string{firstPick.ID: firstPick.Hash()}
+	beforeVerify := a.CatalogChanges()
 	batch, e := a.PreviewImport(ctx, first.Binding.ID, sel, unsetID)
 	mustCatalog(t, e)
+	if beforeVerify == a.CatalogChanges() {
+		t.Fatal(beforeVerify)
+	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, e = a.CommitImport(canceled, batch); !errors.Is(e, context.Canceled) {
