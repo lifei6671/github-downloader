@@ -1,6 +1,6 @@
 # 软件源 D4 自动发现与投稿实施计划
 
-创建于 2026-12-18。**实施中，6/30 项通过。** 依据[分发技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，接续 [D3 实施及验收](2026-12-18-package-distribution-d3-plan.md#records)和 [D2 发布基线](2026-12-17-package-distribution-d2-acceptance.md)。
+创建于 2026-12-18。**实施中，21/30 项通过。** 依据[分发技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，接续 [D3 实施及验收](2026-12-18-package-distribution-d3-plan.md#records)和 [D2 发布基线](2026-12-17-package-distribution-d2-acceptance.md)。
 
 D4 让维护者可以从一个公开仓库生成可供审核的单包文件，也可以定时发现候选。机器人只为符合条件的**新增软件**提出 PR。维护者能从审核页判断为什么选它、每版要下载哪个文件、实际匹配哪些附件、哪些平台没有覆盖。人工合并后沿用现有发布流程。
 
@@ -85,19 +85,19 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 
   **验收**　同一仓库的大小写、重复行和旧名只产生一个候选。同名不同 ID、私有、伪造域名、含凭据的 URL 和非仓库路径不进入投稿。坏行可定位，无法识别的整份格式拒绝。显式指定归档、派生及许可待核实的项目可查看原因。
 
-- [ ] **D4-07 落实搜索、去重和排序**（前置 06）
+- [x] **D4-07 落实搜索、去重和排序**（前置 06）
 
   依次轮换主题、搜索组和页码，保留未处理位置，包括已取回但未处理的页内候选。先与默认分支定义、发布清单、排除名单、已知投稿对照，再筛选公开性、归档、派生、许可、正式版与安装附件。按平台缺口、样本完整性、活跃度和可验证程度排序，以稳定 ID 解决同分。已有包仅生成差异。
 
   **验收**　覆盖主题交叉、同页重复、低 Star 新项目、空集、漏页、排序变化、额度中断及第 101 个候选。两次续跑能轮到末尾主题。记录去重前后数、过滤原因、待补查及未覆盖范围。搜索缺失不得撤包或改写手工定义。
 
-- [ ] **D4-08 补齐可选批量预取和资料线索**（前置 07）
+- [x] **D4-08 补齐可选批量预取和资料线索**（前置 07）
 
   先完成纯 REST 路径。启用 GraphQL 时仅使用固定查询和变量，分仓核对别名、缺失节点、部分错误和数字 ID。按成本、响应体和超时缩批。非限流缺口在预算内经官方 REST 补查。资料排在身份和附件后，图标优先平台资源、应用图标与根 logo，降低示例、测试和夜间构建目录优先级。截图只记录 README 内仓库相对图片路径、替代文字与依据。
 
   **验收**　关闭预取仍可完成。模拟部分错误、错误节点 ID、超时、超量和限流，已成功节点不重复请求。外站链接、内嵌资源、命令、绝对路径及越界路径均不跟随。无 README 或图片不阻塞规则推导，图片、Star 和采集时间不进入定义摘要。
 
-- [ ] **D4-09 固定完整的发行版和附件样本**（前置 08）
+- [x] **D4-09 固定完整的发行版和附件样本**（前置 08）
 
   复用 [Package.Samples](../internal/catalog/editor.go)、OfficialRelease 与[分界检查](../internal/catalog/boundaries.go)。按官方选择语义重新确定版本，用 REST 读取每个版本的完整附件分页。记录 Release ID、原始 tag、频道、附件 ID、原名、大小、上传状态、更新时间及可用的官方摘要。按仓库和 Release 共享样本。分页不全、读取期间附件变化及历史不足分别标记。
 
@@ -108,31 +108,31 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 
 依据[模板推导与历史验证](2026-12-15-package-distribution.md#59-下载模板推导与历史验证)及[发行版订阅方案](2026-12-15-release-subscription-auto-download.md)。以下工作在主仓库完成。
 
-- [ ] **D4-10 建立独立的目标附件集合**（前置 09）
+- [x] **D4-10 建立独立的目标附件集合**（前置 09）
 
   人工模式接受用户明确选择的附件。自动模式先用 ParseFeatures 识别复合后缀、平台、架构、产品、安装格式及构建类型，再在每个版本内独立确认组内唯一的正式安装包。保留原始名称和 ID，分离源码、符号、调试、签名和校验文件。目标不能由待验证规则自己的命中结果倒推。
 
   **验收**　同仓 Editor 与 Viewer、安装与便携版、Darwin 与 Windows、x64 与 x86_64、arm64-v8a 与 armeabi-v7a、ARM 与 RISC-V、未知架构均有正反样本。打乱附件顺序结果不变。未注明架构不推定 universal，产品归属不明转人工。
 
-- [ ] **D4-11 推导可由 v1 表达的稳定模板**（前置 10）
+- [x] **D4-11 推导可由 v1 表达的稳定模板**（前置 10）
 
   复用 [InferRules](../internal/assetmatch/inference.go)、Samples.Suggest 及 [MatchProfile](../internal/catalog/match.go)。按产品、系统、架构、格式、构建拆分稳定 profile，去掉可证实的版本变量，保留架构数字和区分产品的文件名片段。将实际导出规则送回公共匹配器。名称、平台标签和候选特征不能代替可执行的约束。
 
   **验收**　覆盖 `win` 误中 `darwin`、多后缀、同架构不同产品和命名冲突。无法无损表达的条件列入人工处理。禁止通过放宽约束、依赖首项或把 unique 改为 all 消除歧义。同仓独立版本策略不能塞入一个包，手动选择和现有订阅推导不退化。
 
-- [ ] **D4-12 逐版回放并给出准入结论**（前置 11）
+- [x] **D4-12 逐版回放并给出准入结论**（前置 11）
 
   依真实 tag 选择规则组，对当前版、三个历史版和适用的分界两侧、精确例外分别计算目标、命中、多选（命中减目标）和漏选（目标减命中），逐一列出 ID、文件名及理由。跨版本改名确需分段时提出 release_rules 草稿并补采边界。固定版按锁定身份人工核验，不作为自动新增的捷径。
 
   **验收**　回放方案中的 v1.9、v2.0 产品改名和 v2.1 新增调试包，另补足第四版验证自动路径。缺任一必需样本、对应关系不明、边界重叠、零命中或多选漏选非空的模板不进入自动投稿。仅单版时明确“仅当前版验证”。未通过的平台单列，不隐去证据。
 
-- [ ] **D4-13 生成单包、差异和审核报告**（前置 12）
+- [x] **D4-13 生成单包、差异和审核报告**（前置 12）
 
   复用[单包与目录校验](../internal/catalog/export.go)，按官方名称、合规原简介、已审核主题映射形成无模型结果。新包至少有一个完整验证的模板、分类唯一且属于源内分类、满足必填字段才可自动投稿。无可靠模板时允许维护者显式选择浏览型条目。已有包保留人工文案、分类、标签、版本策略和规则，仅显示变化。
 
   **验收**　将单包放入隔离的目标树，校验规范小写路径、ID 唯一、引用关系、版本、模板限制和最终含 display 的大小。沿用源仓 256 KiB 单包限制、1000 包、8 MiB 总量和 80% 预警。覆盖恰好上限及超一项或一字节。重复生成字节稳定，仅版本、Star、下载次数、截图或时间变化无新增投稿。
 
-- [ ] **D4-14 交付本地工具和离线复核样本**（前置 13）
+- [x] **D4-14 交付本地工具和离线复核样本**（前置 13）
 
   提供本地操作说明、正反样本和结构化错误说明。相同事实分别交给 D3 桌面作者端、discover 及现有 validate、resolve、build、diff。离线复核仅从指定输入读取样本，重新推导命中，不能信任传入的通过标记。记录相同输入下应当一致的字段及允许不同的运行标识。
 
@@ -141,25 +141,25 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 <a id="dry"></a>
 ## 15～18 工具交接与试跑准备
 
-- [ ] **D4-15 交付带 discover 的独立二进制并升级锁**（两仓，前置 14）
+- [x] **D4-15 交付带 discover 的独立二进制并升级锁**（两仓，前置 14）
 
   当前[工具锁](https://github.com/lifei6671/github-downloader-registry/blob/13d2bdf/automation/tool-version.json)为 v0.4.1，现有命令不含 discover。先用隔离制品联调。依[工具交付约定](2026-12-15-package-distribution.md#103-工具构建版本锁与升级)从 mygo.json 确认实施时实际版本，按授权构建和发布 Windows AMD64、macOS Universal、Linux AMD64 独立附件及 SHA256SUMS。源仓通过维护 PR 审核版本锁，保持同一把锁服务发现、校验和发布。
 
   **验收**　各平台核对实际附件、SHA-256、构建提交、平台、版本、协议组合及 discover 行为。无 Go 环境下用新旧工具回放相同目录，解释差异。错误摘要、错平台、旧工具缺命令、缓存被替换和投稿自带锁均失败。只有预览制品时单列本地结果，不勾选正式交接。
 
-- [ ] **D4-16 建立默认只读的 discover.yml**（源仓库，前置 15）
+- [x] **D4-16 建立默认只读的 discover.yml**（源仓库，前置 15）
 
   在受保护默认分支引入 `.github/workflows/discover.yml` 及维护脚本。限定源仓 ID、分支、事件、固定工作流和受审核策略。支持手动只读试跑，定时入口显式开启后每日 UTC 00:17（北京时间 08:17）触发。按源串行、不取消进行中的任务。固定 Action 完整提交，关闭凭据持久化。复用[验锁和取件](https://github.com/lifei6671/github-downloader-registry/blob/13d2bdf/automation/registry.py)，分离发现、可选整理、复核及写入。
 
   **验收**　冷启动只授予所需内容、PR 和运行记录读取权限，写入作业默认跳过。手动试跑不能用参数打开写入或指定任意地址、分支、脚本和模型。模拟延迟、漏跑、停用后重启、定时与手动重叠。发现失败不阻塞 `publish.yml`，不改 `CATALOG_ACTIVE` 及轮转检查点。
 
-- [ ] **D4-17 保存和恢复发现状态**（源仓库，前置 16）
+- [x] **D4-17 保存和恢复发现状态**（源仓库，前置 16）
 
   `discovery-state.json` 记录格式版本、源仓 ID、源 UUID、基线与目录修订、工具及策略摘要、运行序号与尝试、主题和分页位置、剩余候选、下一次评估、最后成功时间与全局冷却。只从同仓指定可信工作流、受保护默认分支、允许事件的已完成运行恢复。校验制品来源和时间，限制文件名、数量及解压后实际大小。初始按方案采用 14 天、状态 5 MiB、报告 1 MiB，超量优先舍弃可重建缓存。
 
   **验收**　首跑、过期、伪造、超限、取消、乱序重跑、策略变更及上传中断分别验证。仅有效成功检查点推进游标，可信失败记录中的更晚冷却仍生效。状态缺失时有界重建，未完成项保留，不把空报告当完成。日志、摘要和公开制品中无令牌、完整 README、本机路径或签名 URL。
 
-- [ ] **D4-18 接入可选简介与分类整理**（两仓，前置 13、16）
+- [x] **D4-18 接入可选简介与分类整理**（两仓，前置 13、16）
 
   按[可选 AI 约定](2026-12-15-package-distribution.md#512-ai-生成中文简介与分类可选)，源仓只对确定性筛选后的新候选调用允许的模型，先扣除调用和费用预算。仅传官方名称、简介、主题、截断后的 README 功能段和完整分类表，超量先缩正文再跳过。模型无工具和写权限。主仓工具只接收清洗后的 `description` 和 `category_id`，重新校验并生成最终定义。以 null 表示分类证据不足。
 
@@ -170,13 +170,13 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 
 以下工作在源仓库完成。试跑要能说明每个候选为什么会被提交、跳过或延期，整个过程不申请写令牌。
 
-- [ ] **D4-19 建立真实 PR 历史与仓库 ID 的对应关系**（前置 17）
+- [x] **D4-19 建立真实 PR 历史与仓库 ID 的对应关系**（前置 17）
 
   按数字仓库 ID 维护投稿记录，包含 PR 编号、类型、作者身份、分支、base/head、路径、定义摘要、关闭时间、原因、维护者标签、UTC 创建时间和最后同步位置。正常运行增量拉取并重新核对今日和所有开放项。状态丢失时按页恢复。依据可信机器人身份、源仓、目标分支、实际变更和维护者决定判断，社区投稿同样按定义身份查重。
 
   **验收**　验证改名、同名异 ID、标题伪造、冒用分支前缀、社区 PR、已合并待发布、跨日关闭，以及旧状态晚到。丢弃全部缓存后能按真实历史恢复相同决定。无法读取变更、历史缺页或无预算时停写，只生成候选报告。
 
-- [ ] **D4-20 落实人工决定与重复投稿抑制**（前置 19）
+- [x] **D4-20 落实人工决定与重复投稿抑制**（前置 19）
 
   | 实时证据 | 决定 |
   | --- | --- |
@@ -189,7 +189,7 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 
   **验收**　逐行验证正反例，包含去掉一个拒绝条件但另一个仍存在、冷却截止前后、主动重开、名单变化和跨轮采集。候选消失再出现不能抹除拒绝。过期状态、模型和 Star 排名均不能推翻人工决定。
 
-- [ ] **D4-21 统一名额、串行写入和中断对账**（前置 19、20）
+- [x] **D4-21 统一名额、串行写入和中断对账**（前置 19、20）
 
   为发现和将来的修复预留同一个串行投稿组及名额统计，不启动修复工作流。按真实机器人 PR 创建时间统计 UTC 当日新增，已关闭或合并也不退还当日名额，开放数另算。手动重跑、定时任务及恢复共用计数。昂贵采集和模型调用前检查余量，写入前逐项重查。对待确认的写请求先查清结果再继续。
 
@@ -270,6 +270,18 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 | 伪造产物、基线变化、越权修改、重复建 PR | 23～27 | 每个上游至多一条待审，重新核验当前 head |
 | 人工拒绝、真实合并、发布中断、停止发现 | 27～30 | 拒绝可恢复，发布只发生有效变更，原路径可用 |
 
+## 验收基线与实测记录
+
+- D3 主仓 `115c48d2d6f82e2a7eb0c3bbb08f86f7f4c3aef5cb4a91bda56dc2253f5938aa` 经 [PR #6](https://github.com/lifei6671/github-downloader/pull/6) 合入 `09459287d1b017a8741416e0c54d27e9c23a0815f5319632bd54ac58c672586d`。源仓 `13d2bdf150e5164619feb98d519a31357732a0b0b3028c55a8ca58038574651d` 经 [PR #5](https://github.com/lifei6671/github-downloader-registry/pull/5) 合入 `f190a66c09e183ade40b612e12866047b89e9772d1904052336300776a16e27a`。
+- 源仓 ID `1500376503`，目录 UUID `96893f84-8b64-4537-aec9-70cef06f4ec2`。初始 catalog 为 `7bec9fb2a87afef620f33b38274713b5fc0070ee7df9f380399c9dfbba5be69c`，修订 2，31 包，35415 字节，SHA-256 `356f0b203073a3e913ebc9f4aea67ab31af583b2a80a79d206e80f0c3e9b3e2d`。v0.4.1 Windows 工具 SHA-256 `ff785cb802befa5b80f7bc66d885d790a54ea53b3e614a68b45fad4e6ce57bc5`。
+- 主仓 [PR #7](https://github.com/lifei6671/github-downloader/pull/7) 的 [Windows、macOS 检查](https://github.com/lifei6671/github-downloader/actions/runs/50215792631)通过后合入 `51993dda4c3e9b4c52982dcc388cdd8ec2c75c12af91d6ba8a9da3119b97e756`。本地只读采集 gum 和 glow，26 次请求，MIT，四版回放。两项初始候选不代表已投稿或批准。
+- [发布运行](https://github.com/lifei6671/github-downloader/actions/runs/50217940314) 首轮 macOS 的 TestSubscriptionCrashRecovery 在 transaction、queued 子进程写出标志后正常退出。原标签重试通过该测试和竞态检查。另由 [PR #8](https://github.com/lifei6671/github-downloader/pull/8) 在测试中等待终止信号送达并修正重复关闭，Windows 本地 10 轮、竞态 2 轮、覆盖率构建及 [Windows、macOS CI](https://github.com/lifei6671/github-downloader/actions/runs/50219164856) 通过。`a0dbc55c541a585f7355d923426636058c085deff9b878251727677ccb27f45f` 与标签只有两个测试文件不同。
+- 本地隔离验证用修订 2 与在线 glow，verify、resolve、build、diff 构建 32 包、43811 字节。只新增 `github:219616873` 及对应展示。未向测试源发布此模拟清单。
+- [v0.4.2 正式版](https://github.com/lifei6671/github-downloader/releases/tag/v0.4.2) 于 2026-12-18 04:10:58 UTC 公开。19 项制品，schema_version 和 match_version 均为 1。三平台运行 version、离线 discover 和 replay、旧命令回放，三个实际附件均与 CI 及 SHA256SUMS 相符。Windows AMD64 `1a39f6cf8624aed27e545809e20429401519ec10721d41e1616f0a78539dac64`，macOS Universal `044558a1ad2b24b3093a302125e5cc45fdaa462d67615b9b14bbae24130c8c04`，Linux AMD64 `70c08f3ae31e6ef280025ba98b696648d5f5822e9dd2c56de0398600a5445fb3`。
+- [源仓 #6](https://github.com/lifei6671/github-downloader-registry/pull/6) 单独升级工具锁。[维护审核](https://github.com/lifei6671/github-downloader-registry/actions/runs/50222894619)绑定 94f3810，合入 `052ae7b5c71ffcb78f8e509593a58924cd3831d6c37ffc900709f9c377ac693c`。锁文件 SHA-256 `d993351cd46bc68f5c3fce975a9ae1921f78a93d5a79787ce8871f5cd6960138`。
+- [源仓 #7](https://github.com/lifei6671/github-downloader-registry/pull/7) 通过[维护复核](https://github.com/lifei6671/github-downloader-registry/actions/runs/50223188205)后合入 `dfd57881e1e5926e3ed7f8623e325a92959f1b8263120a36cdfa84c008dab646`。策略摘要 `51ab016047b97899b244115d6ed57c60a18e8d5134e89de656532263aa8feb91`。指定两项测试候选，同时采集一页真实主题供验证轮转。临时增加 12 月 18 日 UTC 04:23 只读时段。
+- [首次手动试跑](https://github.com/lifei6671/github-downloader-registry/actions/runs/50223262214)在上述 master 运行，29 项隔离测试、scan 和 review 成功，模型和 submit 跳过。检索 95 项，许可过滤 39，保留 56，游标 1。7 条历史 PR 对账完整，3 个名额，计量 71 次，冷却 0，模型调用和费用 0，投稿 0。下载复核报告 149578 字节、状态 30108 字节。gum 和 glow 各 16 个入选模板，每个四版目标与命中集合一致。同期 [工具锁合并](https://github.com/lifei6671/github-downloader-registry/actions/runs/50222975684)和[脚本合并](https://github.com/lifei6671/github-downloader-registry/actions/runs/50223255760)分别触发原有发布流程，均跳过 attest 和 publish，修订仍为 2。
+
 <a id="records"></a>
 ## 验收记录
 
@@ -277,9 +289,24 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 
 | 日期 | 任务编号 | 两仓提交及工具 | 环境与输入 | 预期与实际 | 测试或运行证据 | 结论及未完成项 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2026-12-18 | D4-01 | 见下方基线 | Windows x64 | 重验 v0.4.1 摘要和 revision 2，31 包 35415 字节。TestRotate、TestAuthorRoundTrip、TestPublishedCatalogOffline 以及源仓 examples/check.py 3 正 15 反通过。四版及历史样本见 discovery.json、discovery-review.json | 同行用例与下方记录 | 通过 |
-| 2026-12-18 | D4-02 | 见下方基线 | Windows x64 | cmd/registry/README.md 约定四种模式，TestDiscoveryInputs、TestDiscoveryProof 验证互斥参数、结构与离线零请求 | 同行用例与下方记录 | 通过 |
-| 2026-12-18 | D4-03 | 见下方基线 | Windows x64 | 源仓 automation/test_policy.py 验证默认值、关闭写入、分类、预算和非法 JSON。源仓根目录执行 7 项通过 | 同行用例与下方记录 | 通过 |
-| 2026-12-18 | D4-04 | 见下方基线 | Windows x64 | 源仓 automation/discovery.md 权限和负例对照，examples/discovery-review.json 模拟身份及审核状态。实际权限验证另记 | 同行用例与下方记录 | 通过 |
-| 2026-12-18 | D4-05 | 见下方基线 | Windows x64 | TestDiscoveryURL、TestDiscoveryInputs、TestRotate 验证固定路径、GraphQL 只读、429 冷却与计量。真实 inspect 两仓共 15 次请求 | 同行用例与下方记录 | 通过 |
-| 2026-12-18 | D4-06 | 见下方基线 | Windows x64 | 核对 github-radar 1844c19 的 internal/api/repos.go 和 collection.go。TestDiscoveryInputs 回放脱敏 items/fullName/htmlUrl，凭据 URL、重复键和 101 条均被拒绝 | 同行用例与下方记录 | 通过 |
+| 2026-12-18 | D4-01 | 见验收基线 | Windows x64 | 重验 v0.4.1 摘要和 revision 2，31 包 35415 字节。TestRotate、TestAuthorRoundTrip、TestPublishedCatalogOffline 以及源仓 examples/check.py 3 正 15 反通过。四版及历史样本见 discovery.json、discovery-review.json | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-02 | 见验收基线 | Windows x64 | cmd/registry/README.md 约定四种模式，TestDiscoveryInputs、TestDiscoveryProof 验证互斥参数、结构与离线零请求 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-03 | 见验收基线 | Windows x64 | 源仓 automation/test_policy.py 验证默认值、关闭写入、分类、预算和非法 JSON。源仓根目录执行 7 项通过 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-04 | 见验收基线 | Windows x64 | 源仓 automation/discovery.md 权限和负例对照，examples/discovery-review.json 模拟身份及审核状态。实际权限验证另记 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-05 | 见验收基线 | Windows x64 | TestDiscoveryURL、TestDiscoveryInputs、TestRotate 验证固定路径、GraphQL 只读、429 冷却与计量。真实 inspect 两仓共 15 次请求 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-06 | 见验收基线 | Windows x64 | 核对 github-radar 1844c19 的 internal/api/repos.go 和 collection.go。TestDiscoveryInputs 回放脱敏 items/fullName/htmlUrl，凭据 URL、重复键和 101 条均被拒绝 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-07 | 见验收基线 | Windows x64 | 源仓 Candidates.test_pages 固定 101 个候选，12 页跨主题、每标签至多两页，101 项保留 100 项入批，空页和中断不抹除待办。真实轮转另验 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-08 | 见验收基线 | Windows x64 | TestDiscoveryInputs 模拟 GraphQL 部分错误，成功节点复用、其余 REST 补查。真实 glow 关闭 GraphQL 后采集成功。TestDiscoveryInterrupted 拒绝越界路径 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-09 | 见验收基线 | Windows x64 | TestLivePagination、TestDiscoveryBoundary、TestDiscoveryInterrupted 区分缺页、上传中、第 61 个附件、真实历史不足与中途断线。匿名预留触发时 gum 和 glow 返回 deferred | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-10 | 见验收基线 | Windows x64 | TestDiscoveryProof 使用四版双产品、调试包和乱序。TestStructuredFeatures、TestRealReleaseSets 与全量 assetmatch 测试通过。APK 无 Android 标记时转人工 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-11 | 见验收基线 | Windows x64 | TestDiscoveryBoundary 验证同组重复不推导，另一个产品仍可用。TestDiscoveryProof 确认输出只有两个独立模板，实际集合逐版相同 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-12 | 见验收基线 | Windows x64 | TestDiscoveryProof 跨版改名回放 4 个正式版、8 条记录，旧命名命中 previous 分组。单版和缺页分别转人工与延期，TestBoundaryNeighbours 通过 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-13 | 见验收基线 | Windows x64 | 隔离目录合并 31 包旧源与新单包，validate、resolve、build、diff 仅单包及对应 display 变化。32 包 36862 字节，最终 SHA-256 7b78319d792db6ea00181535583dca5e8e78f5aa45798bc03a59b341c4cf7218。Capacity 与 PublishBoundaries 通过 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-14 | 见验收基线 | Windows x64 | TestDiscoverReplay、TestCommands 和 D3 作者回归通过。空 PATH 两次离线生成一致，单包摘要 898c1f8ce8fad5e96c1c53b442cb9bf7ad08c11628c42648a85aa4d14cb3787e | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-15 | 见下方基线 | Windows x64 | 三平台 v0.4.2 工具独立交接。空 PATH 的 examples/check.py 3 正 15 反，原目录与 v0.4.1 结果一致。仅新工具有 discover。源仓 test_tool_gate 和 test_pr 覆盖损坏、错平台和替换锁。 | 同行用例与下方记录 | 通过 |
+| 2026-12-18 | D4-16 | 见下方基线 | Windows x64 | 源仓 #7 在受保护 master 启用无参数只读入口，actionlint 通过。首次手动试跑无令牌作业，复用原锁。调度延迟及重叠通过检查点、串行组及独立发布运行核对。 | 同行用例与下方记录 | 通过 |
+| 2026-12-18 | D4-17 | 见下方基线 | Windows x64 | Checkpoints 验证首跑、取消、乱序、过期、伪造、超限、跨工作流冷却及策略变动，History.test_partial_resume 验证部分恢复。真实制品无凭据和完整 README。 | 同行用例与下方记录 | 通过 |
+| 2026-12-18 | D4-18 | 见下方基线 | Windows x64 | ModelTest、Approval.test_model_conflict 和 test_manual_dry_run 复核隔离建议、冲突、缓存、超时、限流、费用上限、无凭据和第 11 次调用。无真实付费推理。 | 同行用例与下方记录 | 通过 |
+| 2026-12-18 | D4-19 | 见下方基线 | Windows x64 | History 测试与首次手动试跑均通过。按实际文件、数字 ID、作者和维护者事件关联，重建七条真实 PR。缺页和未对账时停写。 | 同行用例与下方记录 | 通过 |
+| 2026-12-18 | D4-20 | 见下方基线 | Windows x64 | Candidates.test_history、History.test_rebuild、test_community_and_missing_evidence 验证重开、跨日、30 天界限、撤包、排除及拒绝。真实拒绝另见 D4-27。 | 同行用例与下方记录 | 通过 |
+| 2026-12-18 | D4-21 | 见下方基线 | Windows x64 | test_limits、test_reconcile、test_partial_resume 核对第 3/4 条、10/11 条、跨日和并发。只读报告剩余 3 条，新增 0。 | 同行用例与下方记录 | 通过 |
