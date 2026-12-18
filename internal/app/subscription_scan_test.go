@@ -125,6 +125,9 @@ func subscriptionDraft(t *testing.T) *subscriptionFixture {
 	}
 	f.a = a
 	t.Cleanup(func() {
+		if f.a == nil {
+			return
+		}
 		if err := f.a.Close(); err != nil {
 			t.Error(err)
 		}

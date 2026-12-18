@@ -89,7 +89,10 @@ func TestSubscriptionCrashRecovery(t *testing.T) {
 		if err = self.Kill(); err != nil {
 			t.Fatal(err)
 		}
-		return
+		// Darwin can return from Kill before SIGKILL is delivered. Do not race
+		// the signal by returning a successful test process to the parent.
+		time.Sleep(time.Second)
+		t.Fatal(msgCrashSignalNotDelivered)
 	}
 	for _, phase := range []string{sampleBefore, sampleTransaction, sampleQueued, samplePublished} {
 		t.Run(phase, func(t *testing.T) {
@@ -108,13 +111,14 @@ func TestSubscriptionCrashRecovery(t *testing.T) {
 			if err = f.a.Close(); err != nil {
 				t.Fatal(err)
 			}
+			f.a = nil
 			ctx, stop := context.WithTimeout(t.Context(), testSeconds25*time.Second)
 			defer stop()
 			cmd := exec.CommandContext(ctx, os.Args[firstIndex], sampleTestRunTestSubscriptionCrashRecovery)
 			cmd.Env = append(os.Environ(), sampleGHDTESTCHILDSUBSCRIPTIONUpper+f.dir, sampleGHDTESTCHILDPHASEUpper+phase)
 			out, killErr := cmd.CombinedOutput()
 			marker, e := os.ReadFile(filepath.Join(f.dir, sampleReady))
-			if killErr == nil || e != nil || string(marker) != phase || ctx.Err() != nil {
+			if killErr == nil || e != nil || string(marker) != phase || ctx.Err() != nil || len(out) != emptyCount {
 				t.Fatal(e, killErr, string(out))
 			}
 			f.a, err = Open(f.ctx, f.dir, true)
@@ -162,6 +166,7 @@ func TestSubscriptionCrashRecovery(t *testing.T) {
 }
 
 const (
+	msgCrashSignalNotDelivered                 = "crash signal not delivered"
 	msgUnexpectedStartupAndFreshTasks          = "unexpected startup and fresh tasks"
 	sampleBefore                               = "before"
 	sampleGHDTESTCHILDPHASE                    = "GHD_TEST_CHILD_PHASE"
