@@ -1,8 +1,12 @@
 # 软件包分发 D2 联合验收
 
+**2026-12-18 结论**　测试源通过，正式源待启用。主仓 v0.4.1 已公开发行。[公开测试源](https://github.com/lifei6671/github-downloader-registry/tree/catalog)当前为修订 2，共 31 包。首次同步和断网重启均可直接展示，未运行本地版本选择或附件匹配。只有用户请求实时版本或下载时才核验所选上游的发行版与附件。
+
 范围见[实施计划](2026-12-17-package-distribution-d1-d2-plan.md)和[技术方案第 13 节](2026-12-15-package-distribution.md#13-测试和验收)。[D1 报告](2026-12-17-package-distribution-d1-report.md)保留了原始解析基线、样本和预览版本。本文分开记录固定输入与公开网络结果。
 
 ## 客户端与构建
+
+[主仓 PR #4](https://github.com/lifei6671/github-downloader/pull/4) 补充长列表滚动、详情返回和键盘搜索回归。[完整检查](https://github.com/lifei6671/github-downloader/actions/runs/50062922175)及[三平台原生检查](https://github.com/lifei6671/github-downloader/actions/runs/50062926190)均通过。与发行版的差异仅为测试和文档。
 
 [主仓 PR #3](https://github.com/lifei6671/github-downloader/pull/3) 包含账号刷新修复 `1d94f0f`。合并提交 `27e895ec03a01a4dd443926fa26b841b0388419894654ad55c2ed20f11648f8c` 与通过校验的 `5d77cba` 文件树一致。v0.4.1 的实现和版本号取自该合并提交。后续键盘与滚动回归只改测试。
 
@@ -101,6 +105,16 @@ D1 Windows 工具 `0.4.0-d1.preview` 的 SHA-256 为 `7df3ad60b71266415e2de8a561
 复测时分别执行 `go test ./internal/app -run '^TestPublishedCatalogOffline$' -count=1 -v` 和 `go test ./internal/app -run '^TestPublishedCatalogTransfer$' -count=1 -v`。计数检查须加上面的覆盖参数和独立 `-coverprofile`，用 `go tool cover -func` 核对。未开启实测变量时用例会跳过。公开源及上游今后可有新修订，以上结果对应本次实测的提交。
 
 ## 定时刷新
+
+下表时间均为北京时间，触发事件均为 GitHub 的 schedule，使用源仓 master 提交 c0ba682。首次主时段原计划为 12 月 17 日 20:47，实际晚约 5 小时 18 分钟。
+
+| 实际创建时间 | 运行 | 检查点及结果 |
+| --- | --- | --- |
+| 2026-12-18 02:04:46 | [每日轮转](https://github.com/lifei6671/github-downloader-registry/actions/runs/50121534689) | 从 50062594431 恢复，运行锁定的 Linux CLI。31 包均未到期，上游请求为 0，修订 2 和文件摘要均未变 |
+| 2026-12-18 03:59:13 | [补查](https://github.com/lifei6671/github-downloader-registry/actions/runs/50144545988) | 从 50121534689 恢复，无到期包，跳过采集 |
+| 2026-12-18 09:00:02 | [补查](https://github.com/lifei6671/github-downloader-registry/actions/runs/50197327805) | 同一有效进度，无到期包，跳过采集 |
+
+三次运行后匿名复核 refs/heads/catalog 仍为 7bec9fb。按该完整提交重新取件并用正式 CLI 校验，通过 31 包、35415 字节与修订 2 的 SHA-256 检查。真实定时记录覆盖未到期路径。实际联网采集见首次初始化及单包增量作业，到期切换由真实检查点配合可控时钟验证。
 
 测试源主时段为 UTC 12:47。2026-12-17 首个时段过去半小时仍未出现 GitHub 调度记录。[GitHub 对 schedule 的说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)指出运行可能延迟或丢弃。任务判断以真实运行事件为准。
 
