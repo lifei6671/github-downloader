@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15
 - 修订：2026-12-17，主仓库编译独立 Registry CLI，元数据仓库按固定版本校验并运行。见[第 10 节](#10-接入现有工程)和 [D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md)。
-- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。D3～D5 保留为后续设计。
+- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已在开发分支验收通过，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。D4、D5 保留为后续设计。
 - 目标仓库：[github-downloader](https://github.com/lifei6671/github-downloader)（桌面客户端、内部解析与工具构建）和 [github-downloader-registry](https://github.com/lifei6671/github-downloader-registry)（元数据、工作流与目录发布）
 - 技术栈：Go、MyGo 原生 UI、SQLite、现有 GitHub 网络服务及下载引擎
 
@@ -873,7 +873,7 @@ README 和仓库简介按不可信资料处理，模型不得调用工具、跟�
 
 ### 6.1 添加软件源
 
-**D2 交付范围**　同一客户端只绑定一个远程源，选择项目源或填写地址，预览后确认。更换来源须先显式移除。以下多源并列、本地文件导入与草稿编辑属于后续范围。项目源当前用于公开测试。
+**D2 交付范围**　同一客户端只绑定一个远程源，选择项目源或填写地址，预览后确认。更换来源须先显式移除。D3 已在开发分支接入以下多源并列、本地文件导入与草稿编辑。项目源当前用于公开测试。
 
 1. 用户显式打开添加软件源，选择项目源或输入并校验 GitHub 仓库链接，客户端向官方 API 核实公开源仓库身份和规范名称。
 2. 按第 7.1 节核对 catalog 分支并按提交 SHA 抓取完整 catalog.json；限制传输体积、验证源身份及协议，收集目录摘要。不对目录中的每一项立即请求 Release 或下载任何附件。
@@ -1022,11 +1022,13 @@ package_id 中的数字由严格解析器检查并与 package.repository.id 一�
 | created_at、updated_at | 本地编辑时间 |
 | optional_published_repo_id、optional_published_ref、optional_published_path | 用户明确配置且核实过的固定发布目标，供复制链接/核对使用 |
 
+上表为逻辑字段。D3 落库字段为 id、uuid、body、version、modified、revision、digest、snapshot 和 pending。version 控制编辑并发，pending 为尚未完成本机写入的确定字节。发布时间沿用完整快照字段。手动核对的仓库地址只在当前操作使用，未持久化可选发布目标。
+
 草稿和已发布快照相互独立。导出中断时不伪造远端发布状态，恢复能够使用确定快照再次导出同一修订。已有本地应用在草稿中的引用只能作为编辑辅助，不将 entry_id 写入对外协议。
 
 ### 9.4 迁移与状态一致性
 
-当前项目已具备 library_entries 的身份去重、移除标记、分类及下载历史，D2 追加 [v8 迁移](../internal/store/catalog.go)，落库表为 catalog_sources 和 catalog_packages。download_history 增加来源和锁定摘要。草稿表留到 D3。旧版本升级之后目录缺省为空，既有应用库和设置不发生自动导入/发布。迁移失败事务回滚；源同步提交前再次检查 source generation、身份、有效 revision 与当前状态，防止暂停、删除旧源或并发刷新时晚到结果覆盖新状态。
+当前项目已具备 library_entries 的身份去重、移除标记、分类及下载历史，D2 追加 [v8 迁移](../internal/store/catalog.go)，落库表为 catalog_sources 和 catalog_packages。download_history 增加来源和锁定摘要。[v9 迁移](../internal/store/catalog_v9.go) 增加草稿和多源存储，旧订阅及关联记录原位保留。旧版本升级之后目录缺省为空，既有应用库和设置不发生自动导入/发布。迁移失败事务回滚；源同步提交前再次检查 source generation、身份、有效 revision 与当前状态，防止暂停、删除旧源或并发刷新时晚到结果覆盖新状态。
 
 删除源时保留必要防止旧工作复活的记录或代次，清理快照和派生表范围明确；清理普通网络缓存只影响可重建的网络数据，不误清用户的已订阅源和未导出的草稿。本地草稿/清单导出是用户的数据，不能作为可丢弃缓存管理。无数据库写事务跨越 HTTP 请求或用户文件选择器。
 

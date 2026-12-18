@@ -203,3 +203,16 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 	}
 	return CatalogFile{binding, data}, nil
 }
+
+// MovedCatalogSource resolves a redirect by ID without following Location.
+func (c *Client) MovedCatalogSource(ctx context.Context, id int64) (*SubscriptionSource, Repository, error) {
+	b, e := (CatalogReader{HTTP: c.HTTP}).identity(ctx, emptyString, CatalogBinding{RepoID: id})
+	if e != nil {
+		return nil, Repository{}, e
+	}
+	if b.RepoID != id {
+		return nil, Repository{}, ErrSubscriptionIdentity
+	}
+	owner, name, _ := strings.Cut(b.Name, slash)
+	return c.CatalogSource(ctx, owner, name, id)
+}

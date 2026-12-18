@@ -29,6 +29,7 @@ type CatalogChoice struct {
 }
 
 type CatalogOrigin struct {
+	Local                           bool `json:",omitempty"`
 	SourceID                        int64
 	Source, UUID, Commit, Snapshot  string
 	Revision                        int32
@@ -54,7 +55,7 @@ type CatalogPlan struct {
 }
 
 func (a *App) catalogTarget(ctx context.Context, c CatalogChoice) (store.CatalogSource, store.CatalogPackage, catalog.Package, error) {
-	s, err := a.Store.CatalogSource(ctx)
+	s, err := a.Store.CatalogSource(ctx, c.SourceID)
 	var row store.CatalogPackage
 	var p catalog.Package
 	if err != nil {
@@ -163,7 +164,7 @@ func (a *App) PreviewCatalogDownload(ctx context.Context, c CatalogChoice) (Cata
 	if err != nil {
 		return CatalogPlan{}, err
 	}
-	origin := CatalogOrigin{SourceID: s.ID, Source: s.Name, UUID: s.UUID, Commit: s.Commit, Snapshot: s.Hash, Revision: s.Revision, Schema: s.Schema, Match: s.Match, PackageID: p.ID, Hash: c.Hash, Profile: c.Profile}
+	origin := CatalogOrigin{Local: s.Local, SourceID: s.ID, Source: s.Name, UUID: s.UUID, Commit: s.Commit, Snapshot: s.Hash, Revision: s.Revision, Schema: s.Schema, Match: s.Match, PackageID: p.ID, Hash: c.Hash, Profile: c.Profile}
 	plan := CatalogPlan{Origin: origin, Choice: c, RepoID: meta.ID, ReleaseID: r.ID, Owner: r.Owner, Repo: r.Repo, Tag: r.Tag, Provider: r.Provider, Prerelease: r.Prerelease}
 	locks := map[string]string{}
 	for _, lock := range p.Policy.Locked {

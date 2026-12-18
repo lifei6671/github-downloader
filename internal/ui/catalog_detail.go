@@ -104,29 +104,43 @@ func (d *catalogUI) detail(i *app.CatalogItem) {
 			if p.Description != emptyString {
 				ui.Text(p.Description).Style(bodyStyle)
 			}
-			line(func() {
-				ui.Text(func() string { return d.version(i.Display) }).Style(headingStyle, flexible).TooltipTruncated()
-				ui.Text(func() string { return fmt.Sprintf(v.tr(catObserved)(), i.Display.Observed) }).Style(captionStyle)
-			})
-			if p.Policy.Mode == catalog.Pinned {
-				ui.Text(func() string { return fmt.Sprintf(v.tr(catPinned)(), p.Policy.Tag) }).Style(labelStyle)
-			}
-			for _, r := range i.Display.Profiles {
-				name := r.ID
-				for _, profile := range p.Profiles {
-					if profile.ID == r.ID {
-						name = profile.Name
+			ui.DynamicOn(d.view.Get, func(view *app.CatalogView) {
+				if view == nil {
+					return
+				}
+				current := i
+				for j := range view.Items {
+					if view.Items[j].Package.ID == p.ID {
+						current = &view.Items[j]
 						break
 					}
 				}
 				line(func() {
-					ui.Text(name).Style(labelStyle, flexible, s.SingleLine(true)).TooltipTruncated()
-					ui.Text(func() string { return d.status(r) + tripleSpace + r.Group }).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip300)).TooltipTruncated()
+					ui.Text(func() string { return d.version(current.Display) }).Style(headingStyle, flexible).TooltipTruncated()
+					ui.Text(func() string { return fmt.Sprintf(v.tr(catObserved)(), current.Display.Observed) }).Style(captionStyle)
 				})
-				for _, file := range r.Assets {
-					ui.Text(file.Name+tripleSpace+size(file.Size)).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+				if p.Policy.Mode == catalog.Pinned {
+					ui.Text(func() string { return fmt.Sprintf(v.tr(catPinned)(), p.Policy.Tag) }).Style(labelStyle)
 				}
-			}
+				for _, r := range current.Display.Profiles {
+					name := r.ID
+					for _, profile := range p.Profiles {
+						if profile.ID == r.ID {
+							name = profile.Name
+							break
+						}
+					}
+					line(func() {
+						ui.Text(name).Style(labelStyle, flexible, s.SingleLine(true)).TooltipTruncated()
+						ui.Text(func() string { return d.status(r) + tripleSpace + r.Group }).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip300)).TooltipTruncated()
+					})
+					for _, file := range r.Assets {
+						ui.Text(file.Name+tripleSpace+size(file.Size)).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+					}
+				}
+				ui.Button(v.tr(catExportOne)).Style(controlStyle).Disabled(d.busy).OnClick(func() { d.editCatalog(i) })
+				d.compare(p.ID)
+			})
 			preferenceDivider()
 			recommended := emptyString
 			for _, candidate := range p.Profiles {

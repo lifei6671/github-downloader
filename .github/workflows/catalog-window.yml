@@ -39,6 +39,7 @@ jobs:
               go test "$@"
             fi
           }
+          test_ui ./internal/catalog ./internal/app -run '^Test(Author|PublishBoundaries|MultiSourceIsolation|CatalogLocal)' -count=1
           test_ui ./internal/ui -run '^TestCatalogViews$' -count=1
           test_ui -tags catalogdialog ./internal/ui -run '^TestCatalogConfirmDialog$' -count=1 -timeout 2m
           test_ui -tags catalogwindow ./internal/ui -run '^TestNativeCatalogWindow$' -count=1 -timeout 2m -v

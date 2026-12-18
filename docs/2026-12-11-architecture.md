@@ -87,7 +87,9 @@ NetworkService 与 AddressProvider 契约见 [2026-12-11-network-optimization.md
 
 ### 4.1 软件源
 
-[Registry CLI](../cmd/registry) 与桌面端共用 [catalog](../internal/catalog)、github 和 assetmatch。元数据仓库只运行固定版本的独立程序，按审核后的定义生成目录。客户端的 catalog-read 通过 NetworkService 匿名读取公开仓库、分支和指定提交的根文件。提交前核对仓库及所有者，SQLite 事务再核对代次、身份和修订。列表与详情只读展示索引。收录、实时查询和确认下载才访问选中的上游。
+[Registry CLI](../cmd/registry) 与桌面端共用 [catalog](../internal/catalog)、github 和 assetmatch。元数据仓库只运行固定版本的独立程序，按审核后的定义生成目录。客户端的 catalog-read 通过 NetworkService 匿名读取公开仓库、分支和指定提交的根文件。提交前核对仓库及所有者，SQLite 事务再核对代次、身份和修订。列表与详情只读展示索引。读者收录、实时查询和确认下载才访问选中的上游。
+
+D3 使用 [v9 迁移](../internal/store/catalog_v9.go) 保留旧源 ID 和外键，将远程源去重约束限定在远程记录上。本地源不参与刷新。后台按到期顺序逐源推进，同一源的刷新可合并，所有来源共享额度。作者在[独立草稿](../internal/app/catalog_author.go)上复用发布工具的采集、解析和构建逻辑。完整清单先保存待写字节，再发布文件并提交修订。写入受阻时按原字节恢复。
 
 ## 5. 数据存储
 

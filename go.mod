@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/egoist/mygo v1.0.0-beta.13
+	github.com/google/uuid v1.6.0
 	github.com/mozillazg/go-pinyin v0.21.0
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/image v0.49.0
@@ -22,7 +23,6 @@ require (
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.2.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect

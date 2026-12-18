@@ -29,6 +29,15 @@ func (s *Store) RepositoryIdentities(ctx context.Context) (map[int64]bool, map[s
 	return ids, paths, rows.Err()
 }
 
+func (s *Store) WasRemoved(ctx context.Context, id int64) (bool, error) {
+	var when int64
+	err := s.db.QueryRowContext(ctx, sqlImportRemovedAt, id).Scan(&when)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return when != noTimestamp, err
+}
+
 type StarEntry struct {
 	ID       int64
 	Repo     string
@@ -42,7 +51,10 @@ var ErrImportCategory = errors.New(errMsgCategoryMissing)
 // ImportBatch rechecks identity and category in the same write transaction.
 // Existing subscriptions are read-only even when a repository has moved.
 func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int64, valid func() bool) (result ImportResult, returnErr error) {
-	if len(items) > maxImportBatch {
+	return s.ImportSelected(ctx, items, category, valid, nil)
+}
+func (s *Store) ImportSelected(ctx context.Context, items []StarEntry, category int64, valid func() bool, restore map[int64]bool) (result ImportResult, returnErr error) {
+	if len(items) > MaxImportBatch {
 		return result, errors.New(errMsgBatchSize)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -68,7 +80,7 @@ func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int
 		var removed int64
 		err = tx.QueryRowContext(ctx, sqlImportRemovedAt, item.ID).Scan(&removed)
 		existing := err == nil
-		if existing && removed == noTimestamp {
+		if existing && (removed == noTimestamp || restore != nil && !restore[item.ID]) {
 			batch.Skipped++
 			continue
 		}
@@ -126,7 +138,7 @@ const (
 	errMsgCategoryMissing   = "import category no longer exists"
 	initialDelayMinutes     = 5
 	initialReleaseKey       = "initial_release"
-	maxImportBatch          = 100
+	MaxImportBatch          = 100
 	scheduleMultiplier      = 7919
 	secondsPerDay           = 86400
 	sqlImportAlreadyAdded   = "SELECT EXISTS(SELECT 1 FROM library_entries WHERE repo=? AND repository_id>0 AND repository_id<>?)"

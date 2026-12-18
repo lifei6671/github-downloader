@@ -25,8 +25,17 @@ const (
  ) WITHOUT ROWID;
  ALTER TABLE download_history ADD COLUMN catalog_origin TEXT NOT NULL DEFAULT '';
  ALTER TABLE download_history ADD COLUMN expected_sha256 TEXT NOT NULL DEFAULT '';`
-	sqlCurrentCatalog = `SELECT id,generation,repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,snapshot,enabled,success,due,retry,reason FROM catalog_sources`
-	sqlInsertSource   = `INSERT INTO catalog_sources(repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,snapshot,success,due,retry,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	MaxCatalogSources = 20
+	sqlCatalogColumns = `SELECT local,id,generation,repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,`
+	sqlCatalogTail    = `,enabled,success,due,retry,reason FROM catalog_sources`
+	sqlCatalogFull    = sqlCatalogColumns + `snapshot` + sqlCatalogTail
+	sqlCatalogByID    = sqlCatalogFull + ` WHERE id=?`
+	sqlCatalogOnly    = sqlCatalogFull + ` WHERE (SELECT count(*) FROM catalog_sources)=1`
+	sqlCatalogList    = sqlCatalogColumns + `NULL` + sqlCatalogTail + ` ORDER BY id`
+	sqlNextCatalog    = sqlCatalogFull + ` WHERE local=0 AND enabled=1 AND due<=? AND retry<=? ORDER BY due,id LIMIT 1`
+	sqlCatalogCount   = `SELECT count(*) FROM catalog_sources`
+	errCatalogLimit   = "software source limit reached"
+	sqlInsertSource   = `INSERT INTO catalog_sources(local,repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,snapshot,success,due,retry,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 	sqlUpdateSource   = `UPDATE catalog_sources SET generation=generation+1,canonical=?,commit_sha=?,representation=?,etag=?,modified=?,revision=?,schema_version=?,match_version=?,snapshot_hash=?,snapshot=?,success=?,due=?,retry=?,reason=? WHERE id=? AND generation=? AND repo_id=? AND owner_id=? AND catalog_id=? AND (revision<? OR (revision=? AND snapshot_hash=?))`
 	sqlUpdateCheck    = `UPDATE catalog_sources SET success=?,due=?,retry=?,reason=?,etag=?,modified=?,enabled=?,generation=generation+1 WHERE id=? AND generation=?`
 	sqlRemoveSource   = `DELETE FROM catalog_sources WHERE id=? AND generation=?`
@@ -45,9 +54,11 @@ const (
 	singleRow        = 1
 )
 
+var ErrCatalogLimit = errors.New(errCatalogLimit)
 var ErrCatalogStale = errors.New(errCatalogStale)
 
 type CatalogSource struct {
+	Local                                              bool
 	ID, Generation, RepoID, OwnerID                    int64
 	Name, Commit, Representation, ETag, Modified, UUID string
 	Revision                                           int32
@@ -65,10 +76,36 @@ type CatalogPackage struct {
 	VerifiedRepo        int64
 }
 
-func (s *Store) CatalogSource(ctx context.Context) (CatalogSource, error) {
+// An omitted ID is only valid in a single-source database.
+func (s *Store) CatalogSource(ctx context.Context, ids ...int64) (CatalogSource, error) {
+	if len(ids) == singleRow {
+		return scanCatalog(s.db.QueryRowContext(ctx, sqlCatalogByID, ids[newSource]))
+	}
+	return scanCatalog(s.db.QueryRowContext(ctx, sqlCatalogOnly))
+}
+func (s *Store) NextCatalog(ctx context.Context, now time.Time) (CatalogSource, error) {
+	return scanCatalog(s.db.QueryRowContext(ctx, sqlNextCatalog, timestamp(now), timestamp(now)))
+}
+func (s *Store) CatalogSources(ctx context.Context) ([]CatalogSource, error) {
+	rows, e := s.db.QueryContext(ctx, sqlCatalogList)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var list []CatalogSource
+	for rows.Next() {
+		c, e := scanCatalog(rows)
+		if e != nil {
+			return nil, e
+		}
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+func scanCatalog(row interface{ Scan(...any) error }) (CatalogSource, error) {
 	var c CatalogSource
 	var success, due, retry int64
-	e := s.db.QueryRowContext(ctx, sqlCurrentCatalog).Scan(&c.ID, &c.Generation, &c.RepoID, &c.OwnerID, &c.Name, &c.Commit, &c.Representation, &c.ETag, &c.Modified, &c.UUID, &c.Revision, &c.Schema, &c.Match, &c.Hash, &c.Snapshot, &c.Enabled, &success, &due, &retry, &c.Reason)
+	e := row.Scan(&c.Local, &c.ID, &c.Generation, &c.RepoID, &c.OwnerID, &c.Name, &c.Commit, &c.Representation, &c.ETag, &c.Modified, &c.UUID, &c.Revision, &c.Schema, &c.Match, &c.Hash, &c.Snapshot, &c.Enabled, &success, &due, &retry, &c.Reason)
 	if e != nil {
 		return CatalogSource{}, e
 	}
@@ -97,14 +134,27 @@ func (s *Store) RemoveCatalog(ctx context.Context, c CatalogSource) error {
 
 // ReplaceCatalog commits the raw snapshot and its complete ID index together.
 // The caller has already parsed and serialized every package outside the transaction.
-func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage) (err error) {
+func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage, replace ...CatalogSource) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer rollback(tx, &err)
 	if c.ID == newSource {
-		r, e := tx.ExecContext(ctx, sqlInsertSource, c.RepoID, c.OwnerID, c.Name, c.Commit, c.Representation, c.ETag, c.Modified, c.UUID, c.Revision, c.Schema, c.Match, c.Hash, c.Snapshot, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason)
+		if len(replace) == singleRow {
+			old := replace[newSource]
+			if err = catalogChanged(tx.ExecContext(ctx, sqlRemoveSource, old.ID, old.Generation)); err != nil {
+				return err
+			}
+		}
+		var count int
+		if err = tx.QueryRowContext(ctx, sqlCatalogCount).Scan(&count); err != nil {
+			return err
+		}
+		if count >= MaxCatalogSources {
+			return ErrCatalogLimit
+		}
+		r, e := tx.ExecContext(ctx, sqlInsertSource, c.Local, c.RepoID, c.OwnerID, c.Name, c.Commit, c.Representation, c.ETag, c.Modified, c.UUID, c.Revision, c.Schema, c.Match, c.Hash, c.Snapshot, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason)
 		if e != nil {
 			return e
 		}

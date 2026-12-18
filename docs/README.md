@@ -58,6 +58,7 @@
 | 2026-12-15 | [个人软件源与软件包分发](2026-12-15-package-distribution.md) | 客户端与 [registry](https://github.com/lifei6671/github-downloader-registry) 分工、共享解析、版本和附件快照、离线展示、官方下载、自动投稿与五阶段计划（专项设计） |
 | 2026-12-17 | [软件包分发 D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md) | 两仓任务清单、共享解析与真实样本、增量发布、离线展示、官方下载和联合验收 |
 | 2026-12-17 | [软件源 D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md) | 固定工具、受保护的公开测试源、离线浏览与下载恢复 |
+| 2026-12-18 | [软件源 D3 实施计划](2026-12-18-package-distribution-d3-plan.md) | 草稿与规则编辑、导出和投稿、多源对照、批量收录及两仓联合验收 |
 
 ### 设计入口
 
