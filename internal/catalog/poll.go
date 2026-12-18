@@ -60,6 +60,9 @@ type Page struct {
 	Data     string   `json:"data"`
 }
 type Poller struct {
+	Public        github.HTTPDoer
+	Budget        int
+	Scope         string
 	Authenticated bool
 	Reader        github.HTTPDoer
 	Now           func() time.Time
@@ -73,7 +76,7 @@ type Poller struct {
 }
 
 func (p *Poller) wait(ctx context.Context) error {
-	if p.Requests >= MaxRequests || p.Cooldown > p.Now().Unix() {
+	if p.Requests >= MaxRequests || p.Budget > zero && p.Requests >= p.Budget || p.Cooldown > p.Now().Unix() {
 		return ErrLimit
 	}
 	if delay := time.Second - p.Now().Sub(p.last); delay > zero {
@@ -171,7 +174,7 @@ func (p *Poller) Do(req *http.Request) (*http.Response, error) {
 		return nil, e
 	}
 	path := req.URL.RequestURI()
-	scope := hash([]string{req.Header.Get(acceptHeader), req.Header.Get(apiVersionHeader), strconv.FormatBool(p.Authenticated)})
+	scope := hash([]string{req.Header.Get(acceptHeader), req.Header.Get(apiVersionHeader), strconv.FormatBool(p.Authenticated), p.Scope})
 	var cache Page
 	for _, v := range p.previous {
 		if v.Path == path && v.Scope == scope && v.Data != empty {

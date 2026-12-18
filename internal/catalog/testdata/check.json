@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "mode": "replay",
+  "source_repo_id": "42",
+  "owner_id": "23",
+  "catalog_id": "8f50d71a-d267-4c9c-bb70-126b9730ef63",
+  "catalog_commit": "1234567890abcdef1234567890abcdef12345678",
+  "revision": 1,
+  "snapshot_hash": "3e2fb4fe3978f713e41830936e3cfd0f4210030c24dbd7dcfb0af00283ce2592",
+  "facts": {
+    "catalog_id": "8f50d71a-d267-4c9c-bb70-126b9730ef63",
+    "observations": [
+      {
+        "package_id": "github:123456",
+        "repository": {
+          "id": "123456",
+          "owner": "example-owner",
+          "name": "example-app"
+        },
+        "observed_at": "2026-12-15T11:55:00Z",
+        "status": "ready",
+        "release": {
+          "release_id": "234567",
+          "tag": "v1.2.3",
+          "prerelease": false,
+          "published_at": "2026-12-14T10:00:00Z"
+        },
+        "assets": [
+          {
+            "asset_id": "345678",
+            "name": "example-app-v1.2.3-windows-x64.zip",
+            "size": 1048576
+          }
+        ],
+        "complete": true,
+        "policy": {
+          "mode": "latest",
+          "channel": "stable"
+        }
+      }
+    ]
+  }
+}

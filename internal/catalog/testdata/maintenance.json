@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "mode": "replay",
+  "category_id": "development",
+  "samples": [
+    {
+      "repository": {
+        "id": "987654321",
+        "owner": "example-owner",
+        "name": "editor"
+      },
+      "description": "Example editor",
+      "license": "MIT",
+      "topics": [
+        "editor"
+      ],
+      "observed_at": "2026-12-17T00:00:00Z",
+      "releases": [
+        {
+          "release_id": "499",
+          "tag": "v2.1",
+          "complete": true,
+          "assets": [
+            {
+              "asset_id": "990",
+              "name": "editor-2.1-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            },
+            {
+              "asset_id": "991",
+              "name": "viewer-2.1-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            },
+            {
+              "asset_id": "992",
+              "name": "editor-2.1-windows-amd64-debug.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            }
+          ]
+        },
+        {
+          "release_id": "498",
+          "tag": "v2.0",
+          "complete": true,
+          "assets": [
+            {
+              "asset_id": "980",
+              "name": "editor-2.0-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            },
+            {
+              "asset_id": "981",
+              "name": "viewer-2.0-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            }
+          ]
+        },
+        {
+          "release_id": "497",
+          "tag": "v1.9",
+          "complete": true,
+          "assets": [
+            {
+              "asset_id": "970",
+              "name": "editor-1.9-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            },
+            {
+              "asset_id": "971",
+              "name": "viewer-1.9-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            }
+          ]
+        },
+        {
+          "release_id": "504",
+          "tag": "v1.8",
+          "complete": true,
+          "assets": [
+            {
+              "asset_id": "1400",
+              "name": "editor-1.8-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            },
+            {
+              "asset_id": "1401",
+              "name": "viewer-1.8-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            }
+          ]
+        },
+        {
+          "release_id": "505",
+          "tag": "portable",
+          "complete": true,
+          "assets": [
+            {
+              "asset_id": "1410",
+              "name": "editor-1.8-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            },
+            {
+              "asset_id": "1411",
+              "name": "viewer-1.8-windows-amd64.msi",
+              "size": 10500,
+              "state": "uploaded",
+              "updated_at": "2026-12-17T00:00:00Z"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

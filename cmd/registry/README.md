@@ -12,3 +12,12 @@
 空结果正常退出。单项 manual、existing、deferred、invalid 均不得自动投稿。ready 仍须通过源仓对账。cooldown 为全局下次可尝试的 Unix 时间。只有完整四版并通过逐版集合比较的模板可以自动投稿。category_id 是维护者选定的已有分类。topics 映射缺失时不猜测分类。选填 description 只用于已校验文案。本地指定 asset_ids 或 browse 仅供人工审核。ready 仅说明单包通过，自动投稿还须用发布基线执行 resolve、build 和 diff 校验最终含 display 的容量。不能把上游命令、下载 URL、缓存凭据或 PR 内容传给执行环境。
 
 测试四版样本见 [discovery.json](../../internal/catalog/testdata/discovery.json)。在项目根目录用 `go run ./cmd/registry discover ../github-downloader-registry internal/catalog/testdata/discovery.json build/preview` 离线生成。生产作业只用已验锁的正式二进制。
+
+## 已发布目录的检查和修复
+
+`check CATALOG REQUEST OUTPUT` 使用已经取回的 catalog.json。OUTPUT 必须为不存在的新目录。成功时最后写入 health-report.json，同时提供 health-state.json、health-report.md 和标准输出摘要。入口拒绝未知字段、重复键、空白 ID、错误基线或部分写出，失败时丢弃整个输出目录。单包未知或延期属于部分完成，调用方按逐包结果和覆盖率判断，不凭退出码断言健康。
+
+- REQUEST 为 v1 JSON，必填 version、mode、source_repo_id、owner_id、catalog_id、catalog_commit、revision 和 snapshot_hash。数字身份为十进制字符串，revision 为整数。snapshot_hash 为目录原始字节 SHA-256。工具、schema_version、match_version 与检查状态分别版本化。维护者本地和源仓都按固定身份复核发布输入，不接受任意远端地址。
+- mode 为 due 时按到期时间调度。mode 为 select 时传 package_ids，最多 150 条已发布 ID。仅指定的包提前复查，不重复累计确认。可传 budget 降低请求上限，cooldown 为全局冷却截止 Unix 秒。REGISTRY_STATE 指向上次健康状态，REGISTRY_ROTATION 仅指向已确认发布的轮转状态。无状态时不设置变量。
+- mode 为 replay 时传 facts，格式与 resolve 的离线事实相同，必须与本次选择一一对应。可传 package_ids 选择子集。回放禁止网络，结果不能转为在线历史。健康状态保存定义摘要、最后完整观测、下次到期和故障指纹。展示摘要仍由 diff 排除采集时间后计算。规则摘要绑定 profile，故障证据绑定相关实际资源，报告不是授权凭证。
+- `repair CATALOG REQUEST OUTPUT` 独立读取 REGISTRY_STATE，mode 为 propose 或 verify，package_ids 只能指定一个 ID，另传 profile_id、fingerprint。verify 另传 candidate 完整包。重新联网对比最新与历史目标，输出 repair.json，候选只包含原包及受限规则差异。无资格、过期、样本不足不写候选。不得使用回放状态或局部样例作为写入依据。
