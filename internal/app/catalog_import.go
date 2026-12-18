@@ -117,6 +117,9 @@ func (a *App) PreviewImport(ctx context.Context, id int64, selection map[string]
 		if e = a.Store.VerifyCatalogItem(ctx, id, row, rid); e != nil {
 			return p, e
 		}
+		if !i.Verified {
+			a.catalog.changes.Add(singleItem)
+		}
 		if ids[rid] {
 			p.Existing = append(p.Existing, meta.FullName)
 			continue
@@ -159,6 +162,7 @@ func (a *App) CommitImport(ctx context.Context, p CatalogImport) (store.ImportRe
 		result.Conflicts += r.Conflicts
 		result.Canceled -= n
 		if r.Added > emptyCount {
+			a.catalog.changes.Add(singleItem)
 			a.Library.Notify()
 			a.Wake()
 		}

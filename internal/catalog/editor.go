@@ -11,8 +11,9 @@ import (
 const historyExamples = 3
 
 type Samples struct {
-	Releases []github.Release
-	Partial  bool
+	Releases    []github.Release
+	Partial     bool
+	Interrupted bool
 }
 
 func (p Package) Samples(ctx context.Context, client *github.Client) (Samples, error) {
@@ -40,34 +41,32 @@ func (p Package) Samples(ctx context.Context, client *github.Client) (Samples, e
 		return out, nil
 	}
 	var all []github.Release
+	needBoundaries := slices.ContainsFunc(p.Profiles, func(profile Profile) bool { return len(profile.Groups) > zero })
+	unique := map[int64]bool{current.ID: true}
+	var candidates []github.Release
 	for page := one; page <= previewPages; page++ {
 		rows, more, e := src.ReleasePage(ctx, github.ReleasesPageSize, page)
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
 		if e != nil {
-			out.Partial = true
+			out.Partial, out.Interrupted = true, true
 			return out, nil
 		}
 		for _, r := range rows {
 			if !r.Draft && (p.Policy.Channel == Mixed || !r.Prerelease) {
 				all = append(all, r)
+				if !unique[r.ID] && len(candidates) < historyExamples {
+					unique[r.ID] = true
+					candidates = append(candidates, r)
+				}
 			}
 		}
-		if !more {
+		if !more || !needBoundaries && len(candidates) == historyExamples {
 			break
 		}
 		if page == previewPages {
-			out.Partial = true
-		}
-	}
-	var candidates []github.Release
-	for _, r := range all {
-		if r.ID != current.ID {
-			candidates = append(candidates, r)
-			if len(candidates) == historyExamples {
-				break
-			}
+			out.Partial, out.Interrupted = true, true
 		}
 	}
 	if len(candidates) < historyExamples {
@@ -89,7 +88,7 @@ func (p Package) Samples(ctx context.Context, client *github.Client) (Samples, e
 		}
 		seen[item.ID] = true
 		if len(seen) > maxBoundaryReleases {
-			out.Partial = true
+			out.Partial, out.Interrupted = true, true
 			break
 		}
 		r, e := OfficialRelease(ctx, src, p.Policy, item.ID)
@@ -97,7 +96,7 @@ func (p Package) Samples(ctx context.Context, client *github.Client) (Samples, e
 			return out, ctx.Err()
 		}
 		if e != nil || r.Tag != item.Tag || r.Prerelease != item.Prerelease {
-			out.Partial = true
+			out.Partial, out.Interrupted = true, true
 			break
 		}
 		out.Releases = append(out.Releases, r)
