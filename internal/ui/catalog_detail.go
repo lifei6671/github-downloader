@@ -127,6 +127,8 @@ func (d *catalogUI) detail(i *app.CatalogItem) {
 					ui.Text(file.Name+tripleSpace+size(file.Size)).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 				}
 			}
+			ui.Button(v.tr(catExportOne)).Style(controlStyle).Disabled(d.busy).OnClick(func() { d.editCatalog(i) })
+			d.compare(p.ID)
 			preferenceDivider()
 			recommended := emptyString
 			for _, candidate := range p.Profiles {

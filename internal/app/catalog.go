@@ -6,6 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,15 +39,24 @@ var (
 )
 
 type CatalogPreview struct {
-	epoch    uint64
-	Source   catalog.Source
-	Revision int32
-	Packages []catalog.Package
-	Delta    catalog.Delta
-	binding  store.CatalogSource
-	items    []store.CatalogPackage
+	epoch      uint64
+	replace    []store.CatalogSource
+	ExistingID int64
+	Digest     string
+	Local      bool
+	Source     catalog.Source
+	Revision   int32
+	Packages   []catalog.Package
+	Delta      catalog.Delta
+	binding    store.CatalogSource
+	items      []store.CatalogPackage
 }
 
+const previewIdentity = "%s   r%d   v%d/%d   #%d / #%d"
+
+func (p CatalogPreview) Identity() string {
+	return fmt.Sprintf(previewIdentity, p.binding.UUID, p.Revision, p.binding.Schema, p.binding.Match, p.binding.OwnerID, p.binding.RepoID)
+}
 func (p CatalogPreview) Repository() string { return p.binding.Name }
 
 type CatalogItem struct {
@@ -59,10 +71,11 @@ type CatalogView struct {
 }
 
 type catalogSync struct {
+	export  sync.Mutex
 	changes atomic.Uint64
 	epoch   uint64
 	mu      sync.Mutex
-	run     *catalogRun
+	runs    map[int64]*catalogRun
 	closed  bool
 	wg      sync.WaitGroup
 	now     func() time.Time
@@ -148,11 +161,14 @@ func (a *App) previewSource(ctx context.Context, name string, s store.CatalogSou
 	if f.Data == nil {
 		return CatalogPreview{binding: s, Source: old.Source, Revision: old.Revision}, nil
 	}
-	next, e := catalog.Read(bytes.NewReader(f.Data))
+	return catalogPreview(s, old, f.Data)
+}
+func catalogPreview(s store.CatalogSource, old catalog.Catalog, data []byte) (CatalogPreview, error) {
+	next, e := catalog.Read(bytes.NewReader(data))
 	if e != nil {
 		return CatalogPreview{}, e
 	}
-	digest := catalog.Digest(f.Data)
+	digest := catalog.Digest(data)
 	if s.ID != unsetID {
 		if s.UUID != next.ID {
 			return CatalogPreview{}, github.ErrCatalogIdentity
@@ -170,49 +186,154 @@ func (a *App) previewSource(ctx context.Context, name string, s store.CatalogSou
 		return CatalogPreview{}, e
 	}
 	s.UUID, s.Revision, s.Schema, s.Match = next.ID, next.Revision, next.Schema, next.Match
-	s.Hash, s.Snapshot = digest, f.Data
-	return CatalogPreview{Source: next.Source, Revision: next.Revision, Packages: next.Packages, Delta: diff, binding: s, items: items}, nil
+	s.Hash, s.Snapshot = digest, data
+	return CatalogPreview{Local: s.Local, Digest: digest, Source: next.Source, Revision: next.Revision, Packages: next.Packages, Delta: diff, binding: s, items: items}, nil
+}
+func (a *App) beginPreview() uint64 {
+	a.catalog.mu.Lock()
+	defer a.catalog.mu.Unlock()
+	a.catalog.epoch++
+	return a.catalog.epoch
 }
 func (a *App) PreviewCatalog(ctx context.Context, input string) (CatalogPreview, error) {
-	a.catalog.mu.Lock()
-	a.catalog.epoch++
-	epoch := a.catalog.epoch
-	a.catalog.mu.Unlock()
-	if _, e := a.Store.CatalogSource(ctx); !errors.Is(e, sql.ErrNoRows) {
-		if e == nil {
-			e = ErrExistingCatalog
+	epoch := a.beginPreview()
+	p, e := a.previewSource(ctx, input, store.CatalogSource{Enabled: true})
+	if e != nil {
+		return p, e
+	}
+	p.epoch = epoch
+	list, e := a.Store.CatalogSources(ctx)
+	for _, s := range list {
+		if !s.Local && s.RepoID == p.binding.RepoID {
+			p.ExistingID = s.ID
 		}
+	}
+	return p, e
+}
+func (a *App) PreviewFile(ctx context.Context, path string, target int64) (CatalogPreview, error) {
+	epoch := a.beginPreview()
+	info, e := os.Lstat(path)
+	if e != nil {
 		return CatalogPreview{}, e
 	}
-	p, e := a.previewSource(ctx, input, store.CatalogSource{Enabled: true})
+	if !info.Mode().IsRegular() || info.Size() > catalog.MaxBytes {
+		return CatalogPreview{}, catalog.ErrInvalid
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return CatalogPreview{}, e
+	}
+	defer f.Close()
+	data, e := io.ReadAll(io.LimitReader(f, catalog.MaxBytes+singleItem))
+	if e != nil {
+		return CatalogPreview{}, e
+	}
+	s := store.CatalogSource{Local: true}
+	var old catalog.Catalog
+	if target != unsetID {
+		s, e = a.Store.CatalogSource(ctx, target)
+		if e != nil {
+			return CatalogPreview{}, e
+		}
+		if !s.Local {
+			return CatalogPreview{}, store.ErrCatalogStale
+		}
+		old, e = readSnapshot(s)
+		if e != nil {
+			return CatalogPreview{}, e
+		}
+	}
+	p, e := catalogPreview(s, old, data)
+	if errors.Is(e, github.ErrCatalogIdentity) {
+		p, e = catalogPreview(store.CatalogSource{Local: true}, catalog.Catalog{}, data)
+	}
+	if e != nil {
+		return p, e
+	}
+	p.binding.Name = p.Source.Name
 	p.epoch = epoch
-	return p, e
+	return p, nil
+}
+
+// PreviewBinding requires a fresh, independently fetched remote identity.
+// The old source is retired atomically only after explicit confirmation.
+func (a *App) PreviewBinding(ctx context.Context, id int64, input string) (CatalogPreview, error) {
+	s, e := a.Store.CatalogSource(ctx, id)
+	if e != nil {
+		return CatalogPreview{}, e
+	}
+	p, e := a.PreviewCatalog(ctx, input)
+	if e != nil {
+		return p, e
+	}
+	if p.ExistingID != unsetID && p.ExistingID != id {
+		return p, ErrExistingCatalog
+	}
+	if !s.Local && s.RepoID != p.binding.RepoID || s.Local && s.UUID != p.Source.ID {
+		return p, github.ErrCatalogIdentity
+	}
+	if s.UUID == p.Source.ID {
+		if s.Revision > p.Revision || s.Revision == p.Revision && s.Hash != p.Digest {
+			return p, ErrCatalogRevision
+		}
+		old, e := readSnapshot(s)
+		if e != nil {
+			return p, e
+		}
+		next, e := readSnapshot(p.binding)
+		if e != nil {
+			return p, e
+		}
+		p.Delta, e = catalog.Diff(old, next)
+		if e != nil {
+			return p, e
+		}
+	}
+	p.replace = []store.CatalogSource{s}
+	return p, nil
 }
 func (a *App) ConfirmCatalog(ctx context.Context, p CatalogPreview) error {
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
-	if a.catalog.closed || p.binding.ID != unsetID || p.binding.UUID == emptyString || p.items == nil {
+	c := p.binding
+	if a.catalog.closed || c.UUID == emptyString || p.items == nil {
 		return store.ErrCatalogStale
 	}
-	if _, e := a.Store.CatalogSource(ctx); !errors.Is(e, sql.ErrNoRows) {
-		if e == nil {
+	list, e := a.Store.CatalogSources(ctx)
+	if e != nil {
+		return e
+	}
+	for _, s := range list {
+		if s.ID == c.ID || len(p.replace) > emptyCount && s.ID == p.replace[firstIndex].ID {
+			continue
+		}
+		if !c.Local && !s.Local && s.RepoID == c.RepoID || c.Local && s.Local && c.Hash == s.Hash {
 			return ErrExistingCatalog
 		}
-		return e
 	}
 	if p.epoch != a.catalog.epoch {
 		return store.ErrCatalogStale
 	}
-	if e := a.Store.ReplaceCatalog(ctx, p.binding, p.items); e != nil {
+	if e = a.Store.ReplaceCatalog(ctx, c, p.items, p.replace...); e != nil {
 		return e
 	}
+	for _, old := range p.replace {
+		a.stopSource(old.ID)
+	}
 	a.catalog.epoch++
+	a.catalog.changes.Add(singleItem)
 	return nil
 }
-func (a *App) RebuildCatalog(ctx context.Context) error {
+func (a *App) stopSource(id int64) {
+	if r := a.catalog.runs[id]; r != nil {
+		r.cancel()
+		delete(a.catalog.runs, id)
+	}
+}
+func (a *App) RebuildCatalog(ctx context.Context, ids ...int64) error {
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
-	s, e := a.Store.CatalogSource(ctx)
+	s, e := a.Store.CatalogSource(ctx, ids...)
 	if e != nil {
 		return e
 	}
@@ -240,10 +361,10 @@ func decodeCatalogItem(p store.CatalogPackage) (CatalogItem, error) {
 	item.Verified = p.VerifiedRepo > unsetID
 	return item, nil
 }
-func (a *App) CatalogView(ctx context.Context) (CatalogView, error) {
+func (a *App) CatalogView(ctx context.Context, ids ...int64) (CatalogView, error) {
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
-	s, e := a.Store.CatalogSource(ctx)
+	s, e := a.Store.CatalogSource(ctx, ids...)
 	if e != nil {
 		return CatalogView{}, e
 	}
@@ -307,20 +428,20 @@ func (i CatalogItem) Matches(search, category string, platform catalog.Platform)
 func (a *App) ChangeCatalog(ctx context.Context, source store.CatalogSource, remove bool) error {
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
-	s, e := a.Store.CatalogSource(ctx)
+	s, e := a.Store.CatalogSource(ctx, source.ID)
 	if e != nil {
 		return e
 	}
 	if s.ID != source.ID || s.Generation != source.Generation {
 		return store.ErrCatalogStale
 	}
-	if r := a.catalog.run; r != nil {
-		r.cancel()
-		a.catalog.run = nil
-	}
+	a.stopSource(s.ID)
 	if remove {
 		a.catalog.epoch++
 		return a.Store.RemoveCatalog(ctx, s)
+	}
+	if s.Local {
+		return ErrCatalogPaused
 	}
 	s.Enabled = !s.Enabled
 	if s.Enabled && s.Reason == github.ErrCatalogIdentity.Error() {
@@ -331,18 +452,26 @@ func (a *App) ChangeCatalog(ctx context.Context, source store.CatalogSource, rem
 func (a *App) closeCatalog() {
 	a.catalog.mu.Lock()
 	a.catalog.closed = true
-	if r := a.catalog.run; r != nil {
-		r.cancel()
-		a.catalog.run = nil
+	for id := range a.catalog.runs {
+		a.stopSource(id)
 	}
 	a.catalog.mu.Unlock()
 	a.catalog.wg.Wait()
 }
-func (a *App) RefreshCatalog(ctx context.Context, manual bool) error {
+func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) error {
 	if !manual && !a.Preferences().Library.Auto {
 		return nil
 	}
-	s, e := a.Store.CatalogSource(ctx)
+	var s store.CatalogSource
+	var e error
+	if manual {
+		s, e = a.Store.CatalogSource(ctx, ids...)
+	} else {
+		s, e = a.Store.NextCatalog(ctx, a.catalogNow())
+	}
+	if s.Local {
+		return ErrCatalogPaused
+	}
 	if !manual && errors.Is(e, sql.ErrNoRows) {
 		return nil
 	}
@@ -364,14 +493,17 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool) error {
 		a.catalog.mu.Unlock()
 		return context.Canceled
 	}
-	r := a.catalog.run
+	if a.catalog.runs == nil {
+		a.catalog.runs = make(map[int64]*catalogRun)
+	}
+	r := a.catalog.runs[s.ID]
 	if r == nil || r.id != s.ID || r.generation != s.Generation {
 		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), catalogTimeout)
 		if !manual {
 			work = network.Background(work)
 		}
 		r = &catalogRun{id: s.ID, generation: s.Generation, cancel: cancel, done: make(chan struct{})}
-		a.catalog.run = r
+		a.catalog.runs[s.ID] = r
 		a.catalog.wg.Go(func() { a.syncCatalog(work, s, r, manual) })
 	}
 	r.waiters++
@@ -382,8 +514,8 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool) error {
 	case <-ctx.Done():
 		a.catalog.mu.Lock()
 		r.waiters--
-		if r.waiters == emptyCount && a.catalog.run == r {
-			a.catalog.run = nil
+		if r.waiters == emptyCount && a.catalog.runs[s.ID] == r {
+			delete(a.catalog.runs, s.ID)
 			r.cancel()
 		}
 		a.catalog.mu.Unlock()
@@ -397,11 +529,11 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 	defer a.catalog.mu.Unlock()
 	defer close(r.done)
 	defer r.cancel()
-	if a.catalog.run != r || a.catalog.closed {
+	if a.catalog.runs[s.ID] != r || a.catalog.closed {
 		r.err = context.Canceled
 		return
 	}
-	a.catalog.run = nil
+	delete(a.catalog.runs, s.ID)
 	if errors.Is(ctx.Err(), context.Canceled) || !manual && !a.Preferences().Library.Auto {
 		r.err = context.Canceled
 		return

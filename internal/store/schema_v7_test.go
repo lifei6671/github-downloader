@@ -11,7 +11,7 @@ import (
 
 const (
 	schemaV6           = 6
-	currentTableCount  = 13
+	currentTableCount  = 14
 	sqlNullableColumns = `SELECT m.name,p.name FROM sqlite_schema m,pragma_table_info(m.name) p
  WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND p."notnull"=0`
 	sqlTableCount      = `SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'`

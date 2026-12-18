@@ -79,3 +79,60 @@ func TestCatalogMigrationRollback(t *testing.T) {
 		t.Fatal(n, version)
 	}
 }
+
+const fixtureV8 = `PRAGMA user_version=8;
+ INSERT INTO catalog_sources(id,repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,snapshot,success,due,retry,reason,enabled)
+ VALUES(7,1,2,'a/b','a','','etag','','x',1,1,1,'h',X'61',1,2,3,'paused',0);
+ INSERT INTO catalog_packages VALUES(7,'p',X'61',X'62','p','d',1);
+ UPDATE sqlite_sequence SET seq=99 WHERE name='catalog_sources';`
+const (
+	oldSourceID = 7
+	highWater   = 99
+	oldPackage  = "p"
+	breakDrafts = "CREATE TABLE catalog_drafts(a INTEGER)"
+	fixDrafts   = "DROP TABLE catalog_drafts"
+)
+
+func TestMultiSourceUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), sampleTestDb)
+	db, e := sql.Open(sqliteDriver, path)
+	requireOK(t, e)
+	_, e = db.Exec(sqlTablesV7 + sqlIndexesV7 + sqlCatalog + fixtureV8 + breakDrafts)
+	requireOK(t, e)
+	if initialize(db) == nil {
+		t.Fatal(ErrCatalogStale)
+	}
+	var version int
+	requireOK(t, db.QueryRow(sqlReadSchemaVersion).Scan(&version))
+	if version != schemaV7+migrationStep {
+		t.Fatal(version)
+	}
+	_, e = db.Exec(fixDrafts)
+	requireOK(t, e)
+	requireOK(t, db.Close())
+	s := openLibrary(t, path)
+	assertNonNullSchema(t, s.db)
+	ctx := t.Context()
+	c, e := s.CatalogSource(ctx, oldSourceID)
+	requireOK(t, e)
+	p, e := s.CatalogItem(ctx, c.ID, oldPackage)
+	requireOK(t, e)
+	if c.Local || c.Enabled || p.VerifiedRepo != sampleID1 || c.Retry.IsZero() || string(c.Snapshot) != testA {
+		t.Fatal(c, p)
+	}
+	c.ID = newSource
+	if s.ReplaceCatalog(ctx, c, nil) == nil {
+		t.Fatal(ErrCatalogStale)
+	}
+	c.RepoID++
+	requireOK(t, s.ReplaceCatalog(ctx, c, nil))
+	c.Local = true
+	c.RepoID = unsetID
+	requireOK(t, s.ReplaceCatalog(ctx, c, nil))
+	requireOK(t, s.ReplaceCatalog(ctx, c, nil))
+	list, e := s.CatalogSources(ctx)
+	requireOK(t, e)
+	if len(list) != sampleCount3+singleItem || list[secondIndex].ID <= highWater || list[firstIndex].Snapshot != nil {
+		t.Fatal(list)
+	}
+}

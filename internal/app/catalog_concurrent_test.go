@@ -37,7 +37,7 @@ func TestCatalogShared(t *testing.T) {
 	until := time.Now().Add(joinWait)
 	for {
 		a.catalog.mu.Lock()
-		ok := a.catalog.run != nil && a.catalog.run.waiters == joined
+		ok := a.catalog.runs[s.ID] != nil && a.catalog.runs[s.ID].waiters == joined
 		a.catalog.mu.Unlock()
 		if ok {
 			break
@@ -95,7 +95,7 @@ func TestCatalogTimeoutBackoff(t *testing.T) {
 	a.catalog.now = func() time.Time { return now }
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	run := &catalogRun{done: make(chan struct{}), cancel: cancel}
-	a.catalog.run = run
+	a.catalog.runs = map[int64]*catalogRun{s.ID: run}
 	a.prefs.value.Library.Auto = true
 	a.syncCatalog(ctx, s, run, false)
 	got, e := a.Store.CatalogSource(t.Context())

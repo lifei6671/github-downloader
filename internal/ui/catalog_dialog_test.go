@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,6 +21,7 @@ import (
 )
 
 const (
+	catalogUnicode  = "清单.json"
 	fixtureRepo     = `{"id":123456,"private":false,"full_name":"example-owner/example-app"}`
 	fixtureTag      = `{"id":234567,"tag_name":"v1.2.3","published_at":"2026-12-14T10:00:00Z"}`
 	fixtureTagName  = "v1.2.3"
@@ -105,6 +107,58 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	}
 	hit := func(key string) { click(t, tt, v.tr(key)()); tt.Frame() }
 	hit(catTitle)
+	d := v.catalog
+	firstSource := d.current
+	d.query.Set(p.Name)
+	tt.Frame()
+	d.startAdd(unsetID)
+	tt.Frame()
+	apptest.AnswerOpen(nil)
+	hit(catLocalFile)
+	if d.preview.Peek() != nil {
+		t.Fatal(catLocalFile)
+	}
+	apptest.AnswerOpen([]string{catalogSample})
+	hit(catLocalFile)
+	if d.preview.Peek() == nil {
+		t.Fatal(catLocalFile, d.problem.Peek())
+	}
+	hit(catLocalFile)
+	if d.view.Peek() == nil || !d.view.Peek().Binding.Local || d.query.Peek() != emptyString {
+		t.Fatal(catLocalCopy, d.problem.Peek())
+	}
+	d.switchSource(firstSource)
+	tt.Frame()
+	if d.query.Peek() != p.Name || d.view.Peek().Binding.Local {
+		t.Fatal(catSources)
+	}
+	d.editCatalog(&d.view.Peek().Items[firstIndex])
+	tt.Frame()
+	hit(catSaveDraft)
+	hit(p.Name + tripleSpace + p.Repository.Owner + pathSlash + p.Repository.Name)
+	hit(catTestRules)
+	if d.author.Peek().samples == nil {
+		t.Fatal(catTestRules, d.problem.Peek())
+	}
+	hit(catBack)
+	apptest.AnswerSave(emptyString)
+	hit(catExportFull)
+	if d.author.Peek().plan != nil {
+		t.Fatal(catExportFull)
+	}
+	path := filepath.Join(t.TempDir(), catalogUnicode)
+	apptest.AnswerSave(path)
+	hit(catExportFull)
+	if d.author.Peek().plan == nil {
+		t.Fatal(catExportFull, d.problem.Peek())
+	}
+	hit(catConfirmExport)
+	if _, err = catalog.InspectFile(path); err != nil {
+		t.Fatal(err, d.problem.Peek())
+	}
+	hit(catBack)
+	hit(catBack)
+	hit(catBack)
 	click(t, tt, p.Name)
 	hit(catHistory)
 	click(t, tt, fixtureTagName)

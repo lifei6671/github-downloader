@@ -52,7 +52,7 @@ func TestNativeCatalogWindow(t *testing.T) {
 	}
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		dark := lang == languageEnglish
-		for _, screen := range []string{nativeList, nativeItem, catEmpty, catLimited, catUpgrade, catIdentity, catRetained, catLoading, catAmbiguous, catNoMatch} {
+		for _, screen := range []string{nativeList, nativeItem, catDrafts, catRuleDefault, catEmpty, catLimited, catUpgrade, catIdentity, catRetained, catLoading, catAmbiguous, catNoMatch} {
 			opts := mainWindowOptions(lang, false, false)
 			opts.StateKey = emptyString
 			if dark {
@@ -85,6 +85,13 @@ func TestNativeCatalogWindow(t *testing.T) {
 					d.open.Set(true)
 					d.view.Set(view)
 					switch screen {
+					case catDrafts, catRuleDefault:
+						d.editCatalog(&view.Items[firstIndex])
+						if screen == catRuleDefault {
+							editor := d.author.Peek()
+							editor.active = view.Items[firstIndex].Package.ID
+							editor.redraw()
+						}
 					case nativeItem, catAmbiguous, catNoMatch:
 						d.item.Set(&view.Items[firstIndex])
 					case catLoading:
