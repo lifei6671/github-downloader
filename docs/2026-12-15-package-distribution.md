@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15
 - 修订：2026-12-17，主仓库编译独立 Registry CLI，元数据仓库按固定版本校验并运行。见[第 10 节](#10-接入现有工程)和 [D1、D2 实施计划](2026-12-17-package-distribution-d1-d2-plan.md)。
-- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已验收通过并合入主线，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。[D4 自动发现与投稿实施计划](2026-12-18-package-distribution-d4-plan.md)已完成两条受限投稿的人工拒绝、合并发布和读者验收。D4-22 仍待真实定时只读运行，长期定时投稿未启用。[D5 维护与信任实施计划](2026-12-18-package-distribution-d5-plan.md)已完成 31/32 项。v0.4.3、源仓工具锁及手动健康检查已验收。独立测试源使用可控时钟和模拟附件，完成两条真实草稿的人工拒绝与批准、发布、独立复查及桌面验证。正式源常规发布保持开启，健康检查和修复投稿均已停用。仅 D5-17 等待真实健康检查定时事件。发布者签名仅交付[协议与兼容评审稿](2026-12-18-package-distribution-d5-signature-review.md)，现有 v1 未启用签名。
+- 状态：D1、D2 的交付范围与实测结果见[D2 联合验收](2026-12-17-package-distribution-d2-acceptance.md)。[D3 编辑与多源实施计划](2026-12-18-package-distribution-d3-plan.md)的 31 项任务已验收通过并合入主线，范围见[任务记录](2026-12-18-package-distribution-d3-plan.md#records)。[D4 自动发现与投稿实施计划](2026-12-18-package-distribution-d4-plan.md)已完成两条受限投稿的人工拒绝、合并发布和读者验收。D4-22 已通过两轮真实定时只读验收，长期定时投稿未启用。[D5 维护与信任实施计划](2026-12-18-package-distribution-d5-plan.md)已完成 32/32 项。v0.4.3、源仓工具锁及手动健康检查已验收。独立测试源使用可控时钟和模拟附件，完成两条真实草稿的人工拒绝与批准、发布、独立复查及桌面验证。正式源常规发布保持开启，健康检查和修复投稿均已停用。D5-17 已完成三轮真实定时健康检查与跨修订恢复。发布者签名仅交付[协议与兼容评审稿](2026-12-18-package-distribution-d5-signature-review.md)，现有 v1 未启用签名。
 - 目标仓库：[github-downloader](https://github.com/lifei6671/github-downloader)（桌面客户端、内部解析与工具构建）和 [github-downloader-registry](https://github.com/lifei6671/github-downloader-registry)（元数据、工作流与目录发布）
 - 技术栈：Go、MyGo 原生 UI、SQLite、现有 GitHub 网络服务及下载引擎
 
@@ -653,7 +653,7 @@ GitHub 文档列出的普通 GITHUB_TOKEN 主限额为每仓库每小时 1000 �
 - 仅允许按受控官方 API 路径执行 HTTPS GET；GitHub 建议优先使用 Webhook，对于没有管理权限、无法合法订阅 Webhook 的第三方公开仓库才低频轮询。本软件源的 release 事件不会自动收到其他项目的发布通知。
 - 使用 ETag / If-None-Match（其次 Last-Modified / If-Modified-Since）做条件请求；如果有 X-Poll-Interval，遵循其间隔。认证条件请求得到合法 304 通常不消耗主要请求配额，但仍受二级限流、并发、运行时间和资源预算约束。
 - 遇到 Retry-After 的限流按指定时间等待；主配额耗尽则冷却到 X-RateLimit-Reset。在没有明确等待时间的二级限流场景至少等待 60 秒再重试，随后指数退避并加入抖动；重试次数有界。长冷却持久化截止时间后结束本次作业，不占用 runner 持续等待。普通网络故障/5xx 也只有限重试，不能无休止访问。
-- schedule 可能因平台负载延迟或丢弃；公开仓库无活动达到 60 天时定时工作流可能自动停用。采用非整点运行，提供手动触发/重新启用及最后检查时间、覆盖率说明，不以无意义提交保活，不承诺实时检测。
+- schedule 可能因平台负载延迟或丢弃；公开仓库无活动达到 60 天时定时工作流可能自动停用。采用非整点运行，提供手动触发/重新启用及最后检查时间、覆盖率说明，不以无意义提交保活，不承诺实时检测。 单次验收可将相应开关绑定[受保护提交和下一工作流序号](https://github.com/lifei6671/github-downloader-registry/blob/6e0c1a5/automation/health.md#schedule)。按实际事件、作业结论和产物分别核对，跳过不计入成功。
 
 #### 5.7.3 增量检查流程
 

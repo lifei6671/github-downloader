@@ -1,6 +1,6 @@
 # 软件源 D4 自动发现与投稿实施计划
 
-创建于 2026-12-18。**实施中，29/30 项通过。** 依据[分发技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，接续 [D3 实施及验收](2026-12-18-package-distribution-d3-plan.md#records)和 [D2 发布基线](2026-12-17-package-distribution-d2-acceptance.md)。
+创建于 2026-12-18。**已完成，30/30 项通过。** 依据[分发技术方案第 14 节](2026-12-15-package-distribution.md#14-分阶段实施及交付门禁)，接续 [D3 实施及验收](2026-12-18-package-distribution-d3-plan.md#records)和 [D2 发布基线](2026-12-17-package-distribution-d2-acceptance.md)。
 
 D4 让维护者可以从一个公开仓库生成可供审核的单包文件，也可以定时发现候选。机器人只为符合条件的**新增软件**提出 PR。维护者能从审核页判断为什么选它、每版要下载哪个文件、实际匹配哪些附件、哪些平台没有覆盖。人工合并后沿用现有发布流程。
 
@@ -22,7 +22,7 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 - **验收纪律**。前置编号均指已通过的任务。每项先填写[验收记录](#records)，再勾选并更新页首计数。失败保留复现条件，修复后复测。模拟、隔离联调和真实外部结果分列。D3 仅有开发分支验收记录，不能据此推定已合并或已发布。
 - **启用顺序**。本地离线回放 → 本地只读采集 → 新工具正式锁定 → 受保护默认分支只读试跑 → 核对权限及人工处理 → 受限测试投稿 → 人工审核与发布验证。模型默认关闭。维护者可长期停留在只读模式。测试源写入、正式发布工具、配置 App 或保护规则、合并及开启定时写入分别按实际授权执行，本计划不授权对外变更。缺少实测条件时相应任务留空。
 
-**2026-12-18 验收顺序调整。** 维护者明确允许以两次真实手动只读验收作为 D4-23～28 本轮限定测试的前置。仅限指定源仓和两条测试投稿，逐条保留人工决定。D4-22 仍须等真实 schedule 事件，继续留空。此例外不适用于长期定时写入。
+**2026-12-18 验收顺序调整。** 维护者明确允许以两次真实手动只读验收作为 D4-23～28 本轮限定测试的前置。仅限指定源仓和两条测试投稿，逐条保留人工决定。D4-22 于 12 月 19 日另行验收真实 schedule 事件。此例外不适用于长期定时写入。
 
 前置关系约束验收顺序。等待正式工具或外部权限期间，源仓可以用受控预览制品、模拟 PR 历史和临时 Git 仓库开发及演练后续步骤。预览制品不得写入正式锁。只读试跑和授权测试投稿分别留存证据，完成测试不自动启用长期投稿。
 
@@ -197,7 +197,7 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 
   **验收**　覆盖日内第 3、4 条，开放第 10、11 条，跨 UTC 午夜、重复运行、并发到达及写入期间出现社区 PR。只读试跑只报告预计名额，不占真实配额。未完成对账、额度耗尽和身份不符时新建数为零。
 
-- [ ] **D4-22 完成默认分支只读试跑**（前置 18、21）
+- [x] **D4-22 完成默认分支只读试跑**（前置 18、21）
 
   在获得运行权限的测试源使用新锁，先手动试跑，再观察一次受控定时只读运行。分别记录无模型、带受控模型输出、无候选和部分失败。摘要按输入、去重、过滤、完整核验、待补查、人工处理、可投稿、延期及已投稿统计，列出逐项理由、下一游标、名额、API 用量和模型费用。对照两次运行之间的缓存和冷却。
 
@@ -296,7 +296,27 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 - 退锁只在临时副本演练。以 f190a66 取回 v0.4.1 锁，校验两个 Windows 工具各自摘要、版本及提交，空 PATH 下读取相同 32 个定义和修订 3，validate 和 diff 一致。旧工具不提供 discover，公开源保留 v0.4.2。无 Go 环境互验通过三组投稿、15 个反例及桌面交接样本。过期状态、全局冷却、策略错误、工具不兼容、制品缺失和发布中断均用隔离输入验证，未向公开源注入错误包或降级工具。
 - [恢复只读策略 #13](https://github.com/lifei6671/github-downloader-registry/pull/13)仅修改 automation/policy.json。单包入口拒绝维护文件，[维护审核](https://github.com/lifei6671/github-downloader-registry/actions/runs/50250165476)绑定 `34f754b` 通过，合入 `0a2dddd3d97a10616553ce2358175f317938806d7715689cad8af1219993fe3f`。策略 SHA-256 `ee7aae669c4a9e5aad2285c7b6750b7f1afcbac3d6247f378e6cb69d55bc76e0`。dry_run 为 true，test_ids 为空，DISCOVERY_WRITE 和 DISCOVERY_ACTIVE 均为 false，AI 关闭，CATALOG_ACTIVE 为 true。无开放 PR。[原发布流程](https://github.com/lifei6671/github-downloader-registry/actions/runs/50250344427)成功，仍为 aa69464、修订 3。临时副本从修订 3 演练撤包，工具仅报告移除 github:219616873，生成修订 4、31 包，未推送。
 - 工程复核以主仓 838e44a、源仓 0a2dddd 为基线。Windows x64 的 gofmt、go vet ./...、go test ./...、go test -race ./internal/... ./cmd/registry、桌面及两个 CLI 构建通过。发布工具平台与摘要见上文。源仓 python -m unittest discover -s automation 共 31 项通过，actionlint 通过。核对第 13 节对应场景、状态和工作流权限，检查变更范围、常量、脱敏、工具说明、投稿与故障手册及 102 个相对链接。D5 健康检查、自动修复和签名不在本轮范围。
-- **D4-22 未验收。** 截至 2026-12-18 07:43 UTC，Discover packages 未见真实 schedule 运行。三个临时只读时段均未观察到触发，同期原发布流程也未见 UTC 03:47、06:47 的定时运行。手动只读、模拟模型响应和隔离故障均单独记录。没有调用真实付费模型，未开启长期定时投稿。后续实测须在受控范围内保持只读，核对真实事件、基线、报告、检查点和无写入证据。
+
+### 定时只读验收
+
+**派发延迟与作业跳过。** 两份工作流都已启用，仓库事件策略允许 schedule。发现工作流在 12 月 18 日 UTC 04:15 才合入 master，当天的常规 00:17 时段已过。先前三个临时时段在预定时点均存在，但短期内没有运行记录。同仓[正常发布 50121534689](https://github.com/lifei6671/github-downloader-registry/actions/runs/50121534689)的日志记录 `47 12 * * *`，GitHub 在 12 月 17 日 18:04:46 才创建该运行，较计划时间晚 5 小时 17 分 46 秒。[GitHub 说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)指出定时事件可能延迟或被丢弃。旧运行未记录具体 cron，不能倒推出每个缺失时点的内部原因。开关在作业级求值，关闭后迟到的事件即使派发，也不会完成只读检查。
+
+[源仓 #18](https://github.com/lifei6671/github-downloader-registry/pull/18) 合入受保护 master `efb25030c92623904ee27dfd69d7cf1e7e780ab8616ea0df0a19115f642cd13b`，临时只读时段绑定该提交。以下均为 2026-12-18 UTC 的真实 `schedule`、首次尝试。沿用主仓 `22878cf` 发布的 v0.4.3，锁文件 SHA-256 `eb2680e3a8fa4301603fa44ce1cf9947fd60d6783961ad32acb4d83e7bb53911`。合并触发的正常发布 [50303078990](https://github.com/lifei6671/github-downloader-registry/actions/runs/50303078990) 仅更新 Neovim nightly 展示，32 个定义未变，修订 3 升至 4，目录 `c2d7be82e879bc8fc0f7d1a7ac675c858670162d55e35d6489d0220e53025448`。
+
+截至 UTC 07:43，早期三个临时时段尚无派发记录。延长观察后，手动只读 [50291992469](https://github.com/lifei6671/github-downloader-registry/actions/runs/50291992469) 的游标 12、队列 708、已评估 1 项被后续定时检查接续。三轮缓存条目及全局冷却均为 0，已评估记录逐轮保留。表中摘要依次为报告、状态的 SHA-256。
+
+| 运行 | 检索、过滤与核验 | 恢复与用量 | 摘要 |
+| --- | --- | --- | --- |
+| 18:13:53 [50358099875](https://github.com/lifei6671/github-downloader-registry/actions/runs/50358099875) | 检索 1188，重复 161，许可过滤 374，本批 100，人工 1，待处理 99，核验 1 | 游标 24，队列 1360，已评估 2，API 72 | `5bfecee84a75106ac8870e9c938ba16cd6bbaa2987d6b981928208e2fd15919c`、`31e861ef31814646ace67be1114ed285204c6fe88d50edd1a955653138f867b2` |
+| 22:14:58 [50399667298](https://github.com/lifei6671/github-downloader-registry/actions/runs/50399667298) | 检索 95，重复 22，许可过滤 14，本批 100，人工 1，待处理 99，核验 1 | 游标 25，队列 1418，已评估 3，API 61 | `095a3f26aeba00df787dd88fb63252ca1f56ba5413f34d5e2e6b7e3130b7c706`、`b27b42c1e26cfd7cb6a43a9a507bb55a7869da158cedaa97418f032000109bcb` |
+
+两轮各产生 1 份可复核建议，完整对账 18 条 PR，#11 保持拒绝、#12 保持合并，剩余 1 个名额。scan、review 成功，model、submit 跳过，模型调用、费用和投稿均为 0。比对观察前后 PR、标签和远端引用，只有维护 #18 的合并及其正常目录发布发生变化。同期普通轮转 [50354417695](https://github.com/lifei6671/github-downloader-registry/actions/runs/50354417695)、[50378020230](https://github.com/lifei6671/github-downloader-registry/actions/runs/50378020230) 与次日 [50421416946](https://github.com/lifei6671/github-downloader-registry/actions/runs/50421416946) 均为独立事件，未再变更目录。
+
+本机监测进程中断，未按预定的首次成功或四小时上限关停。12 月 18 日 UTC 13:16 开启，19 日 01:19 复核并关闭，窗口约 12 小时。已关闭 DISCOVERY_ACTIVE、HEALTH_ACTIVE，移除 READ_ONLY_OBSERVATION，回读确认。DISCOVERY_WRITE 保持 false，未恢复投稿凭据，CATALOG_ACTIVE 保持 true。
+
+[源仓 #19](https://github.com/lifei6671/github-downloader-registry/pull/19) 经[维护审核](https://github.com/lifei6671/github-downloader-registry/actions/runs/50425196536)合入 `6e0c1a5`。恢复常规 cron，运行标题显示原始时段和运行序号。新的[单次只读开关](https://github.com/lifei6671/github-downloader-registry/blob/6e0c1a5/automation/health.md#schedule)绑定完整 master SHA 和工作流序号，不依赖本机轮询关停。该开关通过 41 项表达式用例覆盖，未在 GitHub 另开新一轮单次授权。源仓 47 项测试与 actionlint 通过。合并后的[正常发布](https://github.com/lifei6671/github-downloader-registry/actions/runs/50425314678)未增加修订，[发现](https://github.com/lifei6671/github-downloader-registry/actions/runs/50425334865)和[健康检查](https://github.com/lifei6671/github-downloader-registry/actions/runs/50425431148)手动回归均通过，单独记录，不计入上述定时结果。
+
+12 月 19 日 UTC 01:27:33 的[迟到事件](https://github.com/lifei6671/github-downloader-registry/actions/runs/50425334410)在已删除临时 cron 的 `6e0c1a5` 上仍带有 `3-53/10 * * * *`。运行序号 8，作业跳过。另有[健康事件](https://github.com/lifei6671/github-downloader-registry/actions/runs/50425019914)在停用后跳过。说明旧时段可能在更新工作流后才送达，不能用当时的 master 文件倒推所有历史触发时段。
 
 <a id="records"></a>
 ## 验收记录
@@ -333,4 +353,5 @@ D4 让维护者可以从一个公开仓库生成可供审核的单包文件，�
 | 2026-12-18 | D4-27 | 见验收基线 | Windows x64 | 维护者明确拒绝 #11，远端 labeled 与 closed 事件的 actor 均为源仓所有者。Actions 50248153526 只读回查及本地空缓存重读 11 条 PR 均找回 rejected，剩余 2 名额。仅一条已关闭 PR，catalog 仍为修订 2。 | 见本行及实测记录 | 通过 |
 | 2026-12-18 | D4-28 | 见验收基线 | Windows x64 | #12 人工批准，修订 2 → 3，31 → 32 包。首次失败未污染目录，恢复后只发布 glow，重跑不变。真实同步、离线、解析计数和官方续传对照通过。 | 见本行及实测记录 | 通过 |
 | 2026-12-18 | D4-29 | 见验收基线 | Windows x64 | App 暂停，环境移除测试密钥，源仓 #13 恢复只读。独立发布保持修订 3，冷启动找回两项决定和当日名额。临时退锁、撤包与故障演练通过。 | 见本行及实测记录 | 通过 |
-| 2026-12-18 | D4-30 | 见验收基线 | Windows x64 | 工程检查、构建、工具交接、源仓 31 项测试、工作流检查及文档复核通过。D4-22 仍待真实定时事件，详见未验收记录。 | 见本行及实测记录 | 通过 |
+| 2026-12-18 | D4-30 | 见验收基线 | Windows x64 | 工程检查、构建、工具交接、源仓 31 项测试、工作流检查及文档复核通过。D4-22 当时待验，后续证据见定时只读验收。 | 见本行及实测记录 | 通过 |
+| 2026-12-19 | D4-22 | 22878cf / efb2503 / v0.4.3 | 受保护 master 只读定时检查 | 真实事件、两轮游标推进、历史决定、额度、模型与写入隔离均通过 | 50358099875、50399667298，见定时只读验收 | 通过 |
