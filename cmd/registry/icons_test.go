@@ -60,4 +60,12 @@ func TestMarketPublication(t *testing.T) {
 		}
 		prior = next
 	}
+	data := filepath.Join(root, marketFixtureData)
+	t.Setenv(marketEnv, data)
+	if err = saveJSON(data, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = collectIcons(t.Context(), checkCatalog, prior, filepath.Join(root, marketFixtureNew)); err != catalog.ErrInvalid {
+		t.Fatal(err)
+	}
 }

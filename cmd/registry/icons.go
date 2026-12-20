@@ -64,6 +64,9 @@ func collectIcons(ctx context.Context, input, previousPath, output string) (any,
 		if e = json.Unmarshal(data, &updates); e != nil {
 			return nil, e
 		}
+		if updates == nil {
+			return nil, catalog.ErrInvalid
+		}
 	}
 	for _, a := range prior.Apps {
 		if _, fresh := updates[a.ID]; !fresh {
