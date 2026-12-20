@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -356,7 +357,7 @@ func (c Catalog) Check(ctx context.Context, in CheckInput, checker string, prev 
 				poll.previous, poll.pages, poll.cached, poll.poll = v.Cache, nil, zero, zero
 				o, problem = observePackage(ctx, p, poll)
 				if problem == MovedCheck && poll.Public != nil {
-					_, parent, e := (&github.Client{HTTP: catalogMeter{poll, poll.Public}}).MovedCatalogSource(ctx, number(p.Repository.ID))
+					_, parent, e := (&github.Client{HTTP: &catalogMeter{poll: poll, source: poll.Public}}).MovedCatalogSource(ctx, number(p.Repository.ID))
 					if e == nil && !strings.EqualFold(parent.FullName, path) {
 						f.Canonical = parent.FullName
 					} else {
@@ -402,26 +403,41 @@ func (c Catalog) Check(ctx context.Context, in CheckInput, checker string, prev 
 type catalogMeter struct {
 	poll   *Poller
 	source github.HTTPDoer
+	last   *http.Response
 }
 
-func (m catalogMeter) Do(r *http.Request) (*http.Response, error) {
+func (m *catalogMeter) Do(r *http.Request) (*http.Response, error) {
 	if err := m.poll.wait(r.Context()); err != nil {
 		return nil, err
 	}
 	res, err := m.source.Do(r)
+	m.last = res
 	if err == nil {
 		m.poll.observe(res)
 	}
 	return res, err
 }
 
+const (
+	publishedFailure  = "verify published catalog (authenticated=%t requests=%d%s): %w"
+	publishedCooldown = " status=%d cooldown_until=%d"
+	publishedQuota    = " remaining=%d/%d"
+)
+
 // VerifyPublished uses the desktop's fixed root, public identity and branch checks.
-// Source reads never pass the runner's token to the desktop transport.
 func (in CheckInput) VerifyPublished(ctx context.Context, reader github.HTTPDoer, poll *Poller) error {
 	binding := github.CatalogBinding{RepoID: number(in.Source), OwnerID: number(in.Owner)}
-	src, err := (github.CatalogReader{HTTP: catalogMeter{poll, reader}}).Fetch(ctx, github.ProjectCatalog, binding)
+	meter := &catalogMeter{poll: poll, source: reader}
+	src, err := (github.CatalogReader{HTTP: meter}).Fetch(ctx, github.ProjectCatalog, binding)
 	if err != nil {
-		return err
+		detail := empty
+		if res := meter.last; res != nil && poll.Cooldown > zero {
+			detail = fmt.Sprintf(publishedCooldown, res.StatusCode, poll.Cooldown)
+			if limit := integer(res.Header.Get(hdrLimit)); limit > zero && res.Header.Get(hdrRemaining) != empty {
+				detail += fmt.Sprintf(publishedQuota, integer(res.Header.Get(hdrRemaining)), limit)
+			}
+		}
+		return fmt.Errorf(publishedFailure, poll.Authenticated, poll.Requests, detail, err)
 	}
 	if src.Commit != in.Commit || src.Name != github.ProjectCatalog || Digest(src.Data) != in.Snapshot {
 		return ErrChanged

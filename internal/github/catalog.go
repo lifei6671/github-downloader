@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -15,17 +14,16 @@ import (
 )
 
 const (
-	ProjectCatalog       = "lifei6671/github-downloader-registry"
-	CatalogMedia         = "application/vnd.github.raw+json"
+	ProjectCatalog       = network.ProjectCatalog
+	CatalogMedia         = network.CatalogMedia
 	catalogHost          = "https://github.com/"
 	catalogPage          = "/blob/catalog/catalog.json"
-	catalogRefPath       = "/git/ref/heads/catalog"
-	catalogFile          = "/contents/catalog.json?ref="
+	catalogRefPath       = network.CatalogRefPath
+	catalogFile          = network.CatalogFilePath
 	catalogRef           = "refs/heads/catalog"
 	catalogObject        = "commit"
-	catalogHash          = "^[a-f0-9]{40}([a-f0-9]{24})?$"
-	catalogMetadataLimit = 1 << 20
-	catalogLimit         = 8 << 20
+	catalogMetadataLimit = network.CatalogMetadataLimit
+	catalogLimit         = network.CatalogLimit
 	catalogEncoding      = "Content-Encoding"
 	compressed           = "gzip"
 	plainEncoding        = "identity"
@@ -36,10 +34,9 @@ const (
 var (
 	ErrCatalog         = errors.New(invalidSource)
 	ErrCatalogIdentity = errors.New(changedOwner)
-	validCommit        = regexp.MustCompile(catalogHash)
 )
 
-func ValidCommit(sha string) bool { return validCommit.MatchString(sha) }
+func ValidCommit(sha string) bool { return network.ValidCatalogCommit(sha) }
 
 type CatalogBinding struct {
 	RepoID, OwnerID                              int64
@@ -62,8 +59,8 @@ func CatalogName(input string) (string, error) {
 	return s, nil
 }
 
-// CatalogReader only builds anonymous first-hop requests. It never calls
-// Client.rest, the authenticated transport, a relay or an upstream package API.
+// CatalogReader builds credential-free first-hop requests. Only the registry
+// CLI can supply a transport that authenticates the fixed project catalog.
 type CatalogReader struct{ HTTP HTTPDoer }
 
 const repositoryByID = "https://api.github.com/repositories/"
@@ -163,7 +160,7 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 	if prior.RepoID != unsetID && (prior.RepoID != binding.RepoID || prior.OwnerID != binding.OwnerID) {
 		return CatalogFile{}, ErrCatalogIdentity
 	}
-	reuse := binding.RepoID == prior.RepoID && validCommit.MatchString(prior.Commit) && prior.Representation == CatalogMedia && binding.Name == prior.Name
+	reuse := binding.RepoID == prior.RepoID && ValidCommit(prior.Commit) && prior.Representation == CatalogMedia && binding.Name == prior.Name
 	if !reuse {
 		prior = CatalogBinding{}
 	}
@@ -181,7 +178,7 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 			SHA  string `json:"sha"`
 		} `json:"object"`
 	}
-	if json.Unmarshal(raw, &ref) != nil || ref.Ref != catalogRef || ref.Object.Type != catalogObject || !validCommit.MatchString(ref.Object.SHA) {
+	if json.Unmarshal(raw, &ref) != nil || ref.Ref != catalogRef || ref.Object.Type != catalogObject || !ValidCommit(ref.Object.SHA) {
 		return CatalogFile{}, ErrCatalog
 	}
 	binding.Commit = ref.Object.SHA

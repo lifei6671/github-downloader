@@ -214,6 +214,11 @@ func (p *AccountTransport) API(ctx context.Context, id int64, endpoint, token st
 	if u.Path == starredAPIPath {
 		accept, limit = starredJSON, starredResponseLimit
 	}
+	return p.readAPI(ctx, id, endpoint, token, accept, limit)
+}
+
+// Callers must authorize the exact endpoint and select its response format.
+func (p *AccountTransport) readAPI(ctx context.Context, id int64, endpoint, token string, accept accountMediaType, limit APIResponseLimit) (*http.Response, error) {
 	ctx = context.WithValue(ctx, principalKey{}, id)
 	h := make(http.Header)
 	data, status, err := p.send(ctx, endpoint, nil, token, accept, int64(limit), h)
