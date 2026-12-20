@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/lifei6671/github-downloader/internal/catalog"
@@ -20,37 +21,39 @@ import (
 type command string
 
 const (
-	check     command = "check"
-	repair    command = "repair"
-	discover  command = "discover"
-	version   command = "version"
-	validate  command = "validate"
-	resolve   command = "resolve"
-	build     command = "build"
-	diff      command = "diff"
-	online            = "--online"
-	rotate            = "--rotate"
-	changes           = "--changes"
-	stateEnv          = "REGISTRY_STATE"
-	commitEnv         = "REGISTRY_COMMIT"
-	sourceEnv         = "REGISTRY_SOURCE_ID"
-	freshEnv          = "REGISTRY_NEXT_STATE"
-	clockEnv          = "REGISTRY_UPDATED_AT"
-	initial           = "--init"
-	tokenKey          = "GITHUB_TOKEN"
-	empty             = ""
-	dash              = "-"
-	dev               = "dev"
-	unknown           = "unknown"
-	failure           = 1
-	first             = 0
-	one               = 1
-	two               = 2
-	three             = 3
-	four              = 4
-	five              = 5
-	fileMode          = 0600
-	usage             = "check|repair CATALOG REQUEST OUTPUT | discover TREE REQUEST RESULT | version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
+	icons           command = "icons"
+	check           command = "check"
+	repair          command = "repair"
+	discover        command = "discover"
+	version         command = "version"
+	validate        command = "validate"
+	resolve         command = "resolve"
+	build           command = "build"
+	diff            command = "diff"
+	online                  = "--online"
+	rotate                  = "--rotate"
+	changes                 = "--changes"
+	requestLimitEnv         = "REGISTRY_REQUEST_LIMIT"
+	stateEnv                = "REGISTRY_STATE"
+	commitEnv               = "REGISTRY_COMMIT"
+	sourceEnv               = "REGISTRY_SOURCE_ID"
+	freshEnv                = "REGISTRY_NEXT_STATE"
+	clockEnv                = "REGISTRY_UPDATED_AT"
+	initial                 = "--init"
+	tokenKey                = "GITHUB_TOKEN"
+	empty                   = ""
+	dash                    = "-"
+	dev                     = "dev"
+	unknown                 = "unknown"
+	failure                 = 1
+	first                   = 0
+	one                     = 1
+	two                     = 2
+	three                   = 3
+	four                    = 4
+	five                    = 5
+	fileMode                = 0600
+	usage                   = "icons CATALOG (--init|PREVIOUS_ICONS) OUTPUT | check|repair CATALOG REQUEST OUTPUT | discover TREE REQUEST RESULT | version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
 )
 
 var (
@@ -144,6 +147,11 @@ func run(ctx context.Context, args []string) (any, error) {
 			return nil, errArgs
 		}
 		return maintain(ctx, cmd, params)
+	case icons:
+		if len(params) != three {
+			return nil, errArgs
+		}
+		return collectIcons(ctx, params[first], params[one], params[two])
 	case discover:
 		if len(params) != three {
 			return nil, errArgs
@@ -228,7 +236,14 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 		c := &github.Client{HTTP: svc.NewRegistryReader(os.Getenv(tokenKey))}
 		poll = &catalog.Poller{Diagnostics: os.Stderr, Reader: c.HTTP, Now: time.Now, Authenticated: os.Getenv(tokenKey) != empty}
 		if batched {
-			b := catalog.Batch{SourceID: os.Getenv(sourceEnv), Commit: os.Getenv(commitEnv), ChangesOnly: args[first] == changes}
+			if limit := os.Getenv(requestLimitEnv); limit != empty {
+				budget, e := strconv.Atoi(limit)
+				if e != nil || budget < one || budget > catalog.MaxRequests {
+					return nil, errArgs
+				}
+				poll.Budget = budget
+			}
+			b := catalog.Batch{Market: make(map[string]catalog.MarketApp), SourceID: os.Getenv(sourceEnv), Commit: os.Getenv(commitEnv), ChangesOnly: args[first] == changes}
 			if path := os.Getenv(stateEnv); path != empty {
 				if prev, e := readFile(path, catalog.ReadRotation); e == nil {
 					b.Previous = prev
@@ -250,6 +265,11 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 			candidate, _, e := t.Build(result, old, os.Getenv(clockEnv))
 			if e != nil {
 				return nil, e
+			}
+			if path := os.Getenv(marketEnv); path != empty && !b.ChangesOnly {
+				if e = saveJSON(path, b.Market); e != nil {
+					return nil, e
+				}
 			}
 			if e = next.Bind(candidate); e != nil {
 				return nil, e

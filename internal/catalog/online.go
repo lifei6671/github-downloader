@@ -16,6 +16,9 @@ const (
 
 // Collect has no implicit cache, fallback provider or desktop identity.
 func (t Tree) Collect(ctx context.Context, client *github.Client, old Catalog, now func() time.Time) (Facts, error) {
+	return t.collect(ctx, client, old, now, nil)
+}
+func (t Tree) collect(ctx context.Context, client *github.Client, old Catalog, now func() time.Time, apps map[string]MarketApp) (Facts, error) {
 	f := Facts{ID: t.ID, Observations: []Observation{}}
 	if old.ID != empty && old.ID != t.ID {
 		return Facts{}, errors.New(errBinding)
@@ -26,7 +29,7 @@ func (t Tree) Collect(ctx context.Context, client *github.Client, old Catalog, n
 			return Facts{}, err
 		}
 		repo := p.Repository
-		src, err := client.HistoryPreviewSource(ctx, repo.Owner, repo.Name, number(repo.ID))
+		src, meta, err := client.CatalogSource(ctx, repo.Owner, repo.Name, number(repo.ID))
 		o := Observation{ID: p.ID, Repository: repo, Policy: p.Policy, Assets: []Asset{}}
 		if err == nil {
 			err = o.collect(ctx, src)
@@ -36,6 +39,9 @@ func (t Tree) Collect(ctx context.Context, client *github.Client, old Catalog, n
 		if ctx.Err() != nil {
 			return Facts{}, ctx.Err()
 		}
+		if errors.Is(err, ErrLimit) {
+			return Facts{}, fmt.Errorf(collectError, p.ID, err)
+		}
 		if err != nil {
 			o.Status = Unavailable
 			o.Issue = Retry
@@ -44,6 +50,9 @@ func (t Tree) Collect(ctx context.Context, client *github.Client, old Catalog, n
 			}
 		}
 		o.Observed = now().UTC().Format(time.RFC3339)
+		if err == nil && apps != nil {
+			apps[p.ID] = MarketApp{ID: p.ID, Repository: repo, Stars: meta.Stars, Language: meta.Language, Checked: o.Observed, Release: o.Release, Assets: o.Assets}
+		}
 		f.Observations = append(f.Observations, o)
 	}
 	return f, nil

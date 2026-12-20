@@ -33,3 +33,11 @@ func TestCommands(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestDiscoverySharedBudget(t *testing.T) {
+	t.Setenv(requestLimitEnv, dash)
+	args := []string{string(resolve), root, initial, changes, filepath.Join(t.TempDir(), rows)}
+	if _, err := run(t.Context(), args); err != errArgs {
+		t.Fatal(err)
+	}
+}

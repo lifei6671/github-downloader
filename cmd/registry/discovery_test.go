@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"github.com/lifei6671/github-downloader/internal/catalog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,5 +35,25 @@ func TestDiscoverReplay(t *testing.T) {
 		}
 		body = incoming
 		input = filepath.Join(dest, discoveryReplay)
+	}
+}
+
+func TestDiscoveryWriteFailure(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, discoveryFirstRun)
+	// Two files targeting the same path force the second exclusive write to fail.
+	row := catalog.DiscoveryRow{Path: discoveryTestPackage, Body: []byte(discoveryNextRun)}
+	report := catalog.DiscoveryReport{Rows: []catalog.DiscoveryRow{row, row}}
+	if _, err := writeDiscovery(t.Context(), path, report, catalog.DiscoveryInput{}); err == nil {
+		t.Fatal(path)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	report.Rows = report.Rows[:one]
+	if _, err := writeDiscovery(ctx, path, report, catalog.DiscoveryInput{}); err == nil {
+		t.Fatal(path)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != first {
+		t.Fatal(entries, err)
 	}
 }

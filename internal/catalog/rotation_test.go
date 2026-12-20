@@ -12,14 +12,17 @@ import (
 )
 
 const (
-	commitSHA    = "1234567890abcdef1234567890abcdef12345678"
-	validator    = `"version"`
-	retryDelay   = "120"
-	assetNumber  = "345678"
-	updatedAsset = "345687"
-	sizeOne      = `"size":1`
-	sizeZero     = `"size":0`
-	newName      = "Changed"
+	commitSHA        = "1234567890abcdef1234567890abcdef12345678"
+	validator        = `"version"`
+	retryDelay       = "120"
+	assetNumber      = "345678"
+	updatedAsset     = "345687"
+	sizeOne          = `"size":1`
+	sizeZero         = `"size":0`
+	newName          = "Changed"
+	marketParentData = `{"id":123456,"private":false,"full_name":"example-owner/example-app","language":"Go","stargazers_count":42}`
+	marketTestStars  = 42
+	marketTestLang   = "Go"
 )
 
 type fixtureAPI struct {
@@ -51,8 +54,8 @@ func fakePoll(code int, queue ...string) (*Poller, *fixtureAPI) {
 }
 func TestRotate(t *testing.T) {
 	_, tree, _ := example(t)
-	b := Batch{SourceID: sampleID, Commit: commitSHA}
-	p, _ := fakePoll(http.StatusOK, parentBody, latestBody, firstBody)
+	b := Batch{SourceID: sampleID, Commit: commitSHA, Market: make(map[string]MarketApp)}
+	p, _ := fakePoll(http.StatusOK, marketParentData, latestBody, firstBody)
 	v, s, e := tree.Rotate(t.Context(), p, Catalog{}, b)
 	if e != nil {
 		t.Fatal(e)
@@ -61,6 +64,11 @@ func TestRotate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	info := b.Market[tree.Packages[zero].ID]
+	if info.Stars == nil || *info.Stars != marketTestStars || info.Language != marketTestLang || !info.Matches(tree.Packages[zero], old.Display[zero]) || len(info.Assets) == zero {
+		t.Fatal(info)
+	}
+	clear(b.Market)
 	if e = s.Bind(old); e != nil {
 		t.Fatal(e)
 	}
@@ -74,7 +82,7 @@ func TestRotate(t *testing.T) {
 	s.Entries[zero].Due = zero
 	p, api := fakePoll(http.StatusNotModified, empty, empty, empty)
 	v, _, e = tree.Rotate(t.Context(), p, old, b)
-	if e != nil || !api.condition || v.Rows[zero].Issue != empty {
+	if e != nil || !api.condition || v.Rows[zero].Issue != empty || b.Market[info.ID].Language != marketTestLang {
 		t.Fatal(e, api, v)
 	}
 	_, same, e := tree.Build(v, old, newTime)
@@ -139,6 +147,33 @@ func TestRotate(t *testing.T) {
 		t.Fatal(ErrInvalid)
 	}
 }
+func TestRotateRequestLimitKeepsCheckpoint(t *testing.T) {
+	old, tree, facts := example(t)
+	pkg := tree.Packages[zero]
+	prior := Progress{ID: pkg.ID, Definition: pkg.Hash(), Fact: &facts.Observations[zero], Failures: one, Cache: []Page{{Tag: validator}}}
+	prev := Rotation{SourceID: sampleID, CatalogID: old.ID, Schema: old.Schema, Match: old.Match,
+		Snapshot: hash(old), Checked: time.Now().Unix(), Entries: []Progress{prior}}
+	batch := Batch{SourceID: sampleID, Commit: commitSHA, Previous: prev, Market: make(map[string]MarketApp)}
+	for _, spent := range []int{one, zero} {
+		p, _ := fakePoll(http.StatusOK, parentBody, latestBody, firstBody)
+		p.Budget, p.Requests = one, spent
+		v, next, err := tree.Rotate(t.Context(), p, old, batch)
+		if err != nil || p.Requests != one || len(batch.Market) != zero || v.Rows[zero].Issue != empty ||
+			v.Rows[zero].DisplayHash != old.Display[zero].Hash() || !bytes.Equal(marshal(t, next.Entries), marshal(t, prev.Entries)) {
+			t.Fatal(spent, err, p.Requests, v, next)
+		}
+	}
+	pkg.Name = newName
+	tree.Packages = []Package{pkg}
+	for _, spent := range []int{one, zero} {
+		p, _ := fakePoll(http.StatusOK, parentBody, latestBody, firstBody)
+		p.Budget, p.Requests = one, spent
+		if _, _, err := tree.Rotate(t.Context(), p, old, batch); !errors.Is(err, ErrLimit) || p.Requests != one {
+			t.Fatal(spent, err, p.Requests)
+		}
+	}
+}
+
 func TestPollBudget(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

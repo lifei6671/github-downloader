@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -51,7 +52,13 @@ const (
 	discoveryOnly                         = "current release only"
 )
 
+const tagPattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+
+var discoveryTag = regexp.MustCompile(tagPattern)
+
 type DiscoveryInput struct {
+	Tags         []string           `json:"tags,omitempty"`
+	Quality      bool               `json:"quality,omitempty"`
 	Version      int                `json:"version"`
 	Mode         DiscoveryMode      `json:"mode"`
 	Repositories []string           `json:"repositories,omitempty"`
@@ -70,6 +77,7 @@ type DiscoveryInput struct {
 	Budget       int                `json:"budget,omitempty"`
 }
 type RepositorySample struct {
+	created     string             // Observation only, excluded from replay and evidence.
 	Repository  Repository         `json:"repository"`
 	Description string             `json:"description,omitempty"`
 	License     string             `json:"license,omitempty"`
@@ -96,15 +104,16 @@ type DiscoveryAsset struct {
 	SHA     string `json:"sha256,omitempty"`
 }
 type DiscoveryReport struct {
-	Version    int            `json:"version"`
-	Rows       []DiscoveryRow `json:"rows"`
-	Search     []SearchEntry  `json:"search,omitempty"`
-	Partial    bool           `json:"partial,omitempty"`
-	Cooldown   int64          `json:"cooldown,omitempty"`
-	Requests   int            `json:"requests"`
-	Searches   int            `json:"searches"`
-	Points     int            `json:"points"`
-	Prefetched int            `json:"prefetched"`
+	Quality    []QualityObservation `json:"-"`
+	Version    int                  `json:"version"`
+	Rows       []DiscoveryRow       `json:"rows"`
+	Search     []SearchEntry        `json:"search,omitempty"`
+	Partial    bool                 `json:"partial,omitempty"`
+	Cooldown   int64                `json:"cooldown,omitempty"`
+	Requests   int                  `json:"requests"`
+	Searches   int                  `json:"searches"`
+	Points     int                  `json:"points"`
+	Prefetched int                  `json:"prefetched"`
 }
 type DiscoveryRow struct {
 	Line     int             `json:"line"`
@@ -197,6 +206,20 @@ func ReadDiscovery(r io.Reader) (DiscoveryInput, error) {
 }
 func (in DiscoveryInput) validate() error {
 	size := len(in.Repositories)
+	if in.Tags != nil {
+		if in.Mode != ReplayMode && in.Mode != VerifyMode || len(in.Tags) == zero || len(in.Tags) > MaxTags {
+			return ErrInvalid
+		}
+		for _, tag := range in.Tags {
+			normalized := strings.ToLower(strings.TrimSpace(tag))
+			if !label(normalized) || !discoveryTag.MatchString(normalized) {
+				return ErrInvalid
+			}
+		}
+	}
+	if in.Quality && (in.Mode != InspectMode && in.Mode != VerifyMode || in.Browse) {
+		return ErrInvalid
+	}
 	if (in.Assets != nil || in.Browse || in.Description != empty || in.Category != empty) && in.Mode == SearchMode {
 		return ErrInvalid
 	}
@@ -295,6 +318,7 @@ func (d *DiscoveryRow) evaluate(t Tree, in DiscoveryInput, s RepositorySample) {
 		return
 	}
 	p.Category = in.Category
+	p.Tags = normalizedTags(in.Tags)
 	if in.Description != empty {
 		p.Description = in.Description
 	}
@@ -345,7 +369,7 @@ const (
 
 func (t Tree) Discover(ctx context.Context, in DiscoveryInput, online *DiscoveryClient) (DiscoveryReport, DiscoveryInput, error) {
 	report := DiscoveryReport{Version: DiscoveryVersion, Rows: []DiscoveryRow{}}
-	replay := DiscoveryInput{Version: DiscoveryVersion, Mode: ReplayMode, Category: in.Category, Description: in.Description, Assets: in.Assets, Browse: in.Browse}
+	replay := DiscoveryInput{Version: DiscoveryVersion, Mode: ReplayMode, Tags: normalizedTags(in.Tags), Category: in.Category, Description: in.Description, Assets: in.Assets, Browse: in.Browse}
 	if in.validate() != nil {
 		return report, replay, ErrInvalid
 	}
@@ -398,7 +422,10 @@ func (t Tree) Discover(ctx context.Context, in DiscoveryInput, online *Discovery
 				continue
 			}
 			if !seen[sample.Repository.ID] && sample.allowed() && !in.Browse && !slices.ContainsFunc(t.Packages, func(p Package) bool { return p.Repository.ID == sample.Repository.ID }) {
-				online.collect(ctx, &sample)
+				observation := online.collect(ctx, &sample)
+				if in.Quality && !sample.Partial {
+					report.Quality = append(report.Quality, observation)
+				}
 				if in.Materials && !sample.Partial {
 					online.materials(ctx, path, &row)
 				}
@@ -425,3 +452,12 @@ func (t Tree) Discover(ctx context.Context, in DiscoveryInput, online *Discovery
 	return report, replay, ctx.Err()
 }
 func byAssetID(a, b DiscoveryAsset) int { return strings.Compare(a.ID, b.ID) }
+
+func normalizedTags(tags []string) []string {
+	result := slices.Clone(tags)
+	for n, t := range result {
+		result[n] = strings.ToLower(strings.TrimSpace(t))
+	}
+	slices.Sort(result)
+	return slices.Compact(result)
+}

@@ -26,7 +26,7 @@ const (
 	shortList          = "[" + latestBody + "]"
 	discoveryGraphData = `{"data":{"rateLimit":{"cost":2,"remaining":300},"r0":{"nameWithOwner":"Example/Editor","databaseId":123,"isPrivate":false,"licenseInfo":{"spdxId":"MIT"}},"r1":null},"errors":[{"path":["r1"]}]}`
 	discoveryBackup    = "Other/Tool"
-	discoveryMeta      = `{"id":456,"full_name":"Other/Tool","private":false,"license":{"spdx_id":"MIT"}}`
+	discoveryMeta      = `{"created_at":"2025-11-01T00:00:00Z","id":456,"full_name":"Other/Tool","private":false,"license":{"spdx_id":"MIT"}}`
 	discoveryDenied    = "123"
 	discoveryNull      = "null"
 	discoveryLimit     = 61
@@ -177,9 +177,12 @@ func TestDiscoveryInputs(t *testing.T) {
 	fake := &discoveryHTTP{}
 	client := &DiscoveryClient{Reader: fake, Now: func() time.Time { now = now.Add(time.Second); return now }}
 	in := DiscoveryInput{Version: DiscoveryVersion, Mode: InspectMode, Graph: true, Browse: true, Repositories: []string{discoveryPath, discoveryBackup, discoveryPath, discoveryWrong}}
-	report, _, e := tree.Discover(t.Context(), in, client)
+	report, replay, e := tree.Discover(t.Context(), in, client)
 	if e != nil || report.Prefetched != one || report.Points != discoveryPages || fake.calls != discoveryPages || report.Rows[zero].ID != discoveryDenied || report.Rows[one].Status != Manual || report.Rows[discoveryPages].Reason != discoveryDuplicate {
 		t.Fatal(e, report)
+	}
+	if !utc(replay.Samples[one].created) || bytes.Contains(marshal(t, replay), []byte(replay.Samples[one].created)) {
+		t.Fatal(replay)
 	}
 	fake.blocked = true
 	in.Graph = false

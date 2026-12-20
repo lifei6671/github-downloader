@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	qualityFile      = "quality-input.json"
 	discoveryStage   = ".discovery-*"
 	discoveryReport  = "report.json"
 	discoveryReplay  = "replay.json"
@@ -40,6 +41,10 @@ func discoverPackages(ctx context.Context, tree, input, result string) (any, err
 	if e != nil {
 		return nil, e
 	}
+	return writeDiscovery(ctx, result, report, replay)
+}
+
+func writeDiscovery(ctx context.Context, result string, report catalog.DiscoveryReport, replay catalog.DiscoveryInput) (any, error) {
 	tmp, e := os.MkdirTemp(filepath.Dir(result), discoveryStage)
 	if e != nil {
 		return nil, e
@@ -62,6 +67,15 @@ func discoverPackages(ctx context.Context, tree, input, result string) (any, err
 	}
 	if len(replay.Samples) > first {
 		if e = saveJSON(filepath.Join(tmp, discoveryReplay), replay); e != nil {
+			return nil, e
+		}
+	}
+	quality, e := report.QualityInput(replay)
+	if e != nil {
+		return nil, e
+	}
+	if quality != nil {
+		if e = save(filepath.Join(tmp, qualityFile), quality); e != nil {
 			return nil, e
 		}
 	}

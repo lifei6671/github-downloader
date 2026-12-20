@@ -1,0 +1,21 @@
+{
+  "ajeetdsouza/zoxide": "contrib/logo-dark.svg",
+  "antennapod/antennapod": "ui/common/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+  "helix-editor/helix": "contrib/helix.png",
+  "jqlang/jq": "docs/public/icon.png",
+  "keepassxreboot/keepassxc": "share/icons/application/256x256/apps/keepassxc.png",
+  "localsend/localsend": "app/assets/img/logo-128.png",
+  "microsoft/powertoys": "src/runner/svgs/icon.ico",
+  "neovim/neovim": "cmake.packaging/neovim.png",
+  "obsproject/obs-studio": "frontend/forms/images/obs.png",
+  "powershell/powershell": "assets/Powershell_256.png",
+  "rclone/rclone": "graphics/logo/ico/logo_symbol_color.ico",
+  "rustdesk/rustdesk": "res/icon.png",
+  "sharex/sharex": "ShareX.HelpersLib/Resources/ShareX_Logo.png",
+  "sharkdp/fd": "doc/logo.png",
+  "starship/starship": "media/icon.png",
+  "syncthing/syncthing": "assets/logo-128.png",
+  "teamnewpipe/newpipe": "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+  "termux/termux-app": "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+  "yt-dlp/yt-dlp": "devscripts/logo.ico"
+}

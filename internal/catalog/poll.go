@@ -40,7 +40,7 @@ const (
 	hdrLink          = "Link"
 	assetSuffix      = "/assets"
 	listSuffix       = "/releases"
-	metaKeys         = "id full_name private visibility"
+	metaKeys         = "id full_name private visibility stargazers_count language"
 	releaseKeys      = "id tag_name published_at draft prerelease"
 	assetKeys        = "id name size state digest updated_at browser_download_url"
 	limitMessage     = "official request budget exhausted"
@@ -77,8 +77,12 @@ type Poller struct {
 	poll          int64
 }
 
+func (p *Poller) budgetExhausted() bool {
+	return p.Requests >= MaxRequests || p.Budget > zero && p.Requests >= p.Budget
+}
+
 func (p *Poller) wait(ctx context.Context) error {
-	if p.Requests >= MaxRequests || p.Budget > zero && p.Requests >= p.Budget || p.Cooldown > p.Now().Unix() {
+	if p.budgetExhausted() || p.Cooldown > p.Now().Unix() {
 		return ErrLimit
 	}
 	if delay := time.Second - p.Now().Sub(p.last); delay > zero {
@@ -218,7 +222,13 @@ func (p *Poller) compact(path string, b []byte) ([]byte, error) {
 
 func (p *Poller) Do(req *http.Request) (*http.Response, error) {
 	path := req.URL.RequestURI()
-	scope := hash([]string{req.Header.Get(acceptHeader), req.Header.Get(apiVersionHeader), strconv.FormatBool(p.Authenticated), p.Scope})
+	scopeFields := []string{req.Header.Get(acceptHeader), req.Header.Get(apiVersionHeader), strconv.FormatBool(p.Authenticated), p.Scope}
+	// Older repository pages omitted stars and language. Revalidate only
+	// those pages without validators when upgrading the projected fields.
+	if !strings.Contains(req.URL.Path, listSuffix) {
+		scopeFields = append(scopeFields, metaKeys)
+	}
+	scope := hash(scopeFields)
 	var cache Page
 	for _, v := range p.previous {
 		if v.Path == path && v.Scope == scope && v.Data != empty {

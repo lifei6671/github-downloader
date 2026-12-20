@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -38,7 +39,8 @@ func (s *SubscriptionSource) ReadAssets(ctx context.Context, scan *AssetScan) (b
 	}
 	type wireAsset struct {
 		Asset
-		Size *int64 `json:"size"`
+		Size      *int64          `json:"size"`
+		Downloads json.RawMessage `json:"download_count"`
 	}
 	var wire []wireAsset
 	if scan.Next == previewFirstPage {
@@ -68,6 +70,12 @@ func (s *SubscriptionSource) ReadAssets(ctx context.Context, scan *AssetScan) (b
 		}
 		seen[a.ID] = true
 		a.Size = *row.Size
+		// Counters are optional observations. Invalid counters must not
+		// invalidate otherwise complete release and attachment evidence.
+		var count *int64
+		if len(row.Downloads) > emptyCount && json.Unmarshal(row.Downloads, &count) == nil && count != nil && *count >= emptyCount {
+			a.DownloadCount = count
+		}
 		batch.Assets = append(batch.Assets, a)
 	}
 	if err = validateRelease(&batch, Query{Owner: s.owner, Repo: s.repo, Tag: scan.Tag}); err != nil {

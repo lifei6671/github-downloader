@@ -27,3 +27,14 @@
 - mode 为 due 时按到期时间调度。mode 为 select 时传 package_ids，最多 150 条已发布 ID。仅指定的包提前复查，不重复累计确认。可传 budget 降低请求上限，cooldown 为全局冷却截止 Unix 秒。REGISTRY_STATE 指向上次健康状态，REGISTRY_ROTATION 仅指向已确认发布的轮转状态。无状态时不设置变量。
 - mode 为 replay 时传 facts，格式与 resolve 的离线事实相同，必须与本次选择一一对应。可传 package_ids 选择子集。回放禁止网络，结果不能转为在线历史。健康状态保存定义摘要、最后完整观测、下次到期和故障指纹。展示摘要仍由 diff 排除采集时间后计算。规则摘要绑定 profile，故障证据绑定相关实际资源，报告不是授权凭证。
 - `repair CATALOG REQUEST OUTPUT` 独立读取 REGISTRY_STATE，mode 为 propose 或 verify，package_ids 只能指定一个 ID，另传 profile_id、fingerprint。verify 另传 candidate 完整包。重新联网对比最新与历史目标，输出 repair.json，候选只包含原包及受限规则差异。无资格、过期、样本不足不写候选。不得使用回放状态或局部样例作为写入依据。
+
+## D6 本地候选兼容性
+
+| 输入 | 0.4.5 | 0.4.6 本地候选 |
+| --- | --- | --- |
+| 原 v1 请求 | 支持 | 保持原输出格式 |
+| inspect 或 verify 的 quality 为 true | 不传 | 按需另写 quality-input.json，未采集或中断不补零 |
+| replay 或 verify 的 tags | 不传 | 非空数组，最多 16 项，英文小写字母、数字和单连字符分段。去前后空白、转小写、排序、去重。人工包定义保留原标签 |
+| 自动简介 | 沿用上游 description | 相同。人工请求覆盖限 120 字，原文按包定义上限 1024 字校验，不强制翻译或截短 |
+
+动态计数只随独立的 version 1 文件输出。rows 按 repository_id、observed_at 与同轮 replay.json 对齐，created_at 取仓库创建时间。releases 和 assets 按 release_id 和 asset_id 关联。download_count 缺失代表未知，零是有效值。文件不进入单包或公开目录，不单独作为可投稿凭证。旧工具锁未更新前不传新字段。
