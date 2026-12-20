@@ -21,6 +21,8 @@ const (
 	healthMarkdown   = "health-report.md"
 	repairFile       = "repair.json"
 	privateDir       = 0700
+	verifiedCatalog  = "verified published catalog authenticated=%t requests=%d\n"
+	restoredCooldown = "restored cooldown_until=%d: %w"
 	headerFormat     = "## Catalog %d (%s)\n\nChecked %d, complete %d/%d, requests %d, cooldown %d. Counts %v. Truncated %t.\n\n"
 	findingFormat    = "- [%s](%s) %s %s, checked %d, last successful %d, due %d, %s %s\n"
 	profileFormat    = "  - %s %s %s %s %s\n"
@@ -93,16 +95,18 @@ func maintain(ctx context.Context, cmd command, args []string) (any, error) {
 	token := os.Getenv(tokenKey)
 	poll := &catalog.Poller{Now: time.Now, Budget: in.Budget, Scope: in.Source, Authenticated: token != empty, Cooldown: max(in.Cooldown, prior.Cooldown, rotation.Cooldown)}
 	if in.Mode != catalog.ReplayCheck && poll.Cooldown > time.Now().Unix() {
-		return nil, catalog.ErrLimit
+		return nil, fmt.Errorf(restoredCooldown, poll.Cooldown, catalog.ErrLimit)
 	}
 	if in.Mode != catalog.ReplayCheck {
 		svc := network.New(&network.Hosts{}, true)
 		defer svc.Close()
-		if e = in.VerifyPublished(ctx, svc, poll); e != nil {
+		reader := svc.NewRegistryReader(token)
+		if e = in.VerifyPublished(ctx, network.RegistryCatalogReader{Reader: reader}, poll); e != nil {
 			return nil, e
 		}
+		fmt.Fprintf(os.Stderr, verifiedCatalog, poll.Authenticated, poll.Requests)
 		poll.Public = svc
-		poll.Reader = svc.NewRegistryReader(token)
+		poll.Reader = reader
 	}
 	if cmd == repair {
 		result, err := c.Repair(ctx, in, checker, prior, poll)
