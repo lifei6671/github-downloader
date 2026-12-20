@@ -354,10 +354,9 @@ func (t Tree) Discover(ctx context.Context, in DiscoveryInput, online *Discovery
 			return report, replay, ErrInvalid
 		}
 		online.report = &report
+		online.poll.Budget = zero
 		if in.Budget != zero {
-			online.left = in.Budget
-		} else {
-			online.left = MaxRequests
+			online.poll.Budget = online.poll.Requests + in.Budget
 		}
 		if in.Mode == SearchMode {
 			e := online.search(ctx, in)

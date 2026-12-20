@@ -407,15 +407,11 @@ type catalogMeter struct {
 }
 
 func (m *catalogMeter) Do(r *http.Request) (*http.Response, error) {
-	if err := m.poll.wait(r.Context()); err != nil {
-		return nil, err
-	}
-	res, err := m.source.Do(r)
-	m.last = res
-	if err == nil {
-		m.poll.observe(res)
-	}
-	return res, err
+	return m.poll.request(r.Context(), r.Method, func() (*http.Response, error) {
+		res, err := m.source.Do(r)
+		m.last = res
+		return res, err
+	})
 }
 
 const (

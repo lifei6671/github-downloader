@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -60,6 +61,7 @@ type Page struct {
 	Data     string   `json:"data"`
 }
 type Poller struct {
+	Diagnostics   io.Writer
 	Public        github.HTTPDoer
 	Budget        int
 	Scope         string
@@ -109,6 +111,51 @@ func (p *Poller) observe(r *http.Response) {
 		p.Cooldown = max(p.Cooldown, when.Unix(), now.Unix()+integer(h.Get(hdrRetry)), now.Add(time.Minute).Unix())
 	}
 	p.poll = max(p.poll, now.Unix()+integer(h.Get(hdrPoll)))
+}
+
+const (
+	registryAttempts   = 2
+	registryDiagnostic = "registry GET attempt=%d elapsed_ms=%d %s\n"
+)
+
+// Each attempt shares the original deadline, pacing and request ceiling.
+// Record failed attempts even if a later read succeeds or a package is deferred.
+func (p *Poller) request(ctx context.Context, method string, call func() (*http.Response, error)) (*http.Response, error) {
+	var last error
+	for attempt := one; ; attempt++ {
+		if err := p.wait(ctx); err != nil {
+			if last != nil {
+				return nil, errors.Join(last, err)
+			}
+			return nil, err
+		}
+		start := time.Now()
+		res, err := call()
+		if err == nil {
+			p.observe(res)
+			return res, nil
+		}
+		if until := network.RetryAt(err); !until.IsZero() {
+			p.Cooldown = max(p.Cooldown, until.Unix())
+		}
+		var failure *network.RegistryFailure
+		if method != http.MethodGet || !errors.As(err, &failure) {
+			return nil, err
+		}
+		if p.Diagnostics != nil {
+			fmt.Fprintf(p.Diagnostics, registryDiagnostic, attempt, time.Since(start).Milliseconds(), failure)
+		}
+		if failure.Status != zero {
+			p.observe(&http.Response{StatusCode: failure.Status, Header: failure.Quota})
+			if integer(failure.Quota.Get(hdrPoll)) > zero {
+				p.Cooldown = max(p.Cooldown, p.poll)
+			}
+		}
+		if attempt >= registryAttempts || !failure.Retryable() || p.Cooldown > p.Now().Unix() {
+			return nil, err
+		}
+		last = err
+	}
 }
 
 // Reduce successful responses to fields consumed by SubscriptionSource.
@@ -170,9 +217,6 @@ func (p *Poller) compact(path string, b []byte) ([]byte, error) {
 }
 
 func (p *Poller) Do(req *http.Request) (*http.Response, error) {
-	if e := p.wait(req.Context()); e != nil {
-		return nil, e
-	}
 	path := req.URL.RequestURI()
 	scope := hash([]string{req.Header.Get(acceptHeader), req.Header.Get(apiVersionHeader), strconv.FormatBool(p.Authenticated), p.Scope})
 	var cache Page
@@ -187,11 +231,10 @@ func (p *Poller) Do(req *http.Request) (*http.Response, error) {
 	} else if cache.Modified != empty {
 		req.Header.Set(hdrSince, cache.Modified)
 	}
-	res, e := p.Reader.Do(req)
+	res, e := p.request(req.Context(), req.Method, func() (*http.Response, error) { return p.Reader.Do(req) })
 	if e != nil {
 		return nil, e
 	}
-	p.observe(res)
 	if res.StatusCode == http.StatusNotModified {
 		res.Body.Close()
 		if cache.Tag == empty && cache.Modified == empty {

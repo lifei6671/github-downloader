@@ -93,7 +93,7 @@ func maintain(ctx context.Context, cmd command, args []string) (any, error) {
 	defer cancel()
 	checker := toolVersion + dash + commit
 	token := os.Getenv(tokenKey)
-	poll := &catalog.Poller{Now: time.Now, Budget: in.Budget, Scope: in.Source, Authenticated: token != empty, Cooldown: max(in.Cooldown, prior.Cooldown, rotation.Cooldown)}
+	poll := &catalog.Poller{Diagnostics: os.Stderr, Now: time.Now, Budget: in.Budget, Scope: in.Source, Authenticated: token != empty, Cooldown: max(in.Cooldown, prior.Cooldown, rotation.Cooldown)}
 	if in.Mode != catalog.ReplayCheck && poll.Cooldown > time.Now().Unix() {
 		return nil, fmt.Errorf(restoredCooldown, poll.Cooldown, catalog.ErrLimit)
 	}
@@ -105,7 +105,7 @@ func maintain(ctx context.Context, cmd command, args []string) (any, error) {
 			return nil, e
 		}
 		fmt.Fprintf(os.Stderr, verifiedCatalog, poll.Authenticated, poll.Requests)
-		poll.Public = svc
+		poll.Public = network.RegistryPublicReader{Service: svc}
 		poll.Reader = reader
 	}
 	if cmd == repair {
