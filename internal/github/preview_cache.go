@@ -305,5 +305,11 @@ func (s *SubscriptionSource) rememberAssets(scan *AssetScan) {
 	if count > previewAssetLimit || len(p.assets) >= previewReleaseLimit {
 		clear(p.assets)
 	}
-	p.assets[scan.ReleaseID] = previewAssets{tag: scan.Tag, rows: slices.Clone(scan.Assets), at: scan.StartedAt}
+	// Keep discovery counters on the scan only. Embedded release assets do
+	// not include them in the identity checked by confirmAssets.
+	rows := slices.Clone(scan.Assets)
+	for i := range rows {
+		rows[i].DownloadCount = nil
+	}
+	p.assets[scan.ReleaseID] = previewAssets{tag: scan.Tag, rows: rows, at: scan.StartedAt}
 }

@@ -77,6 +77,7 @@ func (s *Rotation) Bind(c Catalog) error {
 }
 
 type Batch struct {
+	Market      map[string]MarketApp
 	SourceID    string
 	Commit      string
 	Previous    Rotation
@@ -129,7 +130,7 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 		d := displays[w.pkg.ID]
 		row := Row{PackageHash: progress.Definition, Display: d, DisplayHash: d.Hash()}
 		due := w.changed || !b.ChangesOnly && progress.Due <= now.Unix()
-		budget := processed < MaxBatch && poller.Requests < MaxRequests && poller.Cooldown <= poller.Now().Unix()
+		budget := processed < MaxBatch && !poller.budgetExhausted() && poller.Cooldown <= poller.Now().Unix()
 		if w.changed && !budget {
 			return Resolution{}, state, ErrLimit
 		}
@@ -140,7 +141,13 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 			poller.cached = zero
 			poller.poll = zero
 			single := Tree{Source: t.Source, Packages: []Package{w.pkg}}
-			facts, e := single.Collect(ctx, &github.Client{HTTP: poller}, old, poller.Now)
+			facts, e := single.collect(ctx, &github.Client{HTTP: poller}, old, poller.Now, b.Market)
+			// An unfinished scan cannot replace the last complete observation.
+			if !w.changed && errors.Is(e, ErrLimit) {
+				state.Entries = append(state.Entries, progress)
+				result.Rows = append(result.Rows, row)
+				continue
+			}
 			if e != nil {
 				return Resolution{}, state, e
 			}

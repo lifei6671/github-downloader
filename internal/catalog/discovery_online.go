@@ -61,10 +61,11 @@ type SearchEntry struct {
 	ID      string   `json:"id"`
 	License string   `json:"license"`
 	Topics  []string `json:"topics,omitempty"`
-	Stars   int      `json:"stars"`
+	Stars   *int     `json:"stars,omitempty"`
 	Updated string   `json:"updated"`
 }
 type upstream struct {
+	Created        string `json:"created_at"`
 	ID             int64
 	Full           string `json:"full_name"`
 	Private        *bool
@@ -74,7 +75,7 @@ type upstream struct {
 	License        struct {
 		SPDX string `json:"spdx_id"`
 	}
-	Stars   int    `json:"stargazers_count"`
+	Stars   *int   `json:"stargazers_count"`
 	Updated string `json:"pushed_at"`
 }
 
@@ -162,21 +163,26 @@ func (c *DiscoveryClient) metadata(ctx context.Context, name string) (Repository
 		return RepositorySample{}, ErrInvalid
 	}
 	owner, repo, _ := strings.Cut(v.Full, slash)
-	return RepositorySample{Repository: Repository{digits(v.ID), owner, repo}, Description: strings.Join(strings.Fields(v.Description), spaceDiscovery), License: v.License.SPDX, Topics: v.Topics, Archive: v.Archived, Fork: v.Fork, Observed: c.Now().UTC().Format(time.RFC3339)}, nil
+	return RepositorySample{created: v.Created, Repository: Repository{digits(v.ID), owner, repo}, Description: strings.Join(strings.Fields(v.Description), spaceDiscovery), License: v.License.SPDX, Topics: v.Topics, Archive: v.Archived, Fork: v.Fork, Observed: c.Now().UTC().Format(time.RFC3339)}, nil
 }
 
 const spaceDiscovery = " "
 
-func (c *DiscoveryClient) collect(ctx context.Context, s *RepositorySample) {
+func (c *DiscoveryClient) collect(ctx context.Context, s *RepositorySample) QualityObservation {
+	q := QualityObservation{ID: s.Repository.ID, Created: s.created, Observed: s.Observed}
 	samples, e := s.definition().Samples(ctx, &github.Client{HTTP: c})
 	s.Partial = e != nil || samples.Interrupted
 	for _, r := range samples.Releases {
+		qr := QualityRelease{ID: digits(r.ID)}
 		v := DiscoveryRelease{ID: digits(r.ID), Tag: r.Tag, Published: r.PublishedAt.UTC().Format(time.RFC3339), Complete: true}
 		for _, a := range r.Assets {
+			qr.Assets = append(qr.Assets, QualityAsset{digits(a.ID), a.DownloadCount})
 			v.Assets = append(v.Assets, DiscoveryAsset{digits(a.ID), a.Name, a.Size, a.State, a.UpdatedAt, a.SHA256()})
 		}
 		s.Releases = append(s.Releases, v)
+		q.Releases = append(q.Releases, qr)
 	}
+	return q
 }
 func (c *DiscoveryClient) prefetch(ctx context.Context, names []string) {
 	c.prefetched = map[string]upstream{}
@@ -233,6 +239,7 @@ func (c *DiscoveryClient) prefetch(ctx context.Context, names []string) {
 			var item struct {
 				DatabaseID         int64
 				NameWithOwner      string
+				CreatedAt          string
 				IsPrivate          *bool
 				IsArchived, IsFork bool
 				Description        string
@@ -242,7 +249,7 @@ func (c *DiscoveryClient) prefetch(ctx context.Context, names []string) {
 				}
 			}
 			if !invalid[key] && json.Unmarshal(result.Data[key], &item) == nil && item.DatabaseID > zero && item.IsPrivate != nil && !*item.IsPrivate && strings.EqualFold(v, item.NameWithOwner) {
-				vMeta := upstream{ID: item.DatabaseID, Full: item.NameWithOwner, Private: item.IsPrivate, Archived: item.IsArchived, Fork: item.IsFork, Description: item.Description}
+				vMeta := upstream{Created: item.CreatedAt, ID: item.DatabaseID, Full: item.NameWithOwner, Private: item.IsPrivate, Archived: item.IsArchived, Fork: item.IsFork, Description: item.Description}
 				vMeta.License.SPDX = item.LicenseInfo.SPDXID
 				for _, topic := range item.RepositoryTopics.Nodes {
 					vMeta.Topics = append(vMeta.Topics, topic.Topic.Name)

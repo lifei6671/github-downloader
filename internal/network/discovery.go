@@ -31,7 +31,7 @@ const (
 	discoveryGraph                          = "/graphql"
 	discoveryJSON                           = "application/json"
 	discoveryQuery                          = "query {rateLimit{cost remaining resetAt} "
-	discoveryNode                           = "r%d:repository(owner:%q,name:%q){databaseId nameWithOwner isPrivate isArchived isFork description licenseInfo{spdxId} repositoryTopics(first:20){nodes{topic{name}}} latestRelease{tagName releaseAssets(first:60){totalCount nodes{name}}}} "
+	discoveryNode                           = "r%d:repository(owner:%q,name:%q){databaseId nameWithOwner createdAt isPrivate isArchived isFork description licenseInfo{spdxId} repositoryTopics(first:20){nodes{topic{name}}} latestRelease{tagName releaseAssets(first:60){totalCount nodes{name}}}} "
 	discoveryEnd                            = "}"
 	discoveryRepoPattern                    = `^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9._-]{1,100}$`
 	discoveryQueryPattern                   = `^topic:[a-z0-9-]{1,50} is:public( created:>=\d{4}-\d{2}-\d{2})?$`

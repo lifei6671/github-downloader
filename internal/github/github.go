@@ -99,13 +99,14 @@ func repositoryPage(section string) bool {
 }
 
 type Asset struct {
-	State     string `json:"state,omitempty"`
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Size      int64  `json:"size"`
-	URL       string `json:"browser_download_url"`
-	Digest    string `json:"digest"`
-	UpdatedAt string `json:"updated_at"`
+	DownloadCount *int64 `json:"-"` // Volatile observation from a complete asset page. Never persist it.
+	State         string `json:"state,omitempty"`
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Size          int64  `json:"size"`
+	URL           string `json:"browser_download_url"`
+	Digest        string `json:"digest"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 func (a Asset) SHA256() string {

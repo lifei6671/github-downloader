@@ -27,6 +27,8 @@ func number(id string) int64 {
 	}
 	return n
 }
+func (r Repository) NumericID() int64 { return number(r.ID) }
+
 func digits(n int64) string { return strconv.FormatInt(n, decimal) }
 
 type releaseSource interface {

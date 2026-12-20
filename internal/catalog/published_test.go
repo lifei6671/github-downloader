@@ -1,8 +1,10 @@
 package catalog
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -78,5 +80,28 @@ func TestPublishedAuthenticationAndBudget(t *testing.T) {
 	err := in.VerifyPublished(t.Context(), publishedAPI{api, h}, p)
 	if !errors.Is(err, ErrLimit) || p.Requests != one || !strings.Contains(err.Error(), retryDetail) {
 		t.Fatal(err, p.Requests, p.Cooldown)
+	}
+}
+
+const releaseConfiguration = "../../mygo.json"
+
+func TestReleaseCatalogCompatibility(t *testing.T) {
+	raw, err := os.ReadFile(releaseConfiguration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	if config.Version != ClientVersion {
+		t.Fatal(config.Version, ClientVersion)
+	}
+	for _, minimum := range []string{firstClientVersion, previousClientVersion, catalogDiscoveryVersion, catalogHealthVersion, catalogAuthVersion, catalogRetryVersion, ClientVersion} {
+		if !SupportsMinimum(minimum) {
+			t.Fatal(minimum)
+		}
 	}
 }
