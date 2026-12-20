@@ -226,7 +226,7 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 		svc := network.New(&network.Hosts{}, true)
 		defer svc.Close()
 		c := &github.Client{HTTP: svc.NewRegistryReader(os.Getenv(tokenKey))}
-		poll = &catalog.Poller{Reader: c.HTTP, Now: time.Now, Authenticated: os.Getenv(tokenKey) != empty}
+		poll = &catalog.Poller{Diagnostics: os.Stderr, Reader: c.HTTP, Now: time.Now, Authenticated: os.Getenv(tokenKey) != empty}
 		if batched {
 			b := catalog.Batch{SourceID: os.Getenv(sourceEnv), Commit: os.Getenv(commitEnv), ChangesOnly: args[first] == changes}
 			if path := os.Getenv(stateEnv); path != empty {

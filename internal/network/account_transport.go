@@ -71,6 +71,9 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 		defer cancel()
 	}
 	conn, err := s.connectProbe(primary, network, address, true, direct)
+	if err != nil && p.registryOnly {
+		err = registryFailure(direct.stage, err, nil)
+	}
 	if err == nil || ctx.Err() != nil {
 		return conn, err
 	}
@@ -83,12 +86,17 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 	}
 	mapped := &endpointProbe{pin: fallback, tlsConfig: p.transport.TLSClientConfig}
 	conn, err = s.connectProbe(ctx, network, address, true, mapped)
-	if err != nil && ctx.Err() == nil && p.OnDialFailure != nil {
+	if err != nil {
 		stage := DialMappedTCP
 		if mapped.stage == DialTLS {
 			stage = DialMappedTLS
 		}
-		p.OnDialFailure(host == githubHost, stage)
+		if p.registryOnly {
+			err = registryFailure(stage, err, nil)
+		}
+		if ctx.Err() == nil && p.OnDialFailure != nil {
+			p.OnDialFailure(host == githubHost, stage)
+		}
 	}
 	return conn, err
 }
@@ -172,6 +180,9 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 			}
 			return nil, noHTTPStatus, &budgetError{RetryAt(err)}
 		}
+		if p.registryOnly && method == http.MethodGet {
+			return nil, noHTTPStatus, registryFailure(registryExchange, err, nil)
+		}
 		if form != nil && !connected.Load() {
 			return nil, noHTTPStatus, ErrNotSent
 		}
@@ -180,15 +191,23 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 		}
 		return nil, noHTTPStatus, ErrOAuthTransport
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+overflowByte))
-	if res.Body.Close() != nil || err != nil {
-		return nil, res.StatusCode, ErrOAuthTransport
-	}
-	if int64(len(data)) > limit {
-		if ctx.Value(subscriptionRequest{}) != nil && res.StatusCode == http.StatusOK {
-			return nil, res.StatusCode, ErrSubscriptionPageSize
+	var data []byte
+	if p.registryOnly && method == http.MethodGet {
+		data, err = readRegistryBody(res, limit, ctx.Value(subscriptionRequest{}) != nil)
+		if err != nil {
+			return nil, res.StatusCode, err
 		}
-		return nil, res.StatusCode, ErrOAuthTransport
+	} else {
+		data, err = io.ReadAll(io.LimitReader(res.Body, limit+overflowByte))
+		if res.Body.Close() != nil || err != nil {
+			return nil, res.StatusCode, ErrOAuthTransport
+		}
+		if int64(len(data)) > limit {
+			if ctx.Value(subscriptionRequest{}) != nil && res.StatusCode == http.StatusOK {
+				return nil, res.StatusCode, ErrSubscriptionPageSize
+			}
+			return nil, res.StatusCode, ErrOAuthTransport
+		}
 	}
 	if res.StatusCode/statusClassDivisor == redirectClass && !(p.registryOnly && res.StatusCode == http.StatusNotModified) {
 		return nil, res.StatusCode, ErrAccountEndpoint

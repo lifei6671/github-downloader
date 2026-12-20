@@ -136,8 +136,14 @@ func (r *RegistryReader) Discover(ctx context.Context, kind DiscoveryResource, k
 	res, e := (budgetTransport{&p.service.budget, p.transport}).RoundTrip(req)
 	if e != nil {
 		cancel()
+		if method == http.MethodGet {
+			return nil, registryFailure(registryExchange, e, nil)
+		}
 		return nil, e
 	}
 	res.Body = &cancelBody{ReadCloser: res.Body, cancel: cancel}
+	if method == http.MethodGet {
+		return registryResponse(res, CatalogLimit, false)
+	}
 	return res, nil
 }

@@ -17,6 +17,8 @@
 
 `check` 和 `repair` 在线核验项目源时，从第一次请求起使用工作流传入的只读 `GITHUB_TOKEN`。只访问固定仓库、`catalog` 分支引用及按完整提交号定位的 `catalog.json`。本地未提供令牌时使用匿名额度。认证失败、限流或重定向均不会改用其他身份重试。离线回放和桌面端不使用此凭据。
 
+在线解析、发现、检查和修复的只读 GET 遇到临时 DNS 故障、超时、连接重置、连接被拒、断管或响应提前中断时最多重试一次。每次都消耗原有预算，沿用每秒一次的节奏和任务截止时间。HTTP 错误、限流、证书验证失败、调用方取消、大小超限和 GraphQL POST 不触发该重试。stderr 为失败尝试输出 `attempt`、`elapsed_ms`、`stage`、`cause` 和 `status`，`status=0` 表示没有收到 HTTP 状态。即使重试成功也保留首次诊断，不输出原始错误文本、URL、令牌或响应正文。
+
 目录核验失败时，先看 stderr 中的 `authenticated` 和 `requests`。若有 `cooldown_until`，按该 Unix 时间等待，并结合 HTTP 状态和可用的 `remaining` 判断是否触及配额预留线。启动时的 `restored cooldown_until` 来自当前输入或历史检查点。仅有 `official request budget exhausted` 不能推断已用完 500 次工作流预算。
 
 `check CATALOG REQUEST OUTPUT` 使用已经取回的 catalog.json。OUTPUT 必须为不存在的新目录。成功时最后写入 health-report.json，同时提供 health-state.json、health-report.md 和标准输出摘要。入口拒绝未知字段、重复键、空白 ID、错误基线或部分写出，失败时丢弃整个输出目录。单包未知或延期属于部分完成，调用方按逐包结果和覆盖率判断，不凭退出码断言健康。

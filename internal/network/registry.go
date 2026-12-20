@@ -62,8 +62,7 @@ func (c RegistryCatalogReader) Do(req *http.Request) (*http.Response, error) {
 	}
 	r := c.Reader
 	if r.token == emptyString {
-		ctx := context.WithValue(req.Context(), registryValidators{}, http.Header{})
-		return r.transport.service.Do(req.WithContext(FirstHop(ctx)))
+		return (RegistryPublicReader{r.transport.service}).read(req, limit)
 	}
 	return r.transport.readAPI(req.Context(), registryPrincipal, endpoint, r.token, accept, limit)
 }
@@ -82,7 +81,7 @@ func (r *RegistryReader) Do(req *http.Request) (*http.Response, error) {
 		if !allowedAccountURL(req.URL) && !allowedSubscriptionURL(ctx, req.URL) {
 			return nil, ErrAccountEndpoint
 		}
-		return r.transport.service.Do(req.WithContext(FirstHop(context.WithValue(ctx, registryValidators{}, http.Header{}))))
+		return (RegistryPublicReader{r.transport.service}).Do(req)
 	}
 	conditional := make(http.Header)
 	for _, key := range []string{headerIfNoneMatch, headerIfModifiedSince} {

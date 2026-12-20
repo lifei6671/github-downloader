@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	neturl "net/url"
 	"path"
@@ -48,12 +49,12 @@ type DiscoveryReader interface {
 	Discover(context.Context, network.DiscoveryResource, []string) (*http.Response, error)
 }
 type DiscoveryClient struct {
-	Reader     DiscoveryReader
-	Now        func() time.Time
-	report     *DiscoveryReport
-	left       int
-	poll       Poller
-	prefetched map[string]upstream
+	Reader      DiscoveryReader
+	Now         func() time.Time
+	report      *DiscoveryReport
+	Diagnostics io.Writer
+	poll        Poller
+	prefetched  map[string]upstream
 }
 type SearchEntry struct {
 	Name    string   `json:"name"`
@@ -77,37 +78,32 @@ type upstream struct {
 	Updated string `json:"pushed_at"`
 }
 
-func (c *DiscoveryClient) request(ctx context.Context, call func() (*http.Response, error)) (*http.Response, error) {
-	c.poll.Now = c.Now
-	if c.left <= zero {
-		return nil, ErrLimit
-	}
-	if e := c.poll.wait(ctx); e != nil {
-		return nil, e
-	}
-	c.left--
-	c.report.Requests++
-	res, err := call()
-	if err != nil {
-		if until := network.RetryAt(err); !until.IsZero() {
-			c.poll.Cooldown = max(c.poll.Cooldown, until.Unix())
-			c.report.Cooldown = c.poll.Cooldown
-		}
-		return nil, err
-	}
-	c.poll.observe(res)
-	c.report.Cooldown = max(c.report.Cooldown, c.poll.Cooldown)
+func (c *DiscoveryClient) request(ctx context.Context, method string, call func() (*http.Response, error)) (*http.Response, error) {
+	c.poll.Now, c.poll.Diagnostics = c.Now, c.Diagnostics
+	res, err := c.poll.request(ctx, method, func() (*http.Response, error) {
+		c.report.Requests++
+		return call()
+	})
 	if c.poll.poll > c.Now().Unix() {
-		c.report.Cooldown = max(c.report.Cooldown, c.poll.poll)
-		c.poll.Cooldown = c.report.Cooldown
+		c.poll.Cooldown = max(c.poll.Cooldown, c.poll.poll)
 	}
-	return res, nil
+	c.report.Cooldown = max(c.report.Cooldown, c.poll.Cooldown)
+	return res, err
 }
 func (c *DiscoveryClient) Do(req *http.Request) (*http.Response, error) {
-	return c.request(req.Context(), func() (*http.Response, error) { return c.Reader.Do(req) })
+	return c.request(req.Context(), req.Method, func() (*http.Response, error) { return c.Reader.Do(req) })
 }
 func (c *DiscoveryClient) get(ctx context.Context, kind network.DiscoveryResource, keys []string, out any) error {
-	res, err := c.request(ctx, func() (*http.Response, error) { return c.Reader.Discover(ctx, kind, keys) })
+	method := http.MethodGet
+	if kind == network.DiscoveryBatch {
+		method = http.MethodPost
+	}
+	res, err := c.request(ctx, method, func() (*http.Response, error) {
+		if kind == network.DiscoverySearch {
+			c.report.Searches++
+		}
+		return c.Reader.Discover(ctx, kind, keys)
+	})
 	if err != nil {
 		return err
 	}
@@ -140,7 +136,6 @@ func (c *DiscoveryClient) search(ctx context.Context, in DiscoveryInput) error {
 		Items   []upstream
 		Partial bool `json:"incomplete_results"`
 	}
-	c.report.Searches++
 	if e := c.get(ctx, network.DiscoverySearch, []string{q.Encode()}, &data); e != nil {
 		c.report.Partial = true
 		return ctx.Err()
