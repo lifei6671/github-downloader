@@ -38,6 +38,8 @@ type Observation struct {
 // Service shares official connections and a short-lived failure cache.
 type Service struct {
 	proxy          *proxyExit
+	exitVersion    uint64
+	opening        map[*routeOpen]struct{}
 	dns            dnsCache
 	local          localSelection
 	budget         requestBudget
@@ -64,6 +66,7 @@ type Service struct {
 
 func New(hosts *Hosts, systemDNS bool) *Service {
 	s := &Service{assetOrder: DefaultAssetOrder(), Hosts: hosts, SystemDNS: systemDNS}
+	s.opening = make(map[*routeOpen]struct{})
 	s.dns.entries = make(map[string]*dnsEntry)
 	s.dns.slots = make(chan struct{}, maxDoHRequests)
 	s.dns.expiry = systemExpiry
@@ -181,11 +184,23 @@ func (s *Service) expireLatencyLocked(now time.Time) {
 }
 
 func (s *Service) record(o Observation) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recordLocked(o)
+}
+
+func (s *Service) recordForExit(o Observation, version uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if version == s.exitVersion {
+		s.recordLocked(o)
+	}
+}
+
+func (s *Service) recordLocked(o Observation) {
 	if !o.Diagnostic && o.IsOfficialRequest() && o.Status >= http.StatusOK && o.Status < http.StatusMultipleChoices && o.IP != emptyString {
 		s.clearFailure(o.Host, o.IP)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	o.At = time.Now()
 	if o.IsOfficialRequest() {
 		s.expireLatencyLocked(o.At)
@@ -214,7 +229,15 @@ func (s *Service) candidates(host string) []string {
 }
 
 func (s *Service) dial(ctx context.Context, network, address string) (net.Conn, error) {
-	return s.connect(ctx, network, address, false)
+	conn, err := s.connect(ctx, network, address, false)
+	if err != nil {
+		return nil, err
+	}
+	// The direct relay transport performs its own TLS after DialContext returns.
+	if request, ok := ctx.Value(routeContextKey{}).(context.Context); ok {
+		return guardHandshake(request, conn)
+	}
+	return conn, nil
 }
 func (s *Service) dialTLS(ctx context.Context, network, address string) (net.Conn, error) {
 	return s.connect(ctx, network, address, true)
@@ -255,15 +278,22 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		return nil, errors.New(errMsgUnsupportedDialTarget)
 	}
 	setup, _ := ctx.Value(setupKey{}).(*assetSetup)
-	if setup != nil {
-		// net/http detaches pooled dials from request cancellation.
-		dial, cancel := context.WithCancel(ctx)
-		stop := context.AfterFunc(setup.ctx, cancel)
-		defer func() { stop(); cancel() }()
-		ctx = dial
+	// net/http detaches pooled dials from request cancellation. A revoked
+	// request must not keep trying addresses in the background.
+	request, _ := ctx.Value(routeContextKey{}).(context.Context)
+	if request != nil {
+		var finish context.CancelFunc
+		ctx, finish = routeDialContext(ctx, request)
+		defer finish()
 	}
 	var refresh *dnsQuery
 	try := func(ip, route string, more bool) (net.Conn, error) {
+		if request != nil && request.Err() != nil {
+			return nil, request.Err()
+		}
+		if s.ProxyEnabled() {
+			return nil, ErrProxyActive
+		}
 		parsed, err := netip.ParseAddr(ip)
 		tun := !custom && route == sourceSystemDNS && benchmarkRange.Contains(parsed.Unmap()) && (archive || s.allowTUN(host))
 		if err != nil || (!publicIP(parsed) && !tun) {
@@ -321,12 +351,18 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 				c = conn
 			}
 		}
+		if request != nil && request.Err() != nil {
+			if c != nil {
+				c.Close()
+			}
+			return nil, request.Err()
+		}
 		if err != nil && setup != nil && !custom && !relayHost(host) {
 			setup.mu.Lock()
 			setup.failedDials[host+slash+ip] = true
 			setup.mu.Unlock()
 		}
-		if err != nil && probe == nil && attempt.Err() == nil && (setup == nil || setup.ctx.Err() == nil) {
+		if err != nil && probe == nil && attempt.Err() == nil {
 			if !tun && !custom && !relayHost(host) {
 				retryable := tcpFailed || errors.Is(err, context.DeadlineExceeded)
 				s.rejectAddress(host, ip, retryable)
@@ -482,6 +518,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	if req.Context().Value(firstHopKey{}) != nil {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
+	checkRedirect := client.CheckRedirect
 	ctx, cancel := context.WithCancel(req.Context())
 	setup, _ := req.Context().Value(setupKey{}).(*assetSetup)
 	if setup == nil {
@@ -491,20 +528,39 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	for attempt := firstIndex; attempt < requestAttempts; attempt++ {
 		start := time.Now()
 		o := Observation{Diagnostic: probe != nil, Host: req.URL.Hostname(), Route: sourceSystemDNS}
+		var version uint64
 		var observationMu sync.Mutex
+		// Credit each accepted redirect before the next hop replaces the IP.
+		// Only the final response contributes a latency sample.
+		if probe == nil && checkRedirect != nil {
+			client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+				if err := checkRedirect(r, via); err != nil {
+					return err
+				}
+				observationMu.Lock()
+				host, ip := o.Host, o.IP
+				observationMu.Unlock()
+				if ip != emptyString {
+					s.clearFailure(host, ip)
+				}
+				return nil
+			}
+		}
 		// Select the exit after acquiring a slot, including on redirects and retries.
 		client.Transport = budgetTransport{&s.budget, roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			exit := s.proxyExit()
-			observationMu.Lock()
-			o.Host, o.IP, o.Route = r.URL.Hostname(), emptyString, sourceSystemDNS
-			if exit != nil {
-				o.Route = proxyRoute
-			}
-			observationMu.Unlock()
-			if exit != nil {
-				return exit.official.RoundTrip(r)
-			}
-			return direct.RoundTrip(r)
+			return s.openRoute(r, nil, false, func(r *http.Request, exit *proxyExit, current uint64) (*http.Response, error) {
+				version = current
+				observationMu.Lock()
+				o.Host, o.IP, o.Route = r.URL.Hostname(), emptyString, sourceSystemDNS
+				if exit != nil {
+					o.Route = proxyRoute
+				}
+				observationMu.Unlock()
+				if exit != nil {
+					return exit.official.RoundTrip(r)
+				}
+				return direct.RoundTrip(r)
+			})
 		})}
 		var written time.Time
 		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
@@ -573,12 +629,12 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 				return nil, safeError(err)
 			}
 			o.Error = codeRequestFailed
-			s.record(o)
+			s.recordForExit(o, version)
 			observationMu.Unlock()
 			return nil, fmt.Errorf(errMsgOfficialRequestFailed, o.Host, safeError(err))
 		}
 		o.Status = res.StatusCode
-		s.record(o)
+		s.recordForExit(o, version)
 		observationMu.Unlock()
 		// Surface a service cooldown before a metadata deadline can turn it into a transport error.
 		cooling := res.StatusCode == http.StatusServiceUnavailable && !limitUntil(res, time.Now()).IsZero()

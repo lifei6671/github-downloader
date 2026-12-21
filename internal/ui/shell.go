@@ -102,6 +102,8 @@ type desktopShell struct {
 	checks                        *ui.Signal[[]network.Check]
 	proxy                         *ui.Signal[app.ProxySettings]
 	proxyUnavailable              *ui.Signal[bool]
+	proxyBusy                     *ui.Signal[bool]
+	proxyDraftEnabled             *ui.Signal[bool]
 	checking, mapping             *ui.Signal[bool]
 	check                         func(string)
 	setMapping                    func(bool)
@@ -140,6 +142,8 @@ func (v *desktopShell) render() {
 	bar := c.TitleBar()
 	v.layout = ui.NewMemo(func() pageLayout { return layoutFor(v.viewport.Get(), bar.Get().Height) })
 	filter := ui.NewSignal(keyAll)
+	v.proxyBusy = ui.NewSignal(false)
+	v.proxyDraftEnabled = ui.NewSignal(false)
 	if v.prefs == nil {
 		v.prefs = ui.NewSignalFunc(app.Defaults(), nil)
 	}

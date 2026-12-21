@@ -36,8 +36,6 @@ const (
 	DialMappedTLS DialStage = "mapping_tls_failed"
 )
 
-type accountRequestKey struct{}
-
 func (s *Service) NewAccountTransport() *AccountTransport {
 	// A refresh with a lost response must never be replayed on another IP.
 	t := &http.Transport{
@@ -62,7 +60,7 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 	}
 	// net/http detaches dials for connection reuse. Account connections are
 	// single-use, so keep the original request's cancellation and deadline.
-	if request, ok := ctx.Value(accountRequestKey{}).(context.Context); ok {
+	if request, ok := ctx.Value(routeContextKey{}).(context.Context); ok {
 		ctx = request
 	}
 	attempted := make(map[string]bool)
@@ -190,7 +188,7 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	} else if token == emptyString {
 		return nil, noHTTPStatus, ErrOAuthTransport
 	}
-	req, err := http.NewRequestWithContext(context.WithValue(ctx, accountRequestKey{}, ctx), method, endpoint, body)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return nil, noHTTPStatus, ErrOAuthTransport
 	}

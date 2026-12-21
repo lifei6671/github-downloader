@@ -5,18 +5,87 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/zalando/go-keyring"
 )
 
 const (
-	proxyHostSample = "127.0.0.2"
-	proxyPortSample = "1080"
-	msgProxyOrder   = "proxy changed direct order or showed the wrong route"
-	msgProxyDraft   = "opening proxy settings changed the active exit"
+	proxyHostSample    = "127.0.0.2"
+	proxyPortSample    = "1080"
+	msgProxyOrder      = "proxy changed direct order or showed the wrong route"
+	msgProxyDraft      = "opening proxy settings changed the active exit"
+	msgProxyLoginDraft = "proxy draft credentials did not follow the endpoint change"
+	proxyDraftUser     = "sample-user"
+	proxyDraftPassword = "sample-password"
+	proxyPasteChanged  = "https://proxy.example.com:8443"
+	proxyPasteSame     = "http://" + defaultProxyHost + ":" + defaultProxyPort
 )
+
+func TestProxyDraftCredentialsBoundToEndpoint(t *testing.T) {
+	keyring.MockInit()
+	for _, field := range []string{keyProxyScheme, keyProxyHost, keyProxyPort, proxyPasteChanged, proxyPasteSame} {
+		t.Run(field, func(t *testing.T) {
+			a, err := app.Open(t.Context(), t.TempDir(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			tt, v := shellFixture(t)
+			tt.SetReduceMotion(true)
+			v.app, v.ctx = a, t.Context()
+			v.background = func(f func()) { f() }
+			v.post = func(f func()) { f() }
+			v.openSettings(keyNetwork)
+			tt.Frame()
+			click(t, tt, v.tr(keyProxyConfigure)())
+			click(t, tt, v.tr(keyProxyLogin)())
+			setField := func(key, value string) {
+				click(t, tt, v.tr(key)())
+				tt.Key(ui.Cmd, ui.KeyA)
+				tt.Type(value)
+				tt.Frame()
+			}
+			setField(keyProxyUser, proxyDraftUser)
+			setField(keyProxyPassword, proxyDraftPassword)
+			switch field {
+			case keyProxyScheme:
+				click(t, tt, v.tr(keyProxyScheme)())
+				click(t, tt, strings.ToUpper(string(network.ProxyHTTPS)))
+			case keyProxyHost:
+				setField(field, proxyHostSample)
+			case keyProxyPort:
+				setField(field, proxyPortSample)
+			default:
+				click(t, tt, v.tr(keyProxyHost)())
+				tt.SetClipboard(field)
+				tt.Key(ui.Cmd, ui.KeyV)
+				tt.Frame()
+			}
+			if field != proxyPasteSame {
+				for _, node := range tt.Access().Nodes {
+					if node.Label == v.tr(keyProxyUser)() && node.Value != emptyString {
+						t.Error(msgProxyLoginDraft)
+					}
+				}
+				// A new username alone must not pair with the previous password.
+				setField(keyProxyUser, proxyDraftUser)
+			}
+			click(t, tt, v.tr(keyProxySave)())
+			saved, bad := a.ProxySettings()
+			if field == proxyPasteSame {
+				if bad || !saved.Authenticate || saved.Endpoint.Host != defaultProxyHost {
+					t.Fatal(msgProxyLoginDraft)
+				}
+			} else if saved != (app.ProxySettings{}) || !tt.HasText(v.tr(keyProxyCredentials)()) {
+				t.Fatal(msgProxyLoginDraft)
+			}
+		})
+	}
+}
 
 func TestProxyPasteAndSave(t *testing.T) {
 	const sampleProxyURL = "socks5://" + proxyHostSample + ":" + proxyPortSample
@@ -60,6 +129,88 @@ func TestProxyPasteAndSave(t *testing.T) {
 	click(t, tt, v.tr(keyProxyClear)())
 	if v.proxyActive() || !v.mapping.Peek() || a.Network.ProxyEnabled() {
 		t.Fatal(msgProxyOrder)
+	}
+}
+
+func TestRestoreDefaultsDisablesSavedProxy(t *testing.T) {
+	testResetProxy(t, true, false)
+}
+
+func TestRestoreDefaultsDisablesExpandedProxyDraft(t *testing.T) {
+	testResetProxy(t, true, true)
+}
+
+func TestRestoreDefaultsDisablesUnsavedProxyDraft(t *testing.T) {
+	testResetProxy(t, false, true)
+}
+
+func testResetProxy(t *testing.T, save, expanded bool) {
+	t.Helper()
+	dir := t.TempDir()
+	a, err := app.Open(t.Context(), dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.app, v.ctx = a, t.Context()
+	v.background = func(f func()) { f() }
+	v.post = func(f func()) { f() }
+	v.report = func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	v.openSettings(keyNetwork)
+	tt.Frame()
+	click(t, tt, v.tr(keyProxyConfigure)())
+	click(t, tt, v.tr(keyProxyEnable)())
+	if save {
+		click(t, tt, v.tr(keyProxySave)())
+		if expanded {
+			click(t, tt, v.tr(keyProxyConfigure)())
+		}
+	}
+	saved, _ := a.ProxySettings()
+	if saved.Enabled != save || expanded && !tt.Checked(v.tr(keyProxyEnable)()) {
+		t.Fatal(msgProxyDraft)
+	}
+	v.openSettings(keyData)
+	tt.Frame()
+	tt.Advance(time.Second)
+	click(t, tt, wantRestoreDefaultsAction)
+	tt.Frame()
+	click(t, tt, wantRestoreDefaultsConfirm)
+	tt.Frame()
+	tt.Advance(testMilliseconds250 * time.Millisecond)
+	if !tt.HasText(wantDefaultsRestored) || a.Network.ProxyEnabled() || v.proxyActive() || !v.mapping.Peek() || !a.Network.MappingEnabled() {
+		t.Error(msgProxyOrder, tt.Texts())
+	}
+	if expanded {
+		v.openSettings(keyNetwork)
+		tt.Frame()
+		if tt.Checked(v.tr(keyProxyEnable)()) {
+			t.Error(msgProxyDraft)
+		}
+		if !save {
+			saved.Endpoint = network.ProxyEndpoint{Scheme: network.ProxyHTTP, Host: defaultProxyHost, Port: defaultProxyPort}
+		}
+		click(t, tt, v.tr(keyProxySave)())
+		if a.Network.ProxyEnabled() || v.proxyActive() {
+			t.Error(msgProxyOrder)
+		}
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := app.Open(t.Context(), dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	saved.Enabled = false
+	if got, bad := reopened.ProxySettings(); bad || got != saved || reopened.Network.ProxyEnabled() {
+		t.Fatal(msgProxyOrder, got)
 	}
 }
 

@@ -62,8 +62,8 @@ type setupKey struct{}
 // Synchronize the shared clock with those dial callbacks.
 type assetSetup struct {
 	mu          sync.Mutex
-	ctx         context.Context
 	dnsLeft     time.Duration
+	resumeDNS   func()
 	queries     map[string]*dnsQuery
 	failedDials map[string]bool
 	timer       *time.Timer
@@ -71,6 +71,7 @@ type assetSetup struct {
 	retried     bool
 	attempted   bool
 	viaProxy    bool
+	relayExit   uint64
 	onSwitch    func()
 }
 
@@ -102,18 +103,36 @@ func pauseAssetSetup(ctx context.Context) func() {
 	}
 	setup.mu.Lock()
 	defer setup.mu.Unlock()
-	if setup.timer == nil || !setup.timer.Stop() {
-		return func() {}
-	}
-	left := time.Until(setup.deadline)
+	resume := setup.pauseLocked()
 	return func() {
 		setup.mu.Lock()
 		defer setup.mu.Unlock()
-		if setup.timer == nil {
+		resume()
+	}
+}
+
+// The caller holds mu both when pausing and when resuming the timer.
+func (a *assetSetup) pauseLocked() func() {
+	if a.timer == nil || !a.timer.Stop() {
+		return func() {}
+	}
+	left := time.Until(a.deadline)
+	return func() {
+		if a.timer == nil {
 			return
 		}
-		setup.deadline = time.Now().Add(left)
-		setup.timer.Reset(left)
+		a.deadline = time.Now().Add(left)
+		a.timer.Reset(left)
+	}
+}
+
+// A detached dial can outlive RoundTrip. Settle its DNS wait before another
+// route uses the shared clock, even if its waiter hasn't run its defer yet.
+func (a *assetSetup) finishDNS() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.resumeDNS != nil {
+		a.resumeDNS()
 	}
 }
 
@@ -140,18 +159,19 @@ func (a *assetSetup) dialContext(ctx context.Context, more bool) (context.Contex
 // Route order applies to the original URL. A redirect to a different
 // host may need system DNS even when the entry requires a mapped IP.
 type assetPath struct {
-	route         AssetRoute
-	entryHost     string
-	remaining     []AssetRoute
-	relayEligible bool
+	route        AssetRoute
+	entryHost    string
+	remaining    []AssetRoute
+	relayOrder   []string
+	failedSource string
 }
 
 func (s *Service) readyRelay(path assetPath) bool {
-	if !path.relayEligible || !slices.Contains(path.remaining, ThirdParty) {
+	if len(path.relayOrder) == emptyCount || !slices.Contains(path.remaining, ThirdParty) {
 		return false
 	}
-	for _, host := range s.availableRelayHosts() {
-		if len(s.dns.cached(host)) != emptyCount {
+	for _, source := range s.availableRelays(path.relayOrder, path.failedSource) {
+		if len(s.dns.cached(source.Host)) != emptyCount {
 			return true
 		}
 	}
@@ -179,6 +199,18 @@ func AssetResponseRoute(res *http.Response) AssetRoute {
 		}
 	}
 	return path.route
+}
+
+// BodyFailed keeps stream failures on the exit that produced the response.
+func (p *AssetPolicy) BodyFailed(res *http.Response, source string) {
+	p.AfterBodyFailure = true
+	p.FailedSource = source
+	p.FailedRoute = AssetResponseRoute(res)
+	if res.Request != nil {
+		if setup, _ := res.Request.Context().Value(setupKey{}).(*assetSetup); setup != nil {
+			p.failedExit = setup.relayExit
+		}
+	}
 }
 
 func relayEligible(req *http.Request, digest string) bool {
@@ -212,7 +244,7 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	}
 	ctx, cancel := context.WithCancel(req.Context())
 	setup := &assetSetup{
-		ctx: ctx, dnsLeft: resolverTimeout, queries: make(map[string]*dnsQuery), failedDials: make(map[string]bool),
+		dnsLeft: resolverTimeout, queries: make(map[string]*dnsQuery), failedDials: make(map[string]bool),
 		deadline: time.Now().Add(assetRequestTimeout), timer: time.AfterFunc(assetRequestTimeout, cancel),
 		onSwitch: policy.OnSwitch,
 	}
@@ -254,6 +286,9 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		order = s.AssetOrder()
 	}
 	eligible := !policy.OfficialOnly && s.hasEnabledRelay() && relayEligible(req, policy.SHA256)
+	if eligible && policy.RelayOrder == nil {
+		policy.RelayOrder = s.RelayOrder()
+	}
 	// Keep the direct order until a slot is acquired. A proxy, when used,
 	// consumes both official positions in a single attempt.
 	routes := order[:]
@@ -262,7 +297,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		failed := policy.FailedRoute
 		if IsRelay(policy.FailedSource) {
 			s.mu.Lock()
-			if state := s.relays[policy.FailedSource]; state != nil {
+			if state := s.relays[policy.FailedSource]; state != nil && policy.failedExit == s.exitVersion {
 				state.status.Error = codeBodyFailed
 				state.status.RangeReadable = false
 				state.status.CoolingUntil = time.Now().Add(time.Minute)
@@ -306,7 +341,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 				return res, id, nil
 			}
 			// A skipped relay group has no response to supersede the last route.
-			if lastErr != nil && errors.Is(err, errNoAvailableRelay) {
+			if errors.Is(err, errNoAvailableRelay) && (lastErr != nil || policy.AfterBodyFailure && !IsRelay(policy.FailedSource)) {
 				continue
 			}
 			source, lastErr = id, err
@@ -316,7 +351,10 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			continue
 		}
 		source = sourceOfficial
-		path := assetPath{route: route, entryHost: req.URL.Hostname(), remaining: routes[i+indexStep:], relayEligible: eligible}
+		path := assetPath{route: route, entryHost: req.URL.Hostname(), remaining: routes[i+indexStep:]}
+		if eligible {
+			path.relayOrder, path.failedSource = policy.RelayOrder, policy.FailedSource
+		}
 		attempt := officialReq.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path))
 		setup.attempting()
 		res, err := s.do(attempt, nil)

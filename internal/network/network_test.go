@@ -137,6 +137,17 @@ func testAssetRedirect(t *testing.T, entryRoute AssetRoute, cdnIPs []string) {
 	}
 	for _, order := range []AssetOrder{DefaultAssetOrder(), {PreferredIP, ThirdParty, SystemDNS}, {SystemDNS, PreferredIP, ThirdParty}} {
 		for _, want := range []string{testAbcdef, testDef} {
+			entryIP := test1111
+			if entryRoute == PreferredIP {
+				entryIP = test8888
+			}
+			key := githubHost + slash + entryIP
+			s.local.mu.Lock()
+			if s.local.failures == nil {
+				s.local.failures = make(map[string]ipFailure)
+			}
+			s.local.failures[key] = ipFailure{delay: time.Minute, until: time.Now().Add(-time.Second)}
+			s.local.mu.Unlock()
 			req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
 			if requestErr != nil {
 				t.Fatal(requestErr)
@@ -155,6 +166,12 @@ func testAssetRedirect(t *testing.T, entryRoute AssetRoute, cdnIPs []string) {
 			}
 			if err != nil || string(data) != want || source != sourceOfficial || AssetResponseRoute(res) != entryRoute {
 				t.Errorf(msgDataSourceErr, order, data, source, err)
+			}
+			s.local.mu.Lock()
+			failure := s.local.failures[key]
+			s.local.mu.Unlock()
+			if failure.delay != noDelay {
+				t.Fatal(key, failure)
 			}
 			if entryRoute == SystemDNS {
 				last := s.Observations()

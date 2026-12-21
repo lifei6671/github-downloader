@@ -746,10 +746,8 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		if errors.As(err, &status) && !status.Retryable() {
 			return err
 		}
-		policy.AfterBodyFailure = true
+		policy.BodyFailed(res, source)
 		notify(Reconnecting)
-		policy.FailedSource = source
-		policy.FailedRoute = network.AssetResponseRoute(res)
 		if t.Validator == emptyString && t.Resource.SHA256 == emptyString {
 			if closeErr := closeTemp(); closeErr != nil {
 				return errors.Join(err, closeErr)
