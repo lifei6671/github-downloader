@@ -4,13 +4,14 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/apptest"
@@ -18,29 +19,27 @@ import (
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
 const (
-	catalogReadOnly    = 0o400
-	catalogWritable    = 0o600
-	catalogLockedDir   = 0o500
-	catalogWritableDir = 0o700
-	catalogUnicode     = "清单.json"
-	fixtureRepo        = `{"id":123456,"private":false,"full_name":"example-owner/example-app"}`
-	fixtureTag         = `{"id":234567,"tag_name":"v1.2.3","published_at":"2026-12-14T10:00:00Z"}`
-	fixtureTagName     = "v1.2.3"
-	fixtureReleases    = "[" + fixtureTag + "]"
-	fixtureBinary      = "windows-x64.zip"
-	fixtureFiles       = `[{"id":345678,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.3/windows-x64.zip"}]`
-	fixtureBytes       = "x"
-	fixtureRoot        = "/repos/example-owner/example-app"
-	fixtureHistory     = fixtureRoot + "/releases"
-	fixtureLatest      = fixtureHistory + "/latest"
-	fixtureSingle      = fixtureHistory + "/234567"
-	fixtureAssets      = fixtureSingle + "/assets"
-	fixtureSourceID    = 12
-	fixtureOwnerID     = 13
+	fixtureRepo          = `{"id":123456,"private":false,"full_name":"example-owner/example-app"}`
+	fixtureTag           = `{"id":234567,"tag_name":"v1.2.3","published_at":"2026-12-14T10:00:00Z"}`
+	fixtureTagName       = "v1.2.3"
+	fixtureLivePublished = "2026-12-16T09:15:00Z"
+	fixtureLiveRelease   = `{"id":234568,"tag_name":"v1.2.4","published_at":"` + fixtureLivePublished + `"}`
+	fixtureLiveFiles     = `[{"id":345679,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.4/windows-x64.zip"}]`
+	fixtureReleases      = "[" + fixtureTag + "]"
+	fixtureBinary        = "windows-x64.zip"
+	fixtureFiles         = `[{"id":345678,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.3/windows-x64.zip"}]`
+	fixtureBytes         = "x"
+	fixtureRoot          = "/repos/example-owner/example-app"
+	fixtureHistory       = fixtureRoot + "/releases"
+	fixtureLatest        = fixtureHistory + "/latest"
+	fixtureSingle        = fixtureHistory + "/234567"
+	fixtureAssets        = fixtureSingle + "/assets"
+	fixtureLiveAssets    = fixtureHistory + "/234568/assets"
 )
 
 func TestMain(m *testing.M) { os.Exit(apptest.Run(m)) }
@@ -59,19 +58,26 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if err = json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	p, r := c.Packages[firstIndex], c.Display[firstIndex]
-	b := store.CatalogSource{RepoID: fixtureSourceID, OwnerID: fixtureOwnerID, Name: github.ProjectCatalog, UUID: c.ID, Revision: c.Revision, Schema: c.Schema, Match: c.Match, Snapshot: raw, Hash: catalog.Digest(raw)}
-	definition, _ := json.Marshal(p)
-	display, _ := json.Marshal(r)
-	if err = a.Store.ReplaceCatalog(ctx, b, []store.CatalogPackage{{ID: p.ID, Definition: definition, Display: display, Hash: p.Hash(), DisplayHash: r.Hash()}}); err != nil {
-		t.Fatal(err)
-	}
+	c.Source.ID = fixtureCatalogID
+	sample := &c.Display[firstIndex].Profiles[firstIndex].Assets[firstIndex]
+	sample.Name = fixtureBinary
+	sample.Size = int64(len(fixtureBytes))
+	p := c.Packages[firstIndex]
+	saveMarketFixture(t, a, c)
+	queries := emptyCount
 	transport := releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(req.URL.Path, fixtureBinary) {
+			queries++
+		}
 		body := emptyString
 		switch req.URL.Path {
 		case fixtureRoot:
 			body = fixtureRepo
-		case fixtureLatest, fixtureSingle:
+		case fixtureLatest:
+			body = fixtureLiveRelease
+		case fixtureLiveAssets:
+			body = fixtureLiveFiles
+		case fixtureSingle:
 			body = fixtureTag
 		case fixtureHistory:
 			body = fixtureReleases
@@ -94,7 +100,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	tt, v := shellWithTheme(t, false)
 	tt.SetReduceMotion(true)
 	tt.Resize(testDIP1440, testDIP900)
-	v.page.Set(pageLibrary)
+	v.page.Set(pageSettings)
 	tt.Frame()
 	v.app = a
 	v.ctx = ctx
@@ -111,118 +117,174 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		}
 	}
 	hit := func(key string) { click(t, tt, v.tr(key)()); tt.Frame() }
-	hit(catTitle)
-	d := v.catalog
-	firstSource := d.current
-	d.query.Set(p.Name)
-	tt.Frame()
-	d.startAdd(unsetID)
-	tt.Frame()
-	apptest.AnswerOpen(nil)
-	hit(catLocalFile)
-	if d.preview.Peek() != nil {
-		t.Fatal(catLocalFile)
-	}
-	apptest.AnswerOpen([]string{catalogSample})
-	hit(catLocalFile)
-	if d.preview.Peek() == nil {
-		t.Fatal(catLocalFile, d.problem.Peek())
-	}
-	hit(catLocalImport)
-	if d.view.Peek() == nil || !d.view.Peek().Binding.Local || d.query.Peek() != emptyString {
-		t.Fatal(catLocalCopy, d.problem.Peek())
-	}
-	d.switchSource(firstSource)
-	tt.Frame()
-	if d.query.Peek() != p.Name || d.view.Peek().Binding.Local {
-		t.Fatal(catSources)
-	}
-	d.editCatalog(&d.view.Peek().Items[firstIndex])
-	tt.Frame()
-	hit(catSaveDraft)
-	hit(p.Name + tripleSpace + p.Repository.Owner + pathSlash + p.Repository.Name)
-	hit(catTestRules)
-	if d.author.Peek().samples == nil {
-		t.Fatal(catTestRules, d.problem.Peek())
-	}
-	hit(catBack)
-	apptest.AnswerSave(emptyString)
-	hit(catExportFull)
-	if d.author.Peek().plan != nil {
-		t.Fatal(catExportFull)
-	}
-	// Windows denies replacement of a read-only file. Unix checks the parent directory.
-	denied := filepath.Join(t.TempDir(), catalogUnicode)
-	if err = os.WriteFile(denied, []byte(fixtureBytes), catalogWritable); err != nil {
+	view, err := a.MarketView(ctx, app.MarketCached)
+	if err != nil {
 		t.Fatal(err)
 	}
-	locked, mode, restore := filepath.Dir(denied), os.FileMode(catalogLockedDir), os.FileMode(catalogWritableDir)
-	if runtime.GOOS == systemWindows {
-		locked, mode, restore = denied, catalogReadOnly, catalogWritable
+	art := &marketIconFixture{}
+	a.Library.Icons = library.NewIcons(a.Store, art, t.TempDir())
+	v.market.view.Set(&view)
+	v.page.Set(pageMarket)
+	tt.Frame()
+	tt.SetReduceMotion(false)
+	hit(keyMarketSave)
+	if v.market.flight.Peek() == nil || v.libraryTab.Shown().Empty() || v.market.busy.Peek() {
+		t.Fatal(keyMarketSave)
 	}
-	if err = os.Chmod(locked, mode); err != nil {
+	tt.Advance(flightDuration)
+	tt.Frame()
+	if v.market.flight.Peek() != nil {
+		t.Fatal(pageLibrary)
+	}
+	tt.SetReduceMotion(true)
+	cards, err := a.Library.Cards(ctx, v.prefs.Peek().Library)
+	if err != nil || len(cards) != singleItem {
+		t.Fatal(cards, err, v.market.problem.Peek())
+	}
+	card := &cards[firstIndex]
+	stars := int64(sampleID123)
+	card.Metadata.Stars, card.Metadata.Language = &stars, testGo
+	if err = a.Store.Put(ctx, store.RepositoryMetadataKey(card.ID), card.Metadata); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := os.Chmod(locked, restore); err != nil {
-			t.Error(err)
-		}
-	})
-	apptest.AnswerSave(denied)
-	hit(catExportFull)
-	prior := d.author.Peek().plan
-	if prior == nil || !prior.Overwrite() {
-		t.Fatal(catOverwrite, d.problem.Peek())
+	if _, err = a.Library.Icons.SetLocal(ctx, card.ID, card.Repo, brandPNG); err != nil {
+		t.Fatal(err)
 	}
-	hit(catOverwrite)
-	original, err := os.ReadFile(denied)
-	if err != nil || string(original) != fixtureBytes || d.problem.Peek() != catWriteFailed || string(d.author.Peek().draft.Record.Pending) != prior.Content() {
-		t.Fatal(catWriteFailed, err, d.problem.Peek())
-	}
-	path := filepath.Join(t.TempDir(), catalogUnicode)
-	apptest.AnswerSave(path)
-	hit(catExportFull)
-	if d.author.Peek().plan == nil {
-		t.Fatal(catExportFull, d.problem.Peek())
-	}
-	hit(catConfirmExport)
-	if digest, err := catalog.ExistingDigest(path); err != nil || digest != prior.Digest {
-		t.Fatal(catRestoreWrite, err)
-	}
-	if _, err = catalog.InspectFile(path); err != nil {
-		t.Fatal(err, d.problem.Peek())
-	}
-	hit(catBack)
-	apptest.AnswerSave(path)
-	hit(catExportFull)
-	if d.author.Peek().plan == nil || !d.author.Peek().plan.Overwrite() {
-		t.Fatal(catOverwrite, d.problem.Peek())
-	}
-	hit(catBack)
-	apptest.AnswerSave(filepath.Dir(path))
-	hit(catExportFull)
-	if d.author.Peek().plan != nil || d.problem.Peek() == emptyString {
-		t.Fatal(catWriteFailed)
-	}
-	hit(catBack)
-	hit(catBack)
+	v.cards.Set(cards)
+	tt.Frame()
 	click(t, tt, p.Name)
-	hit(catHistory)
-	click(t, tt, fixtureTagName)
+	if v.market.item.Peek() == nil || !tt.HasExactText(v.tr(keyMarketRepo)()) {
+		t.Fatal(tt.Texts())
+	}
+	hit(keyMarketUnsave)
+	cards, err = a.Library.Cards(ctx, v.prefs.Peek().Library)
+	if err != nil || len(cards) != emptyCount {
+		t.Fatal(cards, err)
+	}
+	v.cards.Set(cards)
 	tt.Frame()
+	if v.market.item.Peek() == nil || !tt.HasExactText(v.tr(keyMarketSave)()) {
+		t.Fatal(tt.Texts())
+	}
+	lease := v.artUsers[-p.Repository.NumericID()]
+	if lease == nil || lease.image.Peek() == nil || !tt.HasExactText(testGo) || !tt.HasExactText(starCount(&stars)) || len(art.paths) != emptyCount {
+		t.Fatal(tt.Texts(), art.paths)
+	}
+	hit(keyMarketSave)
+	if v.market.item.Peek() != nil || v.market.flight.Peek() != nil {
+		t.Fatal(keyMarketSave)
+	}
+	cards, err = a.Library.Cards(ctx, v.prefs.Peek().Library)
+	if err != nil || len(cards) != singleItem {
+		t.Fatal(cards, err)
+	}
+	if saved := cards[firstIndex]; saved.ID != card.ID || saved.Metadata.Language != testGo || saved.Metadata.Stars == nil || *saved.Metadata.Stars != stars {
+		t.Fatal(saved)
+	}
+	v.cards.Set(cards)
+	tt.Frame()
+	hit(keyMarketDownload)
+	if q := v.market.quick.Peek(); q == nil || q.release.Peek() == nil || queries != emptyCount {
+		t.Fatal(tt.Texts(), queries)
+	}
 	click(t, tt, fixtureBinary)
-	apptest.AnswerOpen(nil)
-	hit(keyDownload)
-	if len(a.Downloads.Tasks()) != emptyCount {
-		t.Fatal(catHistory)
+	target := t.TempDir()
+	apptest.AnswerOpen([]string{target})
+	hit(keyTaskChangeDir)
+	hit(keyMarketStart)
+	tasks := a.Downloads.Tasks()
+	if queries != emptyCount || len(tasks) != singleItem || tasks[firstIndex].State != downloader.StateCompleted || tasks[firstIndex].Path != filepath.Join(target, fixtureBinary) {
+		t.Fatal(queries, tasks, v.market.problem.Peek())
+	}
+	if err = a.Downloads.ClearCompleted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v.page.Set(pageMarket)
+	tt.Frame()
+	click(t, tt, p.Name)
+	published := func(at time.Time) string { return fmt.Sprintf(v.tr(keyMarketPublished)(), date(at)) }
+	original, err := time.Parse(time.RFC3339, c.Display[firstIndex].Release.Published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := time.Parse(time.RFC3339, fixtureLivePublished)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasExactText(v.tr(keyMarketSnapshot)()) || !tt.HasExactText(published(original)) {
+		t.Fatal(tt.Texts())
+	}
+	hit(keyMarketDownload)
+	hit(catLive)
+	if q := v.market.quick.Peek(); q == nil || !q.changed || q.selected.Len() != emptyCount || !q.release.Peek().publishedAt.Equal(latest) {
+		t.Fatal(tt.Texts())
 	}
 	hit(keyCancel)
-	hit(catLive)
+	if !tt.HasExactText(v.tr(keyMarketLive)()) || !tt.HasExactText(published(latest)) {
+		t.Fatal(tt.Texts())
+	}
+	hit(keyMarketDownload)
+	if q := v.market.quick.Peek(); q == nil || !q.release.Peek().publishedAt.Equal(latest) {
+		t.Fatal(tt.Texts())
+	}
+	hit(keyCancel)
+	hit(keyMarketQuery)
+	if !tt.HasExactText(v.tr(keyMarketLive)()) || !tt.HasExactText(fixtureBinary) || !tt.HasExactText(published(latest)) {
+		t.Fatal(tt.Texts())
+	}
+	hit(catHistory)
+	hit(keyMarketHistory)
+	click(t, tt, fixtureTagName)
+	tt.Frame()
+	if !tt.HasExactText(v.tr(keyMarketLatest)()) || !tt.HasExactText(published(original)) {
+		t.Fatal(tt.Texts())
+	}
 	click(t, tt, fixtureBinary)
-	apptest.AnswerOpen([]string{t.TempDir()})
-	hit(keyDownload)
-	apps, err := a.Store.Library(ctx)
-	if err != nil || len(apps) != singleItem || len(apps[firstIndex].History) != singleItem || apps[firstIndex].History[firstIndex].CatalogOrigin == emptyString || apps[firstIndex].Subscribed {
-		t.Fatal(err, apps, v.catalog.problem.Peek())
+	click(t, tt, fmt.Sprintf(v.tr(keyMarketBulk)(), singleItem))
+	tt.Frame()
+	if q := v.market.quick.Peek(); q == nil || q.selected.Len() != singleItem || q.release.Peek().plan.Choice.History == unsetID {
+		t.Fatal(tt.Texts())
+	}
+	hit(catLive)
+	if q := v.market.quick.Peek(); q == nil || q.selected.Len() != singleItem || !q.release.Peek().publishedAt.Equal(original) {
+		t.Fatal(tt.Texts())
+	}
+	hit(keyCancel)
+	if v.market.item.Peek() == nil || v.market.quick.Peek() != nil || !tt.HasExactText(published(original)) {
+		t.Fatal(tt.Texts())
+	}
+	if queries == emptyCount {
+		t.Fatal(catLive)
+	}
+	before := queries
+	hit(keyMarketBack)
+	if !tt.HasExactText(v.tr(keyMarketPublishedTime)()) || !tt.HasExactText(latest.Local().Format(monthTimeLayout)) {
+		t.Fatal(tt.Texts())
+	}
+	hit(keyMarketDownload)
+	if !tt.HasExactText(v.tr(keyCancel)()) || v.market.problem.Peek() != emptyString {
+		t.Fatal(tt.Texts(), v.market.problem.Peek())
+	}
+	if q := v.market.quick.Peek(); q == nil || q.release.Peek() == nil || v.market.item.Peek() != nil {
+		t.Fatal(tt.Texts())
+	}
+	if v.market.quick.Peek().selected.Len() == emptyCount {
+		click(t, tt, fixtureBinary)
+	}
+	apptest.AnswerOpen(nil)
+	hit(keyTaskChangeDir)
+	if len(a.Downloads.Tasks()) != emptyCount || len(art.paths) != emptyCount {
+		t.Fatal(a.Downloads.Tasks(), art.paths)
+	}
+	target = t.TempDir()
+	apptest.AnswerOpen([]string{target})
+	hit(keyTaskChangeDir)
+	hit(keyMarketStart)
+	tasks = a.Downloads.Tasks()
+	if before != queries {
+		t.Fatal(queries, before)
+	}
+	if len(tasks) != singleItem || tasks[firstIndex].Path != filepath.Join(target, fixtureBinary) || tasks[firstIndex].State != downloader.StateCompleted || v.market.item.Peek() != nil || v.market.quick.Peek() != nil {
+		t.Fatal(tasks, v.market.problem.Peek())
 	}
 }

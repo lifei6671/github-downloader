@@ -37,6 +37,27 @@ func validRepo(owner, repo string) bool {
 		namePattern.MatchString(repo) && repo != dot && repo != parentDir
 }
 
+// CatalogRelease constructs public attachment URLs locally. A publisher
+// cannot choose the host, supply a redirect or assert an official digest.
+func CatalogRelease(r Release) (Release, error) {
+	if !validRepo(r.Owner, r.Repo) {
+		return Release{}, ErrCatalogIdentity
+	}
+	for _, part := range strings.Split(r.Tag, slash) {
+		if part == dot || part == parentDir || part == emptyString {
+			return Release{}, ErrCatalogIdentity
+		}
+	}
+	prefix := githubBaseURL + r.Owner + slash + r.Repo + releaseDownloadPath + url.PathEscape(r.Tag) + slash
+	for n, a := range r.Assets {
+		if a.Name == dot || a.Name == parentDir {
+			return Release{}, ErrCatalogIdentity
+		}
+		r.Assets[n].URL = prefix + url.PathEscape(a.Name)
+		r.Assets[n].Digest = emptyString
+	}
+	return r, validateReleaseContent(&r, Query{Owner: r.Owner, Repo: r.Repo, Tag: r.Tag}, false)
+}
 func validateRelease(r *Release, q Query) error {
 	if err := validateReleaseContent(r, q, false); err != nil {
 		return err

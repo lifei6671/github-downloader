@@ -53,7 +53,7 @@ func TestNativeCatalogWindow(t *testing.T) {
 	}
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		dark := lang == languageEnglish
-		for _, screen := range []string{nativeList, nativeSystem, nativeItem, catDrafts, catRuleDefault, catEmpty, catLimited, catUpgrade, catIdentity, catRetained, catLoading, catAmbiguous, catNoMatch} {
+		for _, screen := range []string{nativeList, nativeSystem, nativeItem, catEmpty, catLimited, catUpgrade, catIdentity, catRetained, catLoading, catAmbiguous, catNoMatch} {
 			opts := mainWindowOptions(lang, false, false)
 			opts.StateKey = emptyString
 			if dark {
@@ -67,8 +67,8 @@ func TestNativeCatalogWindow(t *testing.T) {
 				}
 				ui.Current().Post(func() {
 					v.language.Set(lang)
-					v.page.Set(pageLibrary)
-					d := v.catalog
+					v.page.Set(pageMarket)
+					d := v.market
 					view := &app.CatalogView{Source: c.Source, Binding: store.CatalogSource{ID: singleItem, Enabled: true, Revision: catalogRevision, Name: github.ProjectCatalog}}
 					if screen != catEmpty {
 						for n := range catalogCopies {
@@ -87,16 +87,9 @@ func TestNativeCatalogWindow(t *testing.T) {
 							view.Items = append(view.Items, app.CatalogItem{Package: p, Display: display})
 						}
 					}
-					d.open.Set(true)
+
 					d.view.Set(view)
 					switch screen {
-					case catDrafts, catRuleDefault:
-						d.editCatalog(&view.Items[firstIndex])
-						if screen == catRuleDefault {
-							editor := d.author.Peek()
-							editor.active = view.Items[firstIndex].Package.ID
-							editor.redraw()
-						}
 					case nativeItem, catAmbiguous, catNoMatch:
 						d.item.Set(&view.Items[firstIndex])
 					case catLoading:
@@ -124,6 +117,43 @@ func TestNativeCatalogWindow(t *testing.T) {
 				}
 			}
 			t.Log(name, im.Bounds())
+		}
+	}
+}
+
+func TestNativeMarketClasses(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		lang, name := languageChinese, classCapture
+		if all {
+			lang, name = languageEnglish, classFull
+		}
+		view := classPreview(t, all)
+		opts := mainWindowOptions(lang, false, false)
+		opts.StateKey = emptyString
+		opts.Content = ui.View(func() {
+			v := renderFixture(all)
+			ui.Current().Post(func() {
+				v.language.Set(lang)
+				v.page.Set(pageMarket)
+				v.market.update(view)
+			})
+		})
+		w := mygo.NewWindow(opts)
+		time.Sleep(nativeDelay)
+		data, err := w.CapturePage()
+		w.Destroy()
+		if err != nil {
+			t.Fatal(err)
+		}
+		im, err := png.Decode(bytes.NewReader(data))
+		if err != nil || im.Bounds().Empty() {
+			t.Fatal(err)
+		}
+		if root := os.Getenv(testStitchPreview); root != emptyString {
+			path := filepath.Join(root, fmt.Sprintf(nativeFile, runtime.GOOS, lang, name))
+			if err = os.WriteFile(path, data, nativeMode); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

@@ -33,23 +33,42 @@ type MarketApp struct {
 }
 
 func (a MarketApp) Matches(p Package, d Display) bool {
-	if a.ID != p.ID || a.Repository != p.Repository || !utc(a.Checked) || a.Stars != nil && *a.Stars < zero || a.Language != empty && !raw(a.Language) || checkAssets(a.Assets) != nil {
+	return a.Validate(p, d) == nil
+}
+
+// Validate distinguishes unrelated optional metadata from contradictory files
+// for this release. Only an omitted list permits using the snapshot alone.
+func (a MarketApp) Validate(p Package, d Display) error {
+	if a.ID != p.ID || a.Repository != p.Repository {
+		return ErrInvalid
+	}
+	if a.Release != nil && (d.Release == nil || *a.Release != *d.Release) ||
+		a.Release == nil && (d.Release != nil || len(a.Assets) != zero) {
+		return ErrInvalid
+	}
+	if a.Assets != nil && !a.matchesAssets(p.Policy.Locked, d.Profiles) {
+		return ErrChanged
+	}
+	if !utc(a.Checked) || a.Stars != nil && *a.Stars < zero || a.Language != empty && !raw(a.Language) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func (a MarketApp) matchesAssets(locks []Asset, profiles []Result) bool {
+	if checkAssets(a.Assets) != nil {
 		return false
-	}
-	if a.Release == nil {
-		return d.Release == nil && len(a.Assets) == zero
-	}
-	if d.Release == nil || *a.Release != *d.Release {
-		return false
-	}
-	if len(a.Assets) == zero {
-		return true
 	}
 	byID := make(map[string]Asset, len(a.Assets))
 	for _, file := range a.Assets {
 		byID[file.ID] = file
 	}
-	for _, profile := range d.Profiles {
+	for _, lock := range locks {
+		if f, ok := byID[lock.ID]; !ok || !allowed(lock, f.Name, f.Size, f.SHA) {
+			return false
+		}
+	}
+	for _, profile := range profiles {
 		for _, sample := range profile.Assets {
 			if f, ok := byID[sample.ID]; !ok || f.Name != sample.Name || f.Size != sample.Size {
 				return false

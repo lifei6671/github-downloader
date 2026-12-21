@@ -65,6 +65,62 @@ func (m Match) ApplicationPackage() bool {
 	return m.Program()
 }
 
+// DisplayTarget preserves the exact target even for systems grouped as "other"
+// by desktop ranking. These extra spellings do not change subscription rules.
+func DisplayTarget(a github.Asset, tag, repo string) (os, arch string, auxiliary bool) {
+	m := classify(a, strings.ToLower(repo))
+	switch m.Kind {
+	case Checksum, Signature, Metadata, Source, Script, Delta:
+		return emptyString, emptyString, true
+	case Debug:
+		// Debug APKs are installable builds, unlike symbol archives.
+		if !strings.EqualFold(path.Ext(a.Name), extApk) {
+			return emptyString, emptyString, true
+		}
+	}
+	f := ParseFeatures(a.Name, tag)
+	if f.Format == formatZsync || f.Format == formatDigest || f.Format == formatDdeb ||
+		slices.Contains(f.Keywords, tokenDsyms) || slices.Contains(f.Keywords, tokenPdbs) {
+		return emptyString, emptyString, true
+	}
+	os, arch = f.OS, f.Arch
+	if slices.Contains(f.Keywords, tokenAndroidEABI) {
+		os = systemAndroid
+	}
+	if os == emptyString && m.System != systemOther {
+		os = m.System
+	}
+	if arch == emptyString && m.Arch != systemOther {
+		arch = m.Arch
+	}
+	for _, word := range f.Keywords {
+		if os == emptyString {
+			switch word {
+			case systemNetbsd, systemSolaris, systemAIX, systemPlan9, systemIllumos, systemEmscripten:
+				os = word
+			case tokenSunos:
+				os = systemSolaris
+			}
+		}
+		if arch == emptyString {
+			switch word {
+			case tokenArmv5, tokenArmv6, archLoong64, archMips, archMipsle, archMips64, archMips64le,
+				archMipsel, archMips64el, archMipsr6, archMipsr6el, archMips64r6, archMips64r6el,
+				archPowerPC, archPPC64, archPPC64el, archWasm:
+				arch = word
+			case tokenRISCV64GC:
+				arch = archRiscv64
+			case tokenUniversal2:
+				arch = archUniversal
+			}
+		}
+	}
+	if arch == emptyString && os == systemDarwin && partIndex(strings.ToLower(a.Name), tokenMacOSApple) >= firstIndex {
+		arch = archArm64
+	}
+	return os, arch, false
+}
+
 type platform struct{ os, cpu string }
 
 // Contradictory evidence is sticky. A later token must not silently win.

@@ -199,6 +199,9 @@ const (
 	formatPlaceholder = ".{{.Format}}"
 	formatSnap        = "snap"
 	formatXAPK        = "xapk"
+	formatZsync       = "zsync"
+	formatDigest      = "digest"
+	formatDdeb        = "ddeb"
 	innerExeSuffix    = ".exe."
 	osPlaceholder     = "{{.OS}}"
 

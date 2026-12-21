@@ -87,9 +87,11 @@ NetworkService 与 AddressProvider 契约见 [2026-12-11-network-optimization.md
 
 ### 4.1 软件源
 
-[Registry CLI](../cmd/registry) 与桌面端共用 [catalog](../internal/catalog)、github 和 assetmatch。元数据仓库只运行固定版本的独立程序，按审核后的定义生成目录。客户端的 catalog-read 通过 NetworkService 匿名读取公开仓库、分支和指定提交的根文件。提交前核对仓库及所有者，SQLite 事务再核对代次、身份和修订。列表与详情只读展示索引。读者收录、实时查询和确认下载才访问选中的上游。
+[Registry CLI](../cmd/registry) 与桌面端共用 [catalog](../internal/catalog)、github 和 assetmatch。元数据仓库只运行固定版本的独立程序，按审核后的定义生成目录。客户端的 catalog-read 通过 NetworkService 匿名读取公开仓库、分支和指定提交的根文件。提交前核对仓库及所有者，SQLite 事务再核对代次、身份和修订。列表与详情从索引读取展示信息。官方源发布时用 `registry icons CATALOG (--init|PREVIOUS_ICONS) OUTPUT` 采集图标。旧版的 `catalog.json` 格式不变，另将 `icons.json` 与清单在同一提交发布。新版按官方源提交读取一次图标包（上限 1 MiB），核对目录 UUID、清单原始字节的 SHA-256 和应用仓库身份后缓存。缺失、损坏或不匹配时仍可使用目录。浏览商城不访问各应用仓库。官方源轮询复用仓库与 Release 响应，将 Star、语言、检查时间和附件写入同一文件的可选 `apps` 字段。未轮到或失败的包保留相同仓库和版本的上次数据。超出预算的附件清单退回 v1 样例。手动刷新经当前登录账号或匿名通道读取上游。
 
-D3 使用 [v9 迁移](../internal/store/catalog_v9.go) 保留旧源 ID 和外键，将远程源去重约束限定在远程记录上。本地源不参与刷新。后台按到期顺序逐源推进，同一源的刷新可合并，所有来源共享额度。作者在[独立草稿](../internal/app/catalog_author.go)上复用发布工具的采集、解析和构建逻辑。完整清单先保存待写字节，再发布文件并提交修订。写入受阻时按原字节恢复。
+[应用商城](../internal/app/market.go)使用目录存储。启动或重新启用应用商城时优先读缓存，缺失时在后台获取项目源并核对仓库 ID、所有者 ID 和目录 UUID。首次写入独立于用户待确认的预览。关闭商城后取消自动读取。桌面端仅轮询已绑定的官方源，保留旧的自定义源数据，不再自动访问这些仓库。
+
+D3 使用 [v9 迁移](../internal/store/catalog_v9.go) 保留旧源 ID 和外键，将远程源去重约束限定在远程记录上。本地源不参与刷新。目录服务保留按到期顺序刷新和同源请求合并能力，所有来源共享额度。作者在[独立草稿](../internal/app/catalog_author.go)上复用发布工具的采集、解析和构建逻辑。完整清单先保存待写字节，再发布文件并提交修订。写入受阻时按原字节恢复。
 
 ## 5. 数据存储
 

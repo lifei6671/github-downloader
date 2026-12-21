@@ -485,12 +485,12 @@ func TestNavigationTabGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Key(noModifiers, ui.KeyRight)
-	if !tt.Focused(v.tr(pageDiagnostics)()) || v.page.Peek() != pageLibrary {
+	if !tt.Focused(v.tr(pageMarket)()) || v.page.Peek() != pageLibrary {
 		t.Fatal(msgArrowShouldMoveFocusWithoutCommitting)
 	}
 	tt.Key(noModifiers, ui.KeyEnter)
 	tt.Frame()
-	if v.page.Peek() != pageDiagnostics || !tt.Checked(v.tr(pageDiagnostics)()) {
+	if v.page.Peek() != pageMarket || !tt.Checked(v.tr(pageMarket)()) {
 		t.Fatal(msgSelectedStateMissing)
 	}
 	tt.Key(noModifiers, ui.KeyTab)
@@ -498,7 +498,7 @@ func TestNavigationTabGroup(t *testing.T) {
 		t.Fatal(msgTabTrappedInsideNavigation)
 	}
 	tt.Key(ui.Shift, ui.KeyTab)
-	if !tt.Focused(v.tr(pageDiagnostics)()) {
+	if !tt.Focused(v.tr(pageMarket)()) {
 		t.Fatal(msgDidNotReturnToCurrentTab)
 	}
 }

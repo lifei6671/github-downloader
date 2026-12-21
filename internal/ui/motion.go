@@ -84,6 +84,9 @@ func disclosure(open func() bool, style s.Attr, body func()) {
 
 type tabMetrics struct {
 	height, radius, gap, fontSize float32
+	inset                         func() float32
+	label                         func(string) string
+	wrapped                       func() bool
 }
 
 var (
@@ -95,7 +98,24 @@ var (
 // Interpolate the real tab widths as well as the left edge. A second click
 // retargets the in-flight animation, including on unequal English labels.
 func (v *desktopShell) slidingTabs() {
-	v.tabStrip([]string{pageOverview, pageRelease, pageDownloads, pageLibrary, pageDiagnostics, pageSettings}, v.page, navigationTabs)
+	type navigation struct{ show, compact bool }
+	ui.DynamicOn(func() navigation {
+		return navigation{v.prefs.Get().Recommendations, v.compactNavigation()}
+	}, func(nav navigation) {
+		size := navigationTabs
+		if nav.compact {
+			size.fontSize = dip12
+		}
+		keys := []string{pageOverview, pageRelease, pageDownloads, pageLibrary}
+		if nav.show {
+			keys = append(keys, pageMarket)
+		}
+		v.tabStrip(append(keys, pageDiagnostics, pageSettings), v.page, size)
+	})
+}
+
+func (v *desktopShell) compactNavigation() bool {
+	return v.prefs.Get().Recommendations && v.viewport.Get().Width < dip920
 }
 
 func (v *desktopShell) updateBadgeWidth() float32 {
@@ -107,11 +127,18 @@ func (v *desktopShell) updateBadgeWidth() float32 {
 
 // Share the badge's width across the inner gutters, keeping the full
 // navigation centered and the outer right inset unchanged.
-func (v *desktopShell) navPadding(key string, count int) (left, right float32) {
-	pad := float32(dip16)
-	if v.layout.Get().width < dip1024 {
-		pad = dip8
+func (v *desktopShell) navInset() float32 {
+	if v.compactNavigation() {
+		return dip6
 	}
+	if v.layout.Get().width < dip1024 {
+		return dip8
+	}
+	return dip16
+}
+
+func (v *desktopShell) navPadding(key string, count int) (left, right float32) {
+	pad := v.navInset()
 	if !v.updates.available() {
 		return pad, pad
 	}
@@ -132,10 +159,17 @@ func (v *desktopShell) updateBadge(position s.Attr) {
 
 // Keep the base text and the inverse copy on the same optical baseline.
 func tabLabelLift(keys []string) float32 {
-	if keys[firstIndex] == keyReleasePlatform || keys[firstIndex] == keyReleaseArch {
+	if keys[firstIndex] == keyReleasePlatform || keys[firstIndex] == keyReleaseArch || keys[firstIndex] == keyMarketMatches {
 		return fullProgress
 	}
 	return noProgress
+}
+
+func (v *desktopShell) tabLabel(key string, size tabMetrics) string {
+	if size.label != nil {
+		return size.label(key)
+	}
+	return v.tr(key)()
 }
 
 func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], size tabMetrics) {
@@ -143,22 +177,35 @@ func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], size
 	font := s.Of(s.FontSize(size.fontSize), s.FontWeight(s.Medium))
 	lift := tabLabelLift(keys)
 	for i, key := range keys {
-		tab := ui.Button(v.tr(key)).Role(ui.RoleTab).Checked(func() bool { return selected.Get() == key }).Style(downloadTabStyle, s.Height(size.height), s.Radius(size.radius), font, s.Dynamic(func() s.Attr {
+		tab := ui.Button(func() string { return v.tabLabel(key, size) }).Role(ui.RoleTab).Checked(func() bool { return selected.Get() == key }).Style(downloadTabStyle, s.Height(size.height), s.Radius(size.radius), font, s.Dynamic(func() s.Attr {
 			left, right := float32(dip8), float32(dip8)
 			if selected == v.page {
 				left, right = v.navPadding(key, len(keys))
+			} else if size.inset != nil {
+				left = size.inset()
+				right = left
 			}
 			return s.Of(s.Padding(dip0, right, dip2*lift, left), s.Hover(s.Background(s.Hex(hex80808013))))
 		})).OnClick(func() { selected.Set(key) })
+		if size.wrapped != nil {
+			tab.Style(selectedPill(func() bool { return size.wrapped() && selected.Get() == key }))
+		}
+		if selected == v.page && key == pageLibrary {
+			v.libraryTab = tab
+		}
 		widths[i] = tab.Size()
 	}
-	v.movingPill(keys, selected, widths, size, font, nil)
+	// A horizontal mask cannot follow a tab onto a second line. Keep
+	// the same buttons mounted for keyboard focus when the window resizes.
+	pill := func() { v.movingPill(keys, selected, widths, size, font, nil) }
+	if size.wrapped == nil {
+		pill()
+	} else {
+		ui.Show(func() bool { return !size.wrapped() }, pill)
+	}
 	if selected == v.page {
 		v.updateBadge(s.Of(s.Position(s.Absolute), s.Top(dip12), s.Dynamic(func() s.Attr {
-			if v.layout.Get().width < dip1024 {
-				return s.Right(size.gap + dip8)
-			}
-			return s.Right(size.gap + dip16)
+			return s.Right(size.gap + v.navInset())
 		})))
 	}
 }
@@ -236,7 +283,7 @@ func (v *desktopShell) movingPill(keys []string, selected *ui.Signal[string], wi
 			for i, key := range keys {
 				w := widths[i].Get().Width
 				if left < r.X+r.W && left+w > r.X {
-					l := p.ShapeText(v.tr(key)(), font, unconstrainedWidth)
+					l := p.ShapeText(v.tabLabel(key, size), font, unconstrainedWidth)
 					start := left + (w-l.Width)/centerDivisor
 					if key == pageSettings {
 						before, after := v.navPadding(key, len(keys))

@@ -96,7 +96,7 @@ func (v *desktopShell) savePreferences(p app.Preferences) {
 	v.saving.Set(true)
 	v.work(func() {
 		err := v.app.Save(v.ctx, p)
-		if err == nil && (old.Library != p.Library || old.Mapping != p.Mapping || old.RefreshMinutes != p.RefreshMinutes) {
+		if err == nil && (old.Library != p.Library || old.Recommendations != p.Recommendations || old.Mapping != p.Mapping || old.RefreshMinutes != p.RefreshMinutes) {
 			v.app.Wake()
 		}
 		v.post(func() {
@@ -208,7 +208,9 @@ func preferenceDivider() {
 func preferenceContent(label, hint func() string, control func()) {
 	ui.Column().Style(flexible, s.Gap(dip4)).Children(func() {
 		ui.Text(label).Style(labelStyle, s.Width(s.Fill))
-		ui.Text(hint).Style(captionStyle, s.FontSize(fontSize13), s.TextColor(pair(hex626779, hexB4BACB)), s.Width(s.Fill), s.MaxLines(dip2)).TooltipTruncated()
+		if hint != nil {
+			ui.Text(hint).Style(captionStyle, s.FontSize(fontSize13), s.TextColor(pair(hex626779, hexB4BACB)), s.Width(s.Fill), s.MaxLines(dip2)).TooltipTruncated()
+		}
 	})
 	control()
 }
@@ -424,6 +426,15 @@ func (v *desktopShell) downloadSettings() {
 	})
 	ui.Column().Style(panelStyle).Children(func() {
 		v.settingsHeading(keyLibraryOptions)
+		recommend := ui.NewSignal(v.prefs.Peek().Recommendations)
+		ui.Watch(func() bool { return v.prefs.Get().Recommendations }, func(on, _ bool) { recommend.Set(on) })
+		v.switchRow(keyRecommendations, v.tr(keyRecommendationsHint), recommend).Disabled(v.saving).OnChange(func() {
+			p := v.prefs.Peek()
+			next := recommend.Peek()
+			recommend.Set(p.Recommendations)
+			p.Recommendations = next
+			v.savePreferences(p)
+		})
 		allow := ui.NewSignal(!v.prefs.Peek().PauseSubscriptions)
 		ui.Watch(func() bool { return v.prefs.Get().PauseSubscriptions }, func(paused, _ bool) { allow.Set(!paused) })
 		v.switchRow(subTab, v.tr(keySubGlobalHint), allow).Disabled(v.saving).OnChange(func() {

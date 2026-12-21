@@ -28,10 +28,12 @@ const (
 	pageDownloads   = "downloads"
 	pageSettings    = "settings"
 	pageLibrary     = "my_apps"
+	pageMarket      = "app_market"
 )
 
 type desktopShell struct {
-	catalog            *catalogUI
+	market             *catalogUI
+	libraryTab         ui.Element
 	fallbackBusy       *ui.Signal[bool]
 	artUsers           map[int64]*artLease
 	navigation         uint64
@@ -183,8 +185,12 @@ func (v *desktopShell) render() {
 		if v.workspace != nil {
 			v.workspace.Page = page
 		}
-		if prev == pageLibrary && page != pageLibrary {
+		if (prev == pageLibrary || prev == pageMarket) && page != prev {
 			v.inspecting.Set(appInspection{})
+			if prev == pageMarket && v.market != nil {
+				v.market.quick.Set(nil)
+				v.market.item.Set(nil)
+			}
 		}
 		if page == pageLibrary && v.app != nil {
 			v.background(func() {
@@ -230,7 +236,10 @@ func (v *desktopShell) render() {
 				v.releaseContent()
 			})
 			page(pageDownloads, func() { v.taskContent(filter) })
-			page(pageLibrary, v.libraryViews)
+			v.market = v.newCatalogUI()
+			page(pageLibrary, v.applicationGrid)
+			v.details(v.categories.cardAnchors)
+			page(pageMarket, v.marketplace)
 			page(pageDiagnostics, func() {
 				v.checkHeader(pageDiagnostics)
 				scrollView().Style(v.scrollArea(false)).Children(v.diagnostics)

@@ -622,6 +622,8 @@ func TestLibraryPreferences(t *testing.T) {
 	click(t, tt, wantDownloadPrefs)
 	click(t, tt, test3)
 	click(t, tt, test2LibraryPreferences)
+	tt.Scroll(ui.Point{X: testDIP520, Y: testDIP410}, testDIP0, testDIP200)
+	tt.Frame()
 	click(t, tt, test7)
 	click(t, tt, test14)
 	if p := v.prefs.Peek(); p.MaxActive != wantCount2 || p.Library.MetadataDays != wantCount14 {

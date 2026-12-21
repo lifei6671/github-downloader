@@ -6,10 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -19,6 +17,7 @@ import (
 
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
@@ -123,7 +122,7 @@ func TestCatalogMulti(t *testing.T) {
 	a.prefs.value.Library.Auto = true
 	r.parent = sampleParent
 	mustCatalog(t, a.RefreshCatalog(ctx, false))
-	next, e := a.Store.NextCatalog(ctx, now)
+	next, e := a.Store.NextCatalog(ctx, now, unsetID)
 	mustCatalog(t, e)
 	if next.ID == list[firstIndex].ID {
 		t.Fatal(next)
@@ -138,19 +137,8 @@ func TestCatalogMulti(t *testing.T) {
 	mustCatalog(t, <-done)
 }
 
-type manyCatalog struct{}
+const sampleRepoStart = 500000
 
-const (
-	sampleRepoStart = 500000
-	sampleOriginal  = "example-app"
-	batchCount      = 201
-)
-
-func (manyCatalog) Do(r *http.Request) (*http.Response, error) {
-	id := path.Base(r.URL.Path)
-	parent := strings.NewReplacer(catalogParentKey, id, sampleOriginal, id).Replace(catalogParent)
-	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: r, Body: io.NopCloser(strings.NewReader(parent))}, nil
-}
 func manyPackages(t *testing.T, data []byte, n int) catalog.Catalog {
 	c, e := catalog.Read(bytes.NewReader(data))
 	mustCatalog(t, e)
@@ -167,49 +155,6 @@ func manyPackages(t *testing.T, data []byte, n int) catalog.Catalog {
 		c.Display = append(c.Display, d)
 	}
 	return c
-}
-func TestCatalogBatches(t *testing.T) {
-	a, r, root := setupCatalog(t)
-	defer a.Close()
-	ctx := t.Context()
-	a.GitHub.HTTP = manyCatalog{}
-	c := manyPackages(t, r.data, batchCount)
-	data, e := json.Marshal(c)
-	mustCatalog(t, e)
-	file := filepath.Join(root, catalogLocalFile)
-	mustCatalog(t, os.WriteFile(file, data, catalogLocalMode))
-	preview, e := a.PreviewFile(ctx, file, unsetID)
-	mustCatalog(t, e)
-	mustCatalog(t, a.ConfirmCatalog(ctx, preview))
-	list, e := a.Store.CatalogSources(ctx)
-	mustCatalog(t, e)
-	id := list[len(list)-singleItem].ID
-	for _, n := range []int{emptyCount, singleItem, store.MaxImportBatch, store.MaxImportBatch + singleItem, batchCount} {
-		picks := map[string]string{}
-		for _, pkg := range c.Packages[:n] {
-			picks[pkg.ID] = pkg.Hash()
-		}
-		p, e := a.PreviewImport(ctx, id, picks, unsetID)
-		mustCatalog(t, e)
-		if len(p.New) != n {
-			t.Fatal(n, p)
-		}
-		if n != batchCount {
-			continue
-		}
-		bad := p.entries[store.MaxImportBatch].choice.Hash
-		p.entries[store.MaxImportBatch].choice.Hash = emptyString
-		got, e := a.CommitImport(ctx, p)
-		if !errors.Is(e, store.ErrCatalogStale) || got.Added != store.MaxImportBatch || got.Canceled != n-store.MaxImportBatch {
-			t.Fatal(got, e)
-		}
-		p.entries[store.MaxImportBatch].choice.Hash = bad
-		got, e = a.CommitImport(ctx, p)
-		mustCatalog(t, e)
-		if got.Added != n-store.MaxImportBatch || got.Skipped != store.MaxImportBatch {
-			t.Fatal(got)
-		}
-	}
 }
 
 const (
@@ -311,7 +256,7 @@ func TestCatalogQuotaWindows(t *testing.T) {
 	run := func() int {
 		completed := emptyCount
 		for range store.MaxCatalogSources {
-			next, e := a.Store.NextCatalog(ctx, now)
+			next, e := a.Store.NextCatalog(ctx, now, unsetID)
 			if errors.Is(e, sql.ErrNoRows) {
 				break
 			}
@@ -372,26 +317,24 @@ func TestMultiSourceIsolation(t *testing.T) {
 	}
 	a.GitHub.HTTP = &interactiveHTTP{catalogParent, catalogRelease, catalogAssets}
 	firstPick := first.Items[firstIndex].Package
-	sel := map[string]string{firstPick.ID: firstPick.Hash()}
+	choice := CatalogChoice{SourceID: first.Binding.ID, PackageID: firstPick.ID, Hash: firstPick.Hash()}
 	beforeVerify := a.CatalogChanges()
-	batch, e := a.PreviewImport(ctx, first.Binding.ID, sel, unsetID)
-	mustCatalog(t, e)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if e = a.AddCatalogApp(canceled, choice, unsetID); !errors.Is(e, context.Canceled) {
+		t.Fatal(e)
+	}
+	mustCatalog(t, a.AddCatalogApp(ctx, choice, unsetID))
 	if beforeVerify == a.CatalogChanges() {
 		t.Fatal(beforeVerify)
 	}
-	canceled, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, e = a.CommitImport(canceled, batch); !errors.Is(e, context.Canceled) {
+	local := rows[joined-singleItem].Source
+	other := CatalogChoice{SourceID: local.ID, PackageID: p.ID, Hash: p.Hash()}
+	if e = a.AddCatalogApp(ctx, other, unsetID); !errors.Is(e, library.ErrAlreadyAdded) {
 		t.Fatal(e)
 	}
-	if got, e := a.CommitImport(ctx, batch); e != nil || got.Added != singleItem {
-		t.Fatal(got, e)
-	}
-	local := rows[joined-singleItem].Source
-	next, e := a.PreviewImport(ctx, local.ID, map[string]string{p.ID: p.Hash()}, unsetID)
-	mustCatalog(t, e)
-	if len(next.Existing) != singleItem {
-		t.Fatal(next)
+	if _, e = a.PreviewMarketDownload(ctx, other); !errors.Is(e, store.ErrCatalogStale) {
+		t.Fatal(e)
 	}
 	mustCatalog(t, a.ChangeCatalog(ctx, first.Binding, true))
 	kept, e := a.CatalogView(ctx, local.ID)

@@ -147,7 +147,8 @@ const (
 	keyCheckLimited     = "check_limited"
 	keyDifferentVersion = "different_version"
 	keyDownloadedLatest = "downloaded_latest"
-	keyIdentityChanged  = "identity_changed"
+	IdentityChanged     = "identity_changed"
+	keyIdentityChanged  = IdentityChanged
 	keyPinApp           = "pin_app"
 	keyRefreshFailed    = "refresh_failed"
 	keyRemoveApp        = "remove_app"

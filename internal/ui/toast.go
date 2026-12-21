@@ -28,19 +28,20 @@ func (v *desktopShell) notifications() {
 
 func (v *desktopShell) toastViewport() {
 	mainWindow := ui.Current() == v.window
+	bar := ui.Current().TitleBar()
 	ui.ToastViewportBase(func(box ui.Element) {
-		box.Style(s.Attach(s.AnchorBottom, s.AnchorBottom), s.Bottom(func() float32 {
-			if mainWindow && v.page != nil && v.page.Get() == pageLibrary && v.categories.organizing != nil && v.categories.organizing.Get() {
-				return dip94
+		box.Style(s.Attach(s.AnchorTop, s.AnchorTop), s.Top(func() float32 {
+			if !mainWindow {
+				return dip12
 			}
-			return dip24
+			return titleExtent(v.viewport.Get(), bar.Get().Height) + dip4
 		}), s.Gap(dip10), s.Align(s.Center))
 	}, func(t ui.ToastParts) {
 		t.Root.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(dip10), s.Padding(dip9, dip10, dip9, dip12), s.MaxWidth(dip440), s.Radius(dip16),
 			s.Background(pair(hexFFFFFFFA, hex242B3AFC)), hairline,
 			s.Shadow(s.BoxShadow{Y: dip6, Blur: dip22, Spread: -dip4, Color: pair(hex17295336, hex00000066)}),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionMillis180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: motionMillis140 * time.Millisecond}),
-			s.Enter(s.Opacity(dip0), s.Y(dip8)), s.Exit(s.Opacity(dip0), s.Y(dip4)))
+			s.Enter(s.Opacity(dip0), s.Y(-dip8)), s.Exit(s.Opacity(dip0), s.Y(-dip4)))
 		fill, ink := navSelectionColor, accentText
 		symbol := iconInformation
 		switch t.Type {
@@ -80,6 +81,11 @@ func (v *desktopShell) toastError(id, text string) {
 	target.AddToast(ui.Toast{ID: id, Title: text, Type: fieldError, Timeout: toastSeconds6 * time.Second})
 }
 
+func quotaLimited(err error) bool {
+	var status *network.StatusError
+	return errors.Is(err, network.ErrBudget) || errors.As(err, &status) && status.Status == http.StatusTooManyRequests
+}
+
 func errorText(lang string, err error, update bool) string {
 	tr := func(k string) string { return locales.T(lang, k) }
 	var status *network.StatusError
@@ -94,16 +100,13 @@ func errorText(lang string, err error, update bool) string {
 		return tr(keySyntheticDns)
 	case errors.Is(err, library.ErrInvalidIcon):
 		return tr(keyIconError)
-	case errors.Is(err, network.ErrBudget):
+	case quotaLimited(err):
 		return tr(keyCheckLimited)
 	case errors.Is(err, downloader.ErrDiskSpace):
 		return tr(keyNoSpace)
 	case errors.Is(err, network.ErrNoRange):
 		return tr(keyNoRange)
 	case errors.As(err, &status):
-		if status.Status == http.StatusTooManyRequests {
-			return tr(keyCheckLimited)
-		}
 		if status.Status == http.StatusNotFound {
 			if update {
 				return tr(keyNoPublicRelease)

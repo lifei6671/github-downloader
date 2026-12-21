@@ -148,6 +148,40 @@ func RepositoryMetadataKey(id int64) string {
 	return repositoryMetadataPrefix + strconv.FormatInt(id, decimalBase)
 }
 
+// RepositorySnapshots includes removed entries. Their cached data is still
+// addressable by GitHub ID, but says nothing about library membership.
+type RepositorySnapshot struct {
+	EntryID  int64
+	Repo     string
+	Metadata []byte
+}
+
+const sqlRepositorySnapshots = `SELECT e.repository_id,e.id,e.repo,s.value
+	FROM library_entries e LEFT JOIN settings s ON s.key=? || e.id
+	WHERE e.repository_id>0 AND e.repository_id IN (SELECT value FROM json_each(?))`
+
+func (s *Store) RepositorySnapshots(ctx context.Context, ids []int64) (map[int64]RepositorySnapshot, error) {
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, sqlRepositorySnapshots, repositoryMetadataPrefix, string(data))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]RepositorySnapshot)
+	for rows.Next() {
+		var id int64
+		var r RepositorySnapshot
+		if err := rows.Scan(&id, &r.EntryID, &r.Repo, &r.Metadata); err != nil {
+			return nil, err
+		}
+		out[id] = r
+	}
+	return out, rows.Err()
+}
+
 // AddRepository records an explicit subscription, including the validated
 // identity and snapshot, without manufacturing a completed download.
 func (s *Store) AddRepository(ctx context.Context, repo string, repositoryID, categoryID int64, metadata any) (id int64, returnErr error) {

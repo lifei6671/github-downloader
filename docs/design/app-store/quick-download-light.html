@@ -1,0 +1,496 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GitHub Downloader — 应用商城 · 快捷下载</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#0F7B4D',
+        'on-success': '#FFFFFF',
+        'success-container': '#D8F5E5',
+        'on-success-container': '#074F30',
+        'warning': '#A15C07',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FDECC8',
+        'on-warning-container': '#693B02',
+        'verify': '#7C3AED',
+        'verify-text': '#6D28D9',
+        'verify-container': '#EDE9FE',
+        'on-verify-container': '#5B21B6',
+        'verify-dark': '#A78BFA',
+        'verify-dark-text': '#C4B5FD',
+        'verify-dark-container': '#3B2F5E',
+        'on-verify-dark-container': '#DDD6FE',
+        'light-primary': '#004BC3',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1D63ED',
+        'light-on-primary-container': '#EEEFFF',
+        'light-secondary': '#485C96',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#A8BCFD',
+        'light-on-secondary-container': '#364A83',
+        'light-tertiary': '#973500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BF4500',
+        'light-on-tertiary-container': '#FFEDE7',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8FF',
+        'light-on-background': '#191B23',
+        'light-surface': '#FAF8FF',
+        'light-surface-dim': '#D9D9E5',
+        'light-surface-bright': '#FAF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F2F3FF',
+        'light-surface-container': '#EDEDF9',
+        'light-surface-container-high': '#E7E7F3',
+        'light-surface-container-highest': '#E1E2ED',
+        'light-on-surface': '#191B23',
+        'light-surface-variant': '#DFE2F4',
+        'light-on-surface-variant': '#424655',
+        'light-outline': '#737686',
+        'light-outline-variant': '#C3C6D7',
+        'light-inverse-surface': '#2E3039',
+        'light-inverse-on-surface': '#EFF0FC',
+        'light-inverse-primary': '#B3C5FF',
+        'dark-primary': '#B3C5FF',
+        'dark-on-primary': '#002A76',
+        'dark-primary-container': '#1D63ED',
+        'dark-on-primary-container': '#EEEFFF',
+        'dark-secondary': '#B3C5FF',
+        'dark-on-secondary': '#162D65',
+        'dark-secondary-container': '#2F447D',
+        'dark-on-secondary-container': '#9FB3F3',
+        'dark-tertiary': '#FFB599',
+        'dark-on-tertiary': '#5A1C00',
+        'dark-tertiary-container': '#BF4500',
+        'dark-on-tertiary-container': '#FFEDE7',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#11131B',
+        'dark-on-background': '#E1E2ED',
+        'dark-surface': '#11131B',
+        'dark-surface-dim': '#11131B',
+        'dark-surface-bright': '#373942',
+        'dark-surface-container-lowest': '#0C0E16',
+        'dark-surface-container-low': '#191B23',
+        'dark-surface-container': '#1D1F28',
+        'dark-surface-container-high': '#272A32',
+        'dark-surface-container-highest': '#32343D',
+        'dark-on-surface': '#E1E2ED',
+        'dark-surface-variant': '#424655',
+        'dark-on-surface-variant': '#C3C6D7',
+        'dark-outline': '#8D90A1',
+        'dark-outline-variant': '#424655',
+        'dark-inverse-surface': '#E1E2ED',
+        'dark-inverse-on-surface': '#2E3039',
+        'dark-inverse-primary': '#0054D8',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '28px',
+      },
+      fontFamily: {
+        'display': ['"Alata"', 'sans-serif'],
+        'headline': ['"Alata"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.4, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <style>
+    html, body {
+      font-family: "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+      color: #0f172a;
+      -webkit-font-smoothing: antialiased;
+    }
+    .app-bg {
+      background:
+        radial-gradient(960px 460px at 8% -10%, rgba(16, 108, 224, 0.055), transparent 60%),
+        radial-gradient(840px 420px at 96% 8%, rgba(56, 139, 253, 0.045), transparent 55%),
+        linear-gradient(160deg, #f8fafc 0%, #f2f5f9 100%);
+    }
+    .store-card {
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.025);
+    }
+    .modal-shadow {
+      box-shadow: 0 20px 48px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="app-bg min-h-[1024px] flex flex-col relative overflow-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- Background App Store Home (Dimmed Backdrop) -->
+  <div class="w-full max-w-[1440px] mx-auto px-gutter-lg pt-3 pb-8 flex flex-col gap-gutter-md select-none pointer-events-none opacity-85">
+    <header class="h-14 flex items-center justify-between gap-gutter-md border-b border-light-outline-variant/50">
+      <div class="flex items-center gap-2.5 shrink-0">
+        <div class="w-8 h-8 rounded-sm bg-light-primary flex items-center justify-center text-light-on-primary shadow-sm">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        </div>
+        <span class="font-headline text-title-md tracking-tight text-light-on-surface">GitHub Downloader</span>
+      </div>
+
+      <nav class="flex items-center gap-1 bg-light-surface-container-lowest/90 border border-light-outline-variant/60 rounded-full p-1 shadow-sm">
+        <span class="px-3.5 py-1.5 rounded-full text-label-sm text-light-on-surface-variant">连接概览</span>
+        <span class="px-3.5 py-1.5 rounded-full text-label-sm text-light-on-surface-variant">版本查询</span>
+        <span class="px-3.5 py-1.5 rounded-full text-label-sm text-light-on-surface-variant">下载任务</span>
+        <span class="px-3.5 py-1.5 rounded-full text-label-sm text-light-on-surface-variant">我的应用</span>
+        <span class="px-3.5 py-1.5 rounded-full text-label-sm bg-light-inverse-surface text-light-inverse-on-surface font-medium">应用商城</span>
+        <span class="px-3.5 py-1.5 rounded-full text-label-sm text-light-on-surface-variant">网络诊断</span>
+        <span class="px-3.5 py-1.5 rounded-full text-label-sm text-light-on-surface-variant">应用设置</span>
+      </nav>
+      <div class="flex items-center gap-1 shrink-0 text-light-on-surface-variant">
+        <span class="w-8 h-8 rounded-sm flex items-center justify-center"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="5" y1="12" x2="19" y2="12"></line></svg></span>
+        <span class="w-8 h-8 rounded-sm flex items-center justify-center"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14" rx="1"></rect></svg></span>
+        <span class="w-8 h-8 rounded-sm flex items-center justify-center"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+      </div>
+    </header>
+
+    <section class="flex items-center justify-between gap-gutter-md">
+      <div>
+        <div class="flex items-baseline gap-3">
+          <h1 class="font-headline text-headline-lg text-light-on-surface">应用商城</h1>
+          <span class="font-label text-label-sm text-light-on-surface-variant">共 12 款精选开源软件</span>
+        </div>
+        <p class="font-body text-body-sm text-light-on-surface-variant mt-0.5">发现并直接下载开源软件，按需收录至「我的应用」跟踪版本更新</p>
+      </div>
+    </section>
+
+    <section class="grid grid-cols-4 gap-gutter-md">
+      <!-- Backdrop Preview Cards -->
+      <article class="store-card rounded-md bg-light-surface-container-lowest border border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px]">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-light-inverse-surface text-light-inverse-on-surface flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"></circle></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 class="font-title text-title-md text-light-on-surface truncate">OBS Studio</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">obsproject/obs-studio</p>
+              </div>
+            </div>
+            <span class="w-7 h-7 rounded-sm border border-light-primary/25 bg-light-primary/10 text-light-primary flex items-center justify-center">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </span>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">视频录制和直播工具，支持多场景混流与硬件编码。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <span class="font-mono text-light-on-surface">33.0.3 · 已下载 33.0.2</span>
+          <span class="h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary font-label text-label-sm inline-flex items-center">下载</span>
+        </div>
+      </article>
+
+      <article class="store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px]">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <div class="w-11 h-11 rounded-md bg-success-container text-on-success-container flex items-center justify-center"></div>
+              <div>
+                <h2 class="font-title text-title-md text-light-on-surface">scrcpy</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant">Genymobile/scrcpy</p>
+              </div>
+            </div>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">通过 USB 或 TCP/IP 投屏并控制 Android 设备，无需安装客户端。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between text-label-sm">
+          <span class="font-mono">v3.1 · Win / Mac / Linux</span>
+          <span class="h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary font-label text-label-sm inline-flex items-center">下载</span>
+        </div>
+      </article>
+
+      <article class="store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px]">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center gap-2.5">
+            <div class="w-11 h-11 rounded-md bg-light-primary/10 text-light-primary"></div>
+            <div>
+              <h2 class="font-title text-title-md text-light-on-surface">ShareX</h2>
+              <p class="font-mono text-label-sm text-light-on-surface-variant">ShareX/ShareX</p>
+            </div>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant">开源屏幕截图、录屏与文件自动上传效率工具。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between text-label-sm">
+          <span class="font-mono">v16.1.0 · Windows</span>
+          <span class="h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary font-label text-label-sm inline-flex items-center">下载</span>
+        </div>
+      </article>
+
+      <article class="store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px]">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center gap-2.5">
+            <div class="w-11 h-11 rounded-md bg-light-secondary-container/40 text-light-on-secondary-container"></div>
+            <div>
+              <h2 class="font-title text-title-md text-light-on-surface">PowerToys</h2>
+              <p class="font-mono text-label-sm text-light-on-surface-variant">microsoft/PowerToys</p>
+            </div>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant">微软官方 Windows 系统增强工具集，含窗口分屏与快速启动器。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between text-label-sm">
+          <span class="font-mono">v0.87.1 · Windows</span>
+          <span class="h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary font-label text-label-sm inline-flex items-center">下载</span>
+        </div>
+      </article>
+    </section>
+  </div>
+
+  <!-- Centered Modal Overlay (580px width, within 520-640px spec) -->
+  <div class="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center p-4 z-50">
+    <div role="dialog" aria-modal="true" aria-labelledby="quick-dl-title" class="w-full max-w-[580px] rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/75 modal-shadow flex flex-col overflow-hidden">
+
+      <!-- Modal Header: App Icon, Name, Version & Live Loading Toggle -->
+      <div class="px-5 py-4 border-b border-light-outline-variant/55 flex items-start justify-between gap-3">
+        <div class="flex items-center gap-3.5 min-w-0">
+          <div class="w-12 h-12 rounded-md bg-light-inverse-surface text-light-inverse-on-surface flex items-center justify-center shrink-0 shadow-sm">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7a5 5 0 0 1 4.33 2.5"></path><path d="M7.67 14.5A5 5 0 0 1 12 7"></path><path d="M16.33 14.5A5 5 0 0 1 7.67 14.5"></path></svg>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h2 id="quick-dl-title" class="font-title text-title-md text-light-on-surface">OBS Studio</h2>
+              <span class="px-2 py-0.5 rounded-sm bg-success-container text-on-success-container font-mono text-label-sm tabular-nums">v33.0.3</span>
+              <span class="font-label text-label-sm text-light-on-surface-variant">最新稳定版</span>
+            </div>
+            <p class="font-mono text-label-sm text-light-on-surface-variant truncate mt-0.5">obsproject/obs-studio · 发布于 2026-12-18</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="btn-sim-loading" type="button" class="h-7 px-2.5 rounded-sm border border-light-outline-variant/70 bg-light-surface-container-low text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm cursor-pointer">
+            模拟实时查询
+          </button>
+          <button type="button" aria-label="关闭对话框" class="w-7 h-7 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface flex items-center justify-center cursor-pointer">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Modal Body -->
+      <div class="px-5 py-4 flex flex-col gap-4 max-h-[640px] overflow-y-auto">
+
+        <!-- OS & CPU Architecture Filters -->
+        <div class="grid grid-cols-2 gap-3">
+          <div class="flex flex-col gap-1">
+            <label for="qd-os" class="font-label text-label-sm text-light-on-surface-variant">操作系统</label>
+            <div class="relative">
+              <select id="qd-os" class="w-full h-9 pl-3 pr-8 rounded-sm border border-light-outline-variant/75 bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm appearance-none cursor-pointer focus:outline-none focus:border-light-primary">
+                <option value="windows" selected>Windows（当前设备）</option>
+                <option value="macos">macOS</option>
+                <option value="linux">Linux</option>
+                <option value="all">全部平台</option>
+              </select>
+              <svg class="w-3.5 h-3.5 text-light-on-surface-variant pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label for="qd-arch" class="font-label text-label-sm text-light-on-surface-variant">CPU 架构</label>
+            <div class="relative">
+              <select id="qd-arch" class="w-full h-9 pl-3 pr-8 rounded-sm border border-light-outline-variant/75 bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm appearance-none cursor-pointer focus:outline-none focus:border-light-primary">
+                <option value="x64" selected>x64（当前设备）</option>
+                <option value="arm64">arm64</option>
+                <option value="all">全部架构</option>
+              </select>
+              <svg class="w-3.5 h-3.5 text-light-on-surface-variant pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Version Loading State (Hidden by default, toggleable via 模拟实时查询) -->
+        <div id="qd-loading-state" hidden class="rounded-md border border-light-outline-variant/60 bg-light-surface-container-low/50 p-5 flex flex-col items-center justify-center gap-2.5 text-center">
+          <div class="w-6 h-6 rounded-full border-2 border-light-primary border-t-transparent animate-spin"></div>
+          <p class="font-title text-title-md text-light-on-surface">正在获取最新发行版与附件列表...</p>
+          <p class="font-body text-body-sm text-light-on-surface-variant">正在从 GitHub Release 同步 obsproject/obs-studio 的最新文件信息</p>
+        </div>
+
+        <!-- Assets Content -->
+        <div id="qd-assets-content" class="flex flex-col gap-3.5">
+
+          <!-- Recommended Asset -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-on-surface-variant">推荐下载附件</span>
+              <span class="font-label text-label-sm text-light-primary">已匹配 Windows · x64 与官方安装规则</span>
+            </div>
+            <label class="rounded-md border border-light-primary/60 bg-light-primary/[0.04] px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer">
+              <div class="flex items-center gap-3 min-w-0">
+                <input type="radio" name="rec-asset" value="installer" checked class="w-4 h-4 accent-light-primary shrink-0 cursor-pointer">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <p class="font-mono text-mono-md text-light-on-surface font-medium truncate">OBS-Studio-33.0.3-Windows-x64-Installer.exe</p>
+                    <span class="px-1.5 py-0.5 rounded-xs bg-light-primary/15 text-light-primary font-label text-label-sm shrink-0">推荐</span>
+                  </div>
+                  <p class="font-label text-label-sm text-light-on-surface-variant mt-0.5">EXE 安装程序 · Windows x64</p>
+                </div>
+              </div>
+              <span class="font-mono text-mono-md text-light-on-surface tabular-nums shrink-0">184.8 MiB</span>
+            </label>
+          </div>
+
+          <!-- All Available Assets List -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-on-surface-variant">全部可用附件 (4)</span>
+              <span class="font-mono text-label-sm text-light-on-surface-variant">共 14 个官方附件，已按当前筛选排序</span>
+            </div>
+            <div class="border border-light-outline-variant/65 rounded-md divide-y divide-light-outline-variant/45 max-h-[168px] overflow-y-auto">
+              <label class="px-3.5 py-2 flex items-center justify-between gap-3 bg-light-surface-container-low/40 hover:bg-light-surface-container-low cursor-pointer">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <input type="radio" name="selected-asset" value="installer-list" checked class="w-3.5 h-3.5 accent-light-primary shrink-0">
+                  <span class="font-mono text-label-sm text-light-on-surface truncate">OBS-Studio-33.0.3-Windows-x64-Installer.exe</span>
+                </div>
+                <div class="flex items-center gap-3 shrink-0 font-label text-label-sm text-light-on-surface-variant">
+                  <span>EXE 安装包</span>
+                  <span class="font-mono text-light-on-surface tabular-nums w-16 text-right">184.8 MiB</span>
+                </div>
+              </label>
+
+              <label class="px-3.5 py-2 flex items-center justify-between gap-3 hover:bg-light-surface-container-low cursor-pointer">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <input type="radio" name="selected-asset" value="zip" class="w-3.5 h-3.5 accent-light-primary shrink-0">
+                  <span class="font-mono text-label-sm text-light-on-surface truncate">OBS-Studio-33.0.3-Windows-x64.zip</span>
+                </div>
+                <div class="flex items-center gap-3 shrink-0 font-label text-label-sm text-light-on-surface-variant">
+                  <span>ZIP 便携版</span>
+                  <span class="font-mono text-light-on-surface tabular-nums w-16 text-right">224.9 MiB</span>
+                </div>
+              </label>
+
+              <label class="px-3.5 py-2 flex items-center justify-between gap-3 hover:bg-light-surface-container-low cursor-pointer">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <input type="radio" name="selected-asset" value="pdb" class="w-3.5 h-3.5 accent-light-primary shrink-0">
+                  <span class="font-mono text-label-sm text-light-on-surface truncate">OBS-Studio-33.0.3-Windows-x64-Symbols.zip</span>
+                </div>
+                <div class="flex items-center gap-3 shrink-0 font-label text-label-sm text-light-on-surface-variant">
+                  <span>调试符号</span>
+                  <span class="font-mono text-light-on-surface tabular-nums w-16 text-right">312.4 MiB</span>
+                </div>
+              </label>
+
+              <label class="px-3.5 py-2 flex items-center justify-between gap-3 hover:bg-light-surface-container-low cursor-pointer">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <input type="radio" name="selected-asset" value="dmg" class="w-3.5 h-3.5 accent-light-primary shrink-0">
+                  <span class="font-mono text-label-sm text-light-on-surface truncate">OBS-Studio-33.0.3-macOS-Apple.dmg</span>
+                </div>
+                <div class="flex items-center gap-3 shrink-0 font-label text-label-sm text-light-on-surface-variant">
+                  <span>DMG 安装包</span>
+                  <span class="font-mono text-light-on-surface tabular-nums w-16 text-right">176.2 MiB</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Download Save Path -->
+          <div class="flex flex-col gap-1">
+            <span class="font-label text-label-sm text-light-on-surface-variant">保存路径</span>
+            <div class="flex items-center gap-2">
+              <div class="flex-1 h-9 px-3 rounded-sm border border-light-outline-variant/70 bg-light-surface-container-low/50 flex items-center font-mono text-label-sm text-light-on-surface truncate">
+                C:\Users\Administrator\Downloads\GitHub-Downloader\OBS-Studio
+              </div>
+              <button type="button" class="h-9 px-3 rounded-sm border border-light-outline-variant/75 bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm shrink-0 cursor-pointer">
+                更改目录
+              </button>
+            </div>
+          </div>
+
+          <!-- Unchecked-by-default Collect Checkbox -->
+          <label class="flex items-center gap-2 pt-1 cursor-pointer select-none">
+            <input type="checkbox" class="w-4 h-4 rounded-xs accent-light-primary cursor-pointer">
+            <span class="font-body text-body-sm text-light-on-surface">同时收录到我的应用，跟踪后续版本更新</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-5 py-3.5 border-t border-light-outline-variant/55 bg-light-surface-container-low/35 flex items-center justify-end gap-2.5">
+        <button type="button" class="h-9 px-4 rounded-sm border border-light-outline-variant/75 bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container-low font-label text-label-lg cursor-pointer">
+          取消
+        </button>
+        <button type="button" class="h-9 px-5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-lg inline-flex items-center gap-1.5 shadow-sm transition-opacity cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+          <span>开始下载</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const simBtn = document.getElementById('btn-sim-loading');
+      const loadingState = document.getElementById('qd-loading-state');
+      const assetsContent = document.getElementById('qd-assets-content');
+      if (simBtn && loadingState && assetsContent) {
+        simBtn.addEventListener('click', function () {
+          const isLoading = !loadingState.hidden;
+          loadingState.hidden = isLoading;
+          assetsContent.hidden = !isLoading;
+          simBtn.textContent = isLoading ? '模拟实时查询' : '恢复附件列表';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
