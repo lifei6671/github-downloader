@@ -37,6 +37,70 @@ func cachedChoice(ip string, now time.Time) LocalChoice {
 		Until: now.Add(time.Minute), Samples: []time.Duration{time.Millisecond}}
 }
 
+func TestSessionDNSChoiceIsRankedButNotRestored(t *testing.T) {
+	h := cacheHosts(t)
+	h.snapshot = HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{githubHost: {test8888}}}
+	s := New(h, false)
+	defer s.Close()
+	s.dns.expiry = func(string) map[netip.Addr]time.Time { return nil }
+	s.lookup = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		if host != githubHost {
+			return nil, nil
+		}
+		return []netip.Addr{netip.MustParseAddr(test8844), netip.MustParseAddr(test1111)}, nil
+	}
+	s.dialSocket = func(_ context.Context, _, address string) (net.Conn, error) {
+		t.Error(address)
+		return nil, errors.New(testOffline)
+	}
+	s.MaintainDNS(time.Now())
+	s.dns.workers.Wait()
+	_, until := s.dns.snapshot(githubHost)
+	for ip, duration := range map[string]time.Duration{test1111: time.Millisecond, test8844: testMilliseconds20 * time.Millisecond, test8888: testMilliseconds40 * time.Millisecond} {
+		s.record(Observation{Host: githubHost, IP: ip, Status: http.StatusOK, Duration: duration})
+	}
+	// Rechecking the same temporary winner must not turn it into a durable one.
+	for range wantCount2 {
+		s.local.nextStart = time.Time{}
+		if err := s.SelectLocal(t.Context(), DoHSelection{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		c := s.LocalChoices()[githubHost]
+		if c.IP != test1111 || !c.sessionOnly || !c.Until.Equal(until) || !slices.Equal(s.candidates(githubHost), []string{test1111, test8844, test8888}) {
+			t.Fatal(c, s.candidates(githubHost))
+		}
+	}
+	if err := h.Override(t.Context(), githubHost, []string{test9999}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.candidates(githubHost); got[firstIndex] != test9999 {
+		t.Fatal(got)
+	}
+	checkCache := func() {
+		t.Helper()
+		var got localCache
+		if err := h.store.Get(t.Context(), localKey, &got); err != nil {
+			t.Fatal(err)
+		}
+		backups := got.Alternates[githubHost]
+		if len(got.Choices) != emptyCount || len(backups) != singleItem || backups[firstIndex].IP != test8888 || len(got.Failures) != emptyCount {
+			t.Fatal(got)
+		}
+	}
+	checkCache()
+	s.rejectAddress(githubHost, test1111, true)
+	s.flushLocal()
+	checkCache()
+	restarted := New(h, false)
+	defer restarted.Close()
+	if err := restarted.RestoreLocal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := restarted.localCandidates(githubHost); !slices.Equal(got, []string{test8888}) {
+		t.Fatal(got)
+	}
+}
+
 func TestLocalRestartFailoverAndClear(t *testing.T) {
 	h := cacheHosts(t)
 	now := time.Now()

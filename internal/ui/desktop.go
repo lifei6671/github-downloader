@@ -50,6 +50,7 @@ func restoreWorkspace(p app.Preferences, categories []store.Category) app.Worksp
 func Run(a *app.App) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	a.Network.MaintainDNS(time.Now())
 	var workers sync.WaitGroup
 	var win *mygo.Window
 	controls := &windowControls{}
@@ -179,6 +180,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 						a.RecordEvent(eventNetworkChange, err)
 					}
 				}
+				a.Network.MaintainDNS(tick)
 				picks := a.Network.LocalChoices()
 				items := a.Network.RelayStatuses()
 				snapshot := a.Hosts.Snapshot()
@@ -242,6 +244,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				report(err)
 				return
 			}
+			a.Network.MaintainDNS(time.Now())
 			result, err := a.Downloads.EnqueueBatch(ctx, dir, items)
 			added := result.Added
 			post(func() {
@@ -304,6 +307,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				})
 				return
 			}
+			a.Network.MaintainDNS(time.Now())
 			r, err := a.Query(ctx, q, force)
 			a.RecordEvent(eventReleaseQuery, err)
 			if err != nil {

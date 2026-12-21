@@ -182,6 +182,23 @@ type AssetPolicy struct {
 	OnSwitch func()
 }
 
+func (s *Service) availableRelayHosts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.relayEnabled {
+		return nil
+	}
+	now := time.Now()
+	var hosts []string
+	for _, source := range RelaySources() {
+		state := s.relays[source.ID]
+		if !state.disabled && !now.Before(state.status.CoolingUntil) && !now.Before(s.relays[source.Group].cooling) {
+			hosts = append(hosts, source.Host)
+		}
+	}
+	return hosts
+}
+
 func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID string, err error) {
 	// Each compiled endpoint is attempted at most once, under the caller context.
 	// Try idle operators first; queue only if every eligible operator is busy.
@@ -193,6 +210,15 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 		preferred = emptyString
 	}
 	s.mu.Unlock()
+	// Only prepare enabled services once this eligible download reaches
+	// the relay group. Never look up disabled endpoints on the desktop tick.
+	if s.dns.maintained() {
+		for _, host := range s.availableRelayHosts() {
+			if len(s.dns.cached(host)) == emptyCount {
+				s.queryDNS(host, req.Context().Value(setupKey{}).(*assetSetup))
+			}
+		}
+	}
 	for i, source := range sources {
 		if source.ID == preferred {
 			sources = append([]RelaySource{source}, append(sources[:i], sources[i+indexStep:]...)...)

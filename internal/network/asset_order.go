@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -47,9 +48,13 @@ type assetRouteKey struct{}
 
 type setupKey struct{}
 
-// One ordered pass has one header deadline. Only the serial request path
-// changes it; the timer callback just cancels the context.
+// net/http may finish an outstanding dial after RoundTrip returns.
+// Synchronize the shared clock with those dial callbacks.
 type assetSetup struct {
+	mu        sync.Mutex
+	ctx       context.Context
+	dnsLeft   time.Duration
+	queries   map[string]*dnsQuery
 	timer     *time.Timer
 	deadline  time.Time
 	retried   bool
@@ -80,21 +85,54 @@ func skipWholeFile(req *http.Request, res *http.Response, digest string) bool {
 
 func pauseAssetSetup(ctx context.Context) func() {
 	setup, _ := ctx.Value(setupKey{}).(*assetSetup)
-	if setup == nil || !setup.timer.Stop() {
+	if setup == nil {
+		return func() {}
+	}
+	setup.mu.Lock()
+	defer setup.mu.Unlock()
+	if setup.timer == nil || !setup.timer.Stop() {
 		return func() {}
 	}
 	left := time.Until(setup.deadline)
 	return func() {
+		setup.mu.Lock()
+		defer setup.mu.Unlock()
+		if setup.timer == nil {
+			return
+		}
 		setup.deadline = time.Now().Add(left)
 		setup.timer.Reset(left)
 	}
 }
 
+func (a *assetSetup) dialContext(ctx context.Context, more bool) (context.Context, context.CancelFunc) {
+	if a == nil || !more {
+		return ctx, func() {}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return context.WithTimeout(ctx, time.Until(a.deadline)/connectionBudgetDivisor)
+}
+
 // Route order applies to the original URL. A redirect to a different
 // host may need system DNS even when the entry requires a mapped IP.
 type assetPath struct {
-	route     AssetRoute
-	entryHost string
+	route         AssetRoute
+	entryHost     string
+	remaining     []AssetRoute
+	relayEligible bool
+}
+
+func (s *Service) readyRelay(path assetPath) bool {
+	if !path.relayEligible || !slices.Contains(path.remaining, ThirdParty) {
+		return false
+	}
+	for _, host := range s.availableRelayHosts() {
+		if len(s.dns.cached(host)) != emptyCount {
+			return true
+		}
+	}
+	return false
 }
 
 func (p assetPath) routeFor(host string) AssetRoute {
@@ -144,9 +182,16 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		return nil, sourceOfficial, err
 	}
 	ctx, cancel := context.WithCancel(req.Context())
-	setup := &assetSetup{deadline: time.Now().Add(assetRequestTimeout), timer: time.AfterFunc(assetRequestTimeout, cancel), onSwitch: policy.OnSwitch}
+	setup := &assetSetup{
+		ctx: ctx, dnsLeft: resolverTimeout, queries: make(map[string]*dnsQuery),
+		deadline: time.Now().Add(assetRequestTimeout), timer: time.AfterFunc(assetRequestTimeout, cancel),
+		onSwitch: policy.OnSwitch,
+	}
 	res, source, err := s.doAsset(req.WithContext(context.WithValue(ctx, setupKey{}, setup)), policy)
+	setup.mu.Lock()
 	stopped := setup.timer.Stop()
+	setup.timer = nil
+	setup.mu.Unlock()
 	if err != nil || !stopped || ctx.Err() != nil {
 		var closeErr error
 		if res != nil {
@@ -198,7 +243,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	var lastErr error
 	officialExhausted := false
 	source := sourceOfficial
-	for _, route := range routes {
+	for i, route := range routes {
 		if err := req.Context().Err(); err != nil {
 			return nil, source, err
 		}
@@ -221,7 +266,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			continue
 		}
 		source = sourceOfficial
-		path := assetPath{route: route, entryHost: req.URL.Hostname()}
+		path := assetPath{route: route, entryHost: req.URL.Hostname(), remaining: routes[i+indexStep:], relayEligible: eligible}
 		attempt := req.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path))
 		setup.attempting()
 		res, err := s.do(attempt, nil)
@@ -265,6 +310,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 }
 
 const (
+	connectionBudgetDivisor  = 2
 	assetRouteCount          = 3
 	errMsgResumeUnsupported  = "download route does not support resuming"
 	headerProxyAuthorization = "Proxy-Authorization"

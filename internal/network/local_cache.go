@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"slices"
 	"time"
@@ -14,7 +15,9 @@ import (
 const (
 	localKey             = "network.local_preference.v2"
 	textSaveLocal        = "save local IP preferences"
-	localFailureCooldown = time.Minute
+	localFailureCooldown = 30 * time.Second
+	maxFailureCooldown   = 5 * time.Minute
+	longFailureCooldown  = 2 * time.Minute
 	localRetryDelay      = 5 * time.Minute
 )
 
@@ -26,18 +29,31 @@ type localCache struct {
 	Failures    map[string]time.Time
 }
 
+type ipFailure struct {
+	until    time.Time
+	delay    time.Duration
+	verified bool
+}
+
 // Caller holds local.mu. Publish the complete generation as one SQLite value.
 func (s *Service) saveLocal(ctx context.Context, choices map[string]LocalChoice, alternates map[string][]LocalChoice) error {
 	l := &s.local
 	now := time.Now()
-	for key, until := range l.failures {
-		if !now.Before(until) {
-			delete(l.failures, key)
+	// Only persist a revoked verified preference. Raw system answers and
+	// repeated-failure state belong to this process and network.
+	failures := make(map[string]time.Time)
+	for key, f := range l.failures {
+		if f.verified && now.Before(f.until) {
+			failures[key] = f.until
 		}
 	}
-	err := s.Hosts.store.Put(ctx, localKey, localCache{
-		Fingerprint: l.fingerprint, SavedAt: now, Choices: choices, Alternates: alternates, Failures: l.failures,
-	})
+	cache := localCache{Fingerprint: l.fingerprint, SavedAt: now, Failures: failures,
+		Choices: maps.Clone(choices), Alternates: maps.Clone(alternates)}
+	maps.DeleteFunc(cache.Choices, func(_ string, c LocalChoice) bool { return c.sessionOnly })
+	for host, backups := range alternates {
+		cache.Alternates[host] = slices.DeleteFunc(slices.Clone(backups), func(c LocalChoice) bool { return c.sessionOnly })
+	}
+	err := s.Hosts.store.Put(ctx, localKey, cache)
 	l.dirty = err != nil
 	return err
 }
@@ -102,16 +118,16 @@ func (s *Service) RestoreLocal(ctx context.Context) error {
 	l.choices = make(map[string]LocalChoice)
 	l.alternates = make(map[string][]LocalChoice)
 	for id, until := range cache.Failures {
-		if now.Before(until) && !until.After(now.Add(localFailureCooldown)) {
+		if now.Before(until) && !until.After(now.Add(maxFailureCooldown)) {
 			if l.failures == nil {
-				l.failures = make(map[string]time.Time)
+				l.failures = make(map[string]ipFailure)
 			}
-			l.failures[id] = until
+			l.failures[id] = ipFailure{until: until, verified: true}
 		}
 	}
 	for _, host := range CandidateHosts() {
 		for _, c := range append([]LocalChoice{cache.Choices[host]}, cache.Alternates[host]...) {
-			if !validLocalChoice(host, c, cache.SavedAt, now) || now.Before(l.failures[host+slash+c.IP]) {
+			if !validLocalChoice(host, c, cache.SavedAt, now) || now.Before(l.failures[host+slash+c.IP].until) {
 				continue
 			}
 			if l.choices[host].IP == emptyString {
@@ -155,7 +171,46 @@ func (l *localSelection) promote(host string, now time.Time) {
 func (s *Service) localCooling(host, ip string) bool {
 	s.local.mu.Lock()
 	defer s.local.mu.Unlock()
-	return time.Now().Before(s.local.failures[host+slash+ip])
+	return time.Now().Before(s.local.failures[host+slash+ip].until)
+}
+
+// Reuse a successful verification only while fresh DNS answers still
+// contain the address. A DNS refresh alone never renews the HTTPS check.
+func (s *Service) refreshSessionChoices(host string) {
+	l := &s.local
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p, ok := l.choices[host]
+	if !ok {
+		return
+	}
+	s.dns.mu.Lock()
+	entry := s.dns.entries[host]
+	if entry == nil {
+		s.dns.mu.Unlock()
+		return
+	}
+	ips, until := entry.ips, entry.until
+	s.dns.mu.Unlock()
+	now := time.Now()
+	update := func(c *LocalChoice) {
+		if !c.sessionOnly || !now.Before(c.Until) {
+			return
+		}
+		if !slices.Contains(ips, netip.MustParseAddr(c.IP)) {
+			c.Until = now
+			return
+		}
+		c.Until = until
+		if limit := c.Checked.Add(probeLifetimeMinutes * time.Minute); limit.Before(until) {
+			c.Until = limit
+		}
+	}
+	update(&p)
+	l.choices[host] = p
+	for i := range l.alternates[host] {
+		update(&l.alternates[host][i])
+	}
 }
 
 func (s *Service) localCandidates(host string) []string {
@@ -175,28 +230,61 @@ func (s *Service) localCandidates(host string) []string {
 	return ips
 }
 
-// A failed cached route is removed before the next request. The desktop
-// worker persists the change outside the connection's latency budget.
-func (s *Service) rejectLocal(host, ip string) bool {
+// Keep the existing TLS quarantine separate from TCP and handshake timeouts.
+// Only the desktop worker writes promoted preferences to disk.
+func (s *Service) rejectAddress(host, ip string, retryable bool) {
 	l := &s.local
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
+	id := host + slash + ip
+	f := l.failures[id]
+	if now.Before(f.until) {
+		return
+	}
+	delay := time.Minute
+	if retryable {
+		switch f.delay {
+		case noDelay:
+			delay = localFailureCooldown
+		case localFailureCooldown:
+			delay = time.Minute
+		case time.Minute:
+			delay = longFailureCooldown
+		default:
+			delay = maxFailureCooldown
+		}
+		f.delay = delay
+	}
+	if l.failures == nil {
+		l.failures = make(map[string]ipFailure)
+	}
+	f.until = now.Add(delay)
 	if l.choices[host].IP == ip {
+		f.verified = !l.choices[host].sessionOnly
 		l.promote(host, now)
 	} else {
 		backups := l.alternates[host]
-		kept := slices.DeleteFunc(backups, func(c LocalChoice) bool { return c.IP == ip })
-		if len(backups) == len(kept) {
-			return false
+		i := slices.IndexFunc(backups, func(c LocalChoice) bool { return c.IP == ip })
+		if i < firstIndex {
+			l.failures[id] = f
+			return
 		}
-		l.alternates[host] = kept
+		f.verified = !backups[i].sessionOnly
+		l.alternates[host] = slices.Delete(backups, i, i+singleItem)
 	}
-	if l.failures == nil {
-		l.failures = make(map[string]time.Time)
-	}
-	l.failures[host+slash+ip] = now.Add(localFailureCooldown)
+	l.failures[id] = f
 	l.refreshAt = time.Time{}
 	l.dirty = true
-	return true
+}
+
+func (s *Service) clearFailure(host, ip string) {
+	l := &s.local
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	id := host + slash + ip
+	if l.failures[id].verified {
+		l.dirty = true
+	}
+	delete(l.failures, id)
 }
