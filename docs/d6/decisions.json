@@ -1,0 +1,65 @@
+[
+  {
+    "version": 1,
+    "observed_at": "2026-12-20T11:12:00Z",
+    "catalog_revision": 9,
+    "repository_id": "1087925615",
+    "policy_sha256": "c3ab1116550808057e830d13950c908b29b00892e30850832b5a22a428e8712d",
+    "dictionary_sha256": "46909f1f8e3b0113c0e578b0a615dc81c55c79d5b3f0ccd2a7347ef7acfb13cf",
+    "eligibility": {
+      "eligible": false,
+      "reason": "already_listed"
+    },
+    "classification": {
+      "rule": "P0",
+      "category_id": "development",
+      "tags": [],
+      "score": null
+    },
+    "quality": {
+      "score": null,
+      "reason": "ineligible"
+    },
+    "submission": {
+      "action": "skip",
+      "write": false
+    },
+    "result_sha256": "0f7f7fa309bba16571d311f617cc1f16dd478282d2dc38c0fb49ba7d6d2fc1bb"
+  },
+  {
+    "version": 1,
+    "observed_at": "2026-12-20T11:12:00Z",
+    "catalog_revision": 9,
+    "repository_id": "2000000000",
+    "policy_sha256": "c3ab1116550808057e830d13950c908b29b00892e30850832b5a22a428e8712d",
+    "dictionary_sha256": "46909f1f8e3b0113c0e578b0a615dc81c55c79d5b3f0ccd2a7347ef7acfb13cf",
+    "eligibility": {
+      "eligible": true,
+      "reason": "verified"
+    },
+    "classification": {
+      "rule": "P1",
+      "category_id": "ai",
+      "tags": [
+        "ai-coding",
+        "cli"
+      ],
+      "score": 8
+    },
+    "quality": {
+      "score": 83,
+      "parts": [
+        25,
+        20,
+        15,
+        8,
+        15
+      ]
+    },
+    "submission": {
+      "action": "report",
+      "write": false
+    },
+    "result_sha256": "543a35752cc0c894c43643a6cf83c8a43581e4309d0dd0233c89855f5a51fe56"
+  }
+]

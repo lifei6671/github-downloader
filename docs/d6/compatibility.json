@@ -1,0 +1,40 @@
+{
+  "locked": "93fcf0bd39fbab6d44d93557d7339ac23a1c6b131cb213f38b314e7ffca4ad08",
+  "candidate": "5cfcae6c4cc5b5b3bf345dd9e23447fc0b09a14c7be43077bd4e5bac4ed5c9f8",
+  "identical": [
+    "0validate",
+    "1validate",
+    "2discover",
+    "3resolve",
+    "4build",
+    "5diff",
+    "built",
+    "rows",
+    "health/health-report.md",
+    "replay/replay.json",
+    "replay/report.json",
+    "replay/packages/example-owner/editor.json"
+  ],
+  "normalized": [
+    "6check",
+    "health/health-report.json",
+    "health/health-state.json"
+  ],
+  "checks": {
+    "0validate": "e6fb1f7f8b965a267f3ee4e089c36e9b81f68ad9c9e101c4b47029b87658de8a",
+    "1validate": "e6d45a0129a38d19df4445f711c7f8fc0abc60d24f45ea85ff184644b0a343cb",
+    "2discover": "53888aa5091f608f9efd6f512817f124363ee36bf59433c8baf77047183239ae",
+    "3resolve": "84a149d96e841ae010dc7ad7d47fe8c08132436603425f3ccb9a76e415730624",
+    "4build": "972c38433b9e77acd57fb3792e740a3f316fc13e6f6a5b5e95360fb92ce39171",
+    "5diff": "5652a30141b7e3ac5d922afa3e59ae5e157b927eb94273c217286509035d946d",
+    "6check": "0b3772f191df8bda03bd7a11518e4c05653c4dc1d2dc5aa668ed273766b2576e",
+    "built": "6c9fe6a755ba0883adf6edb7d8ef7d0ea7eee55f90e6f898c82abc6a096bd569",
+    "rows": "be5a97913d9894428aa13d9e44805257d2cfbeaabc998dbc36e9ef2eb0fa86a5",
+    "health/health-report.json": "86b3f4e5711cac7613f5230243da5f88b5017f9ff651ac8832f3ce586396be4f",
+    "health/health-report.md": "2834117982d58ee763caf1beb6cb7b3bb034f23057e3c214424a5d0140ff2a77",
+    "health/health-state.json": "6a99835363c2ad63127947e95b0dedd6db5913eb72f7009bb58ae54cba0cd947",
+    "replay/replay.json": "f5304acda2925fb7486a66a7331b5108634db76f35a37c1bcbbcbcedacc88152",
+    "replay/report.json": "d173501873bd9d829ef13435c7496a820f1d73a7cb3fd1ba63ccf6c773bbec2a",
+    "replay/packages/example-owner/editor.json": "898c1f8ce8fad5e96c1c53b442cb9bf7ad08c11628c42648a85aa4d14cb3787e"
+  }
+}
