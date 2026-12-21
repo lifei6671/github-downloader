@@ -161,6 +161,27 @@ func TestCheckedAssetsRequireLiveConfirmation(t *testing.T) {
 	check(false)
 }
 
+func TestRepositoryCheckRenewsExpiringBatch(t *testing.T) {
+	ctx := WithReleaseCheck(t.Context())
+	original := currentCheck(ctx)
+	if currentCheck(ForRepositoryCheck(ctx)) != original {
+		t.Fatal(original)
+	}
+	original.started = time.Now().Add(-releaseCheckTTL + releaseTimeout)
+	account := &previewTestAccount{}
+	c := Client{Account: account}
+	fresh := ForRepositoryCheck(ctx)
+	if currentCheck(fresh) == original || currentCheck(ctx) != original {
+		t.Fatal(original, currentCheck(fresh))
+	}
+	if _, err := c.Repository(fresh, anchorTag, testB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Latest(fresh, anchorTag, testB, false); err != nil || account.calls != previewTestParentAndLatest {
+		t.Fatal(err, account.calls)
+	}
+}
+
 func TestLibraryAndSubscriptionShareOnlyCurrentCheck(t *testing.T) {
 	account := &previewTestAccount{}
 	c := Client{Account: account}

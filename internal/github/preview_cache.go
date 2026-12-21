@@ -11,6 +11,7 @@ import (
 
 const (
 	ReleasePreviewTTL         = 15 * time.Minute
+	releaseCheckTTL           = time.Minute
 	pickerPageTTL             = 5 * time.Minute
 	previewRepoLimit          = 16
 	previewPageLimit          = 5
@@ -75,9 +76,18 @@ func WithReleaseCheck(ctx context.Context) context.Context {
 	return context.WithValue(ctx, releaseCheckKey{}, &releaseCheck{started: time.Now()})
 }
 
+// ForRepositoryCheck keeps a parent lookup and its release request in the
+// same live check even near the end of a long batch. Never extend old facts.
+func ForRepositoryCheck(ctx context.Context) context.Context {
+	if check := currentCheck(ctx); check != nil && freshPreview(check.started, releaseCheckTTL-releaseTimeout) {
+		return ctx
+	}
+	return WithReleaseCheck(ctx)
+}
+
 func currentCheck(ctx context.Context) *releaseCheck {
 	check, _ := ctx.Value(releaseCheckKey{}).(*releaseCheck)
-	if check != nil && freshPreview(check.started, time.Minute) {
+	if check != nil && freshPreview(check.started, releaseCheckTTL) {
 		return check
 	}
 	return nil

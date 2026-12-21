@@ -141,7 +141,7 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, m
 		if progress != nil {
 			progress(p)
 		}
-		issue, err := l.checkOne(ctx, card, state, manual, policy)
+		issue, err := l.checkOne(ctx, card, state, manual, id, policy)
 		if err != nil {
 			return err
 		}
@@ -205,7 +205,7 @@ func due(now time.Time, state store.RefreshState, last time.Time, period time.Du
 	return last.IsZero() || !now.Before(last.Add(period))
 }
 
-func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.RefreshState, manual bool, policy Schedule) (CheckIssue, error) {
+func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.RefreshState, manual bool, targetID int64, policy Schedule) (CheckIssue, error) {
 	// Removing an application interrupts automatic work, but a manual batch
 	// keeps its original snapshot even when repository metadata is still fresh.
 	if manual {
@@ -274,10 +274,27 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		return nil
 	}
 	confirmed, merged := false, false
+	period := time.Duration(policy.CheckHours) * time.Hour
 	metaPeriod := time.Duration(policy.MetadataDays) * hoursPerDay * time.Hour
-	if due(now, states[repositoryKind], c.Metadata.FetchedAt, metaPeriod, false) {
+	metaState := states[repositoryKind]
+	// Imports can carry a recent timestamp without a complete repository.
+	// Once checked, respect the schedule even if GitHub reports no language.
+	incomplete := c.Metadata.Stars == nil || c.Metadata.Language == emptyString && c.Metadata.DefaultBranch == emptyString
+	repair := incomplete && metaState.NextDueAt.IsZero()
+	if repair && !manual && !states[initialReleaseKey].NextDueAt.IsZero() {
+		// Keep the first release batch for imported stars within its budget.
+		repair = !c.Checked.IsZero() && due(now, states[policy.releaseKind()], c.Checked, period, false)
+	}
+	recheck := manual && targetID != unsetID
+	if due(now, metaState, c.Metadata.FetchedAt, metaPeriod, recheck || repair) {
+		ctx = github.ForRepositoryCheck(ctx)
 		err := run(repositoryKind, metaPeriod, func() error {
-			r, err := l.client.RepositoryIfChanged(ctx, owner, name, c.Metadata)
+			previous := c.Metadata
+			if incomplete {
+				// A 304 cannot supply missing fields.
+				previous.ETag, previous.LastModified = emptyString, emptyString
+			}
+			r, err := l.client.RepositoryIfChanged(ctx, owner, name, previous)
 			if err != nil {
 				return err
 			}
@@ -328,10 +345,14 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		result.Reason = keyCheckLimited
 		return result, nil
 	}
-	period := time.Duration(policy.CheckHours) * time.Hour
+	// Authenticated release reads would retry the same failed parent lookup.
+	signedIn := l.client.Authenticated()
+	if signedIn && (result.Reason == keyRefreshFailed || now.Before(metaState.CooldownUntil)) {
+		return result, nil
+	}
 	// A signed-in check confirms the release directly through REST. Only
 	// anonymous stable checks need the lightweight webpage probe below.
-	if policy.IncludePrereleases || l.client.Authenticated() {
+	if policy.IncludePrereleases || signedIn {
 		kind := policy.releaseKind()
 		state := states[kind]
 		if due(now, state, c.Checked, period, manual) || (c.Latest.LegacyOrder || c.Latest.Tag == emptyString || c.Candidate != emptyString) && !now.Before(state.CooldownUntil) {
