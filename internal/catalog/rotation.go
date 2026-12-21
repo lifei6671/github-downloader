@@ -144,6 +144,11 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 			facts, e := single.collect(ctx, &github.Client{HTTP: poller}, old, poller.Now, b.Market)
 			// An unfinished scan cannot replace the last complete observation.
 			if !w.changed && errors.Is(e, ErrLimit) {
+				// A package that consumes a whole run must yield to other due
+				// packages. A partial budget at the tail gets a full turn next time.
+				if processed == one && poller.budgetExhausted() && len(queue) > one && queue[one].state.Due <= now.Unix() {
+					progress.Due = max(now.Add(time.Second).Unix(), poller.poll)
+				}
 				state.Entries = append(state.Entries, progress)
 				result.Rows = append(result.Rows, row)
 				continue
