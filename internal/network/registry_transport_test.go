@@ -39,6 +39,36 @@ func TestRegistryDialFailure(t *testing.T) {
 	}
 }
 
+func TestRegistrySearchDNSFailure(t *testing.T) {
+	const searchKey = "q=topic%3Acli+is%3Apublic&page=1&sort=stars"
+	svc := New(nil, true)
+	defer svc.Close()
+	reader := svc.NewRegistryReader(registrySecret)
+	svc.dialSocket = func(context.Context, string, string) (net.Conn, error) {
+		t.Error(errMsgNonPublicDestination)
+		return nil, context.Canceled
+	}
+	for _, tc := range []struct {
+		answers []netip.Addr
+		err     error
+		cause   RegistryCause
+		retry   bool
+	}{
+		{nil, &net.DNSError{Err: registrySecret, Name: registryRefURL}, RegistryDNSResolver, true},
+		{nil, &net.DNSError{IsNotFound: true}, registryDNSMissing, false},
+		{nil, nil, registryNoAddress, true},
+		{[]netip.Addr{netip.MustParseAddr(test127001), netip.MustParseAddr(test19216801)}, nil, registryNoAddress, true},
+	} {
+		svc.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return tc.answers, tc.err }
+		_, err := reader.Discover(t.Context(), DiscoverySearch, []string{searchKey})
+		var failure *RegistryFailure
+		if !errors.As(err, &failure) || failure.Stage != DialDNS || failure.Cause != tc.cause || failure.Retryable() != tc.retry ||
+			strings.Contains(err.Error(), registrySecret) || strings.Contains(err.Error(), registryRefURL) {
+			t.Fatal(tc.cause, err)
+		}
+	}
+}
+
 func TestRegistryFailureClassification(t *testing.T) {
 	for _, tc := range []struct {
 		err   error
