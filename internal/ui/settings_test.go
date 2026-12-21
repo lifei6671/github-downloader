@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -139,7 +140,7 @@ func TestDataSettingsConfirmation(t *testing.T) {
 		confirm := v.tr(key + suffixConfirm)()
 		click(t, tt, trigger)
 		advance()
-		if !tt.HasText(confirm) || !tt.HasText(v.tr(key+suffixHint)()) || !tt.Focused(wantCancel) || v.prefs.Peek() != p {
+		if !tt.HasText(confirm) || !tt.HasText(v.tr(key+suffixHint)()) || !tt.Focused(wantCancel) || !reflect.DeepEqual(v.prefs.Peek(), p) {
 			t.Fatal(key, tt.Focused(wantCancel), tt.Texts())
 		}
 		switch key {
@@ -156,7 +157,7 @@ func TestDataSettingsConfirmation(t *testing.T) {
 			click(t, tt, wantCancel)
 		}
 		advance()
-		if tt.HasText(confirm) || v.prefs.Peek() != p {
+		if tt.HasText(confirm) || !reflect.DeepEqual(v.prefs.Peek(), p) {
 			t.Fatal(msgCancelDidNotDismiss, key)
 		}
 	}
@@ -173,7 +174,7 @@ func TestDataSettingsConfirmation(t *testing.T) {
 	advance()
 	click(t, tt, wantRestoreDefaultsConfirm)
 	advance()
-	if v.prefs.Peek() != app.Defaults() || !tt.HasText(wantDefaultsRestored) {
+	if !reflect.DeepEqual(v.prefs.Peek(), app.Defaults()) || !tt.HasText(wantDefaultsRestored) {
 		t.Fatal(v.prefs.Peek(), tt.Texts())
 	}
 	tt.Advance(resultDuration)

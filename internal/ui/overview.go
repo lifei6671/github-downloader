@@ -37,6 +37,9 @@ func (v *desktopShell) checkHeader(key string) {
 		if key == pageDiagnostics {
 			return v.tr(keyHttpsCheckNote)()
 		}
+		if v.proxyActive() {
+			return v.conclusion() + fourSpaces + v.proxyName()
+		}
 		path := keyMappingEnabled
 		if !v.mapping.Get() {
 			path = keyMappingDisabled
@@ -150,6 +153,9 @@ func (v *desktopShell) latencyPanel() {
 		ui.Show(func() bool { return readings.Get().stats.responded > emptyCount }, func() {
 			ui.Text(func() string {
 				st := readings.Get().stats
+				if v.proxyActive() {
+					return v.proxyName()
+				}
 				if st.preferred == emptyCount {
 					return v.tr(keyRouteDns)()
 				}
@@ -311,25 +317,28 @@ func (v *desktopShell) sourceSummary(showSwitch bool) {
 	}
 	line(func() {
 		ui.Text(func() string {
+			if v.proxyActive() {
+				return v.tr(keyProxyActive)()
+			}
 			if v.mapping.Get() {
 				return v.tr(keySourceOn)()
 			}
 			return v.tr(keySourceOff)()
 		}).Style(label, flexible).TooltipTruncated()
-		pillSwitch(v.mapping, white, s.Hex(hexFFFFFF66), accentFill).Label(v.tr(keyMappingToggle)).Disabled(func() bool { return v.checking.Get() || v.saving.Get() }).OnChange(func() { v.setMapping(v.mapping.Peek()) }).Tooltip(v.tr(keyMappingToggle))
+		pillSwitch(v.mapping, white, s.Hex(hexFFFFFF66), accentFill).Label(v.tr(keyMappingToggle)).Disabled(func() bool { return v.checking.Get() || v.mappingDisabled() }).OnChange(func() { v.setMapping(v.mapping.Peek()) }).Tooltip(v.tr(keyMappingToggle))
 	})
 }
 
 func (v *desktopShell) sourcePanel() {
 	v.sourceSummary(true)
 	ui.Box().Style(s.Height(dip3))
-	v.feedbackButton(v.tr(keyUpdateNow), v.refresh).Style(whiteButton, s.Width(s.Fill), s.FontWeight(s.Medium), s.Height(dip34), s.Radius(dip9)).Disabled(v.busy)
+	v.feedbackButton(v.tr(keyUpdateNow), v.refresh).Style(whiteButton, s.Width(s.Fill), s.FontWeight(s.Medium), s.Height(dip34), s.Radius(dip9)).Disabled(v.refreshDisabled)
 }
 
 // Keep candidate addresses separate from measured route results.
 type routeRow struct {
-	host, value, origin, status string
-	color                       s.Color
+	id, host, value, origin, status string
+	color                           s.Color
 }
 
 func (row *routeRow) measured(lang string, c network.Check) {
@@ -349,7 +358,12 @@ func (v *desktopShell) domainRows(dns bool) []routeRow {
 	for _, host := range network.DiagnosticHosts() {
 		c, checked := latestCheck(v.checks.Get(), host)
 		row := routeRow{host: host, value: emDash, status: emDash, color: s.Palette.TextMuted}
-		if dns {
+		if v.proxyActive() {
+			row.origin = v.proxyName()
+			if checked {
+				row.measured(v.language.Get(), c)
+			}
+		} else if dns {
 			row.origin = v.tr(keyRouteDns)()
 			if checked && c.Route == sourceSystemDNS {
 				row.value = orDash(c.IP)
@@ -388,21 +402,25 @@ func (v *desktopShell) domainRows(dns bool) []routeRow {
 func (v *desktopShell) relayRows() []routeRow {
 	var rows []routeRow
 	for _, choice := range v.prefs.Get().Relays {
-		for _, src := range network.RelaySources() {
-			if src.ID != choice.ID {
-				continue
-			}
-			result := v.relayResult(src.ID)
-			if !v.fallback.Get() || !choice.Enabled {
-				result.text, result.ink = v.tr(keyFallbackDisabled)(), s.Palette.TextMuted
-			}
-			rows = append(rows, routeRow{host: src.Host, value: src.Name, origin: v.tr(keyRouteSha)(), status: result.text, color: result.ink})
+		src := choice.Source()
+		result := v.relayResult(src.ID)
+		if !v.fallback.Get() || !choice.Enabled {
+			result.text, result.ink = v.tr(keyFallbackDisabled)(), s.Palette.TextMuted
 		}
+		rows = append(rows, routeRow{id: src.ID, host: src.Host, value: src.Name, origin: v.tr(keyRouteSha)(), status: result.text, color: result.ink})
 	}
 	return rows
 }
 
 func (v *desktopShell) routeGroups() {
+	ui.Show(v.proxyActive, func() {
+		ui.Text(v.tr(keyDomainConnections)).Style(headingStyle)
+		ui.Text(v.downloadPath).Style(labelStyle)
+		ui.For(func() []routeRow { return v.domainRows(false) }, func(r routeRow) routeRow { return r }, func(r routeRow) { routeButton(r, func() { v.page.Set(pageDiagnostics) }) })
+	})
+	ui.Show(func() bool { return !v.proxyActive() }, v.directRouteGroups)
+}
+func (v *desktopShell) directRouteGroups() {
 	inks := []s.Color{s.Palette.Success, accentText, s.Palette.TextMuted}
 	open := func() { v.openSettings(pageChannels) }
 	heading := func(preview func() network.AssetOrder) {
@@ -440,7 +458,7 @@ func (v *desktopShell) routeGroups() {
 			ui.Column().Style(s.Width(s.Fill), s.Radius(dip16), s.Background(insetColor), hairline, s.Grow(flexUnit), s.Padding(dip2)).Children(func() {
 				ui.For(rows, func(row routeRow) routeRow { return row }, func(row routeRow) {
 					ui.Column().Style(s.Width(s.Fill), s.Grow(flexUnit)).Children(func() {
-						ui.Show(func() bool { list := rows(); return len(list) > emptyCount && list[firstIndex].host != row.host }, divider)
+						ui.Show(func() bool { list := rows(); return len(list) > emptyCount && list[firstIndex] != row }, divider)
 						routeButton(row, open)
 					})
 				})
@@ -524,10 +542,12 @@ func (v *desktopShell) ipDatabase() {
 }
 
 func (v *desktopShell) channels() {
+	edit := v.relayEditor()
 	ui.Column().Style(panelStyle, s.Padding(dip18), s.Gap(dip8)).Children(func() {
 		line(func() {
 			ui.Icon(icons.Must(iconServer)).Style(s.Width(dip20), s.Height(dip20), s.TextColor(accentText))
 			ui.Text(v.tr(keyRelayTitle)).Style(headingStyle, flexible)
+			ui.Button(v.tr(keyRelayAdd)).Style(settingsAction, s.TextColor(accentText)).Disabled(v.saving).OnClick(func() { edit(network.RelayChoice{}) })
 			ui.Show(func() bool { return !v.fallback.Get() }, func() {
 				ui.Text(func() string {
 					n := firstIndex
@@ -541,9 +561,9 @@ func (v *desktopShell) channels() {
 			})
 			preferenceSwitch(v.fallback).Label(v.tr(keyFallbackToggle)).Disabled(v.fallbackBusy).OnChange(func() { v.setFallback(v.fallback.Peek()) }).Tooltip(v.tr(keyFallbackToggle))
 		})
-		ui.Text(v.tr(keyChannelsNote)).Style(captionStyle)
+		ui.Text(v.tr(keyChannelsNote)).Style(captionStyle, s.Width(s.Fill))
 	})
-	v.relayList()
+	ui.DynamicOn(func() int { return len(v.prefs.Get().Relays) }, func(count int) { v.relayList(count, edit) })
 }
 
 type relayPresentation struct {
@@ -623,7 +643,7 @@ func requestStats(items []network.Observation) requestSummary {
 		out.total++
 		if o.Status > noHTTPStatus {
 			out.responded++
-			if o.Route != sourceSystemDNS {
+			if o.Route == sourceOfficialMapping || o.Route == sourceLocalPreference {
 				out.preferred++
 			}
 			out.average += o.Duration

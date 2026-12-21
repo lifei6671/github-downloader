@@ -18,6 +18,12 @@ import (
 	"github.com/lifei6671/github-downloader/locales"
 )
 
+const (
+	keyProxyConflict    = "proxy_conflict"
+	keyProxyActive      = "proxy_active"
+	keyProxyCredentials = "proxy_credentials"
+)
+
 func main() {
 	if err := run(os.Args[secondIndex:], os.Stdout, os.Stderr); err != nil {
 		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
@@ -49,6 +55,16 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 	defer func() { result = errors.Join(result, a.Close()) }()
 	jsonOut := json.NewEncoder(out)
 	jsonOut.SetIndent(emptyString, doubleSpace)
+	if settings, unavailable := a.ProxySettings(); settings.Enabled && args[commandIndex] != commandTasks && args[commandIndex] != commandFallback && args[commandIndex] != commandCandidate {
+		switch {
+		case *system:
+			return errors.New(tr(keyProxyConflict))
+		case args[commandIndex] == commandHosts:
+			return errors.New(tr(keyProxyActive))
+		case unavailable:
+			return errors.New(tr(keyProxyCredentials))
+		}
+	}
 	if args[commandIndex] == commandHosts {
 		if err := a.Hosts.Refresh(ctx); err != nil {
 			return err

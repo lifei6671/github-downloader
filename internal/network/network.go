@@ -37,6 +37,8 @@ type Observation struct {
 
 // Service shares official connections and a short-lived failure cache.
 type Service struct {
+	proxy          *proxyExit
+	dns            dnsCache
 	local          localSelection
 	budget         requestBudget
 	Hosts          *Hosts
@@ -44,7 +46,6 @@ type Service struct {
 	client         *http.Client
 	transport      *http.Transport
 	mu             sync.Mutex
-	failed         map[string]time.Time
 	recent         []Observation
 	latency        []Observation
 	recentAPIProbe Check
@@ -55,12 +56,17 @@ type Service struct {
 	assetOrder     AssetOrder
 	relayEnabled   bool
 	relays         map[string]*relayState
+	relayGroups    map[string]*relayGroup
+	relayOrder     []string
 	relayPreferred string
 	relayWake      chan struct{}
 }
 
 func New(hosts *Hosts, systemDNS bool) *Service {
-	s := &Service{assetOrder: DefaultAssetOrder(), Hosts: hosts, SystemDNS: systemDNS, failed: map[string]time.Time{}}
+	s := &Service{assetOrder: DefaultAssetOrder(), Hosts: hosts, SystemDNS: systemDNS}
+	s.dns.entries = make(map[string]*dnsEntry)
+	s.dns.slots = make(chan struct{}, maxDoHRequests)
+	s.dns.expiry = systemExpiry
 	s.budget.global = make(chan struct{}, maxRequests)
 	s.budget.doh = make(chan struct{}, maxDoHRequests)
 	s.budget.byHost = make(map[string]chan struct{})
@@ -139,6 +145,8 @@ func ValidateURL(u *url.URL) error {
 }
 
 func (s *Service) Close() {
+	s.dns.close()
+	s.proxyExit().closeIdle()
 	s.flushLocal()
 	s.transport.CloseIdleConnections()
 	s.relayTransport.CloseIdleConnections()
@@ -173,6 +181,9 @@ func (s *Service) expireLatencyLocked(now time.Time) {
 }
 
 func (s *Service) record(o Observation) {
+	if !o.Diagnostic && o.IsOfficialRequest() && o.Status >= http.StatusOK && o.Status < http.StatusMultipleChoices && o.IP != emptyString {
+		s.clearFailure(o.Host, o.IP)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	o.At = time.Now()
@@ -188,27 +199,18 @@ func (s *Service) record(o Observation) {
 
 // IsOfficialRequest excludes redirect hops, individual dials and DNS comparison probes.
 func (o Observation) IsOfficialRequest() bool {
-	return o.Route == sourceLocalPreference || o.Route == sourceOfficialMapping || o.Route == sourceSystemDNS
+	return o.Route == proxyRoute || o.Route == sourceLocalPreference || o.Route == sourceOfficialMapping || o.Route == sourceSystemDNS
 }
 
 func (s *Service) candidates(host string) []string {
 	s.mu.Lock()
-	systemDNS := s.SystemDNS
+	systemDNS := s.SystemDNS || s.proxy != nil
 	s.mu.Unlock()
 	if systemDNS || s.Hosts == nil {
 		return nil
 	}
 	candidates := s.Hosts.candidates(host, s.localCandidates(host)...)
-	candidates = slices.DeleteFunc(candidates, func(ip string) bool { return s.localCooling(host, ip) })
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var ips []string
-	for _, ip := range candidates {
-		if time.Now().After(s.failed[host+slash+ip]) {
-			ips = append(ips, ip)
-		}
-	}
-	return ips
+	return slices.DeleteFunc(candidates, func(ip string) bool { return s.localCooling(host, ip) })
 }
 
 func (s *Service) dial(ctx context.Context, network, address string) (net.Conn, error) {
@@ -240,17 +242,30 @@ func (s *Service) allowTUN(host string) bool {
 var errNoUsableDNSCandidates = errors.New(errMsgNoUsableDNSCandidates)
 
 func (s *Service) connectProbe(ctx context.Context, network, address string, secure bool, probe *endpointProbe) (net.Conn, error) {
+	if s.ProxyEnabled() {
+		return nil, ErrProxyActive
+	}
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
+	custom := ctx.Value(customRelayHostKey{}) == host
 	archive := secure && host == ArchiveHost
-	if (!archive && !officialHosts[strings.ToLower(host)] && !relayHost(host) && host != iconHost && !(secure && host == avatarHost)) || port != httpsPort {
+	if (!custom && !archive && !officialHosts[strings.ToLower(host)] && !relayHost(host) && host != iconHost && !(secure && host == avatarHost)) || port != httpsPort {
 		return nil, errors.New(errMsgUnsupportedDialTarget)
 	}
-	try := func(ip, route string) (net.Conn, error) {
+	setup, _ := ctx.Value(setupKey{}).(*assetSetup)
+	if setup != nil {
+		// net/http detaches pooled dials from request cancellation.
+		dial, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(setup.ctx, cancel)
+		defer func() { stop(); cancel() }()
+		ctx = dial
+	}
+	var refresh *dnsQuery
+	try := func(ip, route string, more bool) (net.Conn, error) {
 		parsed, err := netip.ParseAddr(ip)
-		tun := route == sourceSystemDNS && benchmarkRange.Contains(parsed.Unmap()) && (archive || s.allowTUN(host))
+		tun := !custom && route == sourceSystemDNS && benchmarkRange.Contains(parsed.Unmap()) && (archive || s.allowTUN(host))
 		if err != nil || (!publicIP(parsed) && !tun) {
 			return nil, errors.New(errMsgNonPublicDestination)
 		}
@@ -264,7 +279,10 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		if probe != nil {
 			start = time.Now()
 		}
-		c, err := s.dialSocket(ctx, network, net.JoinHostPort(ip, port))
+		attempt, finish := setup.dialContext(ctx, more)
+		defer finish()
+		c, err := s.dialSocket(attempt, network, net.JoinHostPort(ip, port))
+		tcpFailed := err != nil
 		if probe != nil {
 			probe.mu.Lock()
 			probe.measurement.Route = route
@@ -285,7 +303,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			}
 			config.ServerName = host
 			conn := tls.Client(c, config)
-			handshakeCtx, cancel := context.WithTimeout(ctx, handshakeSeconds*time.Second)
+			handshakeCtx, cancel := context.WithTimeout(attempt, handshakeSeconds*time.Second)
 			if probe != nil {
 				start = time.Now()
 			}
@@ -303,11 +321,18 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 				c = conn
 			}
 		}
-		if err != nil && probe == nil && ctx.Err() == nil {
-			if !s.rejectLocal(host, ip) {
-				s.mu.Lock()
-				s.failed[host+slash+ip] = time.Now().Add(localFailureCooldown)
-				s.mu.Unlock()
+		if err != nil && setup != nil && !custom && !relayHost(host) {
+			setup.mu.Lock()
+			setup.failedDials[host+slash+ip] = true
+			setup.mu.Unlock()
+		}
+		if err != nil && probe == nil && attempt.Err() == nil && (setup == nil || setup.ctx.Err() == nil) {
+			if !tun && !custom && !relayHost(host) {
+				retryable := tcpFailed || errors.Is(err, context.DeadlineExceeded)
+				s.rejectAddress(host, ip, retryable)
+				if retryable && secure && refresh == nil {
+					refresh = s.queryDNS(host, setup)
+				}
 			}
 			s.record(Observation{Host: host, IP: ip, Route: connectionAttemptKey, Error: codeConnectOrTlsFailed})
 		}
@@ -317,20 +342,28 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		return c, err
 	}
 	if probe != nil && probe.pin != emptyString {
-		return try(probe.pin, sourceLocalPreference)
+		return try(probe.pin, sourceLocalPreference, false)
 	}
 	var candidates []string
 	path, _ := ctx.Value(assetRouteKey{}).(assetPath)
 	entryRoute := path.routeFor(host)
-	if entryRoute != SystemDNS && (probe == nil || !probe.direct) {
-		candidates = s.candidates(host)
+	if !custom && entryRoute != SystemDNS && (probe == nil || !probe.direct) {
+		candidates = slices.DeleteFunc(s.candidates(host), func(ip string) bool { return setup.dialFailed(host, ip) })
 	}
-	for _, ip := range candidates {
+	untried := func(addr netip.Addr) bool {
+		ip := addr.String()
+		return !slices.Contains(candidates, ip) && !setup.dialFailed(host, ip) && (probe == nil || !probe.attempted[ip])
+	}
+	for i, ip := range candidates {
 		route := sourceOfficialMapping
 		if probe != nil && s.localIP(host) == ip && s.Hosts.Preferred(host) == emptyString {
 			route = sourceLocalPreference
 		}
-		if c, err := try(ip, route); err == nil {
+		more := i+indexStep < len(candidates)
+		if !more && setup != nil && (entryRoute != PreferredIP || slices.Contains(path.remaining, SystemDNS)) {
+			more = slices.ContainsFunc(s.systemCandidates(host, s.dns.cached(host)), untried)
+		}
+		if c, err := try(ip, route, more || s.readyRelay(path)); err == nil {
 			return c, nil
 		}
 		if ctx.Err() != nil {
@@ -342,8 +375,24 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	if entryRoute == PreferredIP {
 		return nil, fmt.Errorf(errMsgNoAvailablePreferredIPFor, host)
 	}
+	// Diagnostics measure the live resolver. Ordinary requests use the
+	// current snapshot immediately, even during a background refresh.
 	start := time.Now()
-	ips, err := s.lookup(ctx, lookupNetworkIP, host)
+	var ips []netip.Addr
+	live := probe != nil && (probe.tlsConfig == nil || !s.dns.maintained())
+	fromCache := false
+	if live {
+		ips, err = s.lookup(ctx, lookupNetworkIP, host)
+	} else {
+		ips = s.dns.cached(host)
+		fromCache = len(ips) > emptyCount
+		if !fromCache {
+			if refresh == nil {
+				refresh = s.queryDNS(host, setup)
+			}
+			ips, err = refresh.wait(ctx)
+		}
+	}
 	if probe != nil {
 		probe.mu.Lock()
 		probe.measurement.DNS += time.Since(start)
@@ -353,18 +402,21 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	if err != nil {
 		return nil, fmt.Errorf(errMsgDNS, host, err)
 	}
-	// Prefer public answers even when the resolver mixes both kinds.
 	last := errNoUsableDNSCandidates
-	for _, tun := range []bool{false, true} {
-		for _, ip := range ips {
-			ip = ip.Unmap()
-			if slices.Contains(candidates, ip.String()) || probe != nil && probe.attempted[ip.String()] || benchmarkRange.Contains(ip) != tun || (!tun && !publicIP(ip)) {
-				continue
-			}
+	for {
+		remaining := slices.DeleteFunc(s.systemCandidates(host, ips), func(ip netip.Addr) bool { return !untried(ip) })
+		for i, ip := range remaining {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			c, err := try(ip.String(), sourceSystemDNS)
+			more := i+indexStep < len(remaining)
+			if !more && setup != nil && slices.Contains(path.remaining, PreferredIP) {
+				more = slices.ContainsFunc(s.candidates(path.entryHost), func(next string) bool {
+					return (host != path.entryHost || next != ip.String()) && !setup.dialFailed(path.entryHost, next)
+				})
+			}
+			candidates = append(candidates, ip.String())
+			c, err := try(ip.String(), sourceSystemDNS, more || s.readyRelay(path))
 			if err == nil {
 				return c, nil
 			}
@@ -372,6 +424,17 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+		}
+		if !fromCache || ctx.Err() != nil || probe != nil || custom || relayHost(host) {
+			break
+		}
+		fromCache = false
+		if refresh == nil {
+			refresh = s.queryDNS(host, setup)
+		}
+		ips, err = refresh.wait(ctx)
+		if err != nil {
+			break
 		}
 	}
 	return nil, last
@@ -404,7 +467,8 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	client := *s.client
 	path, _ := req.Context().Value(assetRouteKey{}).(assetPath)
 	// Keep a pooled connection from another path from defeating a new order.
-	if (probe != nil || path.route != emptyString) && client.Transport == s.transport {
+	direct := client.Transport
+	if (probe != nil || path.route != emptyString) && direct == s.transport {
 		isolated := s.transport.Clone()
 		isolated.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 			if path.route != emptyString {
@@ -413,9 +477,8 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 			return s.connectProbe(ctx, network, address, true, probe)
 		}
 		defer isolated.CloseIdleConnections()
-		client.Transport = isolated
+		direct = isolated
 	}
-	client.Transport = budgetTransport{&s.budget, client.Transport}
 	if req.Context().Value(firstHopKey{}) != nil {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
@@ -429,10 +492,27 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 		start := time.Now()
 		o := Observation{Diagnostic: probe != nil, Host: req.URL.Hostname(), Route: sourceSystemDNS}
 		var observationMu sync.Mutex
+		// Select the exit after acquiring a slot, including on redirects and retries.
+		client.Transport = budgetTransport{&s.budget, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			exit := s.proxyExit()
+			observationMu.Lock()
+			o.Host, o.IP, o.Route = r.URL.Hostname(), emptyString, sourceSystemDNS
+			if exit != nil {
+				o.Route = proxyRoute
+			}
+			observationMu.Unlock()
+			if exit != nil {
+				return exit.official.RoundTrip(r)
+			}
+			return direct.RoundTrip(r)
+		})}
 		var written time.Time
 		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
 			observationMu.Lock()
 			defer observationMu.Unlock()
+			if o.Route == proxyRoute {
+				return
+			}
 			host, _, splitErr := net.SplitHostPort(info.Conn.RemoteAddr().String())
 			if splitErr != nil {
 				o.Error = codeInvalidRemoteAddress
@@ -469,6 +549,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 			}
 		}}
 		copy := req.Clone(httptrace.WithClientTrace(ctx, trace))
+		copy.Host = copy.URL.Host
 		for name := range copy.Header {
 			if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, headerProxyAuthorization) {
 				delete(copy.Header, name)
@@ -479,7 +560,10 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 		res, err := client.Do(copy)
 		observationMu.Lock()
 		o.Duration = time.Since(start)
-		if probe != nil && probe.direct {
+		if setup != nil {
+			setup.viaProxy = o.Route == proxyRoute
+		}
+		if o.Route != proxyRoute && probe != nil && probe.direct {
 			o.Route = diagnosticBaselineKey
 		}
 		if err != nil {

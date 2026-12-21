@@ -494,7 +494,11 @@ func (e *Engine) run(ctx context.Context, t Task, worker *running, progress func
 		if client, ok := e.http.(interface{ AssetOrder() network.AssetOrder }); ok {
 			order = client.AssetOrder()
 		}
-		err = e.transfer(ctx, &t, progress, noRestarts, network.AssetPolicy{SHA256: t.Resource.SHA256, Order: order})
+		policy := network.AssetPolicy{SHA256: t.Resource.SHA256, Order: order}
+		if client, ok := e.http.(interface{ RelayOrder() []string }); ok {
+			policy.RelayOrder = client.RelayOrder()
+		}
+		err = e.transfer(ctx, &t, progress, noRestarts, policy)
 	}
 	if err != nil {
 		t.ResumeOnStartup = queue && errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) && context.Cause(ctx) != errManualPause
@@ -523,7 +527,7 @@ func (e *Engine) reset(ctx context.Context, t *Task) error {
 	t.FinalSHA256 = emptyString
 	// Older web tasks predate SizeInferred. The HTML provider never supplies
 	// a length, so a stored relay length is not release metadata either.
-	if t.SizeInferred || (t.Resource.DigestSource == sourceOfficialWeb && network.RelayName(t.Source) != emptyString) {
+	if t.SizeInferred || (t.Resource.DigestSource == sourceOfficialWeb && network.IsRelay(t.Source)) {
 		t.Resource.Size = unknownSize
 		t.SizeInferred = false
 	}
@@ -558,7 +562,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 	}
 	// A relay can be rejected before we have a digest. Its source belongs to
 	// the rejected generation and is cleared by reset, including after restart.
-	rejectedRelay := t.OfficialOnly && network.RelayName(t.Source) != emptyString
+	rejectedRelay := t.OfficialOnly && network.IsRelay(t.Source)
 	if rejectedRelay || (t.FinalSHA256 != emptyString && !t.acceptsDigest()) {
 		t.OfficialOnly = true
 		if err := e.reset(ctx, t); err != nil {
@@ -638,7 +642,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 	if t.Resource.Size >= emptyBytes && t.Committed == t.Resource.Size {
 		return finish()
 	}
-	policy.OfficialOnly = t.OfficialOnly
+	policy.OfficialOnly = t.OfficialOnly || !t.Resource.officialDigest()
 	policy.OnSwitch = func() { notify(SwitchingRoute) }
 	for attempt := firstIndex; attempt < transferAttempts; attempt++ {
 		if ctx.Err() != nil {
@@ -662,6 +666,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		} else if !policy.AfterBodyFailure && t.Committed > emptyBytes {
 			notify(Resuming)
 		}
+		policy.ValidatorSource = t.Source
 		res, source, err := e.openAsset(req, policy)
 		if err != nil {
 			cancel()
@@ -705,11 +710,14 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 			t.SizeInferred = true
 		}
 		if err = validateResponse(res, t); err != nil {
-			if network.RelayName(source) != emptyString {
+			if network.IsRelay(source) {
 				t.Source = source
 				t.OfficialOnly = true
 			}
 			return closeResponse(err)
+		}
+		if source != t.Source {
+			t.Validator = emptyString
 		}
 		if strings.HasPrefix(etag, doubleQuote) && !strings.HasPrefix(etag, weakETagPrefix) {
 			t.Validator = etag
@@ -859,7 +867,7 @@ func (e *Engine) copyBody(ctx context.Context, t *Task, f *os.File, h hash.Hash,
 			idle.Reset(idleSeconds * time.Second)
 			oversized := t.Resource.Size >= emptyBytes && offset+int64(n) > t.Resource.Size
 			if offset+int64(n) > maxAssetGiB<<gibShift || oversized {
-				if oversized && network.RelayName(t.Source) != emptyString {
+				if oversized && network.IsRelay(t.Source) {
 					t.OfficialOnly = true
 				}
 				return errors.New(errMsgDownloadExceedsExpectedSizeOr20GiBLimit)

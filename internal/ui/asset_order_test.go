@@ -2,6 +2,8 @@ package ui
 
 import (
 	"math"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -75,7 +77,7 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 	}
 	original := v.prefs.Peek().Relays
 	drag(testGHProxy, testGHProxyNet, true)
-	if original != v.prefs.Peek().Relays {
+	if !slices.Equal(original, v.prefs.Peek().Relays) {
 		t.Fatal(msgCancelledServiceDragPersisted)
 	}
 	drag(testGHProxy, testGHProxyNet, false)
@@ -144,7 +146,7 @@ func TestOrderHandlesFollowAndSnap(t *testing.T) {
 		}
 		tt.Drag(find(body), b)
 		tt.Frame()
-		if v.prefs.Peek().AssetOrder != network.DefaultAssetOrder() || v.prefs.Peek().Relays != network.DefaultRelays() {
+		if v.prefs.Peek().AssetOrder != network.DefaultAssetOrder() || !slices.Equal(v.prefs.Peek().Relays, network.DefaultRelays()) {
 			t.Fatal(msgDraggedWithoutHandle, body)
 		}
 		tt.MoveTo(a)
@@ -246,7 +248,7 @@ func TestOrderDropPersistsAfterRestart(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if p := reopened.Preferences(); p.AssetOrder[firstIndex] != network.ThirdParty || p.Relays[firstIndex] != network.DefaultRelays()[fourthIndex] || p != v.prefs.Peek() {
+	if p := reopened.Preferences(); p.AssetOrder[firstIndex] != network.ThirdParty || p.Relays[firstIndex] != network.DefaultRelays()[fourthIndex] || !reflect.DeepEqual(p, v.prefs.Peek()) {
 		t.Fatal(msgIncorrectStoredOrder, p)
 	}
 }

@@ -700,7 +700,7 @@ func (v *desktopShell) failureReason(reason, fallback string) string {
 
 func (v *desktopShell) taskSourceBadge(item *ui.Store[downloader.Task], showUnknown bool) {
 	ui.DynamicOn(func() string { return item.Get().Source }, func(source string) {
-		if source != sourceOfficial && network.RelayName(source) == emptyString {
+		if source != sourceOfficial && !network.IsRelay(source) {
 			if showUnknown {
 				ui.Text(v.tr(keyTaskUnknownSource)).Style(captionStyle)
 			}
@@ -768,6 +768,14 @@ func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 func (v *desktopShell) taskSource(source string) string {
 	if source == sourceOfficial {
 		return v.tr(sourceOfficial)()
+	}
+	if network.IsCustomRelay(source) {
+		for _, c := range v.prefs.Get().Relays {
+			if c.ID == source {
+				return fmt.Sprintf(v.tr(keyTaskRelay)(), c.Name)
+			}
+		}
+		return fmt.Sprintf(v.tr(keyTaskRelay)(), v.tr(keyRelayRemoved)())
 	}
 	if name := network.RelayName(source); name != emptyString {
 		return fmt.Sprintf(v.tr(keyTaskRelay)(), name)

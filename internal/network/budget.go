@@ -262,6 +262,10 @@ func (b *requestBudget) deferHost(host string, until time.Time) {
 }
 
 // RoundTrip is called once per hop, including redirects and Service retries.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (send roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return send(r) }
+
 type budgetTransport struct {
 	budget *requestBudget
 	next   http.RoundTripper

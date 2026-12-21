@@ -20,6 +20,7 @@ import (
 )
 
 type App struct {
+	proxy       proxyState
 	catalog     catalogSync
 	Account     *auth.Service
 	dataDir     string
@@ -81,6 +82,9 @@ func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
 		Library: library.New(db, client, library.NewIcons(db, net, dataDir)), wake: make(chan struct{}, signalBuffer)}
 	a.prefs.baseline = systemDNS
 	if err := a.load(ctx); err != nil {
+		return nil, errors.Join(err, a.Close())
+	}
+	if err := a.loadProxy(ctx); err != nil {
 		return nil, errors.Join(err, a.Close())
 	}
 	if err := net.RestoreLocal(ctx); err != nil || len(net.LocalChoices()) > emptyCount {

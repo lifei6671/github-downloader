@@ -88,6 +88,7 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 		}
 		var conn net.Conn
 		conn, err = p.service.connectProbe(dial, network, address, true, probe)
+		dialExpired := dial.Err() != nil
 		if cancel != nil {
 			cancel()
 		}
@@ -95,8 +96,8 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 			return conn, nil
 		}
 		stage := route.failure(probe.stage)
-		if ctx.Err() == nil && route.tcp == DialLocalTCP {
-			p.service.rejectLocal(host, route.ip)
+		if !dialExpired && ctx.Err() == nil && route.tcp == DialLocalTCP {
+			p.service.rejectAddress(host, route.ip, probe.stage == DialTCP || errors.Is(err, context.DeadlineExceeded))
 		}
 		if p.registryOnly {
 			err = registryFailure(stage, err, nil)
@@ -212,7 +213,7 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	if form != nil {
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}))
 	}
-	res, err := (budgetTransport{&p.service.budget, p.transport}).RoundTrip(req)
+	res, err := (budgetTransport{&p.service.budget, roundTripFunc(p.outbound)}).RoundTrip(req)
 	if err != nil {
 		if errors.Is(err, ErrBudget) {
 			if errors.Is(err, ErrBackgroundBudget) {

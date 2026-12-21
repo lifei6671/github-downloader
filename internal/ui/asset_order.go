@@ -84,10 +84,14 @@ func (d *orderDrag) bind(root ui.Element) {
 	// as the busy flag, and only rebase if the saved order was applied.
 	pending := ui.NewSignal(false)
 	before := v.prefs.Peek()
+	changed := func() bool {
+		after := v.prefs.Peek()
+		return after.AssetOrder != before.AssetOrder || !slices.Equal(after.Relays, before.Relays)
+	}
 	ui.Watch(func() bool { return pending.Get() && !v.saving.Get() }, func(ready, _ bool) {
 		if ready {
 			pending.Set(false)
-			d.reset(v.prefs.Peek() != before)
+			d.reset(changed())
 		}
 	})
 	root.OnDragMove(func(src *orderDrag, p ui.Point) {
@@ -111,7 +115,7 @@ func (d *orderDrag) bind(root ui.Element) {
 		if v.saving.Peek() {
 			pending.Set(true)
 		} else {
-			d.reset(v.prefs.Peek() != before)
+			d.reset(changed())
 		}
 	})
 }
@@ -360,7 +364,18 @@ func (v *desktopShell) routeBadge(role func() string) {
 
 func (v *desktopShell) downloadPath() string {
 	var names []string
-	for _, route := range v.prefs.Get().AssetOrder {
+	order := v.prefs.Get().AssetOrder
+	if v.proxyActive() {
+		for _, route := range order.ProxyRoutes() {
+			if route == network.OfficialProxy {
+				names = append(names, v.tr(keyProxyOfficial)())
+			} else if v.routeEnabled(route) {
+				names = append(names, v.tr(keyProxyRelay)())
+			}
+		}
+		return strings.Join(names, arrowSeparator)
+	}
+	for _, route := range order {
 		if v.routeEnabled(route) {
 			names = append(names, v.tr(routeKey(route))())
 		}
@@ -369,6 +384,15 @@ func (v *desktopShell) downloadPath() string {
 }
 
 func (v *desktopShell) orderSettings() {
+	ui.Show(v.proxyActive, func() {
+		ui.Row().Style(panelStyle, preferenceStyle).Children(func() {
+			ui.Text(v.tr(keyRouteOrder)).Style(headingStyle)
+			ui.Text(v.downloadPath).Style(labelStyle, flexible)
+		})
+	})
+	ui.Show(func() bool { return !v.proxyActive() }, v.directOrderSettings)
+}
+func (v *desktopShell) directOrderSettings() {
 	ui.Column().Style(panelStyle, s.Padding(dip12, dip16), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
 		line(func() {
 			ui.Text(v.tr(keyRouteOrder)).Style(headingStyle)

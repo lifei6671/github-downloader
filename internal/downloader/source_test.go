@@ -21,6 +21,7 @@ const htmlAttachmentBody = "<html><body>legitimate release document</body></html
 type retryClient struct {
 	*http.Client
 	relayData string
+	relayID   string
 	chunked   bool
 	calls     int
 	err       error
@@ -45,7 +46,10 @@ func (c *retryClient) DoAsset(req *http.Request, p network.AssetPolicy) (*http.R
 		}
 	}
 	length := int64(len(data))
-	if source == network.RelayID && c.chunked {
+	if source == network.RelayID && c.relayID != emptyString {
+		source = c.relayID
+	}
+	if network.IsRelay(source) && c.chunked {
 		length = -unitStep
 	}
 	return &http.Response{Request: req, StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(data)), ContentLength: length}, source, nil
@@ -145,6 +149,50 @@ func TestDigestMismatchRetryStartsFreshOnOfficial(t *testing.T) {
 type sourceClient struct {
 	*http.Client
 	source, expected string
+}
+
+func TestRemovedCustomRelayRecovery(t *testing.T) {
+	const customAddress = "https://mirror.example.org/gh/"
+	ep, err := network.ParseRelayEndpoint(customAddress, network.RelayURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := (network.RelayChoice{}).Edit(testGood, ep, true)
+	e, s, path := fixture(t, nil)
+	client := &retryClient{Client: s.Client(), relayID: custom.ID, relayData: testErrorPage}
+	e.http = client
+	task, err := e.Enqueue(t.Context(), Resource{URL: urlGithubComORReleasesDownloadV1Data, Size: sampleBytes4, SHA256: digest(testGood), DigestSource: sourceOfficialAPI}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.RunQueued(t.Context(), task.ID, nil); err == nil || !e.Tasks()[firstIndex].OfficialOnly || e.Tasks()[firstIndex].Source != custom.ID {
+		t.Fatal(msgAcceptedInvalidRelayData)
+	}
+	client.relayID = emptyString
+	reopened, err := New(t.Context(), e.db, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Shutdown()
+	if err = reopened.RunQueued(t.Context(), task.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Tasks()[firstIndex]; got.Generation != sampleRevision2 || got.Source != sourceOfficial || !client.policy.OfficialOnly || !got.Verified() {
+		t.Fatal(got)
+	}
+}
+
+func TestNonOfficialDigestStaysOfficialOnly(t *testing.T) {
+	e, s, path := fixture(t, nil)
+	client := &retryClient{Client: s.Client()}
+	e.http = client
+	task, err := e.Enqueue(t.Context(), Resource{URL: urlGithubComORReleasesDownloadV1Data, Size: sampleBytes4, SHA256: digest(testGood)}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.RunQueued(t.Context(), task.ID, nil); err != nil || !client.policy.OfficialOnly || e.Tasks()[firstIndex].Source != sourceOfficial {
+		t.Fatal(msgAcceptedInvalidRelayData, err)
+	}
 }
 
 func TestRetainPrefixUntilExplicitRestart(t *testing.T) {

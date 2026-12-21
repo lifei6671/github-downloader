@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -56,7 +57,8 @@ func (v *desktopShell) watchAppearance(c *ui.Context) {
 		}
 	})
 }
-func (v *desktopShell) savePreferences(p app.Preferences) {
+func (v *desktopShell) savePreferences(p app.Preferences) { v.savePreferencesThen(p, nil) }
+func (v *desktopShell) savePreferencesThen(p app.Preferences, done func()) {
 	if v.saving.Peek() {
 		return
 	}
@@ -71,6 +73,9 @@ func (v *desktopShell) savePreferences(p app.Preferences) {
 	}
 	apply := func() {
 		v.prefs.Set(p)
+		if done != nil {
+			done()
+		}
 		if v.controls != nil {
 			v.controls.applyTrayPreferences(p)
 		}
@@ -79,7 +84,7 @@ func (v *desktopShell) savePreferences(p app.Preferences) {
 		if p.Language != old.Language && v.app != nil {
 			mygo.App.SetLocale(p.Language)
 		}
-		v.mapping.Set(p.Mapping)
+		v.mapping.Set(p.Mapping && !v.proxyActive())
 		if p.Mapping != old.Mapping {
 			if !p.Mapping {
 				v.localIPs.Set(nil)
@@ -102,7 +107,7 @@ func (v *desktopShell) savePreferences(p app.Preferences) {
 		v.post(func() {
 			v.saving.Set(false)
 			if err != nil {
-				v.mapping.Set(old.Mapping)
+				v.mapping.Set(old.Mapping && !v.proxyActive())
 				v.trayOn.Set(v.controls != nil && v.controls.closeToTray)
 				v.report(err)
 				return
@@ -176,7 +181,9 @@ func (v *desktopShell) settings() {
 				}, func() { ui.Spinner().Label(v.tr(keyWaitingIo)) })
 				ui.Show(showSaving, func() { ui.Text(v.tr(keySaving)).Style(captionStyle) })
 				ui.Show(func() bool { return tab.Get() == pageChannels }, v.checkRelaysButton)
-				ui.Show(func() bool { return tab.Get() == pageIPs }, func() { v.feedbackButton(v.tr(keyUpdateNow), v.refresh).Style(v.pageActionStyle()).Disabled(v.busy) })
+				ui.Show(func() bool { return tab.Get() == pageIPs }, func() {
+					v.feedbackButton(v.tr(keyUpdateNow), v.refresh).Style(v.pageActionStyle()).Disabled(v.refreshDisabled)
+				})
 			})
 			ui.Show(func() bool { return tab.Get() == pageChannels }, v.orderSettings)
 			for _, section := range []struct {
@@ -304,6 +311,9 @@ func (v *desktopShell) networkSettings() {
 			ui.Row().Style(s.Background(s.Hex(hexFFFFFF29)), s.Align(s.Center), s.Padding(dip3, dip10), s.Radius(dip12), s.Gap(dip6)).Children(func() {
 				statusDot(s.Hex(hexD8F5E5))
 				ui.Text(func() string {
+					if v.proxyActive() {
+						return v.proxyName()
+					}
 					if v.mapping.Get() || v.routeEnabled(network.ThirdParty) {
 						return v.tr(keyNetworkActive)()
 					}
@@ -330,7 +340,8 @@ func (v *desktopShell) networkSettings() {
 	})
 	ui.Column().Style(panelStyle).Children(func() {
 		v.settingsHeading(keyNetworkStrategy)
-		v.switchRow(keyNetworkUseIp, v.tr(keyNetworkIpHint), v.mapping).Disabled(v.saving).OnChange(func() { v.setMapping(v.mapping.Peek()) })
+		v.proxySettings()
+		v.switchRow(keyNetworkUseIp, v.tr(keyNetworkIpHint), v.mapping).Disabled(v.mappingDisabled).OnChange(func() { v.setMapping(v.mapping.Peek()) })
 		v.switchRow(keyFallbackToggle, v.tr(keyNetworkRelayHint), v.fallback).Disabled(v.fallbackBusy).OnChange(func() { v.setFallback(v.fallback.Peek()) })
 		v.preferenceRow(keyMappingInterval, v.tr(keyNetworkPeriodHint), func() {
 			preferenceSelect(v, keyMappingInterval, []int{app.DefaultRefreshMinutes, app.HourlyRefreshMinutes, app.SlowRefreshMinutes, app.ManualRefresh}, v.periodText, func(p *app.Preferences) *int { return &p.RefreshMinutes })
@@ -364,7 +375,7 @@ func (v *desktopShell) networkSettings() {
 		})
 		disclosure(open.Get, s.Gap(dip0), func() {
 			divider()
-			v.settingRow(keyHostsSource, func() { v.feedbackButton(v.tr(keyRefresh), v.refresh).Style(controlStyle).Disabled(v.busy) })
+			v.settingRow(keyHostsSource, func() { v.feedbackButton(v.tr(keyRefresh), v.refresh).Style(controlStyle).Disabled(v.refreshDisabled) })
 			divider()
 			v.settingRow(keyDiagnostics, func() { v.settingLink(keyOpenDiagnostics, func() { v.page.Set(pageDiagnostics) }) })
 		})
@@ -541,7 +552,7 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 		}, func(finished, _ bool) {
 			if finished {
 				running.Set(false)
-				if v.prefs.Peek() == app.Defaults() && !v.login.Peek() && !v.fallback.Peek() {
+				if reflect.DeepEqual(v.prefs.Peek(), app.Defaults()) && !v.login.Peek() && !v.fallback.Peek() {
 					done(keyDefaultsRestored)
 				}
 			}

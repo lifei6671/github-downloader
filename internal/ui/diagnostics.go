@@ -280,6 +280,9 @@ func (v *desktopShell) diagnosticSummary() {
 			ui.Text(func() string {
 				items := v.checks.Get()
 				if len(items) == emptyCount {
+					if v.proxyActive() {
+						return v.proxyName()
+					}
 					if v.mapping.Get() {
 						return v.tr(keyMappingEnabled)()
 					}
@@ -293,7 +296,7 @@ func (v *desktopShell) diagnosticSummary() {
 			small := s.Of(quietButtonStyle, s.Height(dip28), s.Padding(dip0, dip10), s.FontSize(fontSize12), s.Background(s.Hex(hexFFFFFF28)), s.TextColor(white), s.Hover(s.Background(s.Hex(hexFFFFFF40))), s.Pressed(s.Background(s.Hex(hexFFFFFF28))))
 			ui.Row().Style(rowStyle, s.Gap(dip5), s.Wrap(true)).Children(func() {
 				ui.Button(v.tr(keyDiagQuery)).Style(small, s.TextColor(green), s.Background(mint), s.Hover(s.Background(white)), s.Pressed(s.Background(mint))).OnClick(func() { v.page.Set(pageRelease) })
-				v.feedbackButton(v.tr(keyDiagRefresh), v.refresh).Style(small).Disabled(v.busy)
+				v.feedbackButton(v.tr(keyDiagRefresh), v.refresh).Style(small).Disabled(v.refreshDisabled)
 
 			})
 		})
@@ -585,6 +588,9 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 			if c.Route == sourceSystemDNS {
 				return v.tr(keyDiagnosticBefore)()
 			}
+			if v.proxyActive() {
+				return v.proxyName()
+			}
 			return c.Route
 		})
 		field(keyDiagVerify, func(c network.Check) string {
@@ -646,7 +652,7 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 			label := v.tr(keyDiagIndependent)()
 			for _, r := range v.relays.Get() {
 				if r.RangeReadable || r.Error != emptyString || r.Status > noHTTPStatus {
-					return label + doubleSpace + r.ID + tripleSpace + v.relayStatusText(r.ID)
+					return label + doubleSpace + r.Name + tripleSpace + v.relayStatusText(r.ID)
 				}
 			}
 			return label + tripleSpace + v.tr(keyNotChecked)()

@@ -69,6 +69,8 @@ go build -o build/github-downloader-cli.exe ./cmd/cli
 
 在 [Releases](https://github.com/lifei6671/github-downloader/releases/latest) 下载文件名含 `-cli-` 的对应平台 ZIP，解压即可使用。也可以从源码构建。桌面程序和 CLI 不能同时打开同一状态目录，请先退出桌面程序，或通过 `--data-dir` 指定独立目录。
 
+CLI 读取同一数据目录中由桌面「网络优化 → 自定义代理」保存的出口。启用代理时，联网命令不能与 `--system-dns` 同用，`hosts` 映射刷新也会暂停。代理不可用时不会自动直连，仍可用 `tasks` 查看本地任务。独立的 `cmd/registry` 不读取桌面代理凭据。
+
 下例使用 Windows 可执行文件路径。macOS 可执行 `go build -o build/github-downloader-cli ./cmd/cli`，将示例中的程序路径换成 `./build/github-downloader-cli`。全局参数放在子命令之前。
 
 ```powershell
@@ -107,7 +109,7 @@ go test ./tests -run TestOfficialDownloadResume -v -count=1
 
 ## 附件回退
 
-第三方通道默认关闭。在「应用设置 → 网络优化」中开启后，可在「下载通道」调整顺序。内置通道和实测结果见 [DevSidecar 通道融合](2026-12-11-devsidecar-proxies.md)。也可以通过 CLI 查看状态、启用、检测和关闭通道。
+第三方通道默认关闭。在「应用设置 → 网络优化」中开启后，可在「下载通道」调整顺序。内置通道和实测结果见 [DevSidecar 通道融合](2026-12-11-devsidecar-proxies.md)。在「下载通道 → 添加自定义通道」中填写名称和 HTTPS 地址。新项默认关闭。CLI 的 `fallback` 按保存顺序列出所有服务，`sources` 中的 `enabled` 表示单项开关。复制对应 `id`，用 `relay-test <id>` 检测单个服务。显式检测允许测试关闭的通道，不修改开关。`fallback on/off` 只修改总开关。
 
 ```powershell
 build/github-downloader-cli.exe fallback
@@ -116,6 +118,6 @@ build/github-downloader-cli.exe relay-test ghproxy-net
 build/github-downloader-cli.exe fallback off
 ```
 
-采用官方优先顺序时，仅在官方连接或传输故障、允许回退的服务错误后切换通道。官方 401/403/404/429 不触发回退。首批仅支持已有可信 SHA-256 的附件，最终匹配才保存。CLI 下载使用独立可信来源提供摘要；桌面查询可从官方 API 或官方网页取得摘要。`--system-dns` 对照模式当次不使用回退，不更改已保存开关。
+采用官方优先顺序时，仅在官方连接或传输故障、允许回退的服务错误后切换通道。官方 401/403/404/429 不触发回退。只有从官方 API 或官方网页取得可信 SHA-256 的附件才能使用第三方通道。CLI 手动提供的摘要用于最终文件校验，不单独授予第三方下载权限。恢复带有官方摘要的任务时沿用当前通道设置。`--system-dns` 对照模式当次不使用回退，不更改已保存开关。
 
 若服务域名的系统路由连接失败，可用现有 `candidate <服务主机> <公网IP>` 命令显式配置一小时候选，仍核验服务域名 TLS。不要使用未经当前网络核验的长期固定 IP，也不要关闭证书或特殊地址校验。

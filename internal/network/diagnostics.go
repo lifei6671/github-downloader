@@ -159,6 +159,10 @@ func (s *Service) checkEndpoint(ctx context.Context, host string, probe *endpoin
 		result = probe.measurement
 		probe.mu.Unlock()
 		result.Host = host
+		if p := s.proxyExit(); p != nil {
+			result.Route = string(p.endpoint.Scheme)
+			result.IP = emptyString
+		}
 	}
 	result.SyntheticDNS = result.SyntheticDNS || errors.Is(err, ErrSyntheticDNS)
 	result.Duration = time.Since(start)
@@ -178,12 +182,16 @@ func (s *Service) checkEndpoint(ctx context.Context, host string, probe *endpoin
 func (s *Service) MappingEnabled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.SystemDNS
+	return !s.SystemDNS && s.proxy == nil
 }
 
 // SetMappingEnabled affects new connections; active downloads keep their connection.
 func (s *Service) SetMappingEnabled(enabled bool) {
 	s.mu.Lock()
+	if s.SystemDNS == !enabled {
+		s.mu.Unlock()
+		return
+	}
 	s.SystemDNS = !enabled
 	s.mu.Unlock()
 	if !enabled {

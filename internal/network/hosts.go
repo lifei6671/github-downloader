@@ -62,12 +62,14 @@ type HostsSnapshot struct {
 
 // Hosts loads the last valid mapping and replaces it only after validation.
 type Hosts struct {
-	refreshMu sync.Mutex
-	mu        sync.RWMutex
-	snapshot  HostsSnapshot
-	store     *store.Store
-	client    *http.Client
-	overrides map[string]CandidateOverride
+	refreshMu     sync.Mutex
+	paused        bool
+	cancelRefresh context.CancelFunc
+	mu            sync.RWMutex
+	snapshot      HostsSnapshot
+	store         *store.Store
+	client        *http.Client
+	overrides     map[string]CandidateOverride
 }
 
 // CandidateOverride is an explicit local candidate, separate from the upstream snapshot.
@@ -203,9 +205,27 @@ func (h *Hosts) Snapshot() HostsSnapshot {
 	return s
 }
 
+func (h *Hosts) pauseRefresh(paused bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.paused = paused
+	if paused && h.cancelRefresh != nil {
+		h.cancelRefresh()
+	}
+}
+
 func (h *Hosts) Refresh(ctx context.Context) (returnErr error) {
 	h.refreshMu.Lock()
 	defer h.refreshMu.Unlock()
+	h.mu.Lock()
+	if h.paused {
+		h.mu.Unlock()
+		return ErrProxyActive
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	h.cancelRefresh = cancel
+	h.mu.Unlock()
+	defer cancel()
 	previous := h.Snapshot()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, HostsURL, nil)
 	if err != nil {

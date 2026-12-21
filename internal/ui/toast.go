@@ -88,6 +88,26 @@ func errorText(lang string, err error, update bool) string {
 	var dns *net.DNSError
 	var certificate *tls.CertificateVerificationError
 	switch {
+	case errors.Is(err, network.ErrRelayRange):
+		return tr(keyRelayUnsupported)
+	case errors.Is(err, network.ErrProxyAddress):
+		return tr(keyProxyAddress)
+	case errors.Is(err, network.ErrProxyCredentials):
+		return tr(keyProxyCredentials)
+	case errors.Is(err, network.ErrProxyInsecure):
+		return tr(keyProxyInsecure)
+	case errors.Is(err, network.ErrProxyConnect):
+		return tr(keyProxyConnect)
+	case errors.Is(err, network.ErrProxyAuth):
+		return tr(keyProxyAuth)
+	case errors.Is(err, network.ErrProxyTunnel):
+		return tr(keyProxyTunnel)
+	case errors.Is(err, network.ErrProxyTargetTLS):
+		return tr(keyProxyTLS)
+	case errors.Is(err, network.ErrProxyResponse):
+		return tr(keyProxyResponse)
+	case errors.Is(err, network.ErrProxyActive):
+		return tr(keyProxyActive)
 	case errors.Is(err, downloader.ErrCancelCleanup):
 		return tr(keyCancelCleanupFailed)
 	case errors.Is(err, network.ErrSyntheticDNS):

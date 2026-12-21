@@ -28,7 +28,7 @@ type Preferences struct {
 	RefreshMinutes, MaxActive  int
 	MaxBytesPerSecond          int64
 	Library                    library.Schedule
-	Relays                     [network.RelayCount]network.RelayChoice
+	Relays                     []network.RelayChoice
 	AssetOrder                 network.AssetOrder
 }
 
@@ -39,15 +39,8 @@ func (p Preferences) valid() bool {
 	if !p.AssetOrder.Valid() {
 		return false
 	}
-	remaining := map[string]bool{}
-	for _, src := range network.RelaySources() {
-		remaining[src.ID] = true
-	}
-	for _, v := range p.Relays {
-		if !remaining[v.ID] {
-			return false
-		}
-		delete(remaining, v.ID)
+	if network.ValidateRelays(p.Relays) != nil {
+		return false
 	}
 	return slices.Contains([]string{themeSystem, themeLight, themeDark}, p.Theme) &&
 		(p.Language == languageChinese || p.Language == languageEnglish) &&
@@ -79,7 +72,9 @@ func (a *App) Preferences() Preferences {
 func (a *App) subscriptionPreferences() storedPreferences {
 	a.prefs.mu.RLock()
 	defer a.prefs.mu.RUnlock()
-	return a.prefs.value
+	p := a.prefs.value
+	p.Relays = slices.Clone(p.Relays)
+	return p
 }
 
 func (a *App) load(ctx context.Context) error {
@@ -123,6 +118,7 @@ func (a *App) Save(ctx context.Context, p Preferences) error {
 	}
 	a.prefs.mu.Lock()
 	defer a.prefs.mu.Unlock()
+	p.Relays = slices.Clone(p.Relays)
 	saved := storedPreferences{Preferences: p, PreviewEnabledAt: a.prefs.value.PreviewEnabledAt}
 	if p.Library.IncludePrereleases && !a.prefs.value.Library.IncludePrereleases {
 		saved.PreviewEnabledAt = time.Now().UTC()
@@ -136,10 +132,10 @@ func (a *App) Save(ctx context.Context, p Preferences) error {
 
 func (a *App) apply(p storedPreferences) {
 	old := a.prefs.value
-	if a.Network.MappingEnabled() != (p.Mapping && !a.prefs.baseline) {
-		a.Network.SetMappingEnabled(p.Mapping && !a.prefs.baseline)
+	a.Network.SetMappingEnabled(p.Mapping && !a.prefs.baseline)
+	if !slices.Equal(old.Relays, p.Relays) {
+		a.Network.SetRelayChoices(p.Relays)
 	}
-	a.Network.SetRelayChoices(p.Relays)
 	if !a.prefs.baseline {
 		a.Network.SetAssetOrder(p.AssetOrder)
 	}
@@ -157,7 +153,7 @@ func (a *App) apply(p storedPreferences) {
 
 func (a *App) MappingDue() bool {
 	p := a.Preferences()
-	return p.Mapping && !a.prefs.baseline && p.RefreshMinutes > ManualRefresh && time.Since(a.Hosts.Snapshot().ConfirmedAt) > time.Duration(p.RefreshMinutes)*time.Minute
+	return a.Network.MappingEnabled() && p.RefreshMinutes > ManualRefresh && time.Since(a.Hosts.Snapshot().ConfirmedAt) > time.Duration(p.RefreshMinutes)*time.Minute
 }
 
 // RunMaintenance is scoped to the desktop lifetime. Manual actions use their

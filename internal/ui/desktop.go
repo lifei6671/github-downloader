@@ -50,6 +50,7 @@ func restoreWorkspace(p app.Preferences, categories []store.Category) app.Worksp
 func Run(a *app.App) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	a.Network.MaintainDNS(time.Now())
 	var workers sync.WaitGroup
 	var win *mygo.Window
 	controls := &windowControls{}
@@ -119,7 +120,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	c := ui.Current()
 	light, dark := themes()
 	c.SetThemes(light, dark)
-	prefs := ui.NewSignal(a.Preferences())
+	prefs := ui.NewSignalFunc(a.Preferences(), nil)
 	ui.Watch(func() string { return prefs.Get().Theme }, func(mode, _ string) {
 		switch mode {
 		case keyThemeLight:
@@ -142,6 +143,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	observations := ui.NewSignalFunc(a.Network.LatencyObservations(), nil)
 	checks := ui.NewSignalFunc(initialChecks, nil)
 	checking := ui.NewSignal(false)
+	proxy, unavailable := a.ProxySettings()
 	mapping := ui.NewSignal(a.Network.MappingEnabled())
 	fallback := ui.NewSignal(a.Network.FallbackEnabled())
 	relays := ui.NewSignalFunc(a.Network.RelayStatuses(), nil)
@@ -179,6 +181,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 						a.RecordEvent(eventNetworkChange, err)
 					}
 				}
+				a.Network.MaintainDNS(tick)
 				picks := a.Network.LocalChoices()
 				items := a.Network.RelayStatuses()
 				snapshot := a.Hosts.Snapshot()
@@ -242,6 +245,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				report(err)
 				return
 			}
+			a.Network.MaintainDNS(time.Now())
 			result, err := a.Downloads.EnqueueBatch(ctx, dir, items)
 			added := result.Added
 			post(func() {
@@ -304,6 +308,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 				})
 				return
 			}
+			a.Network.MaintainDNS(time.Now())
 			r, err := a.Query(ctx, q, force)
 			a.RecordEvent(eventReleaseQuery, err)
 			if err != nil {
@@ -346,7 +351,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		release: release, tasks: tasks, light: light, dark: dark,
 		query: func() { query(false) }, requery: func() { query(true) }, download: download, refresh: refresh, resume: startTask,
 		downloadBatch: downloadBatch, restartDownload: func(id string) { launch(id, true) },
-		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, check: v.runChecks,
+		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, proxy: ui.NewSignal(proxy), proxyUnavailable: ui.NewSignal(unavailable), check: v.runChecks,
 
 		fallback: fallback, setFallback: func(enabled bool) {
 			v.fallbackBusy.Set(true)
