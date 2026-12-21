@@ -23,6 +23,9 @@ const (
 	marketParentData = `{"id":123456,"private":false,"full_name":"example-owner/example-app","language":"Go","stargazers_count":42}`
 	marketTestStars  = 42
 	marketTestLang   = "Go"
+	secondRepoID     = "123457"
+	secondRepoName   = "second-app"
+	rotationBudget   = 3
 )
 
 type fixtureAPI struct {
@@ -171,6 +174,56 @@ func TestRotateRequestLimitKeepsCheckpoint(t *testing.T) {
 		if _, _, err := tree.Rotate(t.Context(), p, old, batch); !errors.Is(err, ErrLimit) || p.Requests != one {
 			t.Fatal(spent, err, p.Requests)
 		}
+	}
+}
+
+func TestRotateOverBudgetHeadYieldsToNextPackage(t *testing.T) {
+	old, tree, facts := example(t)
+	head := tree.Packages[zero]
+	next := head
+	next.Repository.ID, next.Repository.Name = secondRepoID, secondRepoName
+	next.ID = Prefix + secondRepoID
+	display := old.Display[zero]
+	display.ID = next.ID
+	old.Packages = append(old.Packages, next)
+	old.Display = append(old.Display, display)
+	tree.Packages = old.Packages
+	prior := Progress{ID: head.ID, Definition: head.Hash(), Fact: &facts.Observations[zero], Failures: one, Cache: []Page{{Tag: validator}}}
+	state := Rotation{CatalogID: old.ID, SourceID: sampleID, Schema: old.Schema, Match: old.Match, Checked: time.Now().Unix(), Entries: []Progress{prior}}
+	if err := state.Bind(old); err != nil {
+		t.Fatal(err)
+	}
+	b := Batch{SourceID: sampleID, Commit: commitSHA, Previous: state, Market: make(map[string]MarketApp)}
+	p, _ := fakePoll(http.StatusOK)
+	p.Reader = &mockScan{replies: []string{parentBody, latestBody, firstBody, nextBody}}
+	p.Budget = rotationBudget
+	result, state, err := tree.Rotate(t.Context(), p, old, b)
+	if err != nil || p.Requests != rotationBudget || result.Rows[zero].DisplayHash != old.Display[zero].Hash() || len(b.Market) != zero {
+		t.Fatal(err, p.Requests, result)
+	}
+	saved := state.Entries[zero]
+	if saved.Due <= prior.Due {
+		t.Fatal(saved.Due)
+	}
+	saved.Due = prior.Due
+	if !bytes.Equal(marshal(t, saved), marshal(t, prior)) {
+		t.Fatal(saved)
+	}
+	if err = state.Bind(old); err != nil {
+		t.Fatal(err)
+	}
+	b.Previous, err = ReadRotation(bytes.NewReader(marshal(t, state)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := strings.NewReplacer(head.Repository.ID, next.Repository.ID, head.Repository.Name, next.Repository.Name)
+	p, _ = fakePoll(http.StatusOK, replace.Replace(parentBody), latestBody, replace.Replace(firstBody))
+	clock := p.Now
+	p.Now = func() time.Time { return clock().Add(Interval) }
+	p.Budget = rotationBudget
+	_, _, err = tree.Rotate(t.Context(), p, old, b)
+	if err != nil || p.Requests != rotationBudget || b.Market[next.ID].ID != next.ID {
+		t.Fatal(err, p.Requests, b.Market)
 	}
 }
 

@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/clipperhouse/uax29/v2 v2.7.0
-	github.com/egoist/mygo v1.0.0-beta.13
+	github.com/egoist/mygo v1.0.0-beta.14
 	github.com/google/uuid v1.6.0
 	github.com/mozillazg/go-pinyin v0.21.0
 	github.com/zalando/go-keyring v0.2.9

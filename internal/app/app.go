@@ -83,6 +83,9 @@ func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
 	if err := a.load(ctx); err != nil {
 		return nil, errors.Join(err, a.Close())
 	}
+	if err := net.RestoreLocal(ctx); err != nil || len(net.LocalChoices()) > emptyCount {
+		a.RecordEvent(eventRestoreLocal, err)
+	}
 	defaults := DefaultCategories(a.Preferences().Language)
 	// Preset names keep their original language after a language switch.
 	legacy := append(DefaultCategories(languageChinese), DefaultCategories(languageEnglish)...)
@@ -132,6 +135,7 @@ func DefaultCategories(lang string) []store.Category {
 }
 
 const (
+	eventRestoreLocal    = "restore_local_ips"
 	categoryDesign       = "category_design"
 	categoryDevelopment  = "category_development"
 	categoryMedia        = "category_media"

@@ -158,6 +158,9 @@ func (v *desktopShell) render() {
 	v.pinBusy = make(map[int64]bool)
 
 	v.localIPs = ui.NewSignalFunc(map[string]network.LocalChoice{}, nil)
+	if v.app != nil && v.app.Network != nil {
+		v.localIPs.Set(v.app.Network.LocalChoices())
+	}
 	v.localResults = ui.NewSignalFunc(map[string]network.LocalResult{}, nil)
 	v.selecting = ui.NewSignal(false)
 	v.nextSelection = ui.NewSignal(time.Time{})

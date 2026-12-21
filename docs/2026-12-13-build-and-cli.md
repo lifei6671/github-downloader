@@ -26,14 +26,14 @@ out=$(mktemp -d)
 
 ## 开发与构建
 
-依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.13、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。
+依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.14、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。
 
 ### macOS
 
 在安装了 Xcode Command Line Tools 的 Mac 上，从仓库根目录执行以下命令。
 
 ```sh
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -platform darwin/universal -skip-dmg
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -platform darwin/universal -skip-dmg
 open "build/darwin-universal/GitHub Downloader.app"
 ```
 
@@ -47,7 +47,7 @@ open "build/darwin-universal/GitHub Downloader.app"
 go test ./...
 go vet ./...
 go test -race ./internal/...
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -skip-installer
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -skip-installer
 go build -o build/github-downloader-cli.exe ./cmd/cli
 ```
 
@@ -55,7 +55,7 @@ go build -o build/github-downloader-cli.exe ./cmd/cli
 
 ### Windows x64 打包
 
-在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.13/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
+在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.14/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
 
 推荐使用安装器按当前用户安装。免安装版需将整个目录解压到可写位置，保留 `.mygo-files` 及资源文件。两个版本共用用户配置和下载记录。
 

@@ -139,6 +139,7 @@ func ValidateURL(u *url.URL) error {
 }
 
 func (s *Service) Close() {
+	s.flushLocal()
 	s.transport.CloseIdleConnections()
 	s.relayTransport.CloseIdleConnections()
 	if s.budget.flush != nil {
@@ -197,7 +198,8 @@ func (s *Service) candidates(host string) []string {
 	if systemDNS || s.Hosts == nil {
 		return nil
 	}
-	candidates := s.Hosts.candidates(host, s.localIP(host))
+	candidates := s.Hosts.candidates(host, s.localCandidates(host)...)
+	candidates = slices.DeleteFunc(candidates, func(ip string) bool { return s.localCooling(host, ip) })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var ips []string
@@ -252,6 +254,9 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		if err != nil || (!publicIP(parsed) && !tun) {
 			return nil, errors.New(errMsgNonPublicDestination)
 		}
+		if probe != nil && probe.attempted != nil {
+			probe.attempted[parsed.Unmap().String()] = true
+		}
 		var start time.Time
 		if probe != nil && probe.tlsConfig != nil {
 			probe.stage = DialTCP
@@ -298,10 +303,12 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 				c = conn
 			}
 		}
-		if err != nil && probe == nil {
-			s.mu.Lock()
-			s.failed[host+slash+ip] = time.Now().Add(time.Minute)
-			s.mu.Unlock()
+		if err != nil && probe == nil && ctx.Err() == nil {
+			if !s.rejectLocal(host, ip) {
+				s.mu.Lock()
+				s.failed[host+slash+ip] = time.Now().Add(localFailureCooldown)
+				s.mu.Unlock()
+			}
 			s.record(Observation{Host: host, IP: ip, Route: connectionAttemptKey, Error: codeConnectOrTlsFailed})
 		}
 		if tun && err != nil {
@@ -351,7 +358,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	for _, tun := range []bool{false, true} {
 		for _, ip := range ips {
 			ip = ip.Unmap()
-			if slices.Contains(candidates, ip.String()) || benchmarkRange.Contains(ip) != tun || (!tun && !publicIP(ip)) {
+			if slices.Contains(candidates, ip.String()) || probe != nil && probe.attempted[ip.String()] || benchmarkRange.Contains(ip) != tun || (!tun && !publicIP(ip)) {
 				continue
 			}
 			if ctx.Err() != nil {

@@ -198,6 +198,39 @@ func TestLocalSelectionCountdown(t *testing.T) {
 	}
 }
 
+func TestLocalAutomaticSelectionIsSingleAndCancelable(t *testing.T) {
+	_, v := shellFixture(t)
+	a, err := app.Open(t.Context(), t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	v.app, v.ctx = a, t.Context()
+	var pending []func()
+	v.background = func(fn func()) { pending = append(pending, fn) }
+	v.post = func(fn func()) { fn() }
+	v.mapping.Set(false)
+	v.refreshLocalIfDue(time.Now())
+	if len(pending) != emptyCount {
+		t.Fatal(len(pending))
+	}
+	v.mapping.Set(true)
+	v.refreshLocalIfDue(time.Now())
+	v.refreshLocalIfDue(time.Now())
+	if len(pending) != singleWorker || !v.selecting.Peek() {
+		t.Fatal(msgMissingSelectionProgress, len(pending))
+	}
+	v.stopSelection()
+	pending[firstIndex]()
+	if v.selecting.Peek() || v.stopSelection != nil {
+		t.Fatal(msgStopWasNotDelivered)
+	}
+}
+
 func TestLocalSelectionCanStopAcrossNavigation(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)

@@ -124,15 +124,17 @@ func (h *Hosts) Override(ctx context.Context, host string, ips []string) error {
 	return nil
 }
 
-func (h *Hosts) candidates(host, local string) []string {
+func (h *Hosts) candidates(host string, local ...string) []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	var result []string
 	if entry := h.overrides[host]; time.Now().Before(entry.ExpiresAt) {
 		result = append(result, entry.IPs...)
 	}
-	if local != emptyString && !slices.Contains(result, local) {
-		result = append(result, local)
+	for _, ip := range local {
+		if !slices.Contains(result, ip) {
+			result = append(result, ip)
+		}
 	}
 	if h.snapshot.fresh() {
 		for _, ip := range h.snapshot.Entries[host] {

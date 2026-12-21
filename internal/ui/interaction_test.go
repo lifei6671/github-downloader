@@ -75,6 +75,53 @@ func TestCancelPreservesProgress(t *testing.T) {
 	}
 }
 
+const (
+	notesParagraph = "本次更新优化了截图、录屏、长截图、贴图与快捷键设置，支持自定义文字标注和多语言输入。"
+	notesListItem  = "\n\n- **快捷键设置** 支持自定义文字标注，按 `Esc` 退出编辑。"
+	notesLightPNG  = "app-notes-light.png"
+	notesDarkPNG   = "app-notes-dark.png"
+)
+
+func TestAppNotesScrollbarClearance(t *testing.T) {
+	for _, tc := range []struct {
+		dark    bool
+		width   float32
+		preview string
+	}{
+		{false, testDIP1180, notesLightPNG},
+		{true, testDIP800, notesDarkPNG},
+	} {
+		tt, v := categoryFixture(t, tc.dark)
+		tt.Resize(tc.width, testDIP840)
+		cards := sampleCards(cardCount6)
+		paragraph := strings.Repeat(notesParagraph, sampleCount4)
+		cards[firstIndex].Latest.Body = paragraph + strings.Repeat(notesListItem+notesParagraph, sampleCount10)
+		v.cards.Set(cards)
+		v.inspecting.Set(appInspection{id: sampleID1, tab: keyReleaseNotes})
+		tt.Frame()
+		tt.Advance(time.Second)
+		before, ok := tt.Find(paragraph)
+		if !ok {
+			t.Fatal(tt.Texts())
+		}
+		edge := ui.Point{X: before.X + before.W + scrollTrack*ratio0p5, Y: before.Y + dip8}
+		tt.MoveTo(edge)
+		tt.Frame()
+		barPreview(t, tt, tc.preview)
+		if hover, ok := tt.Find(paragraph); !ok || hover != before {
+			t.Fatal(before, hover)
+		}
+		tt.Press(edge, noModifiers)
+		edge.Y += dip12
+		tt.MoveTo(edge)
+		tt.Release(edge)
+		tt.Frame()
+		if after, ok := tt.Find(paragraph); !ok || after.Y >= before.Y || after.W != before.W {
+			t.Fatal(before, after)
+		}
+	}
+}
+
 func TestNotesKeepPositionWhenChecked(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	cards := sampleCards(cardCount6)

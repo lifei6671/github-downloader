@@ -3,7 +3,9 @@ package network
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"maps"
 	"net"
@@ -16,10 +18,7 @@ import (
 	"time"
 )
 
-const localKey = "network.local_preference.v1"
-
-// LocalChoice is a session-scoped, expiring route. No addresses are restored
-// across restarts: a matching interface name is not a network identity.
+// LocalChoice keeps the original expiry even when restored across restarts.
 type LocalChoice struct {
 	IP, Source, Level string
 	Sources           []string
@@ -68,6 +67,10 @@ type localSelection struct {
 	gen           uint64
 	active        context.CancelFunc
 	choices       map[string]LocalChoice
+	alternates    map[string][]LocalChoice
+	failures      map[string]time.Time
+	dirty         bool
+	refreshAt     time.Time
 	verifiedUntil time.Time
 	trials        map[string]string
 	fingerprint   string
@@ -120,6 +123,11 @@ func (l *localSelection) reset() {
 		l.active = nil
 	}
 	l.choices = nil
+	l.fingerprint = emptyString
+	l.alternates = nil
+	l.failures = nil
+	l.refreshAt = time.Time{}
+	l.dirty = true
 	l.verifiedUntil = time.Time{}
 	l.trials = nil
 	l.since = time.Now()
@@ -130,6 +138,7 @@ func (s *Service) ClearLocal(ctx context.Context, host string) error {
 	l.mu.Lock()
 	if host == emptyString {
 		l.reset()
+		l.refreshAt = time.Now().Add(probeLifetimeMinutes * time.Minute)
 	} else {
 		l.gen++
 		if l.active != nil {
@@ -137,9 +146,15 @@ func (s *Service) ClearLocal(ctx context.Context, host string) error {
 			l.active = nil
 		}
 		delete(l.choices, host)
+		delete(l.alternates, host)
 		delete(l.trials, host)
+		for id := range l.failures {
+			if strings.HasPrefix(id, host+slash) {
+				delete(l.failures, id)
+			}
+		}
 	}
-	err := s.Hosts.store.Put(ctx, localKey, l.choices)
+	err := s.saveLocal(ctx, l.choices, l.alternates)
 	l.mu.Unlock()
 	s.RefreshRoutes()
 	return err
@@ -170,8 +185,12 @@ func localNetwork() (string, bool) {
 			keys = append(keys, iface.Name+equalsSign+a.String())
 		}
 	}
+	if len(keys) == emptyCount {
+		return emptyString, false
+	}
 	slices.Sort(keys)
-	return strings.Join(keys, comma), ipv6
+	digest := sha256.Sum256([]byte(strings.Join(keys, comma)))
+	return hex.EncodeToString(digest[:]), ipv6
 }
 
 // CheckLocalNetwork runs on the desktop's worker tick while a selection
@@ -179,7 +198,7 @@ func localNetwork() (string, bool) {
 func (s *Service) CheckLocalNetwork(ctx context.Context) error {
 	l := &s.local
 	l.mu.Lock()
-	if l.active == nil && len(l.choices) == emptyCount && !time.Now().Before(l.verifiedUntil) {
+	if l.fingerprint == emptyString && !l.dirty {
 		l.mu.Unlock()
 		return nil
 	}
@@ -192,22 +211,22 @@ func (s *Service) CheckLocalNetwork(ctx context.Context) error {
 		return nil
 	}
 	now := time.Now().Round(stripMonotonic)
-	changed := key == emptyString || key != l.fingerprint || now.Sub(l.last) > fingerprintSeconds*time.Second || now.Before(l.last)
+	changed := l.fingerprint != emptyString && (key != l.fingerprint || now.Sub(l.last) > fingerprintSeconds*time.Second || now.Before(l.last))
 	l.last = now
 	if changed {
 		l.reset()
 	} else {
 		for h, p := range l.choices {
 			if !now.Before(p.Until) {
-				delete(l.choices, h)
-				delete(l.trials, h)
+				l.promote(h, now)
+				l.refreshAt = time.Time{}
 				changed = true
 			}
 		}
 	}
 	var err error
-	if changed {
-		err = s.Hosts.store.Put(ctx, localKey, l.choices)
+	if changed || l.dirty {
+		err = s.saveLocal(ctx, l.choices, l.alternates)
 	}
 	l.mu.Unlock()
 	if changed {
@@ -216,7 +235,7 @@ func (s *Service) CheckLocalNetwork(ctx context.Context) error {
 	return err
 }
 
-// ErrSelectionCooldown applies only to manual IP selection within this session.
+// ErrSelectionCooldown bounds both manual and background selection.
 var ErrSelectionCooldown = errors.New(errMsgSelectionCooldown)
 
 // NextSelectionStart returns the earliest start time for the next round.
@@ -233,9 +252,6 @@ func (s *Service) SelectLocal(ctx context.Context, selected DoHSelection, progre
 		return errors.New(errMsgIPSelectionDisabled)
 	}
 	key, ipv6 := localNetwork()
-	if key == emptyString {
-		return errors.New(errMsgNoActiveNetwork)
-	}
 	l := &s.local
 	l.mu.Lock()
 	if l.active != nil {
@@ -252,9 +268,14 @@ func (s *Service) SelectLocal(ctx context.Context, selected DoHSelection, progre
 		return ErrSelectionCooldown
 	}
 	l.nextStart = now.Add(selectionCooldownSeconds * time.Second)
+	if key == emptyString {
+		l.mu.Unlock()
+		return errors.New(errMsgNoActiveNetwork)
+	}
 	if l.fingerprint != emptyString && l.fingerprint != key {
 		l.reset()
 	}
+	l.refreshAt = now.Add(probeLifetimeMinutes * time.Minute)
 	round, cancel := context.WithTimeout(ctx, selectionTimeoutSeconds*time.Second)
 	defer cancel()
 	l.fingerprint = key
@@ -293,15 +314,34 @@ func (s *Service) SelectLocal(ctx context.Context, selected DoHSelection, progre
 		jobs <- host
 	}
 	close(jobs)
-	results := make(chan trial, len(hosts))
-	var wg sync.WaitGroup
+	// Resolve the next hosts while HTTPS probes are in flight. Waiting for
+	// slow resolvers must not keep both probe workers idle between hosts.
+	type resolvedHost struct {
+		host    string
+		answers []dohResult
+	}
+	resolved := make(chan resolvedHost, len(hosts))
+	var lookups sync.WaitGroup
 	for range selectionRounds {
-		wg.Go(func() {
+		lookups.Go(func() {
 			for host := range jobs {
 				if round.Err() != nil {
 					return
 				}
-				results <- s.selectHost(round, host, snapshot, observations, since, old[host], doh, ipv6)
+				resolved <- resolvedHost{host, s.queryFamilies(round, host, doh, ipv6)}
+			}
+		})
+	}
+	go func() { lookups.Wait(); close(resolved) }()
+	results := make(chan trial, len(hosts))
+	var wg sync.WaitGroup
+	for range selectionRounds {
+		wg.Go(func() {
+			for job := range resolved {
+				if round.Err() != nil {
+					continue
+				}
+				results <- s.selectHost(round, job.host, snapshot, observations, since, old[job.host], job.answers, ipv6)
 			}
 		})
 	}
@@ -340,13 +380,41 @@ func (s *Service) SelectLocal(ctx context.Context, selected DoHSelection, progre
 	// Keep monitoring network changes while the UI can offer a verified
 	// alternative, even if the preferred route has a shorter TTL.
 	var verifiedUntil time.Time
+	alternates := make(map[string][]LocalChoice)
 	for _, h := range hosts {
-		for _, candidate := range pending[h].Verified {
+		r := pending[h]
+		now := time.Now()
+		blocked := func(c LocalChoice) bool {
+			return !now.Before(c.Until) || now.Before(l.failures[h+slash+c.IP])
+		}
+		if blocked(r.previous) {
+			r.previous = LocalChoice{}
+		}
+		if blocked(r.Choice) {
+			r.Choice = LocalChoice{}
+			for _, candidate := range r.Verified {
+				if !blocked(candidate) {
+					r.Choice = candidate
+					break
+				}
+			}
+		}
+		p, win := pickChoice(l.choices[h], r, l.trials[h], now)
+		backups := r.Verified
+		if (r.State == emptyString || r.State == codeLocalPending) && !r.failed {
+			backups = l.alternates[h]
+		}
+		for _, candidate := range backups {
+			if blocked(candidate) {
+				continue
+			}
 			if candidate.Until.After(verifiedUntil) {
 				verifiedUntil = candidate.Until
 			}
+			if candidate.IP != p.IP && len(alternates[h]) < maxProbeAttempts-singleItem {
+				alternates[h] = append(alternates[h], candidate)
+			}
 		}
-		p, win := pickChoice(l.choices[h], pending[h], l.trials[h], time.Now())
 		if p.IP != emptyString {
 			next[h] = p
 		}
@@ -354,10 +422,14 @@ func (s *Service) SelectLocal(ctx context.Context, selected DoHSelection, progre
 			wins[h] = win
 		}
 	}
-	err := s.Hosts.store.Put(ctx, localKey, next)
+	err := s.saveLocal(ctx, next, alternates)
+	if (err != nil || round.Err() != nil || len(next) == emptyCount) && !l.refreshAt.IsZero() {
+		l.refreshAt = time.Now().Add(localRetryDelay)
+	}
 	if err == nil {
 		l.last = time.Now().Round(stripMonotonic)
 		l.choices = next
+		l.alternates = alternates
 		l.verifiedUntil = verifiedUntil
 		l.trials = wins
 	}
@@ -428,7 +500,7 @@ func mergeCandidates(all []localCandidate, c localCandidate) []localCandidate {
 	return all
 }
 
-func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapshot, obs []Observation, since time.Time, old LocalChoice, doh []*dohResolver, ipv6 bool) trial {
+func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapshot, obs []Observation, since time.Time, old LocalChoice, results []dohResult, ipv6 bool) trial {
 	r := trial{LocalResult: LocalResult{Host: host}}
 	var all []localCandidate
 	sources := make(map[string][]string)
@@ -451,7 +523,7 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	}
 	if now.Before(old.Until) && (ipv6 || !strings.Contains(old.IP, colon)) {
 		// A cached address is not evidence of a fresh reply from its provider.
-		all = mergeCandidates(all, localCandidate{old.IP, old.Source, old.Until})
+		all = mergeCandidates(all, localCandidate{ip: old.IP, source: old.Source})
 	}
 	if end := snap.ConfirmedAt.Add(mappingFreshHours * time.Hour); end.After(now) {
 		for _, ip := range snap.Entries[host] {
@@ -477,9 +549,8 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 		}
 		add(localCandidate{ip.String(), sourceSystemDNS, ttl[ip]})
 	}
-	// Query only opted-in providers. Merge in stable order so a fast server
+	// Merge opted-in providers in stable order so a fast server
 	// with many records cannot fill every candidate slot.
-	results := s.queryFamilies(ctx, host, doh, ipv6)
 	maxAnswers := emptyCount
 	for _, result := range results {
 		r.DoHFailed = r.DoHFailed || result.lookup.Reason != emptyString
@@ -495,6 +566,11 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	}
 	if ctx.Err() != nil {
 		return r
+	}
+	// Fresh sources set the shortest new TTL. Without one, the cached
+	// address keeps only the remaining lifetime of its original lease.
+	if len(all) > emptyCount && all[firstIndex].ip == old.IP && all[firstIndex].until.IsZero() {
+		all[firstIndex].until = old.Until
 	}
 	r.State = codeLocalNone
 	if lookupErr != nil && len(all) == emptyCount {
@@ -576,6 +652,10 @@ func (s *Service) selectHost(ctx context.Context, host string, snap HostsSnapsho
 	for _, a := range all {
 		if attempts >= maxProbeAttempts || ctx.Err() != nil {
 			break
+		}
+		if s.localCooling(host, a.ip) {
+			record(familyIndex(a), reasonCooldown, noHTTPStatus, singleItem)
+			continue
 		}
 		if !a.until.IsZero() && !time.Now().Before(a.until) {
 			continue

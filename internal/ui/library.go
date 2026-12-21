@@ -1611,7 +1611,9 @@ func (v *desktopShell) appTabs(current func() *library.Card, tab *ui.Signal[stri
 		})
 	})
 	ui.Show(func() bool { return available() && hasNotes() }, func() {
-		scroll := scrollView().Hidden(func() bool { return tab.Get() != keyReleaseNotes }).Style(pageFill)
+		// Put the overlay track in the dialog padding without narrowing the Markdown.
+		scroll := scrollView().Hidden(func() bool { return tab.Get() != keyReleaseNotes }).
+			Style(flexible, s.AlignSelf(s.Stretch), s.MarginRight(-scrollTrack), s.PaddingRight(scrollTrack))
 		ui.Watch(func() string { return release().Tag }, func(_, _ string) { scroll.ScrollTo(dip0, dip0) })
 		scroll.Children(func() {
 			v.markdownNotes(body)

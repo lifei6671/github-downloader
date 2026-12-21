@@ -216,16 +216,10 @@ func answerCandidates(m dnsmessage.Message, q dnsmessage.Question, now time.Time
 }
 
 func (s *Service) lookupDoH(ctx context.Context, d *dohResolver, host string, typ dnsmessage.Type) ([]localCandidate, error) {
-	// Both selection workers share this limit. Queue before taking a global
-	// slot so slow resolvers leave room for queries and downloads.
-	select {
-	case s.budget.doh <- struct{}{}:
-		defer func() { <-s.budget.doh }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	// DoH has its own bounded queue. Taking the single background HTTP
+	// slot as well would serialize independent DNS queries and probes.
 	resolver := d.host
-	release, err := s.budget.acquire(ctx, resolver)
+	release, err := s.budget.acquireSlots(ctx, resolver, s.budget.doh)
 	if err != nil {
 		return nil, err
 	}

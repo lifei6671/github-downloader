@@ -87,7 +87,7 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 ### 网络连接优化
 
 - **官方 IP 优选**：结合 HelloGitHub 提供的 IP 映射、系统 DNS 和本机连接质量，选择可用的 GitHub 官方连接地址。
-- **本机 IP 检测**：支持手动触发优选，可选用阿里云、Cloudflare、Google 的 DoH（通过 HTTPS 查询 DNS）服务，在具备条件的网络下同时检测 IPv4 和 IPv6 候选。
+- **本机 IP 检测**：开启 IP 优选后，启动时先使用同一网络下仍有效的缓存地址，后台自动重新优选，也可手动触发，可选用阿里云、Cloudflare、Google 的 DoH（通过 HTTPS 查询 DNS）服务，在具备条件的网络下同时检测 IPv4 和 IPv6 候选。
 - **故障自动转移**：连接失败时，按配置顺序尝试其他可用地址或下载通道，减少因单一网络路径故障造成的下载失败。
 - **备用下载通道**：官方连接不可用时，可按需启用第三方公开附件通道；默认关闭，并要求附件具备可信的 SHA-256 摘要。
 - **网络诊断**：分别检测 GitHub 网页、API、附件等服务的连接情况，查看解析地址、连接耗时、证书及错误详情。
@@ -284,13 +284,13 @@ go test ./...
 Windows x64 桌面版：
 
 ```powershell
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -skip-installer
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -skip-installer
 ```
 
 macOS Universal 桌面版：
 
 ```sh
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build -platform darwin/universal -skip-dmg
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -platform darwin/universal -skip-dmg
 ```
 
 完整构建、打包、测试及平台验证说明见[构建与命令行指南](docs/2026-12-13-build-and-cli.md)和[实施与验收记录](docs/2026-12-13-implementation-status.md)。
