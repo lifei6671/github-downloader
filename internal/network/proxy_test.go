@@ -1,6 +1,7 @@
 package network
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -29,6 +31,8 @@ const (
 	proxyTestBadPort       = "http://localhost:65536"
 	proxyTestBadScheme     = "file://localhost:80"
 	proxyReady             = "HTTP/1.1 200 Connection established\r\n\r\n"
+	proxyAssetHeaders      = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n"
+	proxyAuthChallenge     = "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n"
 	proxyInvalidRedirect   = "https://127.0.0.1/"
 	msgProxyLeak           = "unexpected direct request or credential disclosure"
 	msgProxyRoute          = "unexpected proxy route"
@@ -43,6 +47,61 @@ const (
 	socksPortSize          = 2
 	socksRefused           = 2
 )
+
+func TestAssetReservesTimeForLastProxyAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := isolatedDNS(t)
+		ep := ProxyEndpoint{ProxyHTTP, proxyTestHost, proxyTestPort}
+		s.SetProxy(ep, ProxyLogin{}, false)
+		s.lookup = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+			if host != ep.Host {
+				t.Error(msgProxyLeak)
+			}
+			return []netip.Addr{
+				netip.MustParseAddr(test8888), netip.MustParseAddr(test8844),
+				netip.MustParseAddr(test9999), netip.MustParseAddr(test1111),
+				netip.MustParseAddr(sample1001), netip.MustParseAddr(proxyLAN),
+			}, nil
+		}
+		s.dialSocket = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			if addr != net.JoinHostPort(sample1001, ep.Port) {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(dialSeconds * time.Second):
+					return nil, context.DeadlineExceeded
+				}
+			}
+			// The trailing private address must not take a share of the last dial.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Second):
+			}
+			client, server := net.Pipe()
+			go func() {
+				defer server.Close()
+				req, err := http.ReadRequest(bufio.NewReader(server))
+				if err != nil || req.Method != http.MethodConnect {
+					t.Error(msgProxyRoute, err)
+					return
+				}
+				req.Body.Close()
+				_, _ = io.WriteString(server, proxyAuthChallenge)
+			}()
+			return client, nil
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, _, err = s.DoAsset(req, AssetPolicy{})
+		if !errors.Is(err, ErrProxyAuth) || time.Since(start) >= assetRequestTimeout {
+			t.Fatal(msgUnexpectedProxyAuth, time.Since(start), err)
+		}
+	})
+}
 
 func TestProxyChangeWhileQueued(t *testing.T) {
 	for _, kind := range []string{sourceOfficial, sourceThirdParty, apiHost} {
@@ -310,6 +369,13 @@ func TestProxyCONNECT(t *testing.T) {
 			req, _ = http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
 			policy := AssetPolicy{SHA256: sample.digest}
 			if sample.body == testDef {
+				// Closing the previous body must not tear down its pooled tunnel.
+				trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+					if !info.Reused {
+						t.Error(msgProxyRoute, ep.Scheme)
+					}
+				}}
+				req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 				req.Header.Set(headerRange, testBytes3)
 			}
 
@@ -332,6 +398,168 @@ func TestProxyCONNECT(t *testing.T) {
 	if posts.Load() != sampleCount2 {
 		t.Fatal(msgProxyRoute)
 	}
+}
+
+// Serve two GETs on a single HTTP/1 tunnel, optionally dropping the second
+// before its headers so net/http has to reconnect inside RoundTrip.
+func proxyTestTunnel(t *testing.T, cert tls.Certificate, drop bool) net.Conn {
+	t.Helper()
+	client, server := net.Pipe()
+	go func() {
+		defer server.Close()
+		connect, err := http.ReadRequest(bufio.NewReader(server))
+		if err != nil || connect.Method != http.MethodConnect {
+			t.Error(msgProxyRoute, err)
+			return
+		}
+		connect.Body.Close()
+		if _, err = io.WriteString(server, proxyReady); err != nil {
+			t.Error(err)
+			return
+		}
+		target := tls.Server(server, &tls.Config{Certificates: []tls.Certificate{cert}})
+		reader := bufio.NewReader(target)
+		for i := range sampleCount2 {
+			req, err := http.ReadRequest(reader)
+			if err != nil {
+				t.Error(msgProxyRoute, err)
+				return
+			}
+			req.Body.Close()
+			if drop && i == secondIndex {
+				return
+			}
+			if _, err = io.WriteString(target, proxyAssetHeaders); err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err = io.WriteString(target, testAbcdef); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	return client
+}
+
+func readProxyAsset(t *testing.T, res *http.Response) {
+	t.Helper()
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || string(body) != testAbcdef {
+		t.Fatal(msgProxyRoute, err)
+	}
+}
+
+func TestProxySwitchCancelsSurplusDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := isolatedDNS(t)
+		cert, roots := testCertificate(t, githubHost)
+		s.transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+		s.SetProxy(ProxyEndpoint{ProxyHTTP, proxyTestHost, proxyTestPort}, ProxyLogin{}, false)
+		s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr(test8888), netip.MustParseAddr(test1111)}, nil
+		}
+		var attempts atomic.Int32
+		started, stopped := make(chan struct{}), make(chan struct{})
+		s.dialSocket = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			switch attempts.Add(singleIncrement) {
+			case wantCount1:
+				return proxyTestTunnel(t, cert, false), nil
+			case wantCount2:
+				close(started)
+				<-ctx.Done()
+				close(stopped)
+				return nil, ctx.Err()
+			default:
+				t.Error(msgProxyRoute, addr)
+				return nil, errors.New(testOffline)
+			}
+		}
+		open := func() *http.Response {
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+			res, _, err := s.DoAsset(req, AssetPolicy{})
+			if err != nil {
+				t.Error(err)
+			}
+			return res
+		}
+		first := open()
+		if first == nil {
+			t.Fatal(msgProxyRoute)
+		}
+		next := make(chan *http.Response, signalBuffer)
+		go func() { next <- open() }()
+		<-started
+		readProxyAsset(t, first)
+		second := <-next
+		if second == nil {
+			t.Fatal(msgProxyRoute)
+		}
+		// The second request got the first tunnel while its own dial was pending.
+		s.SetProxy(ProxyEndpoint{}, ProxyLogin{}, false)
+		synctest.Wait()
+		select {
+		case <-stopped:
+		default:
+			t.Error(msgProxyRoute, proxyTestHost)
+		}
+		readProxyAsset(t, second)
+	})
+}
+
+func TestProxyAuthAfterReusedTunnelRetry(t *testing.T) {
+	testProxyFailureAfterReusedTunnelRetry(t, ErrProxyAuth)
+}
+
+func TestProxyConnectFailureAfterReusedTunnelRetry(t *testing.T) {
+	testProxyFailureAfterReusedTunnelRetry(t, ErrProxyConnect)
+}
+
+func testProxyFailureAfterReusedTunnelRetry(t *testing.T, want error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		s := isolatedDNS(t)
+		cert, roots := testCertificate(t, githubHost)
+		s.transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+		s.SetProxy(ProxyEndpoint{ProxyHTTP, proxyLoopback, proxyTestPort}, ProxyLogin{}, false)
+		s.SetFallbackEnabled(true)
+		var attempts atomic.Int32
+		s.dialSocket = func(context.Context, string, string) (net.Conn, error) {
+			if attempts.Add(singleIncrement) == wantCount1 {
+				return proxyTestTunnel(t, cert, true), nil
+			}
+			if want == ErrProxyConnect {
+				return nil, errors.New(testOffline)
+			}
+			client, server := net.Pipe()
+			go func() {
+				defer server.Close()
+				req, err := http.ReadRequest(bufio.NewReader(server))
+				if err != nil || req.Method != http.MethodConnect {
+					t.Error(msgProxyRoute, err)
+					return
+				}
+				req.Body.Close()
+				_, _ = io.WriteString(server, proxyAuthChallenge)
+			}()
+			return client, nil
+		}
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+		policy := AssetPolicy{SHA256: testSHA}
+		first, _, err := s.DoAsset(req, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readProxyAsset(t, first)
+		res, source, err := s.DoAsset(req, policy)
+		if res != nil {
+			res.Body.Close()
+		}
+		if !errors.Is(err, want) || source != sourceOfficial || attempts.Load() != wantCount2 {
+			t.Fatal(msgProxyRoute, want, err, source, attempts.Load())
+		}
+	})
 }
 
 func TestProxyRejectionStopsFallback(t *testing.T) {

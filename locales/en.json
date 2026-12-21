@@ -1169,7 +1169,7 @@
   "clear_completed_hint": "Remove archived, completed tasks but keep download history and files.",
   "clear_completed_action": "Clear tasks",
   "reset_settings": "Reset preferences",
-  "restore_defaults_hint": "Reset preferences, turn off auto-start and third-party routes, and quit on window close. Apps, history and files are kept.",
+  "restore_defaults_hint": "Reset preferences, turn off auto-start, proxy and third-party routes, and quit on close. Keep proxy settings, apps, history and files.",
   "restore_defaults_action": "Reset",
   "product_description": "Optimize GitHub connections, download releases and track updates.",
   "project_home": "GitHub project",

@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -9,8 +10,10 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -27,6 +30,7 @@ const (
 	msgProxyTargetTLS   = "target TLS handshake failed"
 	msgProxyResponse    = "target HTTP request failed"
 	msgProxyActive      = "direct lookup paused while using a proxy"
+	msgExitChanged      = "network exit changed before connection"
 
 	ProxyHTTP         ProxyScheme = "http"
 	ProxyHTTPS        ProxyScheme = httpsScheme
@@ -54,6 +58,7 @@ var (
 	ErrProxyTargetTLS   = errors.New(msgProxyTargetTLS)
 	ErrProxyResponse    = errors.New(msgProxyResponse)
 	ErrProxyActive      = errors.New(msgProxyActive)
+	errExitChanged      = errors.New(msgExitChanged)
 )
 
 type ProxyEndpoint struct {
@@ -138,6 +143,19 @@ func (s *Service) SetProxy(ep ProxyEndpoint, login ProxyLogin, unavailable bool)
 	s.mu.Lock()
 	old := s.proxy
 	s.proxy = next
+	s.exitVersion++
+	// Publish the resolver policy before any interrupted request can retry.
+	s.dns.mu.Lock()
+	s.dns.proxy = next
+	s.dns.mu.Unlock()
+	s.invalidateLocal()
+	for opening := range s.opening {
+		opening.cancel(errExitChanged)
+	}
+	for _, state := range s.relays {
+		// Operator restrictions live on relayGroup and survive exit changes.
+		state.status = RelayStatus{RelaySource: state.status.RelaySource}
+	}
 	s.relayPreferred = emptyString
 	s.recent = nil
 	s.latency = nil
@@ -145,18 +163,133 @@ func (s *Service) SetProxy(ep ProxyEndpoint, login ProxyLogin, unavailable bool)
 	if s.Hosts != nil {
 		s.Hosts.pauseRefresh(next != nil)
 	}
-	s.dns.mu.Lock()
-	s.dns.proxy = next
-	s.dns.mu.Unlock()
-	s.invalidateLocal()
 	s.RefreshRoutes()
 	s.relayTransport.CloseIdleConnections()
 	old.closeIdle()
 }
 
+type routeContextKey struct{}
+
+// Track each connection acquisition. Between GotConn and the next GetConn
+// the transport may be using the connection for an active request.
+type routeOpen struct {
+	relay  *relayState
+	probe  bool
+	cancel context.CancelCauseFunc
+}
+
+func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, send func(*http.Request, *proxyExit, uint64) (*http.Response, error)) (*http.Response, error) {
+	for attempt := firstIndex; ; attempt++ {
+		s.mu.Lock()
+		if relay != nil && !s.relayAllowedLocked(relay, probe) {
+			s.mu.Unlock()
+			return nil, errNoAvailableRelay
+		}
+		exit, version := s.proxy, s.exitVersion
+		ctx, cancel := context.WithCancelCause(req.Context())
+		opening := &routeOpen{relay, probe, cancel}
+		s.opening[opening] = struct{}{}
+		s.mu.Unlock()
+		release := func() {
+			s.mu.Lock()
+			delete(s.opening, opening)
+			s.mu.Unlock()
+		}
+		trace := &httptrace.ClientTrace{
+			// A failed keep-alive can make net/http retry inside one RoundTrip.
+			GetConn: func(string) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				switch {
+				case relay != nil && !s.relayAllowedLocked(relay, probe):
+					cancel(errNoAvailableRelay)
+				case version != s.exitVersion:
+					cancel(errExitChanged)
+				default:
+					s.opening[opening] = struct{}{}
+				}
+			},
+			GotConn: func(info httptrace.GotConnInfo) {
+				if exit == nil {
+					handshakeReady(info.Conn)
+				}
+				release()
+			},
+		}
+		dial := context.WithValue(ctx, routeContextKey{}, ctx)
+		res, err := send(req.WithContext(httptrace.WithClientTrace(dial, trace)), exit, version)
+		release()
+		if setup, ok := ctx.Value(setupKey{}).(*assetSetup); ok {
+			setup.finishDNS()
+		}
+		cause := context.Cause(ctx)
+		if cause == errExitChanged || cause == errNoAvailableRelay {
+			if res != nil {
+				res.Body.Close()
+			}
+			cancel(nil)
+			if cause == errExitChanged && attempt == firstIndex && req.Context().Err() == nil && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+				continue
+			}
+			return nil, cause
+		}
+		if err != nil || res.Body == nil {
+			cancel(nil)
+		} else {
+			res.Body = &cancelBody{ReadCloser: res.Body, cancel: func() { cancel(nil) }}
+		}
+		return res, err
+	}
+}
+
 type proxyTransport struct {
 	*http.Transport
 	exit *proxyExit
+}
+
+// net/http can cancel a surplus dial after handing a pooled connection
+// to the same request. Both transport and route cancellation must work.
+func routeDialContext(transport, request context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(transport)
+	stop := context.AfterFunc(request, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// The transport may assign a completed dial to another waiter. Keep the
+// cancellation hook on the socket until GotConn hands it off.
+type handshakeConn struct {
+	net.Conn
+	ready func()
+}
+
+func guardHandshake(request context.Context, conn net.Conn) (net.Conn, error) {
+	if err := request.Err(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	stop := context.AfterFunc(request, func() { conn.Close() })
+	return &handshakeConn{conn, sync.OnceFunc(func() {
+		stop()
+		conn.SetDeadline(time.Time{})
+	})}, nil
+}
+
+func handshakeReady(conn net.Conn) {
+	// Target TLS wraps the tunnel, which may itself use TLS.
+	for {
+		switch c := conn.(type) {
+		case *tls.Conn:
+			conn = c.NetConn()
+		case *handshakeConn:
+			c.ready()
+			return
+		default:
+			return
+		}
+	}
 }
 
 func (p *proxyExit) transport(s *Service, base *http.Transport) *proxyTransport {
@@ -175,13 +308,29 @@ func (p *proxyExit) transport(s *Service, base *http.Transport) *proxyTransport 
 		}
 	}
 	t.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-		conn, err := s.dialProxy(ctx, network, p.endpoint)
-		// net/http may detach a pooled dial after cancellation. Bound stalled
-		// SOCKS handshakes and CONNECT replies until the target takes over.
-		if err == nil {
-			conn.SetDeadline(time.Now().Add(requestSeconds * time.Second))
+		request, ok := ctx.Value(routeContextKey{}).(context.Context)
+		if ok {
+			if err := request.Err(); err != nil {
+				return nil, err
+			}
+			var finish context.CancelFunc
+			ctx, finish = routeDialContext(ctx, request)
+			defer finish()
+		} else {
+			request = ctx
 		}
-		return conn, err
+		conn, err := s.dialProxy(ctx, network, p.endpoint)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		// net/http detaches proxy negotiation from request cancellation.
+		// Closing the socket interrupts CONNECT, SOCKS and both TLS handshakes.
+		conn.SetDeadline(time.Now().Add(requestSeconds * time.Second))
+		return guardHandshake(request, conn)
 	}
 	return &proxyTransport{t, p}
 }
@@ -193,16 +342,24 @@ func (s *Service) dialProxy(ctx context.Context, network string, ep ProxyEndpoin
 		}
 		return s.dialSocket(ctx, network, net.JoinHostPort(ip.String(), ep.Port))
 	}
+	setup, _ := ctx.Value(setupKey{}).(*assetSetup)
 	ips := s.dns.cached(ep.Host)
 	if len(ips) == emptyCount {
-		setup, _ := ctx.Value(setupKey{}).(*assetSetup)
 		ips, _ = s.queryDNS(ep.Host, setup).wait(ctx)
 	}
-	for _, ip := range ips {
-		if publicIP(ip.Unmap()) {
-			if conn, err := s.dialSocket(ctx, network, net.JoinHostPort(ip.String(), ep.Port)); err == nil {
-				return conn, nil
-			}
+	for i, ip := range ips {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !publicIP(ip) {
+			continue
+		}
+		more := setup != nil && slices.ContainsFunc(ips[i+indexStep:], publicIP)
+		attempt, finish := setup.dialContext(ctx, more)
+		conn, err := s.dialSocket(attempt, network, net.JoinHostPort(ip.String(), ep.Port))
+		finish()
+		if err == nil {
+			return conn, nil
 		}
 	}
 	return nil, ErrProxyConnect
@@ -219,18 +376,21 @@ func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.exit.url == nil {
 		return nil, ErrProxyCredentials
 	}
-	var connected, targetTLS atomic.Bool
-	var firstTLS atomic.Bool
+	var connected, targetTLS, firstTLS atomic.Bool
 	trace := &httptrace.ClientTrace{
+		// A reused tunnel can fail and trigger a fresh CONNECT in this RoundTrip.
+		GetConn: func(string) {
+			connected.Store(false)
+			targetTLS.Store(false)
+			firstTLS.Store(false)
+		},
 		TLSHandshakeStart: func() {
 			if t.exit.endpoint.Scheme != ProxyHTTPS || firstTLS.Swap(true) {
 				targetTLS.Store(true)
 			}
 		},
 		GotConn: func(info httptrace.GotConnInfo) {
-			if !info.Reused {
-				info.Conn.SetDeadline(time.Time{})
-			}
+			handshakeReady(info.Conn)
 			connected.Store(true)
 		},
 	}
@@ -257,10 +417,12 @@ func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (p *AccountTransport) outbound(req *http.Request) (*http.Response, error) {
-	if exit := p.service.proxyExit(); exit != nil {
-		return exit.transport(p.service, p.transport).RoundTrip(req)
-	}
-	return p.transport.RoundTrip(req)
+	return p.service.openRoute(req, nil, false, func(r *http.Request, exit *proxyExit, _ uint64) (*http.Response, error) {
+		if exit != nil {
+			return exit.transport(p.service, p.transport).RoundTrip(r)
+		}
+		return p.transport.RoundTrip(r)
+	})
 }
 
 // TestProxy uses an isolated resolver and pool. No redirects, credentials
@@ -277,6 +439,7 @@ func (s *Service) TestProxy(ctx context.Context, ep ProxyEndpoint, login ProxyLo
 	test.SetProxy(ep, login, false)
 	ctx, cancel := context.WithTimeout(ctx, diagnosticSeconds*time.Second)
 	defer cancel()
+	ctx = context.WithValue(ctx, routeContextKey{}, ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, httpsPrefix+githubHost+slash, nil)
 	if err != nil {
 		return err

@@ -255,21 +255,36 @@ func (q *dnsQuery) wait(ctx context.Context) ([]netip.Addr, error) {
 	}
 	if a, _ := ctx.Value(setupKey{}).(*assetSetup); a != nil {
 		a.mu.Lock()
+		// Do not start a late wait after the route has been revoked.
+		if request, ok := ctx.Value(routeContextKey{}).(context.Context); ok && request.Err() != nil {
+			a.mu.Unlock()
+			return nil, request.Err()
+		}
+		if ctx.Err() != nil {
+			a.mu.Unlock()
+			return nil, ctx.Err()
+		}
 		left := a.dnsLeft
-		a.mu.Unlock()
 		if left <= noDelay {
+			a.mu.Unlock()
 			return nil, context.DeadlineExceeded
 		}
-		resume := pauseAssetSetup(ctx)
+		resume := a.pauseLocked()
 		start := time.Now()
+		finish := sync.OnceFunc(func() {
+			a.dnsLeft -= time.Since(start)
+			a.resumeDNS = nil
+			resume()
+		})
+		a.resumeDNS = finish
+		a.mu.Unlock()
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, left)
 		defer func() {
 			cancel()
 			a.mu.Lock()
-			a.dnsLeft -= time.Since(start)
+			finish()
 			a.mu.Unlock()
-			resume()
 		}()
 	}
 	select {

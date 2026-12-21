@@ -20,7 +20,6 @@ const (
 // Errors
 const (
 	errMsgAttachmentFallbackBusy                   = "attachment fallback busy"
-	errMsgAttachmentFallbackDisabled               = "attachment fallback disabled"
 	errMsgAttachmentFallbackDisabledOrCoolingDown  = "attachment fallback disabled or cooling down"
 	errMsgAttachmentFallbackFailed                 = "attachment fallback %s failed: %w"
 	errMsgBackgroundRequestAllowanceExhausted      = "background request allowance exhausted"

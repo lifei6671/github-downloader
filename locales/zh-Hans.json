@@ -1169,7 +1169,7 @@
   "clear_completed_hint": "移除已归档的完成任务，保留下载历史与文件",
   "clear_completed_action": "清理任务",
   "reset_settings": "配置重置",
-  "restore_defaults_hint": "重置偏好，停用自启动和第三方通道，关窗时退出应用。保留应用库、下载历史与文件",
+  "restore_defaults_hint": "重置偏好，停用自启动、代理和第三方通道，关窗时退出应用。保留代理配置、应用库、下载历史与文件",
   "restore_defaults_action": "恢复默认",
   "product_description": "优化 GitHub 连接，下载发行附件并跟踪应用更新",
   "project_home": "GitHub 项目主页",

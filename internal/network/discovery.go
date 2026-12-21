@@ -116,7 +116,7 @@ func (r *RegistryReader) Discover(ctx context.Context, kind DiscoveryResource, k
 	if r.token != emptyString {
 		ctx = context.WithValue(ctx, principalKey{}, int64(registryPrincipal))
 	}
-	req, e := http.NewRequestWithContext(context.WithValue(ctx, accountRequestKey{}, ctx), method, endpoint, body)
+	req, e := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if e != nil {
 		cancel()
 		return nil, e

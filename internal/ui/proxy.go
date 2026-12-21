@@ -67,13 +67,38 @@ func (v *desktopShell) proxyName() string {
 	return fmt.Sprintf(v.tr(key)(), strings.ToUpper(string(p.Endpoint.Scheme)))
 }
 
+func (v *desktopShell) applyProxy(saved app.ProxySettings, unavailable bool) {
+	wasActive := v.proxy.Peek().Enabled
+	v.proxy.Set(saved)
+	v.proxyUnavailable.Set(unavailable)
+	v.mapping.Set(!saved.Enabled && v.prefs.Peek().Mapping)
+	if wasActive || saved.Enabled {
+		v.localIPs.Set(nil)
+		v.localResults.Set(nil)
+		v.observations.Set(nil)
+		v.clearChecks(nil)
+	}
+}
+
 func (v *desktopShell) proxySettings() {
 	open := ui.NewSignal(false)
-	busy := ui.NewSignal(false)
-	enabled, auth := ui.NewSignal(false), ui.NewSignal(false)
+	busy := v.proxyBusy
+	enabled, auth := v.proxyDraftEnabled, ui.NewSignal(false)
 	protocol := ui.NewSignal(network.ProxyHTTP)
 	host, port := ui.NewSignal(emptyString), ui.NewSignal(emptyString)
 	user, password := ui.NewSignal(emptyString), ui.NewSignal(emptyString)
+	endpoint := func() network.ProxyEndpoint {
+		return network.ProxyEndpoint{
+			Scheme: protocol.Get(),
+			Host:   strings.ToLower(strings.TrimSpace(host.Get())),
+			Port:   strings.TrimSpace(port.Get()),
+		}
+	}
+	// Typed credentials belong to the same endpoint for both test and save.
+	ui.Watch(endpoint, func(_, _ network.ProxyEndpoint) {
+		user.Set(emptyString)
+		password.Set(emptyString)
+	})
 	fillDefaults := func() {
 		if strings.TrimSpace(host.Peek()) == emptyString {
 			host.Set(defaultProxyHost)
@@ -97,11 +122,8 @@ func (v *desktopShell) proxySettings() {
 		user.Set(emptyString)
 		password.Set(emptyString)
 	}
-	draft := func() app.ProxySettings {
-		return app.ProxySettings{Enabled: enabled.Peek(), Authenticate: auth.Peek(), Endpoint: network.ProxyEndpoint{Scheme: protocol.Peek(), Host: strings.ToLower(strings.TrimSpace(host.Peek())), Port: strings.TrimSpace(port.Peek())}}
-	}
 	run := func(test, clear bool, done func(string)) {
-		settings := draft()
+		settings := app.ProxySettings{Enabled: enabled.Peek(), Authenticate: auth.Peek(), Endpoint: endpoint()}
 		var login network.ProxyLogin
 		if clear {
 			settings = app.ProxySettings{}
@@ -120,15 +142,7 @@ func (v *desktopShell) proxySettings() {
 			v.post(func() {
 				busy.Set(false)
 				if !test && (err == nil || saved != v.proxy.Peek()) {
-					wasActive := v.proxy.Peek().Enabled
-					v.proxy.Set(saved)
-					v.proxyUnavailable.Set(unavailable)
-					v.mapping.Set(!saved.Enabled && v.prefs.Peek().Mapping)
-					if wasActive || saved.Enabled {
-						v.localIPs.Set(nil)
-						v.localResults.Set(nil)
-						v.clearChecks(nil)
-					}
+					v.applyProxy(saved, unavailable)
 					restore()
 					open.Set(false)
 				}
@@ -206,7 +220,7 @@ func (v *desktopShell) proxySettings() {
 					placeholder := func(key string) func() string {
 						return func() string {
 							p := v.proxy.Get()
-							if key == keyProxyPassword && p.Authenticate && !v.proxyUnavailable.Get() && p.Endpoint.Host == host.Get() && p.Endpoint.Port == port.Get() && p.Endpoint.Scheme == protocol.Get() && user.Get() == emptyString && password.Get() == emptyString {
+							if key == keyProxyPassword && p.Authenticate && !v.proxyUnavailable.Get() && p.Endpoint == endpoint() && user.Get() == emptyString && password.Get() == emptyString {
 								return v.tr(keyProxySavedLogin)()
 							}
 							return v.tr(key)()

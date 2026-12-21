@@ -538,7 +538,7 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 	running := ui.NewSignal(false)
 	result, done := v.buttonResult()
 	disabled := func() bool {
-		return running.Get() || v.saving.Get() || v.loginBusy.Get() || v.busy.Get() || v.fallbackBusy.Get()
+		return running.Get() || v.saving.Get() || v.loginBusy.Get() || v.busy.Get() || v.fallbackBusy.Get() || key == keyRestoreDefaults && v.proxyBusy.Get()
 	}
 	label, action := s.Of(), settingsAction
 	confirm := primaryStyle
@@ -546,13 +546,17 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 		label = s.TextColor(s.Palette.Danger)
 		action = s.Of(settingsAction, label, s.Background(pair(hexFFDAD6, hex561A1E)))
 		confirm = s.Of(controlStyle, s.TextColor(white), s.Background(s.Hex(hexCE2C31)), s.Hover(s.Background(s.Hex(hexBB252B))), s.Pressed(s.Background(s.Hex(hex8C2025))))
-		// Reset also updates the login and fallback switches independently.
+		// These network and system settings are persisted independently.
 		ui.Watch(func() bool {
-			return running.Get() && !v.saving.Get() && !v.loginBusy.Get() && !v.busy.Get() && !v.fallbackBusy.Get()
+			return running.Get() && !v.saving.Get() && !v.loginBusy.Get() && !v.busy.Get() && !v.fallbackBusy.Get() && !v.proxyBusy.Get()
 		}, func(finished, _ bool) {
 			if finished {
 				running.Set(false)
-				if reflect.DeepEqual(v.prefs.Peek(), app.Defaults()) && !v.login.Peek() && !v.fallback.Peek() {
+				// A hidden form can have an unsaved opt-in even when the exit was off.
+				if !v.proxyActive() {
+					v.proxyDraftEnabled.Set(false)
+				}
+				if reflect.DeepEqual(v.prefs.Peek(), app.Defaults()) && !v.login.Peek() && !v.fallback.Peek() && !v.proxyActive() {
 					done(keyDefaultsRestored)
 				}
 			}
@@ -594,6 +598,22 @@ func (v *desktopShell) runCleanup(key string, running *ui.Signal[bool], done fun
 		if v.fallback.Peek() {
 			v.fallback.Set(false)
 			v.setFallback(false)
+		}
+		if v.proxyActive() {
+			settings := v.proxy.Peek()
+			settings.Enabled = false
+			v.proxyBusy.Set(true)
+			v.work(func() {
+				err := v.app.SaveProxy(v.ctx, settings, network.ProxyLogin{})
+				v.post(func() {
+					defer v.proxyBusy.Set(false)
+					if err != nil {
+						v.report(err)
+						return
+					}
+					v.applyProxy(settings, false)
+				})
+			})
 		}
 		return
 	}
