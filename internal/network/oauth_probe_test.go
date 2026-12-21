@@ -51,23 +51,46 @@ func TestAccountFailsOverBeforeSendingToken(t *testing.T) {
 	defer bad.Close()
 	for _, tc := range []struct {
 		dnsFailure, tcpFailure, secondDNS, disabled, stale bool
+		local, alternate                                   string
+		mappings                                           []string
+		stages                                             []DialStage
 		want                                               []string
 	}{
-		{dnsFailure: true, want: []string{test1111443}},
-		{tcpFailure: true, want: []string{test8888443, test1111443}},
-		{want: []string{test8888443, test1111443}},
+		{local: test1111, want: []string{test1111443}},
+		{local: test8888, alternate: test1111, stages: []DialStage{DialLocalTLS}, want: []string{test8888443, test1111443}},
+		{local: test8888, secondDNS: true, stages: []DialStage{DialLocalTLS}, want: []string{test8888443, test1111443}},
+		{local: test8888, tcpFailure: true, dnsFailure: true, stages: []DialStage{DialLocalTCP, DialDNS}, want: []string{test8888443, test1111443}},
+		{mappings: []string{test8888, test1111}, stages: []DialStage{DialTLS}, want: []string{test8888443, test1111443}},
+		{mappings: []string{test8888, test1111}, dnsFailure: true, stages: []DialStage{DialDNS, DialMappedTLS}, want: []string{test8888443, test1111443}},
+		{dnsFailure: true, stages: []DialStage{DialDNS}, want: []string{test1111443}},
+		{tcpFailure: true, stages: []DialStage{DialTCP}, want: []string{test8888443, test1111443}},
+		{stages: []DialStage{DialTLS}, want: []string{test8888443, test1111443}},
 		{secondDNS: true, disabled: true, want: []string{test8888443, test1111443}},
-		{disabled: true, want: []string{test8888443}},
-		{stale: true, want: []string{test8888443}},
+		{disabled: true, local: test1111, stages: []DialStage{DialTLS}, want: []string{test8888443}},
+		{stale: true, stages: []DialStage{DialTLS}, want: []string{test8888443}},
 	} {
 		confirmed := time.Now()
 		if tc.stale {
 			confirmed = confirmed.Add(-mappingFreshHours*time.Hour - time.Minute)
 		}
-		hosts := &Hosts{snapshot: HostsSnapshot{ConfirmedAt: confirmed, Entries: map[string][]string{githubHost: {test1111}, apiHost: {test1111}}}}
+		mappings := tc.mappings
+		if mappings == nil {
+			mappings = []string{test1111}
+		}
+		hosts := &Hosts{snapshot: HostsSnapshot{ConfirmedAt: confirmed, Entries: map[string][]string{githubHost: mappings, apiHost: mappings}}}
 		s := New(hosts, tc.disabled)
 		t.Cleanup(s.Close)
+		until := time.Now().Add(time.Minute)
+		s.local.choices = make(map[string]LocalChoice)
+		s.local.alternates = make(map[string][]LocalChoice)
+		for _, host := range []string{githubHost, apiHost} {
+			s.local.choices[host] = LocalChoice{IP: tc.local, Until: until}
+			s.local.alternates[host] = []LocalChoice{{IP: tc.alternate, Until: until}}
+		}
 		s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+			if !tc.disabled && (tc.local == test1111 || tc.alternate == test1111) {
+				t.Error(msgUnexpectedEndpoint)
+			}
 			if tc.dnsFailure {
 				return nil, errors.New(testOfficialUnreachable)
 			}
@@ -100,16 +123,7 @@ func TestAccountFailsOverBeforeSendingToken(t *testing.T) {
 		if !slices.Equal(attempts, tc.want) {
 			t.Errorf(msgTLSFallbackSkipped, attempts)
 		}
-		wantStages := []DialStage{DialTLS}
-		switch {
-		case tc.secondDNS:
-			wantStages = nil
-		case tc.dnsFailure:
-			wantStages = []DialStage{DialDNS}
-		case tc.tcpFailure:
-			wantStages = []DialStage{DialTCP}
-		}
-		if !slices.Equal(stages, wantStages) {
+		if !slices.Equal(stages, tc.stages) {
 			t.Error(tc, stages)
 		}
 		if tc.stale || tc.disabled && !tc.secondDNS {
@@ -127,6 +141,61 @@ func TestAccountFailsOverBeforeSendingToken(t *testing.T) {
 		if err != nil || status != http.StatusOK || gets.Load() != before+singleIncrement || !slices.Equal(attempts, tc.want) {
 			t.Error(tc, status, err, attempts, gets.Load())
 		}
+	}
+}
+
+func TestAccountRoutesRespectExpiryAndIsolation(t *testing.T) {
+	now := time.Now()
+	hosts := &Hosts{
+		overrides: map[string]CandidateOverride{githubHost: {IPs: []string{test9999}, ExpiresAt: now.Add(time.Hour)}},
+		snapshot:  HostsSnapshot{ConfirmedAt: now, Entries: map[string][]string{githubHost: {test8888, test8844}}},
+	}
+	s := New(hosts, false)
+	defer s.Close()
+	s.local.choices = map[string]LocalChoice{githubHost: {IP: test1111, Until: now.Add(time.Minute)}}
+	s.local.alternates = map[string][]LocalChoice{githubHost: {
+		{IP: test9999, Until: now.Add(-time.Minute)},
+		{IP: test8888, Until: now.Add(time.Minute)},
+	}}
+	p := s.NewAccountTransport()
+	if got := p.accountRoutes(githubHost); !slices.Equal(got, []accountRoute{
+		{test1111, DialLocalTCP, DialLocalTLS}, {test8888, DialLocalTCP, DialLocalTLS}, {}, {test8844, DialMappedTCP, DialMappedTLS},
+	}) {
+		t.Fatal(got)
+	}
+	if got := p.accountRoutes(apiHost); !slices.Equal(got, []accountRoute{{}}) {
+		t.Fatal(got)
+	}
+	registry := s.NewRegistryReader(testListCredential)
+	if got := registry.transport.accountRoutes(githubHost); !slices.Equal(got, []accountRoute{{}, {test8888, DialMappedTCP, DialMappedTLS}}) {
+		t.Fatal(got)
+	}
+}
+
+func TestAccountDialReservesTimeAndRechecksSelection(t *testing.T) {
+	s := New(nil, false)
+	defer s.Close()
+	until := time.Now().Add(time.Minute)
+	s.local.choices = map[string]LocalChoice{githubHost: {IP: test1111, Until: until}}
+	s.local.alternates = map[string][]LocalChoice{githubHost: {{IP: test8888, Until: until}}}
+	s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr(test1981801)}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var attempts []string
+	s.dialSocket = func(dial context.Context, _, addr string) (net.Conn, error) {
+		attempts = append(attempts, addr)
+		if addr == test1111443 {
+			s.SetMappingEnabled(false)
+			<-dial.Done()
+			return nil, dial.Err()
+		}
+		return nil, errors.New(testOfficialUnreachable)
+	}
+	_, err := s.NewAccountTransport().dialTLS(ctx, transportTCP, githubHost+httpsPortSuffix)
+	if err == nil || ctx.Err() != nil || !slices.Equal(attempts, []string{test1111443, test1981801443}) {
+		t.Fatal(attempts, ctx.Err(), err)
 	}
 }
 

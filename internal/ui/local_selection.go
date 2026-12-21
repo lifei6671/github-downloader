@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -161,17 +162,69 @@ func (v *desktopShell) applyLocalChoices(choices map[string]network.LocalChoice)
 	}
 }
 
+const (
+	localNoticeKey    = "network.auto_doh_notice.v1"
+	localRefreshEvent = "auto_select_ips"
+	localPartialEvent = "auto_select_ips_partial"
+	localNoticeEvent  = "auto_doh_notice"
+	keyLocalAutoDoh   = "local_auto_doh"
+)
+
+func (v *desktopShell) refreshLocalIfDue(now time.Time) {
+	if !v.mapping.Peek() || v.saving.Peek() || v.busy.Peek() || v.selecting.Peek() || v.checking.Peek() ||
+		!v.app.Network.LocalSelectionDue(now) {
+		return
+	}
+	v.runSelection(v.prefs.Peek().DoHProviders, nil)
+}
+
+// The provider switches were originally used for manual checks only.
+func (v *desktopShell) notifyAutoDoH(ctx context.Context, selected network.DoHSelection) error {
+	if selected == (network.DoHSelection{}) {
+		return nil
+	}
+	var notified network.DoHSelection
+	err := v.app.Store.Get(ctx, localNoticeKey, &notified)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if notified == selected {
+		return nil
+	}
+	var names []string
+	for i, name := range network.DoHProviders() {
+		if selected[i] {
+			names = append(names, name)
+		}
+	}
+	v.post(func() {
+		v.window.AddToast(ui.Toast{ID: keyLocalAutoDoh, Title: fmt.Sprintf(v.tr(keyLocalAutoDoh)(), strings.Join(names, wideSlash)),
+			Action: v.tr(pageIPs)(), OnAction: func() { v.openSettings(pageIPs) }, Timeout: toastSeconds6 * time.Second})
+	})
+	return v.app.Store.Put(ctx, localNoticeKey, selected)
+}
+
 func (v *desktopShell) runSelection(selected network.DoHSelection, stopped func(string)) {
 	if v.selecting.Peek() {
 		return
 	}
 	ctx, cancel := context.WithCancel(v.ctx)
+	automatic := stopped == nil
+	if automatic {
+		ctx = network.Background(ctx)
+	}
 	v.stopSelection = cancel
 	v.selecting.Set(true)
 	prev := v.localResults.Peek()
 	v.localResults.Set(map[string]network.LocalResult{})
 	v.work(func() {
 		defer cancel()
+		if automatic {
+			if err := v.notifyAutoDoH(ctx, selected); err != nil {
+				v.app.RecordEvent(localNoticeEvent, err)
+				selected = network.DoHSelection{}
+			}
+		}
 		var failed, unavailable bool
 		err := v.app.Network.SelectLocal(ctx, selected, func(r network.LocalResult) {
 			failed = failed || r.State == keyLocalNone && !r.TUN || r.State == keyLocalFailed || r.State == keyLocalLimited
@@ -190,6 +243,16 @@ func (v *desktopShell) runSelection(selected network.DoHSelection, stopped func(
 		})
 		choices := v.app.Network.LocalChoices()
 		next := v.app.Network.NextSelectionStart()
+		if automatic && !errors.Is(err, context.Canceled) {
+			event := localRefreshEvent
+			if err == nil && (failed || unavailable) {
+				event = localPartialEvent
+				if len(choices) == emptyCount {
+					err = errors.New(keyLocalError)
+				}
+			}
+			v.app.RecordEvent(event, err)
+		}
 		v.post(func() {
 			v.nextSelection.Set(next)
 			v.selecting.Set(false)
@@ -200,6 +263,9 @@ func (v *desktopShell) runSelection(selected network.DoHSelection, stopped func(
 			v.applyLocalChoices(choices)
 			if !v.mapping.Peek() {
 				v.localResults.Set(nil)
+				return
+			}
+			if automatic {
 				return
 			}
 			switch {

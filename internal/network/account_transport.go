@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -29,6 +30,8 @@ const (
 	DialDNS       DialStage = "dns_failed"
 	DialTCP       DialStage = "tcp_failed"
 	DialTLS       DialStage = "tls_failed"
+	DialLocalTCP  DialStage = "local_tcp_failed"
+	DialLocalTLS  DialStage = "local_tls_failed"
 	DialMappedTCP DialStage = "mapping_tcp_failed"
 	DialMappedTLS DialStage = "mapping_tls_failed"
 )
@@ -62,34 +65,38 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 	if request, ok := ctx.Value(accountRequestKey{}).(context.Context); ok {
 		ctx = request
 	}
-	s := p.service
-	direct := &endpointProbe{direct: true, tlsConfig: p.transport.TLSClientConfig, stage: DialDNS}
-	primary := ctx
-	if s.accountMapping(host) != emptyString {
+	attempted := make(map[string]bool)
+	routes := p.accountRoutes(host)
+	for i, route := range routes {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// A selection can expire or be cleared during a slow handshake.
+		if route.ip != emptyString && (attempted[route.ip] || i != firstIndex && !slices.Contains(p.accountRoutes(host), route)) {
+			continue
+		}
+		probe := &endpointProbe{direct: true, pin: route.ip, attempted: attempted, tlsConfig: p.transport.TLSClientConfig, stage: DialDNS}
+		dial := ctx
 		var cancel context.CancelFunc
-		primary, cancel = context.WithTimeout(ctx, dialSeconds*time.Second)
-		defer cancel()
-	}
-	conn, err := s.connectProbe(primary, network, address, true, direct)
-	if err != nil && p.registryOnly {
-		err = registryFailure(direct.stage, err, nil)
-	}
-	if err == nil || ctx.Err() != nil {
-		return conn, err
-	}
-	if p.OnDialFailure != nil {
-		p.OnDialFailure(host == githubHost, direct.stage)
-	}
-	fallback := s.accountMapping(host)
-	if fallback == emptyString || ctx.Err() != nil {
-		return nil, err
-	}
-	mapped := &endpointProbe{pin: fallback, tlsConfig: p.transport.TLSClientConfig}
-	conn, err = s.connectProbe(ctx, network, address, true, mapped)
-	if err != nil {
-		stage := DialMappedTCP
-		if mapped.stage == DialTLS {
-			stage = DialMappedTLS
+		if remaining := len(routes) - i; remaining > singleItem {
+			// Share the original deadline and leave time for the HTTP exchange.
+			limit := dialSeconds * time.Second
+			if deadline, ok := ctx.Deadline(); ok {
+				limit = min(limit, time.Until(deadline)/time.Duration(remaining+singleItem))
+			}
+			dial, cancel = context.WithTimeout(ctx, limit)
+		}
+		var conn net.Conn
+		conn, err = p.service.connectProbe(dial, network, address, true, probe)
+		if cancel != nil {
+			cancel()
+		}
+		if err == nil {
+			return conn, nil
+		}
+		stage := route.failure(probe.stage)
+		if ctx.Err() == nil && route.tcp == DialLocalTCP {
+			p.service.rejectLocal(host, route.ip)
 		}
 		if p.registryOnly {
 			err = registryFailure(stage, err, nil)
@@ -98,22 +105,55 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 			p.OnDialFailure(host == githubHost, stage)
 		}
 	}
-	return conn, err
+	return nil, err
 }
 
-// Only the fresh official-host mapping is eligible. Do not use manual
-// overrides or locally selected addresses for an account connection.
-func (s *Service) accountMapping(host string) string {
-	if s.Hosts == nil || !s.MappingEnabled() {
-		return emptyString
+type accountRoute struct {
+	ip       string
+	tcp, tls DialStage
+}
+
+func (r accountRoute) failure(stage DialStage) DialStage {
+	if r.ip == emptyString {
+		return stage
 	}
-	h := s.Hosts
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if ips := h.snapshot.Entries[host]; h.snapshot.fresh() && len(ips) > emptyCount {
-		return ips[firstIndex]
+	if stage == DialTLS {
+		return r.tls
 	}
-	return emptyString
+	return r.tcp
+}
+
+// Keep local verification separate from manual overrides. The empty route
+// resolves the original host, including system-only TUN answers.
+func (p *AccountTransport) accountRoutes(host string) []accountRoute {
+	s := p.service
+	if !s.MappingEnabled() {
+		return []accountRoute{{}}
+	}
+	var routes []accountRoute
+	if !p.registryOnly {
+		for _, ip := range s.localCandidates(host) {
+			routes = append(routes, accountRoute{ip, DialLocalTCP, DialLocalTLS})
+		}
+	}
+	routes = append(routes, accountRoute{})
+	if h := s.Hosts; h != nil {
+		snapshot := h.Snapshot()
+		if snapshot.fresh() {
+			for _, ip := range snapshot.Entries[host] {
+				if !p.registryOnly && s.localCooling(host, ip) {
+					continue
+				}
+				if !slices.ContainsFunc(routes, func(r accountRoute) bool { return r.ip == ip }) {
+					routes = append(routes, accountRoute{ip, DialMappedTCP, DialMappedTLS})
+				}
+				if p.registryOnly {
+					break
+				}
+			}
+		}
+	}
+	return routes
 }
 
 var ErrOAuthTransport = errors.New(errMsgOAuthRequest)

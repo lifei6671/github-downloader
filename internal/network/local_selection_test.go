@@ -129,8 +129,8 @@ func TestLocalSelectionPublishesOnlyVerifiedPublicRoutes(t *testing.T) {
 	if got := s.candidates(host); !slices.Equal(got, []string{test9999, test1111, test8888}) {
 		t.Fatal(got)
 	}
-	var saved map[string]LocalChoice
-	if err = db.Get(t.Context(), localKey, &saved); err != nil || len(saved) != singleItem || saved[host].IP != test1111 || time.Until(saved[host].Until) > testMinutes30*time.Minute {
+	var saved localCache
+	if err = db.Get(t.Context(), localKey, &saved); err != nil || len(saved.Choices) != singleItem || saved.Choices[host].IP != test1111 || time.Until(saved.Choices[host].Until) > testMinutes30*time.Minute {
 		t.Fatal(saved, err)
 	}
 	next := s.NextSelectionStart()
@@ -150,7 +150,7 @@ func TestLocalSelectionPublishesOnlyVerifiedPublicRoutes(t *testing.T) {
 	if err = s.CheckLocalNetwork(t.Context()); err != nil || s.localIP(host) != emptyString {
 		t.Fatal(msgStaleNetwork, err)
 	}
-	if err = db.Get(t.Context(), localKey, &saved); err != nil || len(saved) != emptyCount {
+	if err = db.Get(t.Context(), localKey, &saved); err != nil || len(saved.Choices) != emptyCount || len(saved.Alternates) != emptyCount {
 		t.Fatal(err, saved)
 	}
 	if h.Preferred(host) != test9999 {
@@ -185,17 +185,37 @@ func TestLocalNetworkRevokesAlternativesAfterRouteExpiry(t *testing.T) {
 	if pick.IP != test8888 {
 		t.Fatal(pick)
 	}
+	account := s.NewAccountTransport()
+	if got := account.accountRoutes(apiHost); !slices.Equal(got, []accountRoute{
+		{test8888, DialLocalTCP, DialLocalTLS}, {test1111, DialLocalTCP, DialLocalTLS}, {},
+	}) {
+		t.Fatal(got)
+	}
+	restored := New(h, false)
+	defer restored.Close()
+	if err := restored.RestoreLocal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !restored.LocalSelectionDue(time.Now()) || !slices.Equal(restored.NewAccountTransport().accountRoutes(apiHost), account.accountRoutes(apiHost)) ||
+		!restored.LocalChoices()[apiHost].Until.Equal(pick.Until) {
+		t.Fatal(restored.LocalChoices())
+	}
 	pick.Until = time.Now().Add(-time.Second)
 	s.local.choices[apiHost] = pick
 	if err := s.CheckLocalNetwork(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.LocalChoices(); got == nil || len(got) != emptyCount {
-		t.Fatal(msgExpiryShouldLeaveOnlyManualAlternatives, got)
+	if got := s.LocalChoices(); got[apiHost].IP != test1111 || !s.local.refreshAt.IsZero() {
+		t.Fatal(msgExpiryShouldPromoteAlternative, got)
 	}
 	s.local.fingerprint = testPreviousNetwork
 	if err := s.CheckLocalNetwork(t.Context()); err != nil || s.LocalChoices() != nil {
 		t.Fatal(msgNetworkChangeShouldRevokeAllAlternatives, err)
+	}
+	if got := account.accountRoutes(apiHost); !slices.Equal(got, []accountRoute{
+		{}, {test8888, DialMappedTCP, DialMappedTLS}, {test1111, DialMappedTCP, DialMappedTLS},
+	}) {
+		t.Fatal(got)
 	}
 }
 
@@ -285,7 +305,8 @@ func TestLocalDoHAddressFamilies(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{headerContentType: {dnsMediaType}}, Body: io.NopCloser(bytes.NewReader(reply))}, nil
 			})}
 			obs := []Observation{{Host: githubHost, IP: test8888, At: now, Status: http.StatusOK, Duration: testMilliseconds40 * time.Millisecond}, {Host: githubHost, IP: v6.String(), At: now, Status: http.StatusOK, Duration: testMilliseconds10 * time.Millisecond}}
-			r := s.selectHost(t.Context(), githubHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, []*dohResolver{{providers[name], client}}, ipv6)
+			results := s.queryFamilies(t.Context(), githubHost, []*dohResolver{{providers[name], client}}, ipv6)
+			r := s.selectHost(t.Context(), githubHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, results, ipv6)
 			s.Close()
 			want, queries := test8888, []dnsmessage.Type{dnsmessage.TypeA}
 			if ipv6 {
@@ -337,18 +358,28 @@ func TestLocalDoHSlowIPv4DoesNotBlockIPv6(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{headerContentType: {dnsMediaType}}, Body: io.NopCloser(bytes.NewReader(reply))}, nil
 	})
 	obs := []Observation{{Host: iconHost, IP: v6.String(), At: time.Now(), Status: http.StatusOK, Duration: time.Millisecond}}
-	r := s.selectHost(t.Context(), iconHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, []*dohResolver{{p, client}}, true)
+	results := s.queryFamilies(t.Context(), iconHost, []*dohResolver{{p, client}}, true)
+	r := s.selectHost(t.Context(), iconHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, results, true)
 	if len(r.Lookups) != wantCount2 || r.Lookups[firstIndex].Reason != reasonTimeout || r.Lookups[secondIndex].Answers != wantCount1 || r.Choice.IP != v6.String() || !r.DoHFailed {
 		t.Fatal(r)
 	}
 }
 
 func TestLocalDoHLeavesRoomForForegroundRequests(t *testing.T) {
+	for _, background := range []bool{false, true} {
+		testDoHForegroundBudget(t, background)
+	}
+}
+
+func testDoHForegroundBudget(t *testing.T, background bool) {
 	synctest.Test(t, func(t *testing.T) {
 		s := New(nil, false)
 		defer s.Close()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
+		if background {
+			ctx = Background(ctx)
+		}
 		var blocked atomic.Int32
 		client := &http.Client{Transport: diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 			defer req.Body.Close()
@@ -450,7 +481,8 @@ func TestLocalMultipleResolvers(t *testing.T) {
 	}
 	now := time.Now()
 	obs := []Observation{{Host: githubHost, IP: test8888, At: now, Status: http.StatusOK, Duration: time.Millisecond}}
-	r := s.selectHost(t.Context(), githubHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, resolvers, false)
+	results := s.queryFamilies(t.Context(), githubHost, resolvers, false)
+	r := s.selectHost(t.Context(), githubHost, HostsSnapshot{}, obs, time.Time{}, LocalChoice{}, results, false)
 	if len(called) != wantCount3 || !r.DoHFailed || r.State != codeLocalVerified || r.Choice.IP != test8888 || r.Choice.Source != DoHGoogle || time.Until(r.Choice.Until) > testSeconds45*time.Second {
 		t.Fatal(r)
 	}
@@ -586,7 +618,7 @@ const (
 	msgCanceledQueriesRetainedDoHSlots          = "canceled queries retained DoH slots"
 	msgCancelingQueuedDoHRequestsTookV          = "canceling queued DoH requests took %v"
 	msgExpectedTheFirstTwoIPv4ObservationsAnd   = "expected the first two IPv4 observations and one IPv6 probe, got %+v"
-	msgExpiryShouldLeaveOnlyManualAlternatives  = "expiry should leave only manual alternatives"
+	msgExpiryShouldPromoteAlternative           = "expiry should promote a verified alternative"
 	msgFailedOrUntestedAddress                  = "failed or untested address"
 	msgForegroundRequestToSWaitedVFor           = "foreground request to %s waited %v for DoH"
 	msgGotDResultsAfterV                        = "got %d results after %v"

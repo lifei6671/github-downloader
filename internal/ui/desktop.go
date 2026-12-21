@@ -186,6 +186,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 					if picks != nil || v.localIPs.Peek() != nil {
 						v.applyLocalChoices(picks)
 					}
+					v.refreshLocalIfDue(tick)
 					relays.Set(items)
 					if !hosts.Peek().ConfirmedAt.Equal(snapshot.ConfirmedAt) {
 						hosts.Set(snapshot)

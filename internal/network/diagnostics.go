@@ -39,6 +39,7 @@ type Check struct {
 type endpointProbe struct {
 	pin         string
 	direct      bool
+	attempted   map[string]bool
 	tlsConfig   *tls.Config
 	stage       DialStage
 	mu          sync.Mutex

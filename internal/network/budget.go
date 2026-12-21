@@ -106,6 +106,18 @@ const (
 // these slots. Wait for the narrower limit first so a busy CDN cannot
 // consume every global slot while waiting for another connection.
 func (b *requestBudget) acquire(ctx context.Context, host string) (func(), error) {
+	var limit chan struct{}
+	if ctx.Value(backgroundKey{}) != nil {
+		index := firstIndex
+		if host == apiHost {
+			index = backgroundSlot
+		}
+		limit = b.slots[index]
+	}
+	return b.acquireSlots(ctx, host, limit)
+}
+
+func (b *requestBudget) acquireSlots(ctx context.Context, host string, limit chan struct{}) (func(), error) {
 	b.mu.Lock()
 	perHost := b.byHost[host]
 	if perHost == nil {
@@ -114,12 +126,8 @@ func (b *requestBudget) acquire(ctx context.Context, host string) (func(), error
 	}
 	b.mu.Unlock()
 	slots := []chan struct{}{perHost, b.global}
-	if ctx.Value(backgroundKey{}) != nil {
-		index := firstIndex
-		if host == apiHost {
-			index = backgroundSlot
-		}
-		slots = append([]chan struct{}{b.slots[index]}, slots...)
+	if limit != nil {
+		slots = append([]chan struct{}{limit}, slots...)
 	}
 	defer pauseAssetSetup(ctx)()
 	for i, slot := range slots {
