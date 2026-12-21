@@ -122,3 +122,40 @@ func TestDiscoveryRetryBudget(t *testing.T) {
 		}
 	}
 }
+
+type dnsSearch struct {
+	discoveryHTTP
+	failures int
+}
+
+func (r *dnsSearch) Discover(ctx context.Context, kind network.DiscoveryResource, keys []string) (*http.Response, error) {
+	if r.calls < r.failures {
+		r.calls++
+		return nil, &network.RegistryFailure{Stage: network.DialDNS, Cause: network.RegistryDNSResolver}
+	}
+	return r.discoveryHTTP.Discover(ctx, kind, keys)
+}
+
+func TestSearchDNSRetryBudget(t *testing.T) {
+	const dnsDiagnostic = "stage=dns_failed cause=resolver_error status=0"
+	for _, tc := range []struct {
+		failures, budget, attempts int
+		success                    bool
+	}{
+		{one, MaxRequests, registryAttempts, true},
+		{registryAttempts + one, MaxRequests, registryAttempts, false},
+		{one, one, one, false},
+	} {
+		p, _ := fakePoll(http.StatusOK)
+		var log bytes.Buffer
+		reader := &dnsSearch{failures: tc.failures}
+		client := DiscoveryClient{Reader: reader, Now: p.Now, Diagnostics: &log, report: &DiscoveryReport{}}
+		client.poll.Budget = tc.budget
+		var data upstream
+		err := client.get(t.Context(), network.DiscoverySearch, []string{discoveryPath}, &data)
+		if (err == nil) != tc.success || reader.calls != tc.attempts || client.report.Searches != tc.attempts ||
+			client.report.Requests != tc.attempts || strings.Count(log.String(), dnsDiagnostic) != min(tc.failures, tc.attempts) {
+			t.Fatal(tc, err, client.report, log.String())
+		}
+	}
+}

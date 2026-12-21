@@ -22,6 +22,8 @@ const (
 	registryCanceled    RegistryCause = "canceled"
 	registryCertificate RegistryCause = "certificate"
 	registryDNSMissing  RegistryCause = "not_found"
+	RegistryDNSResolver RegistryCause = "resolver_error"
+	registryNoAddress   RegistryCause = "no_usable_address"
 	registryTemporary   RegistryCause = "temporary"
 	RegistryReset       RegistryCause = "connection_reset"
 	registryRefused     RegistryCause = "connection_refused"
@@ -51,6 +53,9 @@ func (e *RegistryFailure) Retryable() bool {
 		return false
 	}
 	switch e.Cause {
+	case RegistryDNSResolver, registryNoAddress:
+		// Only a new lookup is allowed. The dialer still filters every answer.
+		return e.Stage == DialDNS && e.Status == noHTTPStatus
 	case registryTimeout, registryTemporary, RegistryReset, registryRefused, registryBrokenPipe, registryEOF, registryTruncated:
 		return true
 	}
@@ -86,6 +91,8 @@ func registryFailure(stage DialStage, err error, res *http.Response) error {
 		f.Cause = registryCertificate
 	case errors.Is(err, context.Canceled):
 		f.Cause = registryCanceled
+	case errors.Is(err, errNoUsableDNSCandidates):
+		f.Stage, f.Cause = DialDNS, registryNoAddress
 	case errors.As(err, &dns):
 		f.Stage = DialDNS
 		switch {
@@ -95,6 +102,8 @@ func registryFailure(stage DialStage, err error, res *http.Response) error {
 			f.Cause = registryTimeout
 		case dns.Temporary():
 			f.Cause = registryTemporary
+		default:
+			f.Cause = RegistryDNSResolver
 		}
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, socketTimeout) || errors.As(err, &n) && n.Timeout():
 		f.Cause = registryTimeout

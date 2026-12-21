@@ -235,6 +235,8 @@ func (s *Service) allowTUN(host string) bool {
 	return false
 }
 
+var errNoUsableDNSCandidates = errors.New(errMsgNoUsableDNSCandidates)
+
 func (s *Service) connectProbe(ctx context.Context, network, address string, secure bool, probe *endpointProbe) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -345,7 +347,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		return nil, fmt.Errorf(errMsgDNS, host, err)
 	}
 	// Prefer public answers even when the resolver mixes both kinds.
-	var last error = errors.New(errMsgNoUsableDNSCandidates)
+	last := errNoUsableDNSCandidates
 	for _, tun := range []bool{false, true} {
 		for _, ip := range ips {
 			ip = ip.Unmap()
