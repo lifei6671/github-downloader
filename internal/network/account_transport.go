@@ -213,7 +213,7 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	if form != nil {
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}))
 	}
-	res, err := (budgetTransport{&p.service.budget, p.transport}).RoundTrip(req)
+	res, err := (budgetTransport{&p.service.budget, p.outbound()}).RoundTrip(req)
 	if err != nil {
 		if errors.Is(err, ErrBudget) {
 			if errors.Is(err, ErrBackgroundBudget) {

@@ -100,6 +100,8 @@ type desktopShell struct {
 	hosts                         *ui.Signal[network.HostsSnapshot]
 	observations                  *ui.Signal[[]network.Observation]
 	checks                        *ui.Signal[[]network.Check]
+	proxy                         *ui.Signal[app.ProxySettings]
+	proxyUnavailable              *ui.Signal[bool]
 	checking, mapping             *ui.Signal[bool]
 	check                         func(string)
 	setMapping                    func(bool)

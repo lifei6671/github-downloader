@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
@@ -186,6 +187,8 @@ func renderFixture(night bool) *desktopShell {
 	v.checks = ui.NewSignalFunc([]network.Check{}, nil)
 	v.checking = ui.NewSignal(false)
 	v.mapping = ui.NewSignal(true)
+	v.proxy = ui.NewSignal(app.ProxySettings{})
+	v.proxyUnavailable = ui.NewSignal(false)
 	v.fallback = ui.NewSignal(false)
 	v.setFallback = func(bool) {}
 	v.openPolicy = func(string) {}

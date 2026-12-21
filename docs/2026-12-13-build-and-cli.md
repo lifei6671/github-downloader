@@ -69,6 +69,8 @@ go build -o build/github-downloader-cli.exe ./cmd/cli
 
 在 [Releases](https://github.com/lifei6671/github-downloader/releases/latest) 下载文件名含 `-cli-` 的对应平台 ZIP，解压即可使用。也可以从源码构建。桌面程序和 CLI 不能同时打开同一状态目录，请先退出桌面程序，或通过 `--data-dir` 指定独立目录。
 
+CLI 读取同一数据目录中由桌面「网络优化 → 自定义代理」保存的出口。启用代理时，联网命令不能与 `--system-dns` 同用，`hosts` 映射刷新也会暂停。代理不可用时不会自动直连，仍可用 `tasks` 查看本地任务。独立的 `cmd/registry` 不读取桌面代理凭据。
+
 下例使用 Windows 可执行文件路径。macOS 可执行 `go build -o build/github-downloader-cli ./cmd/cli`，将示例中的程序路径换成 `./build/github-downloader-cli`。全局参数放在子命令之前。
 
 ```powershell

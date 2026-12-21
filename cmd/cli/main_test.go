@@ -5,7 +5,38 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/lifei6671/github-downloader/internal/app"
+	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/locales"
 )
+
+const (
+	testProxyURL  = "http://127.0.0.1:7890"
+	testSystemDNS = "--" + flagSystemDNS
+)
+
+func TestProxyConflict(t *testing.T) {
+	dir := t.TempDir()
+	a, err := app.Open(t.Context(), dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, _ := network.ParseProxy(testProxyURL)
+	if err = a.SaveProxy(t.Context(), app.ProxySettings{Endpoint: ep, Enabled: true}, network.ProxyLogin{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	if err = run([]string{testDataDir, dir, testSystemDNS, commandHosts}, &out, &diagnostics); err == nil || err.Error() != locales.T(languageChinese, keyProxyConflict) {
+		t.Fatal(err)
+	}
+	if err = run([]string{testDataDir, dir, commandTasks}, &out, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestLocalCommandsAndCandidateValidation(t *testing.T) {
 	var out, diagnostics bytes.Buffer

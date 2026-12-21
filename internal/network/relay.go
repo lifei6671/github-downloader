@@ -212,7 +212,7 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 	s.mu.Unlock()
 	// Only prepare enabled services once this eligible download reaches
 	// the relay group. Never look up disabled endpoints on the desktop tick.
-	if s.dns.maintained() {
+	if !s.ProxyEnabled() && s.dns.maintained() {
 		for _, host := range s.availableRelayHosts() {
 			if len(s.dns.cached(host)) == emptyCount {
 				s.queryDNS(host, req.Context().Value(setupKey{}).(*assetSetup))
@@ -253,6 +253,9 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 				continue
 			}
 			lastSource, err = source.ID, requestErr
+			if IsProxyFailure(err) {
+				return nil, lastSource, err
+			}
 			if err != nil {
 				continue
 			}
@@ -348,11 +351,19 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	proxyReq.Header.Set(headerUserAgent, userAgent)
 	start := time.Now()
 	client := *s.relayClient
+	if p := s.proxyExit(); p != nil {
+		client.Transport = p.relay
+	}
 	client.Transport = budgetTransport{&s.budget, client.Transport}
 	if setup, ok := req.Context().Value(setupKey{}).(*assetSetup); ok {
 		setup.attempting()
 	}
 	res, err := client.Do(proxyReq)
+	if IsProxyFailure(err) {
+		cancel()
+		release()
+		return nil, safeError(err)
+	}
 	if err != nil && req.Context().Err() == nil && ctx.Err() != nil {
 		err = context.DeadlineExceeded
 	}
@@ -420,6 +431,9 @@ func (s *Service) ProbeRelay(ctx context.Context, id string) error {
 			}
 			req.Header.Set(headerRange, probeRange)
 			res, err := s.requestRelay(req, source, true, true)
+			if IsProxyFailure(err) {
+				return err
+			}
 			if err == nil {
 				if res.StatusCode != http.StatusPartialContent || res.Header.Get(headerContentRange) != probeContentRange {
 					err = errors.New(errMsgRelayRangeCheckFailed)

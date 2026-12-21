@@ -19,14 +19,24 @@ const assetRequestTimeout = 12 * time.Second
 type AssetRoute string
 
 const (
-	PreferredIP AssetRoute = "preferred-ip"
-	SystemDNS   AssetRoute = "system-dns"
-	ThirdParty  AssetRoute = "third-party"
+	OfficialProxy AssetRoute = "official-proxy"
+	PreferredIP   AssetRoute = "preferred-ip"
+	SystemDNS     AssetRoute = "system-dns"
+	ThirdParty    AssetRoute = "third-party"
 )
 
 type AssetOrder [assetRouteCount]AssetRoute
 
 func DefaultAssetOrder() AssetOrder { return AssetOrder{PreferredIP, SystemDNS, ThirdParty} }
+
+// ProxyRoutes keeps the first official position without changing saved preferences.
+func (order AssetOrder) ProxyRoutes() []AssetRoute {
+	if order[firstIndex] == ThirdParty {
+		return []AssetRoute{ThirdParty, OfficialProxy}
+	}
+	return []AssetRoute{OfficialProxy, ThirdParty}
+}
+
 func (order AssetOrder) Valid() bool {
 	return slices.Contains(order[:], PreferredIP) && slices.Contains(order[:], SystemDNS) && slices.Contains(order[:], ThirdParty)
 }
@@ -221,6 +231,9 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	}
 	eligible := !policy.OfficialOnly && s.hasEnabledRelay() && relayEligible(req, policy.SHA256)
 	routes := order[:]
+	if s.ProxyEnabled() {
+		routes = order.ProxyRoutes()
+	}
 	if policy.AfterBodyFailure {
 		failed := policy.FailedRoute
 		if RelayName(policy.FailedSource) != emptyString {
@@ -252,6 +265,9 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 				continue
 			}
 			res, id, err := s.doRelays(req)
+			if IsProxyFailure(err) {
+				return nil, id, err
+			}
 			if err == nil {
 				return res, id, nil
 			}
@@ -270,7 +286,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		attempt := req.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path))
 		setup.attempting()
 		res, err := s.do(attempt, nil)
-		if errors.Is(err, ErrBudget) {
+		if errors.Is(err, ErrBudget) || IsProxyFailure(err) {
 			return nil, source, err
 		}
 		if err != nil {

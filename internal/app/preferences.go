@@ -136,9 +136,7 @@ func (a *App) Save(ctx context.Context, p Preferences) error {
 
 func (a *App) apply(p storedPreferences) {
 	old := a.prefs.value
-	if a.Network.MappingEnabled() != (p.Mapping && !a.prefs.baseline) {
-		a.Network.SetMappingEnabled(p.Mapping && !a.prefs.baseline)
-	}
+	a.Network.SetMappingEnabled(p.Mapping && !a.prefs.baseline)
 	a.Network.SetRelayChoices(p.Relays)
 	if !a.prefs.baseline {
 		a.Network.SetAssetOrder(p.AssetOrder)
@@ -157,7 +155,7 @@ func (a *App) apply(p storedPreferences) {
 
 func (a *App) MappingDue() bool {
 	p := a.Preferences()
-	return p.Mapping && !a.prefs.baseline && p.RefreshMinutes > ManualRefresh && time.Since(a.Hosts.Snapshot().ConfirmedAt) > time.Duration(p.RefreshMinutes)*time.Minute
+	return a.Network.MappingEnabled() && p.RefreshMinutes > ManualRefresh && time.Since(a.Hosts.Snapshot().ConfirmedAt) > time.Duration(p.RefreshMinutes)*time.Minute
 }
 
 // RunMaintenance is scoped to the desktop lifetime. Manual actions use their

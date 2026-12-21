@@ -19,6 +19,7 @@ const (
 // Only the small set of admitted service hosts can reach this cache.
 // Raw answers are never persisted or treated as verified preferences.
 type dnsCache struct {
+	proxy   *proxyExit
 	mu      sync.Mutex
 	entries map[string]*dnsEntry
 	slots   chan struct{}
@@ -49,6 +50,16 @@ func (s *Service) MaintainDNS(now time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.active = true
+	if p := d.proxy; p != nil {
+		host := p.endpoint.Host
+		if _, err := netip.ParseAddr(host); p.url != nil && err != nil && host != proxyLocalhost {
+			e := d.entry(host)
+			if !now.Before(e.refresh) {
+				s.startDNSLocked(host, e)
+			}
+		}
+		return
+	}
 	for host, e := range d.entries {
 		if officialHosts[host] || e.query != nil {
 			continue
@@ -111,7 +122,7 @@ func (s *Service) startDNSLocked(host string, e *dnsEntry) *dnsQuery {
 	if e.query != nil {
 		return e.query
 	}
-	if d.closed {
+	if d.closed || d.proxy != nil && host != d.proxy.endpoint.Host {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), resolverTimeout)

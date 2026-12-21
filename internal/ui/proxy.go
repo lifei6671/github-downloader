@@ -1,0 +1,192 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/app"
+	"github.com/lifei6671/github-downloader/internal/network"
+)
+
+const (
+	keyProxy            = "proxy"
+	keyProxyDirect      = "proxy_direct"
+	keyProxyActive      = "proxy_active"
+	keyProxyScheme      = "proxy_scheme"
+	keyProxyHost        = "proxy_host"
+	keyProxyPort        = "proxy_port"
+	keyProxyLogin       = "proxy_login"
+	keyProxyUser        = "proxy_user"
+	keyProxyPassword    = "proxy_password"
+	keyProxyEnable      = "proxy_enable"
+	keyProxySavedLogin  = "proxy_saved_login"
+	keyProxyTest        = "proxy_test"
+	keyProxyPassed      = "proxy_passed"
+	keyProxySave        = "proxy_save"
+	keyProxyClear       = "proxy_clear"
+	keyProxyAddress     = "proxy_address"
+	keyProxyCredentials = "proxy_credentials"
+	keyProxyInsecure    = "proxy_insecure"
+	keyProxyConnect     = "proxy_connect"
+	keyProxyAuth        = "proxy_auth"
+	keyProxyTunnel      = "proxy_tunnel"
+	keyProxyTLS         = "proxy_tls"
+	keyProxyResponse    = "proxy_response"
+	keyProxyOfficial    = "proxy_official"
+	keyProxyRelay       = "proxy_relay"
+	keyProxyExit        = "proxy_exit"
+	keyProxyConfigure   = "proxy_configure"
+	keyProxyDisabled    = "proxy_disabled"
+)
+
+func (v *desktopShell) proxyActive() bool     { return v.proxy != nil && v.proxy.Get().Enabled }
+func (v *desktopShell) refreshDisabled() bool { return v.busy.Get() || v.proxyActive() }
+func (v *desktopShell) mappingDisabled() bool { return v.saving.Get() || v.proxyActive() }
+
+func (v *desktopShell) proxyName() string {
+	p := v.proxy.Get()
+	if v.proxyUnavailable.Get() {
+		return v.tr(keyProxyCredentials)()
+	}
+	if p.Endpoint.Host == emptyString {
+		return v.tr(keyProxyDirect)()
+	}
+	key := keyProxyDisabled
+	if p.Enabled {
+		key = keyProxyExit
+	}
+	return fmt.Sprintf(v.tr(key)(), strings.ToUpper(string(p.Endpoint.Scheme)))
+}
+
+func (v *desktopShell) proxySettings() {
+	open := ui.NewSignal(false)
+	busy := ui.NewSignal(false)
+	enabled, auth := ui.NewSignal(false), ui.NewSignal(false)
+	protocol := ui.NewSignal(network.ProxyHTTP)
+	host, port := ui.NewSignal(emptyString), ui.NewSignal(emptyString)
+	user, password := ui.NewSignal(emptyString), ui.NewSignal(emptyString)
+	restore := func() {
+		p := v.proxy.Peek()
+		enabled.Set(p.Enabled)
+		auth.Set(p.Authenticate)
+		scheme := p.Endpoint.Scheme
+		if scheme == emptyString {
+			scheme = network.ProxyHTTP
+		}
+		protocol.Set(scheme)
+		host.Set(p.Endpoint.Host)
+		port.Set(p.Endpoint.Port)
+		user.Set(emptyString)
+		password.Set(emptyString)
+	}
+	draft := func() app.ProxySettings {
+		return app.ProxySettings{Enabled: enabled.Peek(), Authenticate: auth.Peek(), Endpoint: network.ProxyEndpoint{Scheme: protocol.Peek(), Host: strings.ToLower(strings.TrimSpace(host.Peek())), Port: strings.TrimSpace(port.Peek())}}
+	}
+	run := func(test, clear bool, done func(string)) {
+		settings := draft()
+		var login network.ProxyLogin
+		if clear {
+			settings = app.ProxySettings{}
+		} else if settings.Authenticate {
+			login = network.ProxyLogin{Username: user.Peek(), Password: password.Peek()}
+		}
+		busy.Set(true)
+		v.work(func() {
+			var err error
+			if test {
+				err = v.app.TestProxy(v.ctx, settings, login)
+			} else {
+				err = v.app.SaveProxy(v.ctx, settings, login)
+			}
+			saved, unavailable := v.app.ProxySettings()
+			v.post(func() {
+				busy.Set(false)
+				if !test && (err == nil || saved != v.proxy.Peek()) {
+					wasActive := v.proxy.Peek().Enabled
+					v.proxy.Set(saved)
+					v.proxyUnavailable.Set(unavailable)
+					v.mapping.Set(!saved.Enabled && v.prefs.Peek().Mapping)
+					if wasActive || saved.Enabled {
+						v.localIPs.Set(nil)
+						v.localResults.Set(nil)
+						v.clearChecks(nil)
+					}
+					restore()
+					open.Set(false)
+				}
+				if err != nil {
+					v.alert(errorText(v.language.Peek(), err, false))
+				} else if test {
+					done(keyProxyPassed)
+				}
+			})
+		})
+	}
+	v.preferenceRow(keyProxy, v.proxyName, func() {
+		ui.Button(func() string {
+			if open.Get() {
+				return v.tr(keyCancel)()
+			}
+			return v.tr(keyProxyConfigure)()
+		}).Style(settingsAction).Disabled(busy).OnClick(func() {
+			restore()
+			open.Set(!open.Peek())
+		})
+	})
+	disclosure(open.Get, s.Gap(dip0), func() {
+		ui.Column().Style(s.Padding(dip0, dip16, dip14), s.Gap(dip10), s.Width(s.Fill)).Disabled(busy).Children(func() {
+			line(func() {
+				choiceSelect(v, protocol, []network.ProxyScheme{network.ProxyHTTP, network.ProxyHTTPS, network.ProxySOCKS5}, keyProxyScheme, func(p network.ProxyScheme) string { return strings.ToUpper(string(p)) }).Style(s.Background(insetColor))
+				ui.TextInput(host).Label(v.tr(keyProxyHost)).Placeholder(v.tr(keyProxyHost)).Style(searchStyle, flexible).OnChange(func() {
+					value := host.Peek()
+					if !strings.Contains(value, network.ProxyDelimiter) {
+						return
+					}
+					ep, err := network.ParseProxy(value)
+					if err != nil {
+						host.Set(emptyString)
+						v.alert(v.tr(keyProxyAddress)())
+						return
+					}
+					protocol.Set(ep.Scheme)
+					host.Set(ep.Host)
+					port.Set(ep.Port)
+				})
+				ui.TextInput(port).Placeholder(v.tr(keyProxyPort)).Label(v.tr(keyProxyPort)).Style(searchStyle, s.Width(dip88))
+			})
+			line(func() {
+				toggle := func(on *ui.Signal[bool], key string) {
+					ui.SwitchBase(on).Label(v.tr(key)).Style(s.Align(s.Center), s.Gap(dip6), s.Cursor(s.CursorPointer)).Children(func() {
+						drawSwitch(ui.Box().IgnoreInput(true), on, pair(hex0E7951, hex18835E), pair(hexDFE2EC, hex51596E), white)
+						ui.Text(v.tr(key)).Style(s.FontSize(fontSize13))
+					})
+				}
+				toggle(enabled, keyProxyEnable)
+				toggle(auth, keyProxyLogin)
+			})
+			disclosure(auth.Get, s.Gap(dip0), func() {
+				line(func() {
+					placeholder := func(key string) func() string {
+						return func() string {
+							p := v.proxy.Get()
+							if key == keyProxyPassword && p.Authenticate && !v.proxyUnavailable.Get() && p.Endpoint.Host == host.Get() && p.Endpoint.Port == port.Get() && p.Endpoint.Scheme == protocol.Get() && user.Get() == emptyString && password.Get() == emptyString {
+								return v.tr(keyProxySavedLogin)()
+							}
+							return v.tr(key)()
+						}
+					}
+					ui.TextInput(user).Placeholder(placeholder(keyProxyUser)).Label(v.tr(keyProxyUser)).Style(searchStyle, flexible)
+					ui.TextInput(password).Password(true).Placeholder(placeholder(keyProxyPassword)).Label(v.tr(keyProxyPassword)).Style(searchStyle, flexible)
+				})
+			})
+			line(func() {
+				ui.Show(func() bool { return v.proxy.Get().Endpoint.Host != emptyString }, func() { v.ioButton(v.tr(keyProxyClear), func() { run(false, true, nil) }).Style(settingsAction) })
+				space()
+				v.feedbackButton(v.tr(keyProxyTest), func(done func(string)) { run(true, false, done) }).Style(settingsAction)
+				v.ioButton(v.tr(keyProxySave), func() { run(false, false, nil) }).Style(primaryStyle, s.Height(dip32), s.FontSize(fontSize13))
+			})
+		})
+	})
+}

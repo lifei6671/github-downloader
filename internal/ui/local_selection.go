@@ -68,9 +68,12 @@ func (v *desktopShell) localSelectionCard() {
 		line(func() {
 			ui.Text(v.tr(keyLocalSelect)).Style(headingStyle, s.TextColor(white), flexible)
 			ui.Text(v.tr(keyShortMapping)).Style(s.FontSize(fontSize12), s.TextColor(white))
-			ui.Switch(v.mapping, emptyString).Label(v.tr(keyMappingToggle)).Disabled(v.saving).DimDisabled(false).OnChange(func() { v.setMapping(v.mapping.Peek()) })
+			ui.Switch(v.mapping, emptyString).Label(v.tr(keyMappingToggle)).Disabled(v.mappingDisabled).DimDisabled(false).OnChange(func() { v.setMapping(v.mapping.Peek()) })
 		})
 		ui.Text(func() string {
+			if v.proxyActive() {
+				return v.tr(keyProxyActive)()
+			}
 			if !v.mapping.Get() {
 				return v.tr(keyLocalDisabled)()
 			}

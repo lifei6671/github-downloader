@@ -37,6 +37,7 @@ type Observation struct {
 
 // Service shares official connections and a short-lived failure cache.
 type Service struct {
+	proxy          *proxyExit
 	dns            dnsCache
 	local          localSelection
 	budget         requestBudget
@@ -143,6 +144,7 @@ func ValidateURL(u *url.URL) error {
 
 func (s *Service) Close() {
 	s.dns.close()
+	s.proxyExit().closeIdle()
 	s.flushLocal()
 	s.transport.CloseIdleConnections()
 	s.relayTransport.CloseIdleConnections()
@@ -195,12 +197,12 @@ func (s *Service) record(o Observation) {
 
 // IsOfficialRequest excludes redirect hops, individual dials and DNS comparison probes.
 func (o Observation) IsOfficialRequest() bool {
-	return o.Route == sourceLocalPreference || o.Route == sourceOfficialMapping || o.Route == sourceSystemDNS
+	return o.Route == proxyRoute || o.Route == sourceLocalPreference || o.Route == sourceOfficialMapping || o.Route == sourceSystemDNS
 }
 
 func (s *Service) candidates(host string) []string {
 	s.mu.Lock()
-	systemDNS := s.SystemDNS
+	systemDNS := s.SystemDNS || s.proxy != nil
 	s.mu.Unlock()
 	if systemDNS || s.Hosts == nil {
 		return nil
@@ -238,6 +240,9 @@ func (s *Service) allowTUN(host string) bool {
 var errNoUsableDNSCandidates = errors.New(errMsgNoUsableDNSCandidates)
 
 func (s *Service) connectProbe(ctx context.Context, network, address string, secure bool, probe *endpointProbe) (net.Conn, error) {
+	if s.ProxyEnabled() {
+		return nil, ErrProxyActive
+	}
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
@@ -452,7 +457,10 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	client := *s.client
 	path, _ := req.Context().Value(assetRouteKey{}).(assetPath)
 	// Keep a pooled connection from another path from defeating a new order.
-	if (probe != nil || path.route != emptyString) && client.Transport == s.transport {
+	exit := s.proxyExit()
+	if exit != nil {
+		client.Transport = exit.official
+	} else if (probe != nil || path.route != emptyString) && client.Transport == s.transport {
 		isolated := s.transport.Clone()
 		isolated.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 			if path.route != emptyString {
@@ -476,11 +484,17 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	for attempt := firstIndex; attempt < requestAttempts; attempt++ {
 		start := time.Now()
 		o := Observation{Diagnostic: probe != nil, Host: req.URL.Hostname(), Route: sourceSystemDNS}
+		if exit != nil {
+			o.Route = proxyRoute
+		}
 		var observationMu sync.Mutex
 		var written time.Time
 		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
 			observationMu.Lock()
 			defer observationMu.Unlock()
+			if exit != nil {
+				return
+			}
 			host, _, splitErr := net.SplitHostPort(info.Conn.RemoteAddr().String())
 			if splitErr != nil {
 				o.Error = codeInvalidRemoteAddress
@@ -517,6 +531,9 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 			}
 		}}
 		copy := req.Clone(httptrace.WithClientTrace(ctx, trace))
+		if exit != nil {
+			copy.Host = copy.URL.Host
+		}
 		for name := range copy.Header {
 			if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, headerProxyAuthorization) {
 				delete(copy.Header, name)
@@ -527,7 +544,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 		res, err := client.Do(copy)
 		observationMu.Lock()
 		o.Duration = time.Since(start)
-		if probe != nil && probe.direct {
+		if exit == nil && probe != nil && probe.direct {
 			o.Route = diagnosticBaselineKey
 		}
 		if err != nil {

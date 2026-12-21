@@ -256,6 +256,10 @@ func (v *desktopShell) checkRelaysButton() {
 				// Individual failures are displayed per endpoint.
 				if err := v.app.Network.ProbeRelay(v.ctx, choice.ID); err != nil {
 					v.app.RecordEvent(eventProbeRelay, err)
+					if network.IsProxyFailure(err) {
+						v.post(func() { v.alert(errorText(v.language.Peek(), err, false)) })
+						break
+					}
 				}
 			}
 			items := v.app.Network.RelayStatuses()

@@ -143,6 +143,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	observations := ui.NewSignalFunc(a.Network.LatencyObservations(), nil)
 	checks := ui.NewSignalFunc(initialChecks, nil)
 	checking := ui.NewSignal(false)
+	proxy, unavailable := a.ProxySettings()
 	mapping := ui.NewSignal(a.Network.MappingEnabled())
 	fallback := ui.NewSignal(a.Network.FallbackEnabled())
 	relays := ui.NewSignalFunc(a.Network.RelayStatuses(), nil)
@@ -350,7 +351,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		release: release, tasks: tasks, light: light, dark: dark,
 		query: func() { query(false) }, requery: func() { query(true) }, download: download, refresh: refresh, resume: startTask,
 		downloadBatch: downloadBatch, restartDownload: func(id string) { launch(id, true) },
-		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, check: v.runChecks,
+		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, proxy: ui.NewSignal(proxy), proxyUnavailable: ui.NewSignal(unavailable), check: v.runChecks,
 
 		fallback: fallback, setFallback: func(enabled bool) {
 			v.fallbackBusy.Set(true)

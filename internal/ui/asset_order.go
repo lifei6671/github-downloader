@@ -360,7 +360,18 @@ func (v *desktopShell) routeBadge(role func() string) {
 
 func (v *desktopShell) downloadPath() string {
 	var names []string
-	for _, route := range v.prefs.Get().AssetOrder {
+	order := v.prefs.Get().AssetOrder
+	if v.proxyActive() {
+		for _, route := range order.ProxyRoutes() {
+			if route == network.OfficialProxy {
+				names = append(names, v.tr(keyProxyOfficial)())
+			} else if v.routeEnabled(route) {
+				names = append(names, v.tr(keyProxyRelay)())
+			}
+		}
+		return strings.Join(names, arrowSeparator)
+	}
+	for _, route := range order {
 		if v.routeEnabled(route) {
 			names = append(names, v.tr(routeKey(route))())
 		}
@@ -369,6 +380,15 @@ func (v *desktopShell) downloadPath() string {
 }
 
 func (v *desktopShell) orderSettings() {
+	ui.Show(v.proxyActive, func() {
+		ui.Row().Style(panelStyle, preferenceStyle).Children(func() {
+			ui.Text(v.tr(keyRouteOrder)).Style(headingStyle)
+			ui.Text(v.downloadPath).Style(labelStyle, flexible)
+		})
+	})
+	ui.Show(func() bool { return !v.proxyActive() }, v.directOrderSettings)
+}
+func (v *desktopShell) directOrderSettings() {
 	ui.Column().Style(panelStyle, s.Padding(dip12, dip16), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
 		line(func() {
 			ui.Text(v.tr(keyRouteOrder)).Style(headingStyle)
