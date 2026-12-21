@@ -256,11 +256,11 @@ func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
-func (p *AccountTransport) outbound() http.RoundTripper {
+func (p *AccountTransport) outbound(req *http.Request) (*http.Response, error) {
 	if exit := p.service.proxyExit(); exit != nil {
-		return exit.transport(p.service, p.transport)
+		return exit.transport(p.service, p.transport).RoundTrip(req)
 	}
-	return p.transport
+	return p.transport.RoundTrip(req)
 }
 
 // TestProxy uses an isolated resolver and pool. No redirects, credentials

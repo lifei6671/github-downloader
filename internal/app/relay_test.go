@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	testRelayURL        = "https://mirror.example.org/get?src={url}"
+	testRelayURL        = "https://mirror.example.org/get/?src={url}"
 	testRelayName       = "Mirror"
 	testRelaySettings   = "Relays"
 	testRelayOrder      = "AssetOrder"
@@ -49,6 +49,10 @@ func TestCustomRelayPreferences(t *testing.T) {
 	p.Directory = dir
 	if err = a.Save(ctx, p); err != nil {
 		t.Fatal(err)
+	}
+	p.PauseSubscriptions = false
+	if err = a.Save(ctx, p); err != nil || a.Network.RelayStatuses()[firstIndex].RelaySource.Endpoint != ep {
+		t.Fatal(msgRelayPreferences, err)
 	}
 	p.Relays[firstIndex].Enabled = true
 	canceled, cancel := context.WithCancel(ctx)

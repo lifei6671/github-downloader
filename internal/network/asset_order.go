@@ -61,15 +61,17 @@ type setupKey struct{}
 // net/http may finish an outstanding dial after RoundTrip returns.
 // Synchronize the shared clock with those dial callbacks.
 type assetSetup struct {
-	mu        sync.Mutex
-	ctx       context.Context
-	dnsLeft   time.Duration
-	queries   map[string]*dnsQuery
-	timer     *time.Timer
-	deadline  time.Time
-	retried   bool
-	attempted bool
-	onSwitch  func()
+	mu          sync.Mutex
+	ctx         context.Context
+	dnsLeft     time.Duration
+	queries     map[string]*dnsQuery
+	failedDials map[string]bool
+	timer       *time.Timer
+	deadline    time.Time
+	retried     bool
+	attempted   bool
+	viaProxy    bool
+	onSwitch    func()
 }
 
 // ErrNoRange signals that a resume request received a whole file instead.
@@ -115,6 +117,17 @@ func pauseAssetSetup(ctx context.Context) func() {
 	}
 }
 
+// A candidate timeout only rules out this address for the current asset open.
+// A successful connection can still be reused for redirects and HTTP retries.
+func (a *assetSetup) dialFailed(host, ip string) bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.failedDials[host+slash+ip]
+}
+
 func (a *assetSetup) dialContext(ctx context.Context, more bool) (context.Context, context.CancelFunc) {
 	if a == nil || !more {
 		return ctx, func() {}
@@ -152,13 +165,19 @@ func (p assetPath) routeFor(host string) AssetRoute {
 	return emptyString
 }
 
-// AssetResponseRoute distinguishes the two official paths on stream errors.
+// AssetResponseRoute reports the official path used before a stream error.
 // Source IDs used by the download history remain unchanged.
 func AssetResponseRoute(res *http.Response) AssetRoute {
 	if res.Request == nil {
 		return emptyString
 	}
-	path, _ := res.Request.Context().Value(assetRouteKey{}).(assetPath)
+	ctx := res.Request.Context()
+	path, ok := ctx.Value(assetRouteKey{}).(assetPath)
+	if ok {
+		if setup, _ := ctx.Value(setupKey{}).(*assetSetup); setup != nil && setup.viaProxy {
+			return OfficialProxy
+		}
+	}
 	return path.route
 }
 
@@ -193,7 +212,7 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	}
 	ctx, cancel := context.WithCancel(req.Context())
 	setup := &assetSetup{
-		ctx: ctx, dnsLeft: resolverTimeout, queries: make(map[string]*dnsQuery),
+		ctx: ctx, dnsLeft: resolverTimeout, queries: make(map[string]*dnsQuery), failedDials: make(map[string]bool),
 		deadline: time.Now().Add(assetRequestTimeout), timer: time.AfterFunc(assetRequestTimeout, cancel),
 		onSwitch: policy.OnSwitch,
 	}
@@ -235,10 +254,10 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		order = s.AssetOrder()
 	}
 	eligible := !policy.OfficialOnly && s.hasEnabledRelay() && relayEligible(req, policy.SHA256)
+	// Keep the direct order until a slot is acquired. A proxy, when used,
+	// consumes both official positions in a single attempt.
 	routes := order[:]
-	if s.ProxyEnabled() {
-		routes = order.ProxyRoutes()
-	}
+	officialExhausted := false
 	if policy.AfterBodyFailure {
 		failed := policy.FailedRoute
 		if IsRelay(policy.FailedSource) {
@@ -250,7 +269,17 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			}
 			s.mu.Unlock()
 			// Resume at the same group, skipping the failed endpoint.
-			routes = routes[slices.Index(routes, ThirdParty):]
+			i := slices.Index(routes, ThirdParty)
+			officialExhausted = i > firstIndex && s.ProxyEnabled()
+			routes = routes[i:]
+		} else if failed == OfficialProxy {
+			// Never replay an earlier relay. Without a later eligible relay,
+			// retry the official group with its full direct order if the proxy is disabled.
+			if order[firstIndex] == ThirdParty {
+				routes = routes[indexStep:]
+			} else if eligible && s.ProxyEnabled() {
+				routes = []AssetRoute{ThirdParty}
+			}
 		} else if i := slices.Index(routes, failed); i >= firstIndex {
 			// An empty tail retries the last official route without wrapping.
 			routes = routes[i+indexStep:]
@@ -260,7 +289,6 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		}
 	}
 	var lastErr error
-	officialExhausted := false
 	source := sourceOfficial
 	for i, route := range routes {
 		if err := req.Context().Err(); err != nil {
@@ -284,7 +312,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			source, lastErr = id, err
 			continue
 		}
-		if officialExhausted || route == PreferredIP && len(s.candidates(req.URL.Hostname())) == emptyCount {
+		if officialExhausted || route == PreferredIP && !s.ProxyEnabled() && len(s.candidates(req.URL.Hostname())) == emptyCount {
 			continue
 		}
 		source = sourceOfficial
@@ -292,6 +320,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		attempt := officialReq.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path))
 		setup.attempting()
 		res, err := s.do(attempt, nil)
+		officialExhausted = setup.viaProxy
 		if errors.Is(err, ErrBudget) || IsProxyFailure(err) {
 			return nil, source, err
 		}

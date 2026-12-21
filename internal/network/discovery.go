@@ -133,7 +133,7 @@ func (r *RegistryReader) Discover(ctx context.Context, kind DiscoveryResource, k
 		req.Header.Set(headerAuthorization, bearerPrefix+r.token)
 	}
 	p := r.transport
-	res, e := (budgetTransport{&p.service.budget, p.outbound()}).RoundTrip(req)
+	res, e := (budgetTransport{&p.service.budget, roundTripFunc(p.outbound)}).RoundTrip(req)
 	if e != nil {
 		cancel()
 		if method == http.MethodGet {

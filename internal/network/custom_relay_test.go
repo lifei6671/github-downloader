@@ -24,6 +24,8 @@ const (
 	mirrorPrefix      = mirrorBase + "/gh/"
 	mirrorPath        = mirrorPrefix + pathToken
 	mirrorQuery       = mirrorBase + "/fetch?target={url}"
+	mirrorQuerySlash  = mirrorBase + "/fetch/?target={url}"
+	mirrorFetchPath   = "/fetch/"
 	mirrorCanonical   = "https://MIRROR.example.org:443/gh"
 	mirrorAsset       = "https://github.com/a/b/releases/download/v1/中文%20file%2B1.zip"
 	mirrorTargetKey   = "target"
@@ -57,6 +59,26 @@ func mirrorChoices(items ...RelayChoice) []RelayChoice {
 		builtin[i].Enabled = false
 	}
 	return append(builtin, items...)
+}
+
+func TestCustomRelayStoredEndpoint(t *testing.T) {
+	s := isolatedDNS(t)
+	c := customChoice(t, mirrorQuerySlash)
+	if err := ValidateRelays(mirrorChoices(c, customChoice(t, mirrorQuery))); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []func(*RelayEndpoint){
+		func(ep *RelayEndpoint) { ep.Host = proxyLoopback },
+		func(ep *RelayEndpoint) { ep.Prefix = slash + parentDir + slash },
+		func(ep *RelayEndpoint) { ep.Query = emptyString },
+		func(ep *RelayEndpoint) { ep.Format = RelayPath },
+	} {
+		bad := c
+		field(&bad.Endpoint)
+		if !errors.Is(ValidateRelays(mirrorChoices(bad)), ErrRelayAddress) || !errors.Is(s.ProbeRelayDraft(t.Context(), bad.Endpoint), ErrRelayAddress) {
+			t.Fatal(mirrorMismatch, bad)
+		}
+	}
 }
 
 func TestCustomRelayTemplate(t *testing.T) {
@@ -108,7 +130,7 @@ func TestCustomRelayRequests(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
-	for _, raw := range []string{mirrorCanonical, mirrorPath, mirrorQuery} {
+	for _, raw := range []string{mirrorCanonical, mirrorPath, mirrorQuery, mirrorQuerySlash} {
 		c := customChoice(t, raw)
 		s.SetRelayChoices(mirrorChoices(c))
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, mirrorAsset, nil)
@@ -133,7 +155,10 @@ func TestCustomRelayRequests(t *testing.T) {
 			t.Fatal(mirrorLeaked)
 		}
 		switch raw {
-		case mirrorQuery:
+		case mirrorQuery, mirrorQuerySlash:
+			if raw == mirrorQuerySlash && r.URL.Path != mirrorFetchPath {
+				t.Fatal(r.RequestURI)
+			}
 			if r.URL.Query().Get(mirrorTargetKey) != req.URL.String() {
 				t.Fatal(r.RequestURI)
 			}

@@ -321,6 +321,11 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 				c = conn
 			}
 		}
+		if err != nil && setup != nil && !custom && !relayHost(host) {
+			setup.mu.Lock()
+			setup.failedDials[host+slash+ip] = true
+			setup.mu.Unlock()
+		}
 		if err != nil && probe == nil && attempt.Err() == nil && (setup == nil || setup.ctx.Err() == nil) {
 			if !tun && !custom && !relayHost(host) {
 				retryable := tcpFailed || errors.Is(err, context.DeadlineExceeded)
@@ -343,7 +348,11 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	path, _ := ctx.Value(assetRouteKey{}).(assetPath)
 	entryRoute := path.routeFor(host)
 	if !custom && entryRoute != SystemDNS && (probe == nil || !probe.direct) {
-		candidates = s.candidates(host)
+		candidates = slices.DeleteFunc(s.candidates(host), func(ip string) bool { return setup.dialFailed(host, ip) })
+	}
+	untried := func(addr netip.Addr) bool {
+		ip := addr.String()
+		return !slices.Contains(candidates, ip) && !setup.dialFailed(host, ip) && (probe == nil || !probe.attempted[ip])
 	}
 	for i, ip := range candidates {
 		route := sourceOfficialMapping
@@ -352,7 +361,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		}
 		more := i+indexStep < len(candidates)
 		if !more && setup != nil && (entryRoute != PreferredIP || slices.Contains(path.remaining, SystemDNS)) {
-			more = slices.ContainsFunc(s.systemCandidates(host, s.dns.cached(host)), func(addr netip.Addr) bool { return !slices.Contains(candidates, addr.String()) })
+			more = slices.ContainsFunc(s.systemCandidates(host, s.dns.cached(host)), untried)
 		}
 		if c, err := try(ip, route, more || s.readyRelay(path)); err == nil {
 			return c, nil
@@ -394,18 +403,17 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		return nil, fmt.Errorf(errMsgDNS, host, err)
 	}
 	last := errNoUsableDNSCandidates
-	remaining := s.systemCandidates(host, ips)
 	for {
+		remaining := slices.DeleteFunc(s.systemCandidates(host, ips), func(ip netip.Addr) bool { return !untried(ip) })
 		for i, ip := range remaining {
-			if slices.Contains(candidates, ip.String()) || probe != nil && probe.attempted[ip.String()] {
-				continue
-			}
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			more := i+indexStep < len(remaining)
 			if !more && setup != nil && slices.Contains(path.remaining, PreferredIP) {
-				more = len(s.candidates(path.entryHost)) > emptyCount
+				more = slices.ContainsFunc(s.candidates(path.entryHost), func(next string) bool {
+					return (host != path.entryHost || next != ip.String()) && !setup.dialFailed(path.entryHost, next)
+				})
 			}
 			candidates = append(candidates, ip.String())
 			c, err := try(ip.String(), sourceSystemDNS, more || s.readyRelay(path))
@@ -428,7 +436,6 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		if err != nil {
 			break
 		}
-		remaining = s.systemCandidates(host, ips)
 	}
 	return nil, last
 }
@@ -460,10 +467,8 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	client := *s.client
 	path, _ := req.Context().Value(assetRouteKey{}).(assetPath)
 	// Keep a pooled connection from another path from defeating a new order.
-	exit := s.proxyExit()
-	if exit != nil {
-		client.Transport = exit.official
-	} else if (probe != nil || path.route != emptyString) && client.Transport == s.transport {
+	direct := client.Transport
+	if (probe != nil || path.route != emptyString) && direct == s.transport {
 		isolated := s.transport.Clone()
 		isolated.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 			if path.route != emptyString {
@@ -472,9 +477,8 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 			return s.connectProbe(ctx, network, address, true, probe)
 		}
 		defer isolated.CloseIdleConnections()
-		client.Transport = isolated
+		direct = isolated
 	}
-	client.Transport = budgetTransport{&s.budget, client.Transport}
 	if req.Context().Value(firstHopKey{}) != nil {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
@@ -487,15 +491,26 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	for attempt := firstIndex; attempt < requestAttempts; attempt++ {
 		start := time.Now()
 		o := Observation{Diagnostic: probe != nil, Host: req.URL.Hostname(), Route: sourceSystemDNS}
-		if exit != nil {
-			o.Route = proxyRoute
-		}
 		var observationMu sync.Mutex
+		// Select the exit after acquiring a slot, including on redirects and retries.
+		client.Transport = budgetTransport{&s.budget, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			exit := s.proxyExit()
+			observationMu.Lock()
+			o.Host, o.IP, o.Route = r.URL.Hostname(), emptyString, sourceSystemDNS
+			if exit != nil {
+				o.Route = proxyRoute
+			}
+			observationMu.Unlock()
+			if exit != nil {
+				return exit.official.RoundTrip(r)
+			}
+			return direct.RoundTrip(r)
+		})}
 		var written time.Time
 		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
 			observationMu.Lock()
 			defer observationMu.Unlock()
-			if exit != nil {
+			if o.Route == proxyRoute {
 				return
 			}
 			host, _, splitErr := net.SplitHostPort(info.Conn.RemoteAddr().String())
@@ -534,9 +549,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 			}
 		}}
 		copy := req.Clone(httptrace.WithClientTrace(ctx, trace))
-		if exit != nil {
-			copy.Host = copy.URL.Host
-		}
+		copy.Host = copy.URL.Host
 		for name := range copy.Header {
 			if strings.EqualFold(name, headerAuthorization) || strings.EqualFold(name, headerCookie) || strings.EqualFold(name, headerProxyAuthorization) {
 				delete(copy.Header, name)
@@ -547,7 +560,10 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 		res, err := client.Do(copy)
 		observationMu.Lock()
 		o.Duration = time.Since(start)
-		if exit == nil && probe != nil && probe.direct {
+		if setup != nil {
+			setup.viaProxy = o.Route == proxyRoute
+		}
+		if o.Route != proxyRoute && probe != nil && probe.direct {
 			o.Route = diagnosticBaselineKey
 		}
 		if err != nil {

@@ -334,9 +334,6 @@ var errRelayBusy = errors.New(errMsgAttachmentFallbackBusy)
 var errNoAvailableRelay = errors.New(errMsgNoAvailableAttachmentFallback)
 
 type customRelayHostKey struct{}
-type relaySend func(*http.Request) (*http.Response, error)
-
-func (send relaySend) RoundTrip(r *http.Request) (*http.Response, error) { return send(r) }
 
 func (s *Service) requestRelay(req *http.Request, source RelaySource, state *relayState, probe bool, validatorSource string) (*http.Response, error) {
 	if probe {
@@ -400,9 +397,6 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 	proxyReq.Header.Set(headerUserAgent, userAgent)
 	start := time.Now()
 	client := *s.relayClient
-	if p := s.proxyExit(); p != nil {
-		client.Transport = p.relay
-	}
 	if custom {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New(errMsgRelayRedirectRefused) }
 		// Never reuse a built-in transport's TUN connection for a custom URL.
@@ -413,9 +407,12 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 		}
 	}
 	transport := client.Transport
-	client.Transport = budgetTransport{&s.budget, relaySend(func(r *http.Request) (*http.Response, error) {
+	client.Transport = budgetTransport{&s.budget, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if !allowed() {
 			return nil, errNoAvailableRelay
+		}
+		if p := s.proxyExit(); p != nil {
+			return p.relay.RoundTrip(r)
 		}
 		return transport.RoundTrip(r)
 	})}
@@ -498,7 +495,7 @@ func (s *Service) ProbeRelay(ctx context.Context, id string) error {
 
 // ProbeRelayDraft shares the operator limit but never enters the saved list.
 func (s *Service) ProbeRelayDraft(ctx context.Context, ep RelayEndpoint) error {
-	if parsed, err := ParseRelayEndpoint(ep.Template(), ep.Format); err != nil || parsed != ep {
+	if !ep.valid() {
 		return ErrRelayAddress
 	}
 	src := (RelayChoice{ID: customRelayPrefix, Endpoint: ep}).Source()

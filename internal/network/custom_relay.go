@@ -50,16 +50,12 @@ func ParseRelayEndpoint(raw string, format RelayFormat) (RelayEndpoint, error) {
 	if err != nil || u.Scheme != httpsScheme || u.User != nil || u.ForceQuery || strings.Contains(raw, fragmentMarker) || u.Port() != emptyString && u.Port() != httpsPort || strings.HasSuffix(u.Host, colon) {
 		return RelayEndpoint{}, ErrRelayAddress
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), dot))
-	if _, err := netip.ParseAddr(host); err == nil || !strings.Contains(host, dot) || !domainPattern.MatchString(host) {
-		return RelayEndpoint{}, ErrRelayAddress
-	}
-	ep := RelayEndpoint{Host: host, Format: format}
+	ep := RelayEndpoint{Host: u.Hostname(), Format: format}
 	prefix := u.Path
 	switch {
 	case u.RawQuery != emptyString:
 		key, value, ok := strings.Cut(u.RawQuery, equalsSign)
-		if !ok || value != urlToken || !ValidRelayQueryKey(key) {
+		if !ok || value != urlToken {
 			return RelayEndpoint{}, ErrRelayAddress
 		}
 		ep.Format, ep.Query = RelayQuery, key
@@ -71,7 +67,21 @@ func ParseRelayEndpoint(raw string, format RelayFormat) (RelayEndpoint, error) {
 		prefix = strings.TrimSuffix(prefix, urlToken)
 	case format == RelayQuery:
 		ep.Query = DefaultRelayQueryKey
-	case format != RelayURL && format != RelayPath:
+	}
+	return ep.normalized(prefix)
+}
+
+// Both pasted templates and stored settings use the same canonical fields.
+func (ep RelayEndpoint) normalized(prefix string) (RelayEndpoint, error) {
+	ep.Host = strings.ToLower(strings.TrimSuffix(ep.Host, dot))
+	if _, err := netip.ParseAddr(ep.Host); err == nil || !strings.Contains(ep.Host, dot) || !domainPattern.MatchString(ep.Host) {
+		return RelayEndpoint{}, ErrRelayAddress
+	}
+	if ep.Format == RelayQuery {
+		if !ValidRelayQueryKey(ep.Query) {
+			return RelayEndpoint{}, ErrRelayAddress
+		}
+	} else if ep.Query != emptyString || ep.Format != RelayURL && ep.Format != RelayPath {
 		return RelayEndpoint{}, ErrRelayAddress
 	}
 	if strings.ContainsAny(prefix, relayBraces+invalidPathChars) {
@@ -82,8 +92,9 @@ func ParseRelayEndpoint(raw string, format RelayFormat) (RelayEndpoint, error) {
 			return RelayEndpoint{}, ErrRelayAddress
 		}
 	}
+	trailingSlash := ep.Format != RelayQuery || strings.HasSuffix(prefix, slash)
 	prefix = path.Clean(slash + prefix)
-	if ep.Format != RelayQuery && prefix != slash {
+	if trailingSlash && prefix != slash {
 		prefix += slash
 	}
 	ep.Prefix = (&url.URL{Path: prefix}).EscapedPath()
@@ -91,16 +102,14 @@ func ParseRelayEndpoint(raw string, format RelayFormat) (RelayEndpoint, error) {
 }
 
 func (e RelayEndpoint) Base() string { return httpsPrefix + e.Host + e.Prefix }
-func (e RelayEndpoint) Template() string {
-	base := e.Base()
-	switch e.Format {
-	case RelayQuery:
-		return base + queryStart + e.Query + equalsSign + urlToken
-	case RelayPath:
-		return base + pathToken
-	default:
-		return base + urlToken
+
+func (e RelayEndpoint) valid() bool {
+	prefix, err := url.PathUnescape(e.Prefix)
+	if err != nil {
+		return false
 	}
+	normalized, err := e.normalized(prefix)
+	return err == nil && normalized == e
 }
 
 func (e RelayEndpoint) target(original *url.URL) string {
@@ -181,7 +190,7 @@ func ValidateRelays(choices []RelayChoice) error {
 			if strings.TrimSpace(c.Name) == emptyString {
 				return ErrRelayName
 			}
-			if parsed, err := ParseRelayEndpoint(ep.Template(), ep.Format); err != nil || parsed != ep {
+			if !ep.valid() {
 				return ErrRelayAddress
 			}
 		} else {

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -42,6 +43,144 @@ const (
 	socksPortSize          = 2
 	socksRefused           = 2
 )
+
+func TestProxyChangeWhileQueued(t *testing.T) {
+	for _, kind := range []string{sourceOfficial, sourceThirdParty, apiHost} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := isolatedDNS(t)
+				s.SetProxy(ProxyEndpoint{ProxyHTTP, proxyLoopback, proxyTestPort}, ProxyLogin{}, false)
+				s.SetFallbackEnabled(true)
+				for range cap(s.budget.global) {
+					s.budget.global <- struct{}{}
+				}
+				var calls []string
+				s.dialSocket = func(_ context.Context, _, addr string) (net.Conn, error) {
+					calls = append(calls, addr)
+					return nil, errors.New(testOffline)
+				}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, signalBuffer)
+				go func() {
+					if kind == apiHost {
+						_, _, err := s.NewAccountTransport().User(t.Context(), testListCredential)
+						done <- err
+						return
+					}
+					policy := AssetPolicy{SHA256: testSHA}
+					if kind == sourceThirdParty {
+						policy.Order = AssetOrder{ThirdParty, SystemDNS, PreferredIP}
+					}
+					res, _, err := s.DoAsset(req, policy)
+					if res != nil {
+						res.Body.Close()
+					}
+					done <- err
+				}()
+				synctest.Wait()
+				next := ProxyEndpoint{ProxyHTTP, proxyLoopback, httpsPort}
+				s.SetProxy(next, ProxyLogin{}, false)
+				<-s.budget.global
+				err = <-done
+				synctest.Wait()
+				if err == nil || !slices.Equal(calls, []string{net.JoinHostPort(next.Host, next.Port)}) {
+					t.Fatal(msgProxyRoute, calls, err)
+				}
+			})
+		})
+	}
+}
+
+func TestProxyToggleWhileQueued(t *testing.T) {
+	for _, want := range []AssetRoute{SystemDNS, OfficialProxy} {
+		t.Run(string(want), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := isolatedDNS(t)
+				ep := ProxyEndpoint{ProxyHTTP, proxyLoopback, proxyTestPort}
+				if want == SystemDNS {
+					s.SetProxy(ep, ProxyLogin{}, false)
+				}
+				for range cap(s.budget.global) {
+					s.budget.global <- struct{}{}
+				}
+				var used AssetRoute
+				respond := func(route AssetRoute) roundTripFunc {
+					return func(r *http.Request) (*http.Response, error) {
+						used = route
+						return budgetResponse(r, http.StatusOK), nil
+					}
+				}
+				s.client.Transport = respond(SystemDNS)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var res *http.Response
+				go func() {
+					res, _, err = s.DoAsset(req, AssetPolicy{Order: AssetOrder{SystemDNS, ThirdParty, PreferredIP}})
+				}()
+				synctest.Wait()
+				if want == OfficialProxy {
+					s.SetProxy(ep, ProxyLogin{}, false)
+					s.proxyExit().official.RegisterProtocol(httpsScheme, respond(OfficialProxy))
+				} else {
+					s.SetProxy(ProxyEndpoint{}, ProxyLogin{}, false)
+				}
+				<-s.budget.global
+				synctest.Wait()
+				if err != nil || res == nil {
+					t.Fatal(msgProxyRoute, err)
+				}
+				defer res.Body.Close()
+				if used != want || AssetResponseRoute(res) != want {
+					t.Fatal(msgProxyRoute, want, used, AssetResponseRoute(res))
+				}
+			})
+		})
+	}
+}
+
+func TestProxyResumeDisabledWhileQueued(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := isolatedDNS(t)
+		s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr(test8888)}, nil
+		}
+		var calls []string
+		s.dialSocket = func(_ context.Context, _, addr string) (net.Conn, error) {
+			calls = append(calls, addr)
+			return nil, errors.New(testOffline)
+		}
+		s.SetProxy(ProxyEndpoint{ProxyHTTP, proxyLoopback, proxyTestPort}, ProxyLogin{}, false)
+		for range cap(s.budget.global) {
+			s.budget.global <- struct{}{}
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(headerRange, testBytes3)
+		done := make(chan error, signalBuffer)
+		go func() {
+			res, _, err := s.DoAsset(req, AssetPolicy{AfterBodyFailure: true, FailedSource: sourceOfficial, FailedRoute: OfficialProxy})
+			if res != nil {
+				res.Body.Close()
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		s.SetProxy(ProxyEndpoint{}, ProxyLogin{}, false)
+		<-s.budget.global
+		err = <-done
+		synctest.Wait()
+		if err == nil || !slices.Equal(calls, []string{test8888443}) {
+			t.Fatal(msgProxyRoute, calls, err)
+		}
+	})
+}
 
 func TestProxyValidation(t *testing.T) {
 	for _, raw := range []string{proxyTestBadUser, proxyTestBadPath, proxyTestBadQuery, proxyTestBadPort, proxyTestBadScheme} {

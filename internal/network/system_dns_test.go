@@ -329,6 +329,44 @@ func TestAddressBackoffAndSuccess(t *testing.T) {
 	})
 }
 
+func TestAssetDoesNotRepeatIPAcrossRoutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hosts := &Hosts{snapshot: HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{githubHost: {test8888}}}}
+		s := New(hosts, false)
+		defer s.Close()
+		s.dns.expiry = func(string) map[netip.Addr]time.Time { return nil }
+		s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr(test8888), netip.MustParseAddr(test1111)}, nil
+		}
+		s.MaintainDNS(time.Now())
+		synctest.Wait()
+		var attempts []string
+		s.dialSocket = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			attempts = append(attempts, addr)
+			if addr == test8888443 {
+				// Let the candidate's share expire before the TLS handshake limit.
+				time.Sleep(time.Second * sampleCount2)
+				client, server := net.Pipe()
+				go func() { defer server.Close(); <-ctx.Done() }()
+				return client, nil
+			}
+			return nil, errors.New(testOffline)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, _, err := s.DoAsset(req, AssetPolicy{})
+		if res != nil {
+			res.Body.Close()
+		}
+		synctest.Wait()
+		if err == nil || !slices.Equal(attempts, []string{test8888443, test1111443}) || s.localCooling(githubHost, test8888) {
+			t.Fatal(attempts, err)
+		}
+	})
+}
+
 func TestAssetDialSharesTimeWithBackup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := isolatedDNS(t)

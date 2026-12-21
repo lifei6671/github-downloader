@@ -133,7 +133,9 @@ func (a *App) Save(ctx context.Context, p Preferences) error {
 func (a *App) apply(p storedPreferences) {
 	old := a.prefs.value
 	a.Network.SetMappingEnabled(p.Mapping && !a.prefs.baseline)
-	a.Network.SetRelayChoices(p.Relays)
+	if !slices.Equal(old.Relays, p.Relays) {
+		a.Network.SetRelayChoices(p.Relays)
+	}
 	if !a.prefs.baseline {
 		a.Network.SetAssetOrder(p.AssetOrder)
 	}
