@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lifei6671/github-downloader/internal/app"
@@ -84,6 +87,45 @@ func TestFallbackOptInPersistsAndInvalidChoiceIsRejected(t *testing.T) {
 	}
 	if err := run([]string{testDataDir, dir, commandFallback, testAnything}, &out, &diagnostics); err == nil {
 		t.Fatal(msgUnknownSettingAccepted)
+	}
+}
+
+func TestCustomRelayCLI(t *testing.T) {
+	const mirrorURL = "https://mirror.example.org/gh/"
+	const mirrorTarget = "mirror.example.org:443"
+	const mirrorName = "Mirror"
+	var called atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called.Store(r.Method == http.MethodConnect && r.Host == mirrorTarget)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	dir := t.TempDir()
+	a, err := app.Open(t.Context(), dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := a.Preferences()
+	endpoint, _ := network.ParseRelayEndpoint(mirrorURL, network.RelayURL)
+	choice := (network.RelayChoice{}).Edit(mirrorName, endpoint, false)
+	p.Relays = append([]network.RelayChoice{choice}, p.Relays...)
+	if err = a.Save(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	ep, _ := network.ParseProxy(proxy.URL)
+	if err = a.SaveProxy(t.Context(), app.ProxySettings{Endpoint: ep, Enabled: true}, network.ProxyLogin{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	if err = run([]string{testDataDir, dir, commandFallback}, &out, &diagnostics); err != nil || !strings.Contains(out.String(), choice.ID) || called.Load() {
+		t.Fatal(err, out.String())
+	}
+	out.Reset()
+	if err = run([]string{testDataDir, dir, commandRelayTest, choice.ID}, &out, &diagnostics); err == nil || !called.Load() || !strings.Contains(out.String(), choice.ID) {
+		t.Fatal(err, out.String())
 	}
 }
 

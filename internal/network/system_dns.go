@@ -66,7 +66,7 @@ func (s *Service) MaintainDNS(now time.Time) {
 		}
 		if now.Sub(e.used) >= dnsRecentWindow {
 			delete(d.entries, host)
-		} else if !relayHost(host) && !now.Before(e.refresh) {
+		} else if (host == ArchiveHost || host == iconHost || host == avatarHost) && !now.Before(e.refresh) {
 			s.startDNSLocked(host, e)
 		}
 	}

@@ -28,23 +28,23 @@ const (
 	msgProxyResponse    = "target HTTP request failed"
 	msgProxyActive      = "direct lookup paused while using a proxy"
 
-	ProxyHTTP          ProxyScheme = "http"
-	ProxyHTTPS         ProxyScheme = httpsScheme
-	ProxySOCKS5        ProxyScheme = "socks5"
-	ProxyDelimiter                 = "://"
-	proxyLocalhost                 = "localhost"
-	proxyLoopback                  = "127.0.0.1"
-	proxyDomainPattern             = `(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`
-	proxyPortBits                  = 16
-	socksFieldMax                  = 255
-	proxyConnectOp                 = "proxyconnect"
-	socksAuthError                 = "authentication"
+	ProxyHTTP         ProxyScheme = "http"
+	ProxyHTTPS        ProxyScheme = httpsScheme
+	ProxySOCKS5       ProxyScheme = "socks5"
+	ProxyDelimiter                = "://"
+	proxyLocalhost                = "localhost"
+	proxyLoopback                 = "127.0.0.1"
+	domainPatternText             = `(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`
+	proxyPortBits                 = 16
+	socksFieldMax                 = 255
+	proxyConnectOp                = "proxyconnect"
+	socksAuthError                = "authentication"
 
 	proxyRoute = "proxy"
 )
 
 var (
-	proxyDomain         = regexp.MustCompile(proxyDomainPattern)
+	domainPattern       = regexp.MustCompile(domainPatternText)
 	ErrProxyAddress     = errors.New(msgProxyAddress)
 	ErrProxyCredentials = errors.New(msgProxyCredentials)
 	ErrProxyInsecure    = errors.New(msgProxyInsecure)
@@ -82,7 +82,7 @@ func (e ProxyEndpoint) Validate(login ProxyLogin) error {
 		if ip.Zone() != emptyString || !ip.IsLoopback() && !ip.IsPrivate() && !publicIP(ip) {
 			return ErrProxyAddress
 		}
-	} else if !proxyDomain.MatchString(e.Host) {
+	} else if !domainPattern.MatchString(e.Host) {
 		return ErrProxyAddress
 	}
 	if login == (ProxyLogin{}) {

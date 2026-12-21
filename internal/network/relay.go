@@ -19,21 +19,22 @@ const RelayHost = "gh-proxy.org"
 const RelayID = "gh-proxy"
 const RelayPolicyURL = "https://gh-proxy.com/terms/"
 
-// RelaySource is a reviewed, compiled public Release endpoint, not a remote rule.
+// RelaySource is a resolved public Release endpoint.
 type RelaySource struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Host      string `json:"host"`
-	Group     string `json:"group"`
-	PolicyURL string `json:"policy_url"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Host      string        `json:"host"`
+	Group     string        `json:"group"`
+	PolicyURL string        `json:"policy_url"`
+	Endpoint  RelayEndpoint `json:"-"`
 }
 
 func RelaySources() []RelaySource {
 	return []RelaySource{
-		{RelayID, textGHProxy, RelayHost, RelayID, RelayPolicyURL},
-		{relayGhProxyCdn, textGHProxyCDN, hostCdnGhProxyOrg, RelayID, RelayPolicyURL},
-		{relayGhProxyEdgeone, textGHProxyEdgeOne, hostEdgeoneGhProxyOrg, RelayID, RelayPolicyURL},
-		{relayGhproxyNet, pathGHProxyNet, pathGhproxyNet, relayGhproxyNet, urlGhproxyNet},
+		{RelayID, textGHProxy, RelayHost, RelayID, RelayPolicyURL, RelayEndpoint{}},
+		{relayGhProxyCdn, textGHProxyCDN, hostCdnGhProxyOrg, RelayID, RelayPolicyURL, RelayEndpoint{}},
+		{relayGhProxyEdgeone, textGHProxyEdgeOne, hostEdgeoneGhProxyOrg, RelayID, RelayPolicyURL, RelayEndpoint{}},
+		{relayGhproxyNet, pathGHProxyNet, pathGhproxyNet, relayGhproxyNet, urlGhproxyNet, RelayEndpoint{}},
 	}
 }
 
@@ -55,6 +56,7 @@ func relayHost(host string) bool {
 }
 
 type RelayStatus struct {
+	Enabled bool `json:"enabled"`
 	RelaySource
 	Status        int       `json:"status"`
 	Error         string    `json:"error,omitempty"`
@@ -63,35 +65,50 @@ type RelayStatus struct {
 	CoolingUntil  time.Time `json:"cooling_until"`
 }
 
+type relayGroup struct {
+	slot    chan struct{}
+	cooling time.Time
+}
 type relayState struct {
-	priority int
+	*relayGroup
 	disabled bool
 	status   RelayStatus
-	slot     chan struct{}
-	cooling  time.Time
 }
 
-type RelayChoice struct {
-	ID      string
-	Enabled bool
-}
-
-func DefaultRelays() [RelayCount]RelayChoice {
-	var result [RelayCount]RelayChoice
-	for i, src := range RelaySources() {
-		result[i] = RelayChoice{src.ID, true}
+func DefaultRelays() []RelayChoice {
+	result := make([]RelayChoice, emptyCount, len(RelaySources()))
+	for _, src := range RelaySources() {
+		result = append(result, RelayChoice{ID: src.ID, Enabled: true})
 	}
 	return result
 }
 
-func (s *Service) SetRelayChoices(choices [RelayCount]RelayChoice) {
+func (s *Service) groupLocked(id string) *relayGroup {
+	group := s.relayGroups[id]
+	if group == nil {
+		group = &relayGroup{slot: make(chan struct{}, signalBuffer)}
+		s.relayGroups[id] = group
+	}
+	return group
+}
+
+func (s *Service) SetRelayChoices(choices []RelayChoice) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for rank, choice := range choices {
-		state := s.relays[choice.ID]
-		state.priority = rank
+	next := make(map[string]*relayState, len(choices))
+	s.relayOrder = make([]string, emptyCount, len(choices))
+	for _, choice := range choices {
+		source := choice.Source()
+		state := s.relays[source.ID]
+		if state == nil {
+			state = &relayState{relayGroup: s.groupLocked(source.Group)}
+		}
 		state.disabled = !choice.Enabled
+		state.status.RelaySource = source
+		next[source.ID] = state
+		s.relayOrder = append(s.relayOrder, source.ID)
 	}
+	s.relays = next
 	s.wakeRelaysLocked()
 }
 
@@ -99,12 +116,12 @@ func (s *Service) RelayStatuses() []RelayStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := make([]RelayStatus, emptyCount, len(s.relays))
-	for _, source := range RelaySources() {
-		state := s.relays[source.ID]
+	for _, id := range s.relayOrder {
+		state := s.relays[id]
 		item := state.status
-		item.RelaySource = source
-		if group := s.relays[source.Group]; group != nil && group.cooling.After(item.CoolingUntil) {
-			item.CoolingUntil = group.cooling
+		item.Enabled = !state.disabled
+		if state.cooling.After(item.CoolingUntil) {
+			item.CoolingUntil = state.cooling
 		}
 		result = append(result, item)
 	}
@@ -112,15 +129,9 @@ func (s *Service) RelayStatuses() []RelayStatus {
 }
 
 func (s *Service) initRelay() {
-	s.relays = make(map[string]*relayState)
+	s.relayGroups = make(map[string]*relayGroup)
 	s.relayWake = make(chan struct{})
-	for _, source := range RelaySources() {
-		slot := make(chan struct{}, signalBuffer)
-		if group := s.relays[source.Group]; group != nil {
-			slot = group.slot
-		}
-		s.relays[source.ID] = &relayState{slot: slot}
-	}
+	s.SetRelayChoices(DefaultRelays())
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
 	t.DialContext = s.dial
@@ -151,11 +162,11 @@ func validateRelayURL(u *url.URL) error {
 	return validateOriginalAsset(inner)
 }
 func validateOriginalAsset(u *url.URL) error {
-	if ValidateURL(u) != nil || u.Host != githubHost || u.RawQuery != emptyString || u.Fragment != emptyString {
+	if ValidateURL(u) != nil || u.Host != githubHost || u.ForceQuery || strings.ContainsAny(u.Path, invalidPathChars) || u.RawQuery != emptyString || u.Fragment != emptyString {
 		return errors.New(errMsgExpectedOriginalPublicAssetURL)
 	}
 	p := strings.Split(strings.Trim(u.Path, slash), slash)
-	if len(p) < minDownloadParts || p[firstIndex] == emptyString || p[secondIndex] == emptyString || p[releasesIndex] != releasesSegment || p[downloadIndex] != downloadSegment || p[len(p)-lastIndexOffset] == emptyString {
+	if slices.Contains(p, parentDir) || slices.Contains(p, dot) || len(p) < minDownloadParts || p[firstIndex] == emptyString || p[secondIndex] == emptyString || p[releasesIndex] != releasesSegment || p[downloadIndex] != downloadSegment || p[len(p)-lastIndexOffset] == emptyString {
 		return errors.New(errMsgNotAReleaseAssetPath)
 	}
 	return nil
@@ -173,6 +184,8 @@ func (s *Service) SetFallbackEnabled(enabled bool) {
 
 type AssetPolicy struct {
 	Order            AssetOrder
+	RelayOrder       []string
+	ValidatorSource  string
 	OfficialOnly     bool
 	FailedRoute      AssetRoute
 	SHA256           string
@@ -180,6 +193,10 @@ type AssetPolicy struct {
 	FailedSource     string
 	// OnSwitch runs synchronously before a subsequent route is tried.
 	OnSwitch func()
+}
+
+func (state *relayState) available(now time.Time) bool {
+	return state != nil && !state.disabled && !now.Before(state.status.CoolingUntil) && !now.Before(state.cooling)
 }
 
 func (s *Service) availableRelayHosts() []string {
@@ -190,39 +207,55 @@ func (s *Service) availableRelayHosts() []string {
 	}
 	now := time.Now()
 	var hosts []string
-	for _, source := range RelaySources() {
-		state := s.relays[source.ID]
-		if !state.disabled && !now.Before(state.status.CoolingUntil) && !now.Before(s.relays[source.Group].cooling) {
+	for _, state := range s.relays {
+		source := state.status.RelaySource
+		if state.available(now) {
 			hosts = append(hosts, source.Host)
 		}
 	}
 	return hosts
 }
 
-func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID string, err error) {
-	// Each compiled endpoint is attempted at most once, under the caller context.
-	// Try idle operators first; queue only if every eligible operator is busy.
-	sources := RelaySources()
+// RelayOrder snapshots only IDs. Each attempt must still be authorized.
+func (s *Service) RelayOrder() []string {
 	s.mu.Lock()
-	slices.SortStableFunc(sources, func(a, b RelaySource) int { return s.relays[a.ID].priority - s.relays[b.ID].priority })
-	preferred := s.relayPreferred
-	if !slices.Equal(sources, RelaySources()) {
-		preferred = emptyString
+	defer s.mu.Unlock()
+	order := slices.Clone(s.relayOrder)
+	builtins := RelaySources()
+	if len(order) != len(builtins) {
+		return order
 	}
-	s.mu.Unlock()
-	// Only prepare enabled services once this eligible download reaches
-	// the relay group. Never look up disabled endpoints on the desktop tick.
-	if !s.ProxyEnabled() && s.dns.maintained() {
-		for _, host := range s.availableRelayHosts() {
-			if len(s.dns.cached(host)) == emptyCount {
-				s.queryDNS(host, req.Context().Value(setupKey{}).(*assetSetup))
-			}
+	for i, src := range builtins {
+		if src.ID != order[i] {
+			return order
 		}
 	}
-	for i, source := range sources {
-		if source.ID == preferred {
-			sources = append([]RelaySource{source}, append(sources[:i], sources[i+indexStep:]...)...)
-			break
+	if i := slices.Index(order, s.relayPreferred); i > firstIndex {
+		copy(order[indexStep:], order[:i])
+		order[firstIndex] = s.relayPreferred
+	}
+	return order
+}
+
+func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Response, sourceID string, err error) {
+	order := policy.RelayOrder
+	if order == nil {
+		order = s.RelayOrder()
+	}
+	s.mu.Lock()
+	var sources []RelaySource
+	now := time.Now()
+	for _, id := range order {
+		if state := s.relays[id]; s.relayEnabled && id != policy.FailedSource && state.available(now) {
+			sources = append(sources, state.status.RelaySource)
+		}
+	}
+	s.mu.Unlock()
+	if !s.ProxyEnabled() && s.dns.maintained() {
+		for _, src := range sources {
+			if len(s.dns.cached(src.Host)) == emptyCount {
+				s.queryDNS(src.Host, req.Context().Value(setupKey{}).(*assetSetup))
+			}
 		}
 	}
 	lastSource := sourceOfficial
@@ -237,8 +270,7 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 			}
 			s.mu.Lock()
 			state := s.relays[source.ID]
-			group := s.relays[source.Group]
-			skip := state.disabled || time.Now().Before(state.status.CoolingUntil) || time.Now().Before(group.cooling)
+			skip := !state.available(time.Now())
 			enabled := s.relayEnabled
 			s.mu.Unlock()
 			if !enabled {
@@ -247,7 +279,7 @@ func (s *Service) doRelays(req *http.Request) (res *http.Response, sourceID stri
 			if skip {
 				continue
 			}
-			res, requestErr := s.requestRelay(req, source, false, false)
+			res, requestErr := s.requestRelay(req, source, state, false, policy.ValidatorSource)
 			if errors.Is(requestErr, errRelayBusy) {
 				pending = append(pending, source)
 				continue
@@ -301,9 +333,13 @@ func (s *Service) wakeRelaysLocked() { close(s.relayWake); s.relayWake = make(ch
 var errRelayBusy = errors.New(errMsgAttachmentFallbackBusy)
 var errNoAvailableRelay = errors.New(errMsgNoAvailableAttachmentFallback)
 
-func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wait bool) (*http.Response, error) {
-	state := s.relays[source.ID]
-	if wait {
+type customRelayHostKey struct{}
+type relaySend func(*http.Request) (*http.Response, error)
+
+func (send relaySend) RoundTrip(r *http.Request) (*http.Response, error) { return send(r) }
+
+func (s *Service) requestRelay(req *http.Request, source RelaySource, state *relayState, probe bool, validatorSource string) (*http.Response, error) {
+	if probe {
 		select {
 		case state.slot <- struct{}{}:
 		case <-req.Context().Done():
@@ -318,31 +354,44 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	}
 	var once sync.Once
 	release := func() { once.Do(func() { <-state.slot; s.mu.Lock(); s.wakeRelaysLocked(); s.mu.Unlock() }) }
-	s.mu.Lock()
-	group := s.relays[source.Group]
-	blocked := (!probe && (!s.relayEnabled || state.disabled)) || time.Now().Before(group.cooling) || (!probe && time.Now().Before(state.status.CoolingUntil))
-	s.mu.Unlock()
-	if blocked {
-		release()
-		return nil, errors.New(errMsgAttachmentFallbackDisabledOrCoolingDown)
+	// A queued request may outlive a configuration change.
+	allowed := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if source.ID != emptyString && s.relays[source.ID] != state {
+			return false
+		}
+		if probe {
+			return !time.Now().Before(state.cooling)
+		}
+		return s.relayEnabled && state.available(time.Now())
 	}
-	u, err := url.Parse(httpsPrefix + source.Host + slash + req.URL.String())
-	if err != nil || validateRelayURL(u) != nil {
+	if !allowed() {
 		release()
-		return nil, errors.New(errMsgInvalidAttachmentRelayURL)
+		return nil, errNoAvailableRelay
 	}
-	ctx, cancel := context.WithCancel(req.Context())
+	target := httpsPrefix + source.Host + slash + req.URL.String()
+	custom := source.Endpoint.Host != emptyString
+	parent := req.Context()
+	if custom {
+		target = source.Endpoint.target(req.URL)
+		parent = context.WithValue(parent, customRelayHostKey{}, source.Host)
+	}
+	ctx, cancel := context.WithCancel(parent)
 	if probe {
 		timer := time.AfterFunc(requestSeconds*time.Second, cancel)
 		defer timer.Stop()
 	}
-	proxyReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), nil)
+	proxyReq, err := http.NewRequestWithContext(ctx, req.Method, target, nil)
 	if err != nil {
 		cancel()
 		release()
 		return nil, err
 	}
 	for _, name := range []string{headerRange, headerIfRange} {
+		if name == headerIfRange && validatorSource != source.ID {
+			continue
+		}
 		if value := req.Header.Get(name); value != emptyString {
 			proxyReq.Header.Set(name, value)
 		}
@@ -354,12 +403,27 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 	if p := s.proxyExit(); p != nil {
 		client.Transport = p.relay
 	}
-	client.Transport = budgetTransport{&s.budget, client.Transport}
+	if custom {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New(errMsgRelayRedirectRefused) }
+		// Never reuse a built-in transport's TUN connection for a custom URL.
+		if client.Transport == s.relayTransport && relayHost(source.Host) {
+			isolated := s.relayTransport.Clone()
+			defer isolated.CloseIdleConnections()
+			client.Transport = isolated
+		}
+	}
+	transport := client.Transport
+	client.Transport = budgetTransport{&s.budget, relaySend(func(r *http.Request) (*http.Response, error) {
+		if !allowed() {
+			return nil, errNoAvailableRelay
+		}
+		return transport.RoundTrip(r)
+	})}
 	if setup, ok := req.Context().Value(setupKey{}).(*assetSetup); ok {
 		setup.attempting()
 	}
 	res, err := client.Do(proxyReq)
-	if IsProxyFailure(err) {
+	if IsProxyFailure(err) || errors.Is(err, errNoAvailableRelay) {
 		cancel()
 		release()
 		return nil, safeError(err)
@@ -382,7 +446,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, probe, wai
 		state.status.Status = res.StatusCode
 		o.Status = res.StatusCode
 		if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
-			group.cooling = retryAfter(res.Header.Get(headerRetryAfter))
+			state.cooling = retryAfter(res.Header.Get(headerRetryAfter))
 		} else if (&StatusError{Status: res.StatusCode}).Retryable() {
 			state.status.CoolingUntil = time.Now().Add(time.Minute)
 		}
@@ -421,43 +485,66 @@ func retryAfter(value string) time.Time {
 // ProbeRelay is an explicit small Range check, not a full-file integrity claim.
 // It uses the same endpoint, TLS, concurrency and cooldown policy as downloads.
 func (s *Service) ProbeRelay(ctx context.Context, id string) error {
-	for _, source := range RelaySources() {
-		if source.ID == id {
-			ctx, cancel := context.WithTimeout(ctx, relayProbeSeconds*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
-			if err != nil {
-				return err
-			}
-			req.Header.Set(headerRange, probeRange)
-			res, err := s.requestRelay(req, source, true, true)
-			if IsProxyFailure(err) {
-				return err
-			}
-			if err == nil {
-				if res.StatusCode != http.StatusPartialContent || res.Header.Get(headerContentRange) != probeContentRange {
-					err = errors.New(errMsgRelayRangeCheckFailed)
-				} else {
-					var data []byte
-					data, err = io.ReadAll(io.LimitReader(res.Body, probeReadLimit))
-					sum := sha256.Sum256(data)
-					if err == nil && (len(data) != probeByteCount || hex.EncodeToString(sum[:]) != probeSHA256) {
-						err = errors.New(errMsgRelayRangeContentMismatch)
-					}
-				}
-				err = errors.Join(err, res.Body.Close())
-			}
-			s.mu.Lock()
-			state := s.relays[id]
-			state.status.RangeReadable = err == nil
-			if err != nil {
-				state.status.Error = codeProbeFailed
-			}
-			s.mu.Unlock()
-			return err
-		}
+	s.mu.Lock()
+	state := s.relays[id]
+	if state == nil {
+		s.mu.Unlock()
+		return errors.New(errMsgUnknownAttachmentFallback)
 	}
-	return errors.New(errMsgUnknownAttachmentFallback)
+	src := state.status.RelaySource
+	s.mu.Unlock()
+	return s.probeRelay(ctx, src, state)
+}
+
+// ProbeRelayDraft shares the operator limit but never enters the saved list.
+func (s *Service) ProbeRelayDraft(ctx context.Context, ep RelayEndpoint) error {
+	if parsed, err := ParseRelayEndpoint(ep.Template(), ep.Format); err != nil || parsed != ep {
+		return ErrRelayAddress
+	}
+	src := (RelayChoice{ID: customRelayPrefix, Endpoint: ep}).Source()
+	src.ID = emptyString
+	s.mu.Lock()
+	state := &relayState{relayGroup: s.groupLocked(src.Group)}
+	s.mu.Unlock()
+	return s.probeRelay(ctx, src, state)
+}
+
+var ErrRelayRange = errors.New(errMsgRelayRangeCheckFailed)
+
+func (s *Service) probeRelay(ctx context.Context, source RelaySource, state *relayState) error {
+	ctx, cancel := context.WithTimeout(ctx, relayProbeSeconds*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(headerRange, probeRange)
+	res, err := s.requestRelay(req, source, state, true, emptyString)
+	if IsProxyFailure(err) {
+		return err
+	}
+	if err == nil {
+		if res.StatusCode >= http.StatusBadRequest {
+			err = &StatusError{Status: res.StatusCode, RetryAfter: res.Header.Get(headerRetryAfter)}
+		} else if res.StatusCode != http.StatusPartialContent || res.Header.Get(headerContentRange) != probeContentRange {
+			err = ErrRelayRange
+		} else {
+			var data []byte
+			data, err = io.ReadAll(io.LimitReader(res.Body, probeReadLimit))
+			sum := sha256.Sum256(data)
+			if err == nil && (len(data) != probeByteCount || hex.EncodeToString(sum[:]) != probeSHA256) {
+				err = errors.New(errMsgRelayRangeContentMismatch)
+			}
+		}
+		err = errors.Join(err, res.Body.Close())
+	}
+	s.mu.Lock()
+	state.status.RangeReadable = err == nil
+	if err != nil {
+		state.status.Error = codeProbeFailed
+	}
+	s.mu.Unlock()
+	return err
 }
 
 type relayBody struct {
@@ -477,7 +564,6 @@ func (b *relayBody) Read(p []byte) (int, error) {
 func (b *relayBody) Close() error { err := b.ReadCloser.Close(); b.once.Do(b.done); return err }
 
 const (
-	RelayCount           = 4
 	downloadIndex        = 3
 	minDownloadParts     = 6
 	probeByteCount       = 16384

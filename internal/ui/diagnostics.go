@@ -652,7 +652,7 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 			label := v.tr(keyDiagIndependent)()
 			for _, r := range v.relays.Get() {
 				if r.RangeReadable || r.Error != emptyString || r.Status > noHTTPStatus {
-					return label + doubleSpace + r.ID + tripleSpace + v.relayStatusText(r.ID)
+					return label + doubleSpace + r.Name + tripleSpace + v.relayStatusText(r.ID)
 				}
 			}
 			return label + tripleSpace + v.tr(keyNotChecked)()

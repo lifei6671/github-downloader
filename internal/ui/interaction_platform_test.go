@@ -542,7 +542,7 @@ func TestWindowPreferences(t *testing.T) {
 		c = ui.Current()
 		l, d := themes()
 		light = l
-		v := &desktopShell{light: l, dark: d, prefs: ui.NewSignal(app.Defaults())}
+		v := &desktopShell{light: l, dark: d, prefs: ui.NewSignalFunc(app.Defaults(), nil)}
 		v.watchAppearance(c)
 		ui.Text(sampleContrast)
 	}, testDIP360, testDIP100)

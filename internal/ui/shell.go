@@ -141,7 +141,7 @@ func (v *desktopShell) render() {
 	v.layout = ui.NewMemo(func() pageLayout { return layoutFor(v.viewport.Get(), bar.Get().Height) })
 	filter := ui.NewSignal(keyAll)
 	if v.prefs == nil {
-		v.prefs = ui.NewSignal(app.Defaults())
+		v.prefs = ui.NewSignalFunc(app.Defaults(), nil)
 	}
 	v.cards = ui.NewSignalFunc([]library.Card{}, nil)
 	ui.Watch(v.page.Get, func(_, _ string) { v.navigation++ })

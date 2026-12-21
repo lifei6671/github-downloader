@@ -66,7 +66,8 @@ func TestProxyValidation(t *testing.T) {
 
 func TestProxyCONNECT(t *testing.T) {
 	relay := RelaySources()[firstIndex]
-	cert, roots := testCertificate(t, githubHost, releaseAssetsHost, apiHost, relay.Host)
+	custom := customChoice(t, mirrorQuery)
+	cert, roots := testCertificate(t, githubHost, releaseAssetsHost, apiHost, relay.Host, mirrorHost)
 	var posts atomic.Int32
 	target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS.ServerName != r.Host || r.Header.Get(headerProxyAuthorization) != emptyString || r.Header.Get(headerAuthorization) != emptyString {
@@ -93,7 +94,7 @@ func TestProxyCONNECT(t *testing.T) {
 	defer target.Close()
 	login := ProxyLogin{testAbcdef, testDef}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || !slices.Contains([]string{githubHost + httpsPortSuffix, releaseAssetsHost + httpsPortSuffix, relay.Host + httpsPortSuffix}, r.Host) || r.Header.Get(headerProxyAuthorization) == emptyString || r.Header.Get(headerAuthorization) != emptyString {
+		if r.Method != http.MethodConnect || !slices.Contains([]string{githubHost + httpsPortSuffix, releaseAssetsHost + httpsPortSuffix, relay.Host + httpsPortSuffix, mirrorHost + httpsPortSuffix}, r.Host) || r.Header.Get(headerProxyAuthorization) == emptyString || r.Header.Get(headerAuthorization) != emptyString {
 			t.Error(msgProxyRoute)
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -163,7 +164,10 @@ func TestProxyCONNECT(t *testing.T) {
 		s.SetFallbackEnabled(true)
 		order := AssetOrder{ThirdParty, SystemDNS, PreferredIP}
 		s.SetAssetOrder(order)
-		for _, sample := range []struct{ source, digest, body string }{{sourceOfficial, emptyString, testAbcdef}, {sourceOfficial, emptyString, testDef}, {relay.ID, testSHA, testAbcdef}} {
+		for _, sample := range []struct{ source, digest, body string }{{sourceOfficial, emptyString, testAbcdef}, {sourceOfficial, emptyString, testDef}, {relay.ID, testSHA, testAbcdef}, {custom.ID, testSHA, testAbcdef}} {
+			if sample.source == custom.ID {
+				s.SetRelayChoices(mirrorChoices(custom))
+			}
 			req, _ = http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
 			policy := AssetPolicy{SHA256: sample.digest}
 			if sample.body == testDef {
@@ -180,6 +184,7 @@ func TestProxyCONNECT(t *testing.T) {
 				t.Fatal(msgProxyRoute, id, err)
 			}
 		}
+		s.SetRelayChoices(DefaultRelays())
 		s.SetProxy(ProxyEndpoint{}, ProxyLogin{}, false)
 		if !s.MappingEnabled() || s.AssetOrder() != order {
 			t.Fatal(msgProxyConfig)

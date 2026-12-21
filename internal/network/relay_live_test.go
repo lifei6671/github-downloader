@@ -119,7 +119,7 @@ func liveRelayResume(t *testing.T, source RelaySource) {
 		if etag != emptyString {
 			req.Header.Set(headerIfRange, etag)
 		}
-		res, sourceID, err = s.DoAsset(req, AssetPolicy{SHA256: relayResumeExpected})
+		res, sourceID, err = s.DoAsset(req, AssetPolicy{SHA256: relayResumeExpected, ValidatorSource: source.ID})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -120,7 +120,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	c := ui.Current()
 	light, dark := themes()
 	c.SetThemes(light, dark)
-	prefs := ui.NewSignal(a.Preferences())
+	prefs := ui.NewSignalFunc(a.Preferences(), nil)
 	ui.Watch(func() string { return prefs.Get().Theme }, func(mode, _ string) {
 		switch mode {
 		case keyThemeLight:

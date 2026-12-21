@@ -88,6 +88,8 @@ func errorText(lang string, err error, update bool) string {
 	var dns *net.DNSError
 	var certificate *tls.CertificateVerificationError
 	switch {
+	case errors.Is(err, network.ErrRelayRange):
+		return tr(keyRelayUnsupported)
 	case errors.Is(err, network.ErrProxyAddress):
 		return tr(keyProxyAddress)
 	case errors.Is(err, network.ErrProxyCredentials):

@@ -56,6 +56,8 @@ type Service struct {
 	assetOrder     AssetOrder
 	relayEnabled   bool
 	relays         map[string]*relayState
+	relayGroups    map[string]*relayGroup
+	relayOrder     []string
 	relayPreferred string
 	relayWake      chan struct{}
 }
@@ -247,8 +249,9 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	if err != nil {
 		return nil, err
 	}
+	custom := ctx.Value(customRelayHostKey{}) == host
 	archive := secure && host == ArchiveHost
-	if (!archive && !officialHosts[strings.ToLower(host)] && !relayHost(host) && host != iconHost && !(secure && host == avatarHost)) || port != httpsPort {
+	if (!custom && !archive && !officialHosts[strings.ToLower(host)] && !relayHost(host) && host != iconHost && !(secure && host == avatarHost)) || port != httpsPort {
 		return nil, errors.New(errMsgUnsupportedDialTarget)
 	}
 	setup, _ := ctx.Value(setupKey{}).(*assetSetup)
@@ -262,7 +265,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	var refresh *dnsQuery
 	try := func(ip, route string, more bool) (net.Conn, error) {
 		parsed, err := netip.ParseAddr(ip)
-		tun := route == sourceSystemDNS && benchmarkRange.Contains(parsed.Unmap()) && (archive || s.allowTUN(host))
+		tun := !custom && route == sourceSystemDNS && benchmarkRange.Contains(parsed.Unmap()) && (archive || s.allowTUN(host))
 		if err != nil || (!publicIP(parsed) && !tun) {
 			return nil, errors.New(errMsgNonPublicDestination)
 		}
@@ -319,7 +322,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			}
 		}
 		if err != nil && probe == nil && attempt.Err() == nil && (setup == nil || setup.ctx.Err() == nil) {
-			if !tun && !relayHost(host) {
+			if !tun && !custom && !relayHost(host) {
 				retryable := tcpFailed || errors.Is(err, context.DeadlineExceeded)
 				s.rejectAddress(host, ip, retryable)
 				if retryable && secure && refresh == nil {
@@ -339,7 +342,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	var candidates []string
 	path, _ := ctx.Value(assetRouteKey{}).(assetPath)
 	entryRoute := path.routeFor(host)
-	if entryRoute != SystemDNS && (probe == nil || !probe.direct) {
+	if !custom && entryRoute != SystemDNS && (probe == nil || !probe.direct) {
 		candidates = s.candidates(host)
 	}
 	for i, ip := range candidates {
@@ -414,7 +417,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 				return nil, ctx.Err()
 			}
 		}
-		if !fromCache || ctx.Err() != nil || probe != nil || relayHost(host) {
+		if !fromCache || ctx.Err() != nil || probe != nil || custom || relayHost(host) {
 			break
 		}
 		fromCache = false

@@ -225,6 +225,11 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response, string, error) {
 	setup := req.Context().Value(setupKey{}).(*assetSetup)
 	setup.attempted = policy.AfterBodyFailure
+	officialReq := req
+	if policy.ValidatorSource != emptyString && policy.ValidatorSource != sourceOfficial {
+		officialReq = req.Clone(req.Context())
+		officialReq.Header.Del(headerIfRange)
+	}
 	order := policy.Order
 	if !order.Valid() {
 		order = s.AssetOrder()
@@ -236,12 +241,13 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	}
 	if policy.AfterBodyFailure {
 		failed := policy.FailedRoute
-		if RelayName(policy.FailedSource) != emptyString {
+		if IsRelay(policy.FailedSource) {
 			s.mu.Lock()
-			state := s.relays[policy.FailedSource]
-			state.status.Error = codeBodyFailed
-			state.status.RangeReadable = false
-			state.status.CoolingUntil = time.Now().Add(time.Minute)
+			if state := s.relays[policy.FailedSource]; state != nil {
+				state.status.Error = codeBodyFailed
+				state.status.RangeReadable = false
+				state.status.CoolingUntil = time.Now().Add(time.Minute)
+			}
 			s.mu.Unlock()
 			// Resume at the same group, skipping the failed endpoint.
 			routes = routes[slices.Index(routes, ThirdParty):]
@@ -264,7 +270,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			if !eligible {
 				continue
 			}
-			res, id, err := s.doRelays(req)
+			res, id, err := s.doRelays(req, policy)
 			if IsProxyFailure(err) {
 				return nil, id, err
 			}
@@ -283,7 +289,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		}
 		source = sourceOfficial
 		path := assetPath{route: route, entryHost: req.URL.Hostname(), remaining: routes[i+indexStep:], relayEligible: eligible}
-		attempt := req.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path))
+		attempt := officialReq.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path))
 		setup.attempting()
 		res, err := s.do(attempt, nil)
 		if errors.Is(err, ErrBudget) || IsProxyFailure(err) {
@@ -316,7 +322,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		// No usable subsequent path (e.g. relay disabled or no mapped address).
 		// Let the engine's bounded retry resume on the same official path.
 		path := assetPath{route: policy.FailedRoute, entryHost: req.URL.Hostname()}
-		res, err := s.do(req.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path)), nil)
+		res, err := s.do(officialReq.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path)), nil)
 		if err == nil && skipWholeFile(req, res, policy.SHA256) {
 			return nil, sourceOfficial, errors.Join(ErrNoRange, res.Body.Close())
 		}

@@ -1,6 +1,6 @@
 # 官方连接优化、自定义代理与第三方下载通道
 
-初稿 2026-12-18，修订 2026-12-21。基线为 `master` 的 `3c96fed`。本分支已实现第一、二阶段。第三阶段仍为方案。第二阶段见[代理传输](../internal/network/proxy.go)、[凭据与切换](../internal/app/proxy.go)、[网络设置](../internal/ui/proxy.go)和[代理测试](../internal/network/proxy_test.go)。第一阶段的核心实现见[系统解析缓存](../internal/network/system_dns.go)、[候选拨号](../internal/network/network.go)、[附件计时](../internal/network/asset_order.go)和[回归测试](../internal/network/system_dns_test.go)。
+初稿 2026-12-18，修订 2026-12-21。基线为 `master` 的 `3c96fed`。本分支已实现三个阶段。第三阶段见[地址规则](../internal/network/custom_relay.go)、[通道调度](../internal/network/relay.go)、[通道编辑器](../internal/ui/relay_editor.go)和[回归测试](../internal/network/custom_relay_test.go)。第二阶段见[代理传输](../internal/network/proxy.go)、[凭据与切换](../internal/app/proxy.go)、[网络设置](../internal/ui/proxy.go)和[代理测试](../internal/network/proxy_test.go)。第一阶段的核心实现见[系统解析缓存](../internal/network/system_dns.go)、[候选拨号](../internal/network/network.go)、[附件计时](../internal/network/asset_order.go)和[回归测试](../internal/network/system_dns_test.go)。
 
 ## 1. 设计结论
 
@@ -115,7 +115,7 @@
 
 ### 4.1 用户设置与生效范围
 
-在[网络优化](design/settings/network-light.png)提供「直连 / 自定义代理」。默认直连，只保存一套代理设置。协议支持 HTTP、HTTPS、SOCKS5。表单提供服务器、端口、可选身份验证和「测试连接」。粘贴 `http://127.0.0.1:7890`、`https://proxy.example.com:8443` 或 `socks5://[::1]:1080` 可拆分填入。密码使用单独的掩码输入框，不接受内嵌凭据、路径或查询参数。
+在[网络优化](design/settings/network-light.png)提供「直连 / 自定义代理」。默认直连，只保存一套代理设置。协议支持 HTTP、HTTPS、SOCKS5。表单提供服务器、端口、可选身份验证和「测试连接」。打开或切换协议时，仅为空白字段预填 `127.0.0.1` 和 `7890`，实际端口与协议以用户的代理服务为准。预填不会启用代理。粘贴 `http://127.0.0.1:7890`、`https://proxy.example.com:8443` 或 `socks5://[::1]:1080` 可拆分填入。密码使用单独的掩码输入框，不接受内嵌凭据、路径或查询参数。
 
 测试使用当前草稿，通过指定代理向允许的官方地址发起一次轻量 HTTPS 请求。显示连接代理、认证、建立隧道、目标 TLS 或 HTTP 响应的实际失败阶段。不携带 GitHub 身份，不改变当前配置。格式正确即允许离线保存，测试成功也不自动启用。
 
@@ -159,7 +159,7 @@
 
 ### 5.1 列表与输入
 
-沿用[下载通道](design/settings/channels-light.png)的总开关和排序。四个内置服务与自定义项混排。内置项可检测、启停和排序，地址不可改、不可删。自定义项可编辑和删除。添加时只需名称和 HTTPS 地址，默认将完整 URL 附在前缀后；其他格式放到高级选项。预览只使用固定公开示例，不访问网络。
+沿用[下载通道](design/settings/channels-light.png)的总开关和排序。四个内置服务与自定义项混排。内置项可检测、启停和排序，地址不可改、不可删。自定义项可编辑和删除。添加时只需填写加速站 HTTPS 地址，名称留空时使用域名。默认将完整 URL 附在前缀后，用三个平铺标签切换拼接方式。查询参数名预填 `url`，可按站点要求改为 `target`、`link` 等。粘贴 `https://mirror.example.com/fetch?target={url}` 时自动分离地址和参数名。预览只使用固定公开示例，不访问网络。
 
 | 方式 | 输入示例 | 拼接规则 |
 | --- | --- | --- |
@@ -169,20 +169,20 @@
 
 输入只接受固定 HTTPS 域名和默认 443 端口，变量只能占据末尾路径或唯一查询参数的完整值。拒绝内嵌凭据、动态主机、片段、目录穿越和额外参数。保存前规范化主机和前缀，避免重复添加同一地址。保存结构化参数，每次从受信的原始附件身份构造 URL，不做通用表达式解析和运行时反向解析。
 
-新项默认追加并关闭，允许在同一表单勾选「保存后启用」。首次启用时说明站点会收到公开仓库名、版本和附件名，不对每次下载重复确认。测试不改变启用状态。只在实际重排完成后保存顺序。
+新项默认追加并关闭，允许在同一表单勾选「保存后启用」。总开关关闭时改为「开启第三方通道后使用此站点」，仅预选该项。首次启用时说明站点会收到公开仓库名、版本和附件名，不对每次下载重复确认。测试不改变启用状态。只在实际重排完成后保存顺序。
 
 ### 5.2 正式请求与测试
 
 1. 复用 [`DoAsset`](../internal/network/asset_order.go) 的资格判断。仅对原始公开 Release 附件、已有官方可信完整 SHA-256、未标记 `OfficialOnly`、总开关与单项均启用的任务放行。仅有软件源维护者锁定摘要、本地计算值或第三方摘要时跳过。元数据、账号、私有资源和临时签名链接不能使用该通道。
 2. 每次从原始官方 URL 创建请求，只携带适用的 Range、同来源有效的 If-Range 和必要的传输头。禁止复制 Cookie、令牌或整套上游请求头。直连时只拨已校验的公网候选；代理时遵循第 4 节。授权仅对该项有效，不能扩大全局主机白名单。自定义通道首期不跟随 3xx，内置项保留已有重定向规则。
 3. 保留现有总并发、单主机和运营方限制。内置服务保留原分组，自定义服务按主机共享名额和冷却，已知内置别名沿用原分组。按用户顺序串行尝试，跳过不可用项。加入自定义项或改动默认排序后不再按历史成功记录提序。改名和换序不得清除 `Retry-After`。
-4. 显式测试复用 [`ProbeRelay`](../internal/network/relay.go#L423) 的公开样本。校验 206、Content-Range、16 KiB 长度和分段摘要。返回 200 时立即关闭，提示不支持该续传测试。测试成功仅表示样本可读，不承诺整包正确或运营方可信。测试不借用其他通道，草稿变化后不展示旧结果。
+4. 显式测试复用 [`ProbeRelay`](../internal/network/relay.go) 的公开样本。校验 206、Content-Range、16 KiB 长度和分段摘要。返回 200 时立即关闭，提示不支持该续传测试。测试成功仅表示样本可读，不承诺整包正确或运营方可信。测试不借用其他通道，草稿变化后不展示旧结果。
 
 ### 5.3 配置与下载恢复
 
-沿用 SQLite settings、独立的 `attachment_fallback` 总开关、任务代次和检查点。将[固定四项偏好](../internal/app/preferences.go)替换为按顺序保存的列表。首次读旧配置时按原 ID、顺序和开关转换，在下一次保存时写入新格式。保留 `AssetOrder`、DoH、订阅、下载目录等其他设置。编辑使用独立列表副本，保存成功才生效，重启不重复追加内置项。
+沿用 SQLite settings、独立的 `attachment_fallback` 总开关、任务代次和检查点。[通道偏好](../internal/app/preferences.go)按顺序保存为列表，旧版固定四项的 JSON 数组可以按原 ID、顺序和开关直接读取。下一次保存时写入当前列表。保留 `AssetOrder`、DoH、订阅、下载目录等其他设置。编辑使用独立列表副本，保存成功才生效，重启不重复追加内置项。
 
-内置 ID 保持不变。自定义项使用应用生成的稳定 ID。来源类别必须与显示名分离，特别是[下载器](../internal/downloader/engine.go)和[断流后的选路](../internal/network/asset_order.go#L239)不能再用 `RelayName(id)` 是否为空判断官方来源。旧任务可凭已知官方标识和内置 ID 识别；未选源、未知来源和已删除通道不能误判成官方。
+内置 ID 保持不变。自定义项使用应用生成的稳定 ID。来源类别必须与显示名分离，特别是[下载器](../internal/downloader/engine.go)和[断流后的选路](../internal/network/asset_order.go)不能再用 `RelayName(id)` 是否为空判断官方来源。旧任务可凭已知官方标识和内置 ID 识别；未选源、未知来源和已删除通道不能误判成官方。
 
 | 用户操作 | 正在传输 | 下一次连接或恢复 |
 | --- | --- | --- |

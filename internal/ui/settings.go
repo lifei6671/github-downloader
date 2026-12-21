@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -56,7 +57,8 @@ func (v *desktopShell) watchAppearance(c *ui.Context) {
 		}
 	})
 }
-func (v *desktopShell) savePreferences(p app.Preferences) {
+func (v *desktopShell) savePreferences(p app.Preferences) { v.savePreferencesThen(p, nil) }
+func (v *desktopShell) savePreferencesThen(p app.Preferences, done func()) {
 	if v.saving.Peek() {
 		return
 	}
@@ -71,6 +73,9 @@ func (v *desktopShell) savePreferences(p app.Preferences) {
 	}
 	apply := func() {
 		v.prefs.Set(p)
+		if done != nil {
+			done()
+		}
 		if v.controls != nil {
 			v.controls.applyTrayPreferences(p)
 		}
@@ -547,7 +552,7 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 		}, func(finished, _ bool) {
 			if finished {
 				running.Set(false)
-				if v.prefs.Peek() == app.Defaults() && !v.login.Peek() && !v.fallback.Peek() {
+				if reflect.DeepEqual(v.prefs.Peek(), app.Defaults()) && !v.login.Peek() && !v.fallback.Peek() {
 					done(keyDefaultsRestored)
 				}
 			}

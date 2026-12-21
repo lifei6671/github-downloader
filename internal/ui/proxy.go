@@ -39,6 +39,13 @@ const (
 	keyProxyExit        = "proxy_exit"
 	keyProxyConfigure   = "proxy_configure"
 	keyProxyDisabled    = "proxy_disabled"
+	keyProxyUse         = "proxy_use"
+	keyProxyHTTPHint    = "proxy_http_hint"
+	keyProxyHTTPSHint   = "proxy_https_hint"
+	keyProxySOCKSHint   = "proxy_socks_hint"
+	keyProxyScope       = "proxy_scope"
+	defaultProxyHost    = "127.0.0.1"
+	defaultProxyPort    = "7890"
 )
 
 func (v *desktopShell) proxyActive() bool     { return v.proxy != nil && v.proxy.Get().Enabled }
@@ -67,6 +74,14 @@ func (v *desktopShell) proxySettings() {
 	protocol := ui.NewSignal(network.ProxyHTTP)
 	host, port := ui.NewSignal(emptyString), ui.NewSignal(emptyString)
 	user, password := ui.NewSignal(emptyString), ui.NewSignal(emptyString)
+	fillDefaults := func() {
+		if strings.TrimSpace(host.Peek()) == emptyString {
+			host.Set(defaultProxyHost)
+		}
+		if strings.TrimSpace(port.Peek()) == emptyString {
+			port.Set(defaultProxyPort)
+		}
+	}
 	restore := func() {
 		p := v.proxy.Peek()
 		enabled.Set(p.Enabled)
@@ -78,6 +93,7 @@ func (v *desktopShell) proxySettings() {
 		protocol.Set(scheme)
 		host.Set(p.Endpoint.Host)
 		port.Set(p.Endpoint.Port)
+		fillDefaults()
 		user.Set(emptyString)
 		password.Set(emptyString)
 	}
@@ -137,25 +153,44 @@ func (v *desktopShell) proxySettings() {
 	})
 	disclosure(open.Get, s.Gap(dip0), func() {
 		ui.Column().Style(s.Padding(dip0, dip16, dip14), s.Gap(dip10), s.Width(s.Fill)).Disabled(busy).Children(func() {
-			line(func() {
-				choiceSelect(v, protocol, []network.ProxyScheme{network.ProxyHTTP, network.ProxyHTTPS, network.ProxySOCKS5}, keyProxyScheme, func(p network.ProxyScheme) string { return strings.ToUpper(string(p)) }).Style(s.Background(insetColor))
-				ui.TextInput(host).Label(v.tr(keyProxyHost)).Placeholder(v.tr(keyProxyHost)).Style(searchStyle, flexible).OnChange(func() {
-					value := host.Peek()
-					if !strings.Contains(value, network.ProxyDelimiter) {
-						return
-					}
-					ep, err := network.ParseProxy(value)
-					if err != nil {
-						host.Set(emptyString)
-						v.alert(v.tr(keyProxyAddress)())
-						return
-					}
-					protocol.Set(ep.Scheme)
-					host.Set(ep.Host)
-					port.Set(ep.Port)
+			ui.Text(v.tr(keyProxyUse)).Style(bodyStyle, s.Width(s.Fill))
+			ui.Row().Style(s.Width(s.Fill), s.Gap(dip12), s.Align(s.Start)).Children(func() {
+				ui.Column().Style(s.Gap(dip6)).Children(func() {
+					ui.Text(v.tr(keyProxyScheme)).Style(labelStyle)
+					choiceSelect(v, protocol, []network.ProxyScheme{network.ProxyHTTP, network.ProxyHTTPS, network.ProxySOCKS5}, keyProxyScheme, func(p network.ProxyScheme) string { return strings.ToUpper(string(p)) }).Style(s.Background(insetColor), s.Height(dip32), s.Width(dip110)).OnChange(fillDefaults)
 				})
-				ui.TextInput(port).Placeholder(v.tr(keyProxyPort)).Label(v.tr(keyProxyPort)).Style(searchStyle, s.Width(dip88))
+				ui.Column().Style(flexible, s.Gap(dip6)).Children(func() {
+					ui.Text(v.tr(keyProxyHost)).Style(labelStyle)
+					ui.TextInput(host).OnPaste(func(value string) bool {
+						if !strings.Contains(value, network.ProxyDelimiter) {
+							return false
+						}
+						ep, err := network.ParseProxy(value)
+						if err != nil {
+							v.alert(v.tr(keyProxyAddress)())
+							return true
+						}
+						protocol.Set(ep.Scheme)
+						host.Set(ep.Host)
+						port.Set(ep.Port)
+						return true
+					}).Label(v.tr(keyProxyHost)).Placeholder(v.tr(keyProxyHost)).Style(searchStyle, s.Width(s.Fill))
+				})
+				ui.Column().Style(s.Width(dip88), s.Gap(dip6)).Children(func() {
+					ui.Text(v.tr(keyProxyPort)).Style(labelStyle)
+					ui.TextInput(port).Placeholder(v.tr(keyProxyPort)).Label(v.tr(keyProxyPort)).Style(searchStyle, s.Width(s.Fill))
+				})
 			})
+			ui.Text(func() string {
+				switch protocol.Get() {
+				case network.ProxyHTTPS:
+					return v.tr(keyProxyHTTPSHint)()
+				case network.ProxySOCKS5:
+					return v.tr(keyProxySOCKSHint)()
+				default:
+					return v.tr(keyProxyHTTPHint)()
+				}
+			}).Style(captionStyle, s.Width(s.Fill))
 			line(func() {
 				toggle := func(on *ui.Signal[bool], key string) {
 					ui.SwitchBase(on).Label(v.tr(key)).Style(s.Align(s.Center), s.Gap(dip6), s.Cursor(s.CursorPointer)).Children(func() {
@@ -181,6 +216,7 @@ func (v *desktopShell) proxySettings() {
 					ui.TextInput(password).Password(true).Placeholder(placeholder(keyProxyPassword)).Label(v.tr(keyProxyPassword)).Style(searchStyle, flexible)
 				})
 			})
+			ui.Text(v.tr(keyProxyScope)).Style(captionStyle, s.Width(s.Fill))
 			line(func() {
 				ui.Show(func() bool { return v.proxy.Get().Endpoint.Host != emptyString }, func() { v.ioButton(v.tr(keyProxyClear), func() { run(false, true, nil) }).Style(settingsAction) })
 				space()

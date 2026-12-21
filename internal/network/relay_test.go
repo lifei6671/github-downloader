@@ -98,7 +98,7 @@ func TestRelayRangeProvenanceAndBodyRelease(t *testing.T) {
 	req.Header.Set(headerRange, testBytes3)
 	req.Header.Set(headerIfRange, quotedV1)
 	req.Header.Set(testXTest, testPrivate)
-	res, source, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA})
+	res, source, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA, ValidatorSource: RelayID})
 	if err != nil {
 		t.Fatal(err)
 	}

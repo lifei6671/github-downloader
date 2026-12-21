@@ -337,8 +337,8 @@ func (v *desktopShell) sourcePanel() {
 
 // Keep candidate addresses separate from measured route results.
 type routeRow struct {
-	host, value, origin, status string
-	color                       s.Color
+	id, host, value, origin, status string
+	color                           s.Color
 }
 
 func (row *routeRow) measured(lang string, c network.Check) {
@@ -402,16 +402,12 @@ func (v *desktopShell) domainRows(dns bool) []routeRow {
 func (v *desktopShell) relayRows() []routeRow {
 	var rows []routeRow
 	for _, choice := range v.prefs.Get().Relays {
-		for _, src := range network.RelaySources() {
-			if src.ID != choice.ID {
-				continue
-			}
-			result := v.relayResult(src.ID)
-			if !v.fallback.Get() || !choice.Enabled {
-				result.text, result.ink = v.tr(keyFallbackDisabled)(), s.Palette.TextMuted
-			}
-			rows = append(rows, routeRow{host: src.Host, value: src.Name, origin: v.tr(keyRouteSha)(), status: result.text, color: result.ink})
+		src := choice.Source()
+		result := v.relayResult(src.ID)
+		if !v.fallback.Get() || !choice.Enabled {
+			result.text, result.ink = v.tr(keyFallbackDisabled)(), s.Palette.TextMuted
 		}
+		rows = append(rows, routeRow{id: src.ID, host: src.Host, value: src.Name, origin: v.tr(keyRouteSha)(), status: result.text, color: result.ink})
 	}
 	return rows
 }
@@ -462,7 +458,7 @@ func (v *desktopShell) directRouteGroups() {
 			ui.Column().Style(s.Width(s.Fill), s.Radius(dip16), s.Background(insetColor), hairline, s.Grow(flexUnit), s.Padding(dip2)).Children(func() {
 				ui.For(rows, func(row routeRow) routeRow { return row }, func(row routeRow) {
 					ui.Column().Style(s.Width(s.Fill), s.Grow(flexUnit)).Children(func() {
-						ui.Show(func() bool { list := rows(); return len(list) > emptyCount && list[firstIndex].host != row.host }, divider)
+						ui.Show(func() bool { list := rows(); return len(list) > emptyCount && list[firstIndex] != row }, divider)
 						routeButton(row, open)
 					})
 				})
@@ -546,10 +542,12 @@ func (v *desktopShell) ipDatabase() {
 }
 
 func (v *desktopShell) channels() {
+	edit := v.relayEditor()
 	ui.Column().Style(panelStyle, s.Padding(dip18), s.Gap(dip8)).Children(func() {
 		line(func() {
 			ui.Icon(icons.Must(iconServer)).Style(s.Width(dip20), s.Height(dip20), s.TextColor(accentText))
 			ui.Text(v.tr(keyRelayTitle)).Style(headingStyle, flexible)
+			ui.Button(v.tr(keyRelayAdd)).Style(settingsAction, s.TextColor(accentText)).Disabled(v.saving).OnClick(func() { edit(network.RelayChoice{}) })
 			ui.Show(func() bool { return !v.fallback.Get() }, func() {
 				ui.Text(func() string {
 					n := firstIndex
@@ -563,9 +561,9 @@ func (v *desktopShell) channels() {
 			})
 			preferenceSwitch(v.fallback).Label(v.tr(keyFallbackToggle)).Disabled(v.fallbackBusy).OnChange(func() { v.setFallback(v.fallback.Peek()) }).Tooltip(v.tr(keyFallbackToggle))
 		})
-		ui.Text(v.tr(keyChannelsNote)).Style(captionStyle)
+		ui.Text(v.tr(keyChannelsNote)).Style(captionStyle, s.Width(s.Fill))
 	})
-	v.relayList()
+	ui.DynamicOn(func() int { return len(v.prefs.Get().Relays) }, func(count int) { v.relayList(count, edit) })
 }
 
 type relayPresentation struct {

@@ -84,10 +84,14 @@ func (d *orderDrag) bind(root ui.Element) {
 	// as the busy flag, and only rebase if the saved order was applied.
 	pending := ui.NewSignal(false)
 	before := v.prefs.Peek()
+	changed := func() bool {
+		after := v.prefs.Peek()
+		return after.AssetOrder != before.AssetOrder || !slices.Equal(after.Relays, before.Relays)
+	}
 	ui.Watch(func() bool { return pending.Get() && !v.saving.Get() }, func(ready, _ bool) {
 		if ready {
 			pending.Set(false)
-			d.reset(v.prefs.Peek() != before)
+			d.reset(changed())
 		}
 	})
 	root.OnDragMove(func(src *orderDrag, p ui.Point) {
@@ -111,7 +115,7 @@ func (d *orderDrag) bind(root ui.Element) {
 		if v.saving.Peek() {
 			pending.Set(true)
 		} else {
-			d.reset(v.prefs.Peek() != before)
+			d.reset(changed())
 		}
 	})
 }
