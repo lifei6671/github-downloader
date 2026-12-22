@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.4.10
+
+- 官方软件源的 GitHub Actions 中，Registry CLI 读取 GitHub API 时遇到可重试的 DNS 故障，可通过 Cloudflare DoH 补查公开域名 `api.github.com`。解析器不接收 GitHub 凭据或仓库路径。
+- 保留公网地址过滤、原域名 TLS 验证、截止时间和请求限额。本地命令和桌面版不启用该回退。
+- 本次仅发布 Registry CLI，桌面版仍为 0.4.7。
+
 ## 0.4.9
 
 - Registry CLI 对只读 GET 的可重试 DNS 故障依次等待 1、3、8 秒。每次尝试重新校验地址，仍受原有请求预算、截止时间和限流冷却约束。

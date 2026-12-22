@@ -35,7 +35,7 @@ func discoverPackages(ctx context.Context, tree, input, result string) (any, err
 	if in.Mode != catalog.ReplayMode {
 		svc := network.New(&network.Hosts{}, true)
 		defer svc.Close()
-		client = &catalog.DiscoveryClient{Diagnostics: os.Stderr, Reader: svc.NewRegistryReader(os.Getenv(tokenKey)), Now: time.Now}
+		client = &catalog.DiscoveryClient{Diagnostics: os.Stderr, Reader: registryReader(svc, os.Getenv(tokenKey)), Now: time.Now}
 	}
 	report, replay, e := t.Discover(ctx, in, client)
 	if e != nil {

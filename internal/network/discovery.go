@@ -113,6 +113,9 @@ func (r *RegistryReader) Discover(ctx context.Context, kind DiscoveryResource, k
 		method, body = http.MethodPost, bytes.NewReader(payload)
 	}
 	ctx, cancel := context.WithTimeout(ctx, accountTimeoutSeconds*time.Second)
+	if method == http.MethodGet {
+		ctx = r.getContext(ctx)
+	}
 	if r.token != emptyString {
 		ctx = context.WithValue(ctx, principalKey{}, int64(registryPrincipal))
 	}

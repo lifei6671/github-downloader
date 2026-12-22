@@ -31,6 +31,7 @@ func ValidCatalogCommit(sha string) bool { return catalogCommit.MatchString(sha)
 type RegistryReader struct {
 	transport *AccountTransport
 	token     string
+	dns       *registryDNS
 }
 
 const registryPrincipal = 1
@@ -38,7 +39,7 @@ const registryPrincipal = 1
 func (s *Service) NewRegistryReader(token string) *RegistryReader {
 	p := s.NewAccountTransport()
 	p.registryOnly = true
-	return &RegistryReader{p, token}
+	return &RegistryReader{transport: p, token: token}
 }
 
 // RegistryCatalogReader only verifies the published project catalog. Keep
@@ -64,7 +65,7 @@ func (c RegistryCatalogReader) Do(req *http.Request) (*http.Response, error) {
 	if r.token == emptyString {
 		return (RegistryPublicReader{r.transport.service}).read(req, limit)
 	}
-	return r.transport.readAPI(req.Context(), registryPrincipal, endpoint, r.token, accept, limit)
+	return r.transport.readAPI(r.getContext(req.Context()), registryPrincipal, endpoint, r.token, accept, limit)
 }
 
 func (r *RegistryReader) Do(req *http.Request) (*http.Response, error) {
@@ -89,6 +90,6 @@ func (r *RegistryReader) Do(req *http.Request) (*http.Response, error) {
 			conditional.Set(key, value)
 		}
 	}
-	ctx = context.WithValue(ctx, registryValidators{}, conditional)
+	ctx = context.WithValue(r.getContext(ctx), registryValidators{}, conditional)
 	return r.transport.API(ctx, registryPrincipal, req.URL.String(), r.token)
 }

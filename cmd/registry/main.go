@@ -43,6 +43,9 @@ const (
 	clockEnv                = "REGISTRY_UPDATED_AT"
 	initial                 = "--init"
 	tokenKey                = "GITHUB_TOKEN"
+	actionsEnv              = "GITHUB_ACTIONS"
+	actionsEnabled          = "true"
+	repositoryEnv           = "GITHUB_REPOSITORY"
 	empty                   = ""
 	dash                    = "-"
 	dev                     = "dev"
@@ -71,6 +74,13 @@ type identity struct {
 	Platform string `json:"platform"`
 	Schema   int    `json:"schema_version"`
 	Match    int    `json:"match_version"`
+}
+
+func registryReader(svc *network.Service, token string) *network.RegistryReader {
+	if os.Getenv(actionsEnv) == actionsEnabled && os.Getenv(repositoryEnv) == network.ProjectCatalog {
+		return svc.NewRegistryCIReader(token, os.Stderr)
+	}
+	return svc.NewRegistryReader(token)
 }
 
 func main() {
@@ -243,7 +253,7 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 		}
 		svc := network.New(&network.Hosts{}, true)
 		defer svc.Close()
-		c := &github.Client{HTTP: svc.NewRegistryReader(os.Getenv(tokenKey))}
+		c := &github.Client{HTTP: registryReader(svc, os.Getenv(tokenKey))}
 		poll = &catalog.Poller{Diagnostics: os.Stderr, Reader: c.HTTP, Now: time.Now, Authenticated: os.Getenv(tokenKey) != empty}
 		if batched {
 			if limit := os.Getenv(requestLimitEnv); limit != empty {
