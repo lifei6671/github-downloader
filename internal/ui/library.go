@@ -878,7 +878,6 @@ func (v *desktopShell) applicationGrid() {
 			tabs := func() { v.platformTabs(a.system, a.arch, toolbarTabs) }
 			ui.Row().Style(rowStyle, s.Shrink(dip0), s.Padding(dip0, dip4)).Children(func() {
 				ui.Show(a.narrow, a.compactNavigation)
-				ui.Button(v.tr(catTitle)).Style(controlStyle, s.Height(dip36), s.Shrink(dip0)).Hidden(func() bool { return adding.Get() || importing() || a.organizing.Get() }).OnClick(v.catalog.enter)
 				ui.Row().Style(searchStyle, flexible, s.Height(dip36), s.Shrink(flexUnit), s.MinWidth(percentScale), s.Align(s.Center), s.Gap(dip4), s.Background(panelColor),
 					s.FocusWithin(s.BorderColor(s.Palette.Focus), s.Shadow(s.BoxShadow{Inset: true, Spread: dip1, Color: s.Palette.Focus}))).Children(func() {
 					ui.Icon(icons.Must(iconSearch)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(s.Palette.TextMuted))

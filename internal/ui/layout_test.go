@@ -70,6 +70,9 @@ func TestLibraryHeaderModes(t *testing.T) {
 			tt.Resize(width, testDIP800)
 			tt.Frame()
 			tt.Frame()
+			if tt.HasText(v.tr(catTitle)()) {
+				t.Fatal(lang, width, catTitle)
+			}
 			search, systems, cpus, sortBy := box(keySearchApps), box(keyReleasePlatform), box(keyReleaseArch), box(keySortOrder)
 			if systems.H != testDIP32 || systems.H != cpus.H || systems.Y != cpus.Y || systems.X+systems.W >= cpus.X || search.W < testDIP100 {
 				t.Fatal(lang, width, search, systems, cpus)
