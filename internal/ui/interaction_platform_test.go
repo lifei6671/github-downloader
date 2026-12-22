@@ -232,8 +232,11 @@ func TestCardMenuAtWindowEdges(t *testing.T) {
 	tt := ui.NewTester(func() {
 		v.window = ui.Current()
 		v.language = ui.NewSignal(languageChinese)
+		v.page = ui.NewSignal(pageLibrary)
+		v.prefs = ui.NewSignalFunc(app.Defaults(), nil)
 		a := &v.categories
 		a.v = v
+		a.submitting = ui.NewSignal(false)
 		a.organizing = ui.NewSignal(false)
 		a.sortBy = ui.NewSignal(keyByAdded)
 		a.list = ui.NewSignalFunc([]store.Category{{ID: sampleID1, Name: long}, {ID: sampleID2, Name: iconTools}}, nil)

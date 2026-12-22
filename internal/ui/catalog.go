@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
@@ -36,6 +37,7 @@ type catalogUI struct {
 	anchors                                  map[int64]ui.Element
 	flight                                   *ui.Signal[*marketFlight]
 	pending                                  *ui.Set[int64]
+	confirmedListings                        *ui.Signal[map[int64]int32]
 	refreshed                                *ui.Signal[int]
 	live                                     map[string]*marketRelease
 	snapshots                                map[*app.CatalogItem]*marketRelease
@@ -44,7 +46,8 @@ type catalogUI struct {
 
 func (v *desktopShell) newCatalogUI() *catalogUI {
 	return &catalogUI{v: v, filter: ui.NewSignal(anyCatalogApp), busy: ui.NewSignal(false),
-		query: ui.NewSignal(emptyString), category: ui.NewSignal(emptyString), platform: ui.NewSignal(keyReleasePlatform), arch: ui.NewSignal(keyReleaseArch), problem: ui.NewSignal(emptyString), view: ui.NewSignal[*app.CatalogView](nil), item: ui.NewSignal[*app.CatalogItem](nil),
+		confirmedListings: ui.NewSignalFunc(map[int64]int32{}, nil),
+		query:             ui.NewSignal(emptyString), category: ui.NewSignal(emptyString), platform: ui.NewSignal(keyReleasePlatform), arch: ui.NewSignal(keyReleaseArch), problem: ui.NewSignal(emptyString), view: ui.NewSignal[*app.CatalogView](nil), item: ui.NewSignal[*app.CatalogItem](nil),
 		flight: ui.NewSignal[*marketFlight](nil), pending: ui.NewSet[int64](), refreshed: ui.NewSignal(emptyCount), live: make(map[string]*marketRelease)}
 }
 func catalogProblem(err error) string {
@@ -103,6 +106,15 @@ func (d *catalogUI) update(view *app.CatalogView) {
 		d.category.Set(emptyString)
 	}
 	old := d.view.Peek()
+	// Closing the market drops the view. Compare each live check against
+	// the incoming revision even when there is no previous view.
+	if listed := d.confirmedListings.Peek(); len(listed) != emptyCount {
+		next := maps.Clone(listed)
+		maps.DeleteFunc(next, func(_ int64, revision int32) bool { return view.Binding.Revision > revision })
+		if len(next) != len(listed) {
+			d.confirmedListings.Set(next)
+		}
+	}
 	changed := old != nil && (old.Binding.ID != view.Binding.ID || old.Binding.Commit != view.Binding.Commit || old.Binding.Hash != view.Binding.Hash)
 	d.view.Set(view)
 	if changed {

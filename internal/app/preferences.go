@@ -61,9 +61,10 @@ func (p Preferences) valid() bool {
 }
 
 type preferences struct {
-	mu       sync.RWMutex
-	value    storedPreferences
-	baseline bool
+	mu           sync.RWMutex
+	value        storedPreferences
+	baseline     bool
+	marketChecks map[context.Context]context.CancelCauseFunc
 }
 
 // Keep the channel boundary in the same write as the preference. UI drafts
@@ -131,6 +132,11 @@ func (a *App) Save(ctx context.Context, p Preferences) error {
 	err := a.Store.Put(ctx, preferencesKey, saved)
 	if err == nil {
 		a.apply(saved)
+		if stopMarket {
+			for _, cancel := range a.prefs.marketChecks {
+				cancel(ErrMarketDisabled)
+			}
+		}
 	}
 	a.prefs.mu.Unlock()
 	if err != nil {
