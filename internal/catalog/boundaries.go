@@ -65,7 +65,7 @@ func (t Tree) CheckBoundaries(ctx context.Context, poller *Poller, old Catalog) 
 	var preview []Boundary
 	var manual []string
 	for _, p := range t.Packages {
-		if p.Policy.Mode == Pinned || defs[p.ID] == p.Hash() || !slices.ContainsFunc(p.Profiles, func(f Profile) bool { return len(f.Groups) > zero }) {
+		if p.Policy.Mode == Pinned || defs[p.ID] == p.PublishedHash() || !slices.ContainsFunc(p.Profiles, func(f Profile) bool { return len(f.Groups) > zero }) {
 			continue
 		}
 		poller.previous = nil

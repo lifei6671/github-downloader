@@ -23,6 +23,7 @@ const (
 	optional      = "omitempty"
 	separator     = ","
 	localOnly     = "expected"
+	iconField     = "icon_url"
 	object        = json.Delim('{')
 	array         = json.Delim('[')
 	fieldError    = "%s: %w"
@@ -100,6 +101,17 @@ func (d *shapeReader) check(t reflect.Type, depth int) error {
 				return fmt.Errorf(invalidField, key)
 			}
 			seen[key] = true
+			// Reject an explicitly empty URL before unmarshalling loses its presence.
+			if key == iconField {
+				value, err := d.Token()
+				if err != nil {
+					return err
+				}
+				if address, ok := value.(string); !ok || address == empty {
+					return fmt.Errorf(invalidField, key)
+				}
+				continue
+			}
 			if err := d.check(f.Type, depth+one); err != nil {
 				return fmt.Errorf(fieldError, key, err)
 			}

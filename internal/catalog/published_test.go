@@ -99,7 +99,7 @@ func TestReleaseCatalogCompatibility(t *testing.T) {
 	if config.Version != ClientVersion {
 		t.Fatal(config.Version, ClientVersion)
 	}
-	for _, minimum := range []string{firstClientVersion, previousClientVersion, catalogDiscoveryVersion, catalogHealthVersion, catalogAuthVersion, catalogRetryVersion, catalogReportVersion, ClientVersion} {
+	for _, minimum := range []string{firstClientVersion, previousClientVersion, catalogDiscoveryVersion, catalogHealthVersion, catalogAuthVersion, catalogRetryVersion, catalogReportVersion, catalogDNSRetryVersion, ClientVersion} {
 		if !SupportsMinimum(minimum) {
 			t.Fatal(minimum)
 		}

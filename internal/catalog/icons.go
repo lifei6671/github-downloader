@@ -87,6 +87,16 @@ func (i ProjectIcon) Bytes() ([]byte, error) {
 }
 
 func ReadIcons(r io.Reader) (IconPack, error) {
+	return readIcons(r, false)
+}
+
+// ReadIconCache drops unusable images so the publisher can collect them again.
+// The pack structure, repository identities and current image rules stay strict.
+func ReadIconCache(r io.Reader) (IconPack, error) {
+	return readIcons(r, true)
+}
+
+func readIcons(r io.Reader, cache bool) (IconPack, error) {
 	b, err := limited(r, MaxIconsBytes)
 	if err != nil {
 		return IconPack{}, err
@@ -100,15 +110,21 @@ func ReadIcons(r io.Reader) (IconPack, error) {
 		return IconPack{}, ErrInvalid
 	}
 	seen := make(map[string]bool)
+	valid := pack.Icons[:zero]
 	for _, icon := range pack.Icons {
 		r := icon.Repository
 		if r.NumericID() == zero || seen[r.ID] || !owner.MatchString(r.Owner) || !repo.MatchString(r.Name) || r.Name == current || r.Name == parent {
 			return IconPack{}, ErrInvalid
 		}
+		seen[r.ID] = true
 		if _, err = icon.Bytes(); err != nil {
+			if cache {
+				continue
+			}
 			return IconPack{}, err
 		}
-		seen[r.ID] = true
+		valid = append(valid, icon)
 	}
+	pack.Icons = valid
 	return pack, nil
 }

@@ -10,12 +10,15 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lifei6671/github-downloader/internal/library"
 )
 
 const (
 	SchemaVersion           = 1
 	MatchVersion            = 1
-	ClientVersion           = "0.4.7"
+	ClientVersion           = "0.4.8"
+	catalogDNSRetryVersion  = "0.4.7"
 	catalogReportVersion    = "0.4.6"
 	catalogRetryVersion     = "0.4.5"
 	catalogAuthVersion      = "0.4.4"
@@ -39,6 +42,7 @@ const (
 	errRepository           = "invalid id, name or repository"
 	errPolicy               = "invalid release or locked_assets"
 	errCategory             = "invalid category_id"
+	errIconURL              = "icon_url must be an HTTPS GitHub repository image"
 	errProfile              = "profiles[%d]: %w"
 	errPackage              = "packages[%d]: %w"
 	errDisplay              = "display[%d]: %w"
@@ -58,7 +62,7 @@ func utc(s string) bool {
 }
 func optionalText(v string) bool { return utf8.RuneCountInString(v) <= MaxText }
 func SupportsMinimum(v string) bool {
-	return v == empty || v == firstClientVersion || v == previousClientVersion || v == catalogDiscoveryVersion || v == catalogHealthVersion || v == catalogAuthVersion || v == catalogRetryVersion || v == catalogReportVersion || v == ClientVersion
+	return v == empty || v == firstClientVersion || v == previousClientVersion || v == catalogDiscoveryVersion || v == catalogHealthVersion || v == catalogAuthVersion || v == catalogRetryVersion || v == catalogReportVersion || v == catalogDNSRetryVersion || v == ClientVersion
 }
 func (s Source) validate() error {
 	if s.Schema != SchemaVersion || s.Match != MatchVersion || !SupportsMinimum(s.Minimum) {
@@ -121,6 +125,11 @@ func (p Profile) valid() bool {
 	return label(p.ID) && label(p.Name) && optionalText(p.Product) && optionalText(p.Build)
 }
 func (p Package) validate(s Source) error {
+	if p.IconURL != empty {
+		if _, err := library.ParseIconURL(p.IconURL); err != nil {
+			return errors.New(errIconURL)
+		}
+	}
 	r := p.Repository
 	if number(r.ID) == zero || p.ID != Prefix+r.ID || !owner.MatchString(r.Owner) || !repo.MatchString(r.Name) || r.Name == current || r.Name == parent || !label(p.Name) {
 		return errors.New(errRepository)
@@ -264,6 +273,9 @@ func (c Catalog) validate() error {
 	}
 	byID := map[string]Package{}
 	for _, p := range c.Packages {
+		if p.IconURL != empty {
+			return ErrInvalid
+		}
 		byID[p.ID] = p
 	}
 	for i, d := range c.Display {

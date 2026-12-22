@@ -24,6 +24,7 @@ type Repository struct {
 type Package struct {
 	ID          string     `json:"id"`
 	Repository  Repository `json:"repository"`
+	IconURL     string     `json:"icon_url,omitempty"`
 	Name        string     `json:"name"`
 	Description string     `json:"description,omitempty"`
 	Category    string     `json:"category_id,omitempty"`
