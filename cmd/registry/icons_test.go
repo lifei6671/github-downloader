@@ -1,11 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lifei6671/github-downloader/internal/catalog"
 )
@@ -17,7 +22,182 @@ const (
 	marketFixtureOld      = "prior.json"
 	marketFixtureNew      = "next.json"
 	marketFixtureData     = "observations.json"
+	iconFixtureTree       = "source"
+	iconFixturePath       = "123456.svg"
+	iconFixtureBase       = "https://raw.githubusercontent.com/"
+	iconFixtureMirror     = iconFixtureBase + artworkRepository + repoSeparator + artworkBranch + repoSeparator + artworkDir + repoSeparator + iconFixturePath
+	iconFixtureURL        = iconFixtureBase + "brand/artwork/main/product.svg"
+	iconFixtureOld        = `<svg width="32" height="32"><defs><linearGradient id="a"/></defs><rect fill="url('#a')"/></svg>`
+	iconFixtureREADME     = "![Logo](logo.svg)"
+	iconFixtureReadURL    = iconFixtureBase + "example-owner/example-app/HEAD/README.md"
+	iconFixtureAutoURL    = iconFixtureBase + "example-owner/example-app/HEAD/logo.svg"
+	iconFixtureWrong      = iconFixtureBase + artworkRepository + "/master/icons/999.svg"
+	iconFixtureAnimated   = `<svg><animate attributeName="opacity" values="1;0"/></svg>`
+	iconFixtureAnotherID  = "999"
 )
+
+type iconRequest func(*http.Request) (*http.Response, error)
+
+func (f iconRequest) DoIcon(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestIconRotationWithFallback(t *testing.T) {
+	start := time.Unix(first, first)
+	for _, count := range []int{iconBatch, two * iconBatch, iconBatch + one} {
+		seen := make([]bool, count)
+		for day := range (count + iconBatch/two - one) / (iconBatch / two) {
+			offset := iconOffset(count, start.Add(time.Duration(day)*iconRotationPeriod))
+			for j, attempts := first, first; j < count && attempts < iconBatch; j++ {
+				pos := (offset + j) % count
+				seen[pos] = true
+				attempts++
+				if pos == first {
+					attempts++ // The first explicit URL also needs automatic discovery.
+				}
+			}
+		}
+		for pos, visited := range seen {
+			if !visited {
+				t.Fatal(count, pos)
+			}
+		}
+	}
+	if iconOffset(first, start) != first || iconOffset(iconBatch, start.Add(two*iconRotationPeriod)) == first {
+		t.Fatal(start)
+	}
+}
+
+func TestRecollectInvalidCachedArtwork(t *testing.T) {
+	c, err := readFile(checkCatalog, catalog.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	t.Setenv(iconSourceEnv, empty)
+	t.Setenv(marketEnv, empty)
+	previous, next := filepath.Join(root, marketFixtureOld), filepath.Join(root, marketFixtureNew)
+	bad := catalog.ProjectIcon{Repository: c.Packages[first].Repository, SVG: true, Data: base64.StdEncoding.EncodeToString([]byte(iconFixtureAnimated))}
+	good := bad
+	good.Repository.ID = iconFixtureAnotherID
+	good.Data = base64.StdEncoding.EncodeToString([]byte(iconFixtureOld))
+	pack := catalog.IconPack{ID: c.ID, Snapshot: catalog.Digest(nil), Icons: []catalog.ProjectIcon{bad, good}}
+	if err := saveJSON(previous, pack); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFile(previous, catalog.ReadIcons); err == nil {
+		t.Fatal(previous)
+	}
+	cache, err := readFile(previous, catalog.ReadIconCache)
+	if err != nil || len(cache.Icons) != one || cache.Icons[first] != good {
+		t.Fatal(err, cache)
+	}
+	transport := iconRequest(func(r *http.Request) (*http.Response, error) {
+		body := marketFixtureIcon
+		if r.URL.String() == iconFixtureReadURL {
+			body = iconFixtureREADME
+		} else if r.URL.String() != iconFixtureAutoURL {
+			t.Fatal(r.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	if _, err := collectWithTransport(t.Context(), checkCatalog, previous, next, transport); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := readFile(next, catalog.ReadIcons)
+	if err != nil || len(fresh.Icons) != one || fresh.Icons[first].Data != base64.StdEncoding.EncodeToString([]byte(marketFixtureIcon)) {
+		t.Fatal(err, fresh)
+	}
+	pack.Icons = []catalog.ProjectIcon{bad, bad}
+	data, err := json.Marshal(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.ReadIconCache(bytes.NewReader(data)); err == nil {
+		t.Fatal(bad.Repository)
+	}
+}
+
+func TestIconPublicationSources(t *testing.T) {
+	c, err := readFile(checkCatalog, catalog.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		url    string
+		cached bool
+		status int
+		calls  int
+		want   string
+	}{
+		{iconFixtureMirror, true, http.StatusOK, first, marketFixtureIcon},
+		{iconFixtureURL, true, http.StatusOK, one, marketFixtureIcon},
+		{iconFixtureURL, true, http.StatusNotFound, one, iconFixtureOld},
+		{iconFixtureURL, false, http.StatusNotFound, three, marketFixtureIcon},
+		{empty, false, http.StatusOK, two, marketFixtureIcon},
+	} {
+		root := t.TempDir()
+		source := filepath.Join(root, iconFixtureTree)
+		p := c.Packages[first]
+		p.IconURL = tc.url
+		tree := catalog.Tree{Source: c.Source, Packages: []catalog.Package{p}}
+		if err := tree.ExportDirectory(t.Context(), source); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(iconSourceEnv, source)
+		if tc.url == iconFixtureMirror {
+			if _, err := inspect(source); err == nil {
+				t.Fatal(iconFixtureMirror)
+			}
+			if err := os.Mkdir(filepath.Join(source, artworkDir), os.ModePerm); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(source, artworkDir, iconFixturePath), []byte(marketFixtureIcon), fileMode); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := inspect(source); err != nil {
+				t.Fatal(err)
+			}
+			p.IconURL = iconFixtureWrong
+			if _, err := configuredIcons(source, []catalog.Package{p}, nil); err == nil {
+				t.Fatal(iconFixtureWrong)
+			}
+		}
+		prior := initial
+		if tc.cached {
+			prior = filepath.Join(root, marketFixtureOld)
+			icon := catalog.ProjectIcon{Repository: p.Repository, SVG: true, Data: base64.StdEncoding.EncodeToString([]byte(iconFixtureOld))}
+			if err := saveJSON(prior, catalog.IconPack{ID: c.ID, Snapshot: catalog.Digest(nil), Icons: []catalog.ProjectIcon{icon}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		calls := first
+		transport := iconRequest(func(r *http.Request) (*http.Response, error) {
+			calls++
+			body, status := marketFixtureIcon, http.StatusOK
+			switch r.URL.String() {
+			case iconFixtureURL:
+				status = tc.status
+			case iconFixtureReadURL:
+				body = iconFixtureREADME
+			case iconFixtureAutoURL:
+			default:
+				t.Fatal(r.URL)
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		next := filepath.Join(root, marketFixtureNew)
+		if _, err := collectWithTransport(t.Context(), checkCatalog, prior, next, transport); err != nil {
+			t.Fatal(tc, err)
+		}
+		got, err := readFile(next, catalog.ReadIcons)
+		if err != nil || len(got.Icons) != one || calls != tc.calls {
+			t.Fatal(tc, err, calls)
+		}
+		data, err := got.Icons[first].Bytes()
+		if err != nil || !bytes.Equal(data, []byte(tc.want)) {
+			t.Fatal(tc, err, string(data))
+		}
+	}
+}
 
 func TestMarketPublication(t *testing.T) {
 	root := t.TempDir()

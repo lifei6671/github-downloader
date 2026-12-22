@@ -50,6 +50,22 @@ func hash(v any) string {
 	return Digest(b)
 }
 func (p Package) Hash() string { return hash(p) }
+
+// Only the publisher consumes the icon URL. Keep it out of v1 snapshots,
+// release polling checkpoints and the desktop client's network inputs.
+func (p Package) PublishedHash() string {
+	p.IconURL = empty
+	return p.Hash()
+}
+
+func (t Tree) publishedPackages() []Package {
+	items := append([]Package{}, t.Packages...)
+	for i := range items {
+		items[i].IconURL = empty
+	}
+	slices.SortFunc(items, func(a, b Package) int { return cmp.Compare(a.ID, b.ID) })
+	return items
+}
 func (d Display) Hash() string { d.Observed = empty; return hash(d) }
 func (c Catalog) Report(b []byte) Report {
 	r := c.DefinitionReport(len(b))
@@ -147,8 +163,7 @@ func (t Tree) Build(v Resolution, old Catalog, updated string) (Catalog, []byte,
 	for _, row := range v.Rows {
 		rows[row.Display.ID] = row
 	}
-	c := Catalog{Source: t.Source, Revision: old.Revision + one, Updated: updated, Packages: append([]Package{}, t.Packages...), Display: []Display{}}
-	slices.SortFunc(c.Packages, func(a, b Package) int { return cmp.Compare(a.ID, b.ID) })
+	c := Catalog{Source: t.Source, Revision: old.Revision + one, Updated: updated, Packages: t.publishedPackages(), Display: []Display{}}
 	prev, display := old.index()
 	for _, p := range c.Packages {
 		row := rows[p.ID]

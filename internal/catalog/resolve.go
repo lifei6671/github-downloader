@@ -67,7 +67,7 @@ func (t Tree) Resolve(f Facts, old Catalog) (Resolution, error) {
 		if err != nil {
 			return Resolution{}, fmt.Errorf(fieldError, p.ID, err)
 		}
-		row.PackageHash = p.Hash()
+		row.PackageHash = p.PublishedHash()
 		if row.Issue == Retry && defs[p.ID] == row.PackageHash {
 			row.Display = display[p.ID]
 		}

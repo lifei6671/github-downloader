@@ -103,7 +103,7 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 	defs, displays := old.index()
 	queue := make([]work, zero, len(t.Packages))
 	for _, p := range t.Packages {
-		h := p.Hash()
+		h := p.PublishedHash()
 		progress := entries[p.ID]
 		changed := defs[p.ID] != h
 		if changed || progress.Definition != h {

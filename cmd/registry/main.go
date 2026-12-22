@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -21,6 +22,7 @@ import (
 type command string
 
 const (
+	addPackage      command = "add"
 	icons           command = "icons"
 	check           command = "check"
 	repair          command = "repair"
@@ -53,7 +55,7 @@ const (
 	four                    = 4
 	five                    = 5
 	fileMode                = 0600
-	usage                   = "icons CATALOG (--init|PREVIOUS_ICONS) OUTPUT | check|repair CATALOG REQUEST OUTPUT | discover TREE REQUEST RESULT | version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
+	usage                   = addUsage + " | icons CATALOG (--init|PREVIOUS_ICONS) OUTPUT | check|repair CATALOG REQUEST OUTPUT | discover TREE REQUEST RESULT | version | validate TREE_OR_FILE | resolve TREE (--init|PREVIOUS) FACTS RESULT | resolve TREE (--init|PREVIOUS) --online FACTS RESULT | build TREE (--init|PREVIOUS) RESULT UTC OUTPUT | diff (--init|PREVIOUS) CANDIDATE"
 )
 
 var (
@@ -75,6 +77,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	v, err := run(ctx, os.Args[one:])
 	stop()
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
 	if err == nil {
 		err = json.NewEncoder(os.Stdout).Encode(v)
 	}
@@ -131,6 +136,9 @@ func inspect(path string) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		if _, e = configuredIcons(path, t.Packages, nil); e != nil {
+			return nil, e
+		}
 		n, e := t.CheckSize()
 		return (catalog.Catalog{Source: t.Source, Packages: t.Packages}).DefinitionReport(n), e
 	}
@@ -142,6 +150,8 @@ func run(ctx context.Context, args []string) (any, error) {
 	}
 	cmd, params := command(args[first]), args[one:]
 	switch cmd {
+	case addPackage:
+		return addCommand(ctx, params, os.Stdin, os.Stderr)
 	case check, repair:
 		if len(params) != three {
 			return nil, errArgs

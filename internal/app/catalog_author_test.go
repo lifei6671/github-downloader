@@ -21,6 +21,7 @@ const (
 	authorTree       = "maintenance"
 	authorSubmission = "example-app.json"
 	authorChanged    = "second"
+	authorIconURL    = "https://raw.githubusercontent.com/example-owner/example-app/main/logo.png"
 	authorExportEnv  = "GHD_D3_OUTPUT"
 )
 
@@ -229,6 +230,42 @@ func TestAuthorIndependence(t *testing.T) {
 	r.data = bytes.ReplaceAll(original.data, []byte(d.Tree.Name), []byte(changed.Name))
 	if _, e = a.CheckPublication(ctx, github.ProjectCatalog, plan); e == nil {
 		t.Fatal(changed.Name)
+	}
+}
+
+func TestSubmissionIconRoundTrip(t *testing.T) {
+	a, d, root := authorFixture(t)
+	ctx := t.Context()
+	current := d.Tree.Packages[firstIndex]
+	target := filepath.Join(root, authorTree)
+	tree := d.Tree
+	tree.Packages = []catalog.Package{current}
+	tree.Packages[firstIndex].IconURL = authorIconURL
+	mustCatalog(t, tree.ExportDirectory(ctx, target))
+	published, err := a.PlanExport(ctx, d.Record, Complete, filepath.Join(root, string(Complete)), emptyString, emptyString, false)
+	mustCatalog(t, err)
+	a.catalog.reader.(*catalogHTTP).data = published.data
+	plan, err := a.PlanExport(ctx, d.Record, Submission, filepath.Join(root, authorSubmission), target, current.ID, false)
+	mustCatalog(t, err)
+	exported, err := catalog.ParsePackage(plan.data)
+	mustCatalog(t, err)
+	if exported.IconURL != authorIconURL || exported.PublishedHash() != current.Hash() {
+		t.Fatal(exported)
+	}
+	_, err = a.CheckPublication(ctx, github.ProjectCatalog, plan)
+	mustCatalog(t, err)
+	d.Tree = tree
+	d, err = a.SaveDraft(ctx, d)
+	mustCatalog(t, err)
+	dir, err := a.PlanExport(ctx, d.Record, Directory, target, emptyString, emptyString, false)
+	mustCatalog(t, err)
+	_, err = a.CheckPublication(ctx, github.ProjectCatalog, dir)
+	mustCatalog(t, err)
+	exported.Name = authorChanged
+	plan.data, err = json.Marshal(exported)
+	mustCatalog(t, err)
+	if _, err = a.CheckPublication(ctx, github.ProjectCatalog, plan); !errors.Is(err, catalog.ErrChanged) {
+		t.Fatal(err)
 	}
 }
 func TestAuthorUpstreamRevision(t *testing.T) {
