@@ -16,7 +16,7 @@ const (
 func TestMarketOrder(t *testing.T) {
 	_, v := shellWithTheme(t, false)
 	d := v.market
-	if d.order.Peek() != marketByStars {
+	if d.order.Peek() != marketByListing {
 		t.Fatal(d.order.Peek())
 	}
 	zero, stars := int64(emptyCount), int64(sampleID123)
@@ -57,6 +57,7 @@ func TestMarketSortAndRefreshKeepCells(t *testing.T) {
 	a, b := &view.Items[firstIndex], &view.Items[secondIndex]
 	a.Package.Name, b.Package.Name = testA, testB
 	a.Market.Stars, b.Market.Stars = new(int64(sampleID1)), new(int64(sampleID123))
+	view.Listed = map[string]int32{a.Package.ID: sampleID2, b.Package.ID: sampleID1}
 	d.update(view)
 	v.page.Set(pageMarket)
 	tt.Frame()
@@ -68,6 +69,9 @@ func TestMarketSortAndRefreshKeepCells(t *testing.T) {
 			t.Fatal(name, left, right, tt.Texts())
 		}
 	}
+	checkFirst(testA)
+	click(t, tt, v.tr(keySortOrder)())
+	click(t, tt, v.tr(keyByStars)())
 	checkFirst(testB)
 	click(t, tt, v.tr(keySortOrder)())
 	click(t, tt, v.tr(keyByName)())

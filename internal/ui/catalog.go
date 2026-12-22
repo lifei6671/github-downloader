@@ -46,7 +46,7 @@ type catalogUI struct {
 }
 
 func (v *desktopShell) newCatalogUI() *catalogUI {
-	return &catalogUI{v: v, filter: ui.NewSignal(anyCatalogApp), order: ui.NewSignal(marketByStars), busy: ui.NewSignal(false),
+	return &catalogUI{v: v, filter: ui.NewSignal(anyCatalogApp), order: ui.NewSignal(marketByListing), busy: ui.NewSignal(false),
 		confirmedListings: ui.NewSignalFunc(map[int64]int32{}, nil),
 		query:             ui.NewSignal(emptyString), category: ui.NewSignal(emptyString), platform: ui.NewSignal(keyReleasePlatform), arch: ui.NewSignal(keyReleaseArch), problem: ui.NewSignal(emptyString), view: ui.NewSignal[*app.CatalogView](nil), item: ui.NewSignal[*app.CatalogItem](nil),
 		flight: ui.NewSignal[*marketFlight](nil), pending: ui.NewSet[int64](), refreshed: ui.NewSignal(emptyCount), live: make(map[string]*marketRelease)}
