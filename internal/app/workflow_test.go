@@ -340,6 +340,91 @@ func TestTagQueryKeepsRefreshedAssets(t *testing.T) {
 }
 
 const (
+	menuCurrentTag      = "v0.6.4"
+	menuOlderTag        = "v0.5.3"
+	menuRepo            = "example-app"
+	menuOwner           = "example-owner"
+	menuHeadJSON        = `{"id":42,"tag_name":"v0.6.4","published_at":"2026-12-22T08:50:10Z","body":"notes","assets":[{"id":3,"name":"windows-x64.zip","size":1,"browser_download_url":"https://github.com/example-owner/example-app/releases/download/v0.6.4/windows-x64.zip"}]}`
+	menuHistoryJSON     = `{"id":2,"tag_name":"v0.5.3","published_at":"2026-12-22T01:21:03Z","assets":[{"id":1,"name":"windows-x64.zip","size":1,"browser_download_url":"https://github.com/example-owner/example-app/releases/download/v0.5.3/windows-x64.zip"}]}`
+	menuReleasesJSON    = "[" + menuHeadJSON + "," + menuHistoryJSON + "]"
+	menuReleasesPath    = "/repos/example-owner/example-app/releases"
+	menuMissingChange   = "missing library change notification"
+	menuDownloadedState = "downloaded_latest"
+)
+
+func TestMenuAndDownloadReuseTrackedRelease(t *testing.T) {
+	ctx := t.Context()
+	a, err := Open(ctx, t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	p := a.Preferences()
+	p.Library.IncludePrereleases = true
+	if err := a.Save(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	a.Downloads.Shutdown()
+	a.Downloads, err = downloader.New(ctx, a.Store, &interactiveHTTP{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	a.GitHub.HTTP = fakeAPI(func(req *http.Request) (*http.Response, error) {
+		calls = append(calls, req.URL.Path)
+		if req.URL.Path != menuReleasesPath {
+			return nil, github.ErrSubscriptionPage
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(menuReleasesJSON))}, nil
+	})
+	consumeChange := func() {
+		t.Helper()
+		select {
+		case <-a.Library.Changed:
+		default:
+			t.Fatal(menuMissingChange)
+		}
+	}
+	consumeChange()
+	page, err := a.MenuReleases(ctx, menuOwner, menuRepo, sampleCount1, github.ReleasesPageSize)
+	if err != nil || len(page.Items) != wantCount2 {
+		t.Fatal(page, err)
+	}
+	consumeChange()
+	for _, tag := range []string{menuCurrentTag, menuOlderTag} {
+		r, err := a.Query(ctx, github.Query{Owner: menuOwner, Repo: menuRepo, Tag: tag}, false)
+		if err != nil || r.Tag != tag || len(r.Assets) != singleItem || !r.Cached {
+			t.Fatal(r, err)
+		}
+		consumeChange()
+		asset := r.Assets[firstIndex]
+		task, err := a.Downloads.Enqueue(ctx, ReleaseResource(unsetID, r, asset), filepath.Join(t.TempDir(), asset.Name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.Downloads.RunQueued(ctx, task.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err = a.FinishDownload(ctx, task.ID); err != nil {
+			t.Fatal(err)
+		}
+		consumeChange()
+		cards, err := a.Library.Cards(ctx, p.Library)
+		if err != nil || len(cards) != singleItem {
+			t.Fatal(cards, err)
+		}
+		card := cards[firstIndex]
+		if card.State != menuDownloadedState || card.Last().Tag != tag || card.Latest.Tag != menuCurrentTag ||
+			card.Latest.Body != testNotes || !card.Checked.Equal(page.FetchedAt) {
+			t.Fatal(card)
+		}
+	}
+	if !slices.Equal(calls, []string{menuReleasesPath}) {
+		t.Fatal(calls)
+	}
+}
+
+const (
 	jsonStarImportWakesMaintenanceStarredAt2026 = `[{"starred_at":"2026-12-10T00:00:00Z","repo":{"private":false,"id":1,"full_name":"owner/tool"}}]`
 	jsonTagQueryKeepsRefreshedAssetsId30Tag     = `{"id":30,"tag_name":"v1","assets":[{"name":"tool.zip","size":`
 	msgDuplicateImportScheduledExtraWork        = "duplicate import scheduled extra work"

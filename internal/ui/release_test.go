@@ -484,6 +484,13 @@ func TestAppReleasePicker(t *testing.T) {
 			open()
 			trailingCheck(t, tt, ui.RoleButton, testV1)
 			menuPreview(t, tt, sampleAppVersions+lang)
+			// The first page can refresh the tracked tag while the picker is open.
+			refreshed := append([]library.Card(nil), cards...)
+			refreshed[firstIndex].Latest.Tag = testV2
+			refreshed[firstIndex].Latest.ID = sampleID4
+			v.cards.Set(refreshed)
+			tt.Frame()
+			trailingCheck(t, tt, ui.RoleButton, testV2)
 			click(t, tt, testOlderRelease)
 			tt.Advance(testMilliseconds250 * time.Millisecond)
 			run()

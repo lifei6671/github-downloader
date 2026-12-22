@@ -143,7 +143,7 @@ func installerIcon(file string) []byte {
 	}
 	defer closeInstaller(row)
 	var size uint32
-	if installerFailed(readStream.Call(uintptr(row), iconColumn, nullHandle, uintptr(unsafe.Pointer(&size)))) || size == emptyBytes || size > maxIconBytes {
+	if installerFailed(readStream.Call(uintptr(row), iconColumn, nullHandle, uintptr(unsafe.Pointer(&size)))) || size == emptyBytes || size > maxICOBytes {
 		return nil
 	}
 	data := make([]byte, size)

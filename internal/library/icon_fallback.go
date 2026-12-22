@@ -3,6 +3,7 @@ package library
 import (
 	"encoding/json"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -11,26 +12,20 @@ const (
 	electronConfig = "package.json"
 )
 
-// Bound discovery to one conventional image and, for supported project
-// types, one manifest and one explicitly configured image. Never walk a tree.
+// Try fixed repository paths in order. Never walk the repository tree.
 func (rec *iconRecord) startFallback(language string) {
 	rec.Probed = language != emptyString
-	var common, config string
+	var paths []string
 	switch language {
 	case emptyString:
 	case textRust:
-		common, config = pathSrcTauriIconsIconPng, tauriConfig
+		paths = []string{pathSrcTauriIconsIconPng, tauriConfig}
 	case textJavaScript, textTypeScript:
-		common, config = pathBuildIconIco, electronConfig
+		paths = []string{pathBuildIconIco, electronConfig, pathTouchIcon, pathWebAppIcon, pathWebFavicon}
 	default:
-		common = pathAssetsIconPng
+		paths = []string{pathAssetsIconPng}
 	}
-	if common != emptyString && common != rec.Path {
-		rec.Fallback = append(rec.Fallback, common)
-	}
-	if config != emptyString {
-		rec.Fallback = append(rec.Fallback, config)
-	}
+	rec.Fallback = slices.DeleteFunc(paths, func(p string) bool { return p == rec.Path })
 	rec.advance()
 }
 

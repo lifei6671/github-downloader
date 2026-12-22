@@ -53,7 +53,8 @@ func TestCatalogViews(t *testing.T) {
 			}
 		}
 		capture(catalogSmall)
-		click(t, tt, v.tr(catTitle)())
+		d.enter()
+		tt.Frame()
 		if !tt.HasText(v.tr(catProject)()) {
 			t.Fatal(catProject)
 		}

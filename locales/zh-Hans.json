@@ -1020,7 +1020,7 @@
   "batch_pause": "全部暂停",
   "batch_resume": "继续全部",
   "batch_retry": "重试失败",
-  "icon_error": "请选择近似正方形的 PNG 或 JPEG，大小不超过 1 MiB",
+  "icon_error": "请选择近似正方形的 PNG 或 JPEG，大小不超过 5 MiB",
   "copied": "已复制",
   "check_relays": "检测全部通道",
   "identity_changed": "仓库身份已变更",

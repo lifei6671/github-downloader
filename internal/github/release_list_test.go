@@ -134,6 +134,93 @@ func TestTrackingRevalidatesMenuAfterRefresh(t *testing.T) {
 	}
 }
 
+func TestMenuSharesOnlyFirstPublishedWithMixedTracking(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), databaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var calls int
+	c := Client{Store: db, HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		switch req.URL.RawQuery {
+		case listTestLargeQuery:
+			if req.Header.Get(headerIfNoneMatch) == sampleListTag {
+				return apiResult(http.StatusNotModified, emptyString), nil
+			}
+			res := apiResult(http.StatusOK, openBracket+trackedReleaseDraft+linkSeparator+trackedReleasePreview+closeBracket)
+			res.Header.Set(headerETag, sampleListTag)
+			return res, nil
+		case listTestFullSecond:
+			return apiResult(http.StatusOK, openBracket+trackedReleaseStable+closeBracket), nil
+		}
+		return nil, ErrSubscriptionPage
+	})}
+	first, err := c.MenuReleases(ctx, sampleO, sampleR, previewFirstPage, ReleasesPageSize)
+	if err != nil || len(first.Items) != singleItem || first.Items[listTestFirst].Assets != nil || first.Items[listTestFirst].Body != emptyString {
+		t.Fatal(first, err)
+	}
+	if _, err = c.MenuReleases(ctx, sampleO, sampleR, listTestSecondPage, ReleasesPageSize); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.CachedLatest(ctx, sampleO, sampleR, false); ok {
+		t.Fatal(msgStableSnapshotLeakedIntoPreviewTracking)
+	}
+	r, ok := c.CachedLatest(ctx, sampleO, sampleR, true)
+	if !ok || r.ID != sampleID2 || !r.Prerelease || r.Body != sampleChanges || len(r.Assets) != singleItem || calls != wantCount2 {
+		t.Fatal(r, ok, calls)
+	}
+	if err = c.InvalidateReleasePreview(ctx, sampleO, sampleR); err != nil {
+		t.Fatal(err)
+	}
+	page, err := c.MenuReleases(ctx, sampleO, sampleR, previewFirstPage, ReleasesPageSize)
+	current, ok := c.CachedLatest(ctx, sampleO, sampleR, true)
+	if err != nil || !ok || current.FetchedAt.Before(page.FetchedAt) || current.Body != sampleChanges || calls != listTestParentAndPages {
+		t.Fatal(current, page.FetchedAt, calls, err)
+	}
+}
+
+func TestPreviousMenuSummaryNeedsMatchingOfficialDetail(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), databaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := Client{Store: db}
+	q := Query{Owner: anchorTag, Repo: testB, includePrereleases: true}
+	now := time.Now()
+	old := Release{ID: previewTestOtherID, Tag: testV2, Provider: sourceOfficialAPI, PublishedAt: now.Add(-time.Hour), FetchedAt: now.Add(-time.Hour)}
+	if err := db.Put(ctx, releaseKey(q), old); err != nil {
+		t.Fatal(err)
+	}
+	head := Release{ID: previewTestReleaseID, Owner: q.Owner, Repo: q.Repo, Tag: testV1, Provider: sourceOfficialAPI, PublishedAt: now, FetchedAt: now}
+	page := ReleaseListPage{Number: previewFirstPage, Size: ReleasesPageSize, Items: []Release{head}, FetchedAt: now}
+	if err := db.Put(ctx, releasePageKey(emptyString, q.Owner, q.Repo, page.Size, page.Number), page); err != nil {
+		t.Fatal(err)
+	}
+	tag := Query{Owner: q.Owner, Repo: q.Repo, Tag: head.Tag}
+	detail := head
+	detail.Body, detail.FetchedAt, detail.ETag = sampleChanges, now.Add(time.Second), testV1
+	for _, id := range []int64{old.ID, head.ID} {
+		detail.ID = id
+		if err := db.Put(ctx, releaseKey(tag), detail); err != nil {
+			t.Fatal(err)
+		}
+		r, ok := c.CachedLatest(ctx, q.Owner, q.Repo, true)
+		if !ok || r.ID != id || id == head.ID && (r.Body != sampleChanges || !r.FetchedAt.Equal(now) || r.ETag != emptyString) {
+			t.Fatal(r, ok)
+		}
+	}
+	if err := db.BindReleaseCache(ctx, legacyRepoPath, previewTestRepositoryID); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := c.CachedLatest(ctx, q.Owner, q.Repo, true); ok {
+		t.Fatal(r)
+	}
+}
+
 func TestMenuIgnoresSmallPageWithoutOverflow(t *testing.T) {
 	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.RawQuery != listTestLargeQuery {

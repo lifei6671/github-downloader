@@ -144,9 +144,15 @@ func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *rel
 		call.result, call.err = Release{}, auth.ErrChanged
 	}
 	if call.err == nil {
-		call.result.FetchedAt = time.Now()
+		if !q.includePrereleases {
+			call.result.FetchedAt = time.Now()
+		}
 		if c.Store != nil {
-			call.err = c.Store.Put(ctx, releaseKey(q), call.result)
+			if q.includePrereleases {
+				call.err = c.saveMixed(ctx, q, call.result)
+			} else {
+				call.err = c.Store.Put(ctx, releaseKey(q), call.result)
+			}
 		}
 	}
 }
@@ -210,12 +216,22 @@ func (c *Client) CachedRelease(ctx context.Context, q Query) (Release, bool) {
 		r.ETag, r.LastModified = emptyString, emptyString
 	}
 	ok = ok && r.Provider == sourceOfficialAPI
+	if q.includePrereleases && c.Store != nil {
+		if restored, found := c.menuDetail(ctx, q, r.FetchedAt); found {
+			r, ok = restored, true
+		}
+	}
 	if q.Tag != emptyString {
-		latest := q
-		latest.Tag = emptyString
-		if other, found := c.readRelease(ctx, latest, emptyString); found && other.Provider == sourceOfficialAPI &&
-			other.Tag == q.Tag && other.ID > unsetID && (!ok || r.ID <= unsetID || other.FetchedAt.After(r.FetchedAt)) {
-			r, ok = other, true
+		if row, found := c.pickerRelease(q); found && (!ok || r.ID <= unsetID || row.FetchedAt.After(r.FetchedAt)) {
+			r, ok = row, true
+		}
+		for _, mixed := range []bool{false, true} {
+			latest := q
+			latest.Tag, latest.includePrereleases = emptyString, mixed
+			if other, found := c.readRelease(ctx, latest, emptyString); found && other.Provider == sourceOfficialAPI &&
+				other.Tag == q.Tag && other.ID > unsetID && (!ok || r.ID <= unsetID || other.FetchedAt.After(r.FetchedAt)) {
+				r, ok = other, true
+			}
 		}
 	}
 	if !ok {

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,8 +27,11 @@ import (
 )
 
 const (
-	maxIconBytes   = 1 << 20
-	maxReadmeBytes = 64 << 10
+	// MaxIconBytes bounds PNG and JPEG input before decoding and scaling.
+	MaxIconBytes    = 5 << 20
+	maxICOBytes     = 1 << 20
+	iconScanVersion = 1
+	maxReadmeBytes  = 64 << 10
 )
 
 // ErrInvalidIcon indicates unsupported image data, size or proportions.
@@ -60,12 +64,13 @@ type iconRecord struct {
 	CheckedAt, Next       time.Time
 	PendingImage          bool
 	ScannedSVG            bool
+	ScanVersion           int
 	Embedded              bool
 	FileKey               string
 	Fallback              []string
 	Probed                bool
 	Failures              int
-	Reason                string
+	Reason                iconReason
 }
 
 type localIcon struct {
@@ -143,7 +148,7 @@ func (i *Icons) cached(ctx context.Context, id int64, repo string) (record iconR
 			returnErr = errors.Join(returnErr, closeErr)
 		}
 	}()
-	data, err := io.ReadAll(io.LimitReader(f, maxIconBytes))
+	data, err := io.ReadAll(io.LimitReader(f, MaxIconBytes))
 	if err != nil {
 		return rec, nil, err
 	}
@@ -262,10 +267,11 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 		rec.PendingImage = rec.Path != emptyString
 		rec.Next = time.Time{}
 	}
-	// A 304 cannot recover a logo that the PNG/JPEG-only scanner discarded.
-	if renderSVG != nil && !rec.ScannedSVG && rec.Reason == codeNoCandidate {
-		rec.Readme = iconValidators{}
-		rec.Next = time.Time{}
+	// A 304 cannot recover candidates discarded by older discovery rules.
+	// Keep request failures and server cooldowns on their original schedules.
+	miss := rec.Reason == codeNoCandidate || rec.Reason == codeImageMissing || rec.Reason == codeUnsupportedImage
+	if miss && (rec.ScanVersion < iconScanVersion || renderSVG != nil && !rec.ScannedSVG) {
+		rec = iconRecord{Repo: repo, Ref: branch, FileKey: rec.FileKey}
 	} else if rec.Reason == codeNoCandidate && !rec.Probed && card.Metadata.Language != emptyString {
 		// Upgrade an existing README miss without fetching it a second time.
 		rec.startFallback(card.Metadata.Language)
@@ -332,6 +338,7 @@ func (i *Icons) discover(ctx context.Context, rec *iconRecord, old []byte, langu
 		}
 		if status != http.StatusNotModified {
 			rec.Probed = false
+			rec.ScanVersion = iconScanVersion
 			rec.ScannedSVG = renderSVG != nil
 			p := discoverIcon(rec.Repo, rec.Ref, text)
 			if p != rec.Path {
@@ -356,6 +363,8 @@ func (i *Icons) discover(ctx context.Context, rec *iconRecord, old []byte, langu
 				rec.Reason = codeNoCandidate
 				rec.advance()
 			} else {
+				// A configured image may also be one of the queued web icons.
+				rec.Fallback = slices.DeleteFunc(rec.Fallback, func(name string) bool { return name == p })
 				rec.Path = p
 			}
 			continue
@@ -378,7 +387,15 @@ func (i *Icons) discover(ctx context.Context, rec *iconRecord, old []byte, langu
 }
 
 func (i *Icons) fetchImage(ctx context.Context, rec *iconRecord, old []byte, renderSVG SVGRenderer) ([]byte, error) {
-	data, status, err := i.fetch(ctx, rec, rec.Path, &rec.Image, maxIconBytes)
+	ext := strings.ToLower(path.Ext(rec.Path))
+	limit := int64(MaxIconBytes)
+	switch ext {
+	case extSvg:
+		limit = MaxArtworkBytes
+	case extIco:
+		limit = maxICOBytes
+	}
+	data, status, err := i.fetch(ctx, rec, rec.Path, &rec.Image, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -390,14 +407,14 @@ func (i *Icons) fetchImage(ctx context.Context, rec *iconRecord, old []byte, ren
 		return nil, nil
 	}
 	var img []byte
-	switch strings.ToLower(path.Ext(rec.Path)) {
+	switch ext {
 	case extIco:
 		img = iconFrames(data, nil)
 		if img == nil {
 			err = ErrInvalidIcon
 		}
 	case extSvg:
-		if renderSVG == nil || len(data) > maxIconBytes {
+		if renderSVG == nil || len(data) > MaxArtworkBytes {
 			rec.Reason = codeUnsupportedImage
 			return nil, nil
 		}
@@ -468,7 +485,7 @@ func (i *Icons) fetch(ctx context.Context, rec *iconRecord, name string, cache *
 
 // Thumbnail validates and normalizes an untrusted PNG or JPEG for display.
 func Thumbnail(data []byte) ([]byte, error) {
-	if len(data) > maxIconBytes {
+	if len(data) > MaxIconBytes {
 		return nil, ErrInvalidIcon
 	}
 	// Restrict decoding even when other formats are registered by the UI.

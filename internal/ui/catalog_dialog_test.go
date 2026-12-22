@@ -111,8 +111,9 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		}
 	}
 	hit := func(key string) { click(t, tt, v.tr(key)()); tt.Frame() }
-	hit(catTitle)
 	d := v.catalog
+	d.enter()
+	tt.Frame()
 	firstSource := d.current
 	d.query.Set(p.Name)
 	tt.Frame()

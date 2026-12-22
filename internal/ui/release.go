@@ -326,7 +326,11 @@ const (
 func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Release, disabled func() bool, choose func(github.Release), placement ...ui.Placement) {
 	open := ui.NewSignal(false)
 	trigger.Disabled(func() bool { return v.app == nil || disabled() }).OnClick(func() { open.Set(!open.Peek()) })
-	ui.Watch(func() string { return v.page.Get() + singleSpace + releaseURL(current()) }, func(_, _ string) { open.Set(false) })
+	// Loading the menu itself may update the tracked tag for this repository.
+	ui.Watch(func() string {
+		r := current()
+		return v.page.Get() + singleSpace + r.Owner + pathSlash + r.Repo
+	}, func(_, _ string) { open.Set(false) })
 	ui.Popover(trigger, open, func(panel ui.Element) {
 		glassMenuPanel(panel).Style(s.Width(dip300))
 		r := current()
@@ -340,7 +344,7 @@ func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Rel
 			ui.OnCleanup(cancel)
 			loading.Set(true)
 			v.work(func() {
-				list, err := v.app.GitHub.MenuReleases(ctx, r.Owner, r.Repo, n, size)
+				list, err := v.app.MenuReleases(ctx, r.Owner, r.Repo, n, size)
 				if err != nil && ctx.Err() == nil {
 					v.app.RecordEvent(eventReleaseList, err)
 				}
@@ -371,12 +375,12 @@ func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Rel
 				scroll.Children(func() {
 					ui.Column().Style(s.Width(s.Fill)).Children(func() {
 						ui.For(items, func(item github.Release) string { return item.Tag }, func(item github.Release) {
-							current := item.Tag == r.Tag
-							ui.Button(emptyString).Label(item.Tag).AccessSelected(func() bool { return current }).
+							selected := func() bool { return item.Tag == current().Tag }
+							ui.Button(emptyString).Label(item.Tag).AccessSelected(selected).
 								Style(menuItemStyle, s.Width(s.Fill), s.Height(dip34), s.Background(s.Transparent), s.BorderWidth(dip0), s.Hover(menuHighlight)).
 								Disabled(func() bool { return disabled() || releaseURL(item) == emptyString }).OnClick(func() {
 								open.Set(false)
-								if item.Tag != r.Tag {
+								if !selected() {
 									choose(item)
 								}
 							}).Children(func() {
@@ -384,9 +388,7 @@ func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Rel
 								if assetmatch.IsPreview(item) {
 									ui.Text(v.tr(keyReleasePreview)).Style(captionStyle, s.Shrink(dip0))
 								}
-								if current {
-									menuCheck()
-								}
+								ui.Show(selected, menuCheck)
 							})
 						})
 					})

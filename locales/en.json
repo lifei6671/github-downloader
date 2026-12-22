@@ -1020,7 +1020,7 @@
   "batch_pause": "Pause all",
   "batch_resume": "Resume all",
   "batch_retry": "Retry failed",
-  "icon_error": "Choose a nearly square PNG or JPEG up to 1 MiB",
+  "icon_error": "Choose a nearly square PNG or JPEG up to 5 MiB",
   "copied": "Copied",
   "check_relays": "Test all",
   "identity_changed": "Repository identity changed",
