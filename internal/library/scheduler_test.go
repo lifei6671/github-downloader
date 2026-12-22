@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	auth "github.com/lifei6671/github-downloader/internal/auth/github"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
@@ -133,7 +134,7 @@ func TestAddWithoutDownloadAndReuseHistory(t *testing.T) {
 	if err := l.Check(ctx, Schedule{MetadataDays: sampleCount7, CheckHours: sampleCount12}, true, id, nil); err != nil {
 		t.Fatal(err)
 	}
-	if c := card(); c.Latest.Tag != client.tag || c.State != keyNotDownloaded || client.repo != wantCount1 || client.full != wantCount1 {
+	if c := card(); c.Latest.Tag != client.tag || c.State != keyNotDownloaded || client.repo != wantCount2 || client.full != wantCount1 {
 		t.Fatal(c, client)
 	}
 	added := card().AddedAt
@@ -213,6 +214,155 @@ func testLib(t *testing.T) (*Library, *testCatalog) {
 }
 
 var schedule = Schedule{Auto: true, CheckHours: sampleCount12, MetadataDays: sampleCount7}
+
+const (
+	checkRepoURL     = "https://api.github.com/repos/o/r"
+	checkLatestURL   = checkRepoURL + "/releases/latest"
+	checkMixedURL    = checkRepoURL + "/releases?per_page=20&page=1"
+	checkRepoBody    = `{"id":42,"full_name":"o/r","private":false,"language":"Rust","stargazers_count":42,"default_branch":"main"}`
+	checkReleaseBody = `{"id":1,"tag_name":"v1.0.0","published_at":"2026-12-15T11:00:00Z","assets":[]}`
+	checkMixedBody   = "[" + checkReleaseBody + "]"
+)
+
+type checkAccount struct {
+	repos, releases int
+	err             error
+}
+
+func (*checkAccount) Snapshot() auth.Snapshot {
+	return auth.Snapshot{Active: true, ID: sampleID1, Generation: sampleCount1}
+}
+
+func (*checkAccount) Bind(ctx context.Context, _ uint64) (context.Context, context.CancelFunc) {
+	return context.WithCancel(ctx)
+}
+
+func (a *checkAccount) Get(_ context.Context, _ uint64, endpoint string) (*http.Response, error) {
+	var body string
+	switch endpoint {
+	case checkRepoURL:
+		a.repos++
+		if a.err != nil {
+			return nil, a.err
+		}
+		body = checkRepoBody
+	case checkLatestURL:
+		a.releases++
+		body = checkReleaseBody
+	case checkMixedURL:
+		a.releases++
+		body = checkMixedBody
+	default:
+		return nil, errors.New(endpoint)
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestFirstReleaseSharesAddedRepository(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), testTestDb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	account := &checkAccount{}
+	l := New(db, &github.Client{Account: account, Store: db}, nil)
+	q, err := github.Parse(testOR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := github.NewReleaseCheck()
+	form, closeForm := context.WithCancel(ctx)
+	id, err := l.Add(check.Context(form), q, unsetID)
+	closeForm()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := CheckRequest{ID: id, Manual: true, AfterAdd: check}
+	if err := l.CheckWithSubscriptions(ctx, schedule, request, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := l.Cards(ctx, schedule)
+	if err != nil || len(cards) != singleItem || cards[firstIndex].Latest.Tag != testV100 ||
+		account.repos != wantCount1 || account.releases != wantCount1 {
+		t.Fatal(cards, account, err)
+	}
+	if err := l.Check(ctx, schedule, true, id, nil); err != nil || account.repos != wantCount2 || account.releases != wantCount2 {
+		t.Fatal(account, err)
+	}
+}
+
+func TestRecheckSharesRepositoryWithRelease(t *testing.T) {
+	for _, previews := range []bool{false, true} {
+		ctx := t.Context()
+		l, _ := testLib(t)
+		a := &checkAccount{}
+		l.client = &github.Client{Account: a, Store: l.db}
+		policy := schedule
+		policy.IncludePrereleases = previews
+		meta := github.Repository{ID: sampleID42, FullName: testOR, FetchedAt: time.Now(), Stars: new(int64), Language: testGo}
+		if previews {
+			meta.Stars, meta.Language = nil, emptyString
+		}
+		if err := l.db.Put(ctx, store.RepositoryMetadataKey(sampleID1), meta); err != nil {
+			t.Fatal(err)
+		}
+		var result Progress
+		check := func() Card {
+			t.Helper()
+			if err := l.Check(ctx, policy, true, sampleID1, func(p Progress) { result = p }); err != nil {
+				t.Fatal(err)
+			}
+			cards, err := l.Cards(ctx, policy)
+			if err != nil || len(cards) != singleItem {
+				t.Fatal(cards, err)
+			}
+			return cards[firstIndex]
+		}
+		c := check()
+		if result.Issue != nil || a.repos != wantCount1 || a.releases != wantCount1 || c.Latest.Tag != testV100 ||
+			c.Metadata.Stars == nil || *c.Metadata.Stars != sampleCount42 || c.Metadata.Language != textRust {
+			t.Fatal(previews, result.Issue, a, c)
+		}
+		a.err = io.ErrUnexpectedEOF
+		failed := check()
+		if result.Failed != wantCount1 || failed.Metadata.Language != textRust || !failed.Metadata.FetchedAt.Equal(c.Metadata.FetchedAt) {
+			t.Fatal(result, failed)
+		}
+		check()
+		if a.repos != wantCount2 || a.releases != wantCount1 {
+			t.Fatal(a)
+		}
+	}
+}
+
+func TestIncompleteImportRefreshesOnce(t *testing.T) {
+	for _, manual := range []bool{true, false} {
+		l, f := testLib(t)
+		ctx := t.Context()
+		meta := github.Repository{ID: f.id, FullName: testOR, FetchedAt: time.Now()}
+		if err := l.db.Put(ctx, store.RepositoryMetadataKey(sampleID1), meta); err != nil {
+			t.Fatal(err)
+		}
+		for range sampleCount2 {
+			if err := l.Check(ctx, schedule, manual, unsetID, nil); err != nil || f.repo != wantCount1 {
+				t.Fatal(manual, f, err)
+			}
+		}
+	}
+}
+
+func TestBatchKeepsKnownZeroStarsAndNoLanguage(t *testing.T) {
+	l, f := testLib(t)
+	ctx := t.Context()
+	meta := github.Repository{ID: f.id, FullName: testOR, FetchedAt: time.Now(), Stars: new(int64), DefaultBranch: testMain}
+	if err := l.db.Put(ctx, store.RepositoryMetadataKey(sampleID1), meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Check(ctx, schedule, true, unsetID, nil); err != nil || f.repo != wantCount0 || f.head != wantCount1 {
+		t.Fatal(f, err)
+	}
+}
 
 func TestLoginReevaluatesSavedQuota(t *testing.T) {
 	for _, previews := range []bool{false, true} {

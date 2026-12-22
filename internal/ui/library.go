@@ -91,7 +91,7 @@ func (v *desktopShell) observeLibrary() {
 
 const libraryQuotaEvent = "library-quota"
 
-func (v *desktopShell) batch(id int64) {
+func (v *desktopShell) batch(id int64, afterAdd *github.ReleaseCheck) {
 	if v.running.Peek() || v.app == nil {
 		return
 	}
@@ -103,7 +103,8 @@ func (v *desktopShell) batch(id int64) {
 	v.work(func() {
 		defer cancel()
 		var final library.Progress
-		err := v.app.Library.CheckWithSubscriptions(ctx, v.app.Preferences().Library, true, id, func(p library.Progress) {
+		request := library.CheckRequest{ID: id, Manual: true, AfterAdd: afterAdd}
+		err := v.app.Library.CheckWithSubscriptions(ctx, v.app.Preferences().Library, request, func(p library.Progress) {
 			final = p
 			v.post(func() { v.progress.Set(p) })
 		}, func(ctx context.Context) error {
@@ -478,7 +479,8 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 				message.Set(emptyString)
 				categoryID := category.Peek()
 				v.work(func() {
-					id, err := v.app.Library.Add(ctx, q, categoryID)
+					check := github.NewReleaseCheck()
+					id, err := v.app.Library.Add(check.Context(ctx), q, categoryID)
 					cached := false
 					if err == nil {
 						snapshot, found := v.app.GitHub.CachedLatest(ctx, q.Owner, q.Repo, v.app.Preferences().Library.IncludePrereleases)
@@ -498,7 +500,7 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 							open.Set(false)
 							added(id, categoryID)
 							if !cached {
-								v.batch(id)
+								v.batch(id, check)
 							}
 						}
 					})
@@ -815,7 +817,7 @@ func (v *desktopShell) applicationGrid() {
 			if v.running.Peek() {
 				v.stopBatch()
 			} else {
-				v.batch(uncategorizedID)
+				v.batch(uncategorizedID, nil)
 			}
 		}).Children(func() {
 			icon := s.Of(s.Width(dip16), s.Height(dip16), s.TextColor(onInverse))
@@ -1468,7 +1470,7 @@ func (v *desktopShell) appInspector(id int64, repo string, current func() *libra
 		}
 		ui.Show(func() bool { return current() != nil }, func() {
 			checking := func() bool { return v.progress.Get().Current == id }
-			v.progressButton(emptyString, v.tr(keyRecheck), checking, nil).Style(controlStyle).Disabled(v.running).OnClick(func() { v.batch(id) })
+			v.progressButton(emptyString, v.tr(keyRecheck), checking, nil).Style(controlStyle).Disabled(v.running).OnClick(func() { v.batch(id, nil) })
 		})
 		iconButton(iconClose, v.tr(keyDismiss), func() { v.inspecting.Set(appInspection{}) })
 	})

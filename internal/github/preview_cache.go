@@ -11,6 +11,7 @@ import (
 
 const (
 	ReleasePreviewTTL         = 15 * time.Minute
+	releaseCheckTTL           = time.Minute
 	pickerPageTTL             = 5 * time.Minute
 	previewRepoLimit          = 16
 	previewPageLimit          = 5
@@ -37,12 +38,12 @@ type previewRepository struct {
 	started          time.Time
 	pages            map[int]previewPage
 	assets           map[int64]previewAssets
-	identityCheck    *releaseCheck
-	tagCheck         *releaseCheck
+	identityCheck    *ReleaseCheck
+	tagCheck         *ReleaseCheck
 	tag              string
-	latestCheck      *releaseCheck
+	latestCheck      *ReleaseCheck
 	latest           Release
-	mixedCheck       *releaseCheck
+	mixedCheck       *ReleaseCheck
 	mixed            Release
 }
 
@@ -67,17 +68,37 @@ type previewAssets struct {
 func previewPath(owner, repo string) string { return strings.ToLower(owner + slash + repo) }
 
 type releaseCheckKey struct{}
-type releaseCheck struct{ started time.Time }
+
+// ReleaseCheck shares live facts across operations with separate cancellation
+// lifetimes, such as the add form and the subsequent version check.
+type ReleaseCheck struct{ started time.Time }
+
+func NewReleaseCheck() *ReleaseCheck {
+	return &ReleaseCheck{started: time.Now()}
+}
+
+func (check *ReleaseCheck) Context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, releaseCheckKey{}, check)
+}
 
 // WithReleaseCheck scopes live facts to a single library + subscription pass.
 // Preview data from a previous pass can never authorize a download.
 func WithReleaseCheck(ctx context.Context) context.Context {
-	return context.WithValue(ctx, releaseCheckKey{}, &releaseCheck{started: time.Now()})
+	return NewReleaseCheck().Context(ctx)
 }
 
-func currentCheck(ctx context.Context) *releaseCheck {
-	check, _ := ctx.Value(releaseCheckKey{}).(*releaseCheck)
-	if check != nil && freshPreview(check.started, time.Minute) {
+// ForRepositoryCheck keeps a parent lookup and its release request in the
+// same live check even near the end of a long batch. Never extend old facts.
+func ForRepositoryCheck(ctx context.Context) context.Context {
+	if check := currentCheck(ctx); check != nil && freshPreview(check.started, releaseCheckTTL-releaseTimeout) {
+		return ctx
+	}
+	return WithReleaseCheck(ctx)
+}
+
+func currentCheck(ctx context.Context) *ReleaseCheck {
+	check, _ := ctx.Value(releaseCheckKey{}).(*ReleaseCheck)
+	if check != nil && freshPreview(check.started, releaseCheckTTL) {
 		return check
 	}
 	return nil
