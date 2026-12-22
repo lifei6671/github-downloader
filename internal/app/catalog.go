@@ -67,6 +67,9 @@ type CatalogItem struct {
 	Verified      bool
 }
 type CatalogView struct {
+	// Changes belongs to the same locked read as Binding and Items.
+	Changes      uint64
+	Listed       map[string]int32
 	Binding      store.CatalogSource
 	Source       catalog.Source
 	Items        []CatalogItem
@@ -386,7 +389,7 @@ func (a *App) CatalogView(ctx context.Context, ids ...int64) (CatalogView, error
 	if e != nil {
 		return CatalogView{}, e
 	}
-	view := CatalogView{Binding: s}
+	view := CatalogView{Binding: s, Changes: a.CatalogChanges()}
 	if catalog.Digest(s.Snapshot) != s.Hash {
 		return CatalogView{}, ErrCatalogRevision
 	}
@@ -415,6 +418,9 @@ func (a *App) CatalogView(ctx context.Context, ids ...int64) (CatalogView, error
 			return CatalogView{}, e
 		}
 		view.Items = append(view.Items, item)
+	}
+	if view.OfficialMarket() {
+		a.marketListings(ctx, &view)
 	}
 	return view, nil
 }

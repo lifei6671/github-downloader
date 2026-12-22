@@ -27,6 +27,7 @@ const (
 type catalogUI struct {
 	v                                        *desktopShell
 	filter                                   *ui.Signal[catalogFilter]
+	order                                    *ui.Signal[marketOrder]
 	busy                                     *ui.Signal[bool]
 	query, category, platform, arch, problem *ui.Signal[string]
 	view                                     *ui.Signal[*app.CatalogView]
@@ -45,7 +46,7 @@ type catalogUI struct {
 }
 
 func (v *desktopShell) newCatalogUI() *catalogUI {
-	return &catalogUI{v: v, filter: ui.NewSignal(anyCatalogApp), busy: ui.NewSignal(false),
+	return &catalogUI{v: v, filter: ui.NewSignal(anyCatalogApp), order: ui.NewSignal(marketByStars), busy: ui.NewSignal(false),
 		confirmedListings: ui.NewSignalFunc(map[int64]int32{}, nil),
 		query:             ui.NewSignal(emptyString), category: ui.NewSignal(emptyString), platform: ui.NewSignal(keyReleasePlatform), arch: ui.NewSignal(keyReleaseArch), problem: ui.NewSignal(emptyString), view: ui.NewSignal[*app.CatalogView](nil), item: ui.NewSignal[*app.CatalogItem](nil),
 		flight: ui.NewSignal[*marketFlight](nil), pending: ui.NewSet[int64](), refreshed: ui.NewSignal(emptyCount), live: make(map[string]*marketRelease)}
@@ -118,7 +119,10 @@ func (d *catalogUI) update(view *app.CatalogView) {
 	changed := old != nil && (old.Binding.ID != view.Binding.ID || old.Binding.Commit != view.Binding.Commit || old.Binding.Hash != view.Binding.Hash)
 	d.view.Set(view)
 	if changed {
-		clear(d.live)
+		if len(d.live) != emptyCount {
+			clear(d.live)
+			d.refreshed.Set(d.refreshed.Peek() + singleItem)
+		}
 		if d.quick != nil && d.quick.Peek() != nil {
 			d.quick.Set(nil)
 			d.problem.Set(catStale)

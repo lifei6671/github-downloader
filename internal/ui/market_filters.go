@@ -2,11 +2,14 @@ package ui
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
 )
 
@@ -48,21 +51,48 @@ func (d *catalogUI) gridWidth() float32 {
 	}
 	return w
 }
+
+// GridView compares pointer items even when keys match. Give each cell its own
+// copy so keeping one unchanged card does not retain an entire old directory.
+func (d *catalogUI) marketCells(previous map[string]*app.CatalogItem, old, view *app.CatalogView) map[string]*app.CatalogItem {
+	cells := make(map[string]*app.CatalogItem, len(view.Items))
+	for n := range view.Items {
+		item := &view.Items[n]
+		id, repo := item.Package.ID, item.Package.Repository.NumericID()
+		cell := previous[id]
+		if cell == nil || !reflect.DeepEqual(cell, item) || !reflect.DeepEqual(old.Repositories[repo], view.Repositories[repo]) {
+			cell = new(*item)
+		}
+		if release := d.snapshots[item]; release != nil {
+			d.snapshots[cell] = release
+			delete(d.snapshots, item)
+		}
+		cells[id] = cell
+	}
+	return cells
+}
+
 func (d *catalogUI) browse() {
 	v := d.v
+	owned := ui.NewMemoFunc(func() map[int64]*library.Card {
+		cards := v.cards.Get()
+		index := make(map[int64]*library.Card, len(cards))
+		for i := range cards {
+			if cards[i].RepositoryID != unsetID {
+				index[cards[i].RepositoryID] = &cards[i]
+			}
+		}
+		return index
+	}, nil)
 	var cachedView *app.CatalogView
+	var cells map[string]*app.CatalogItem
 	var terms map[string][]string
 	filtered := ui.NewMemoFunc(func() []*app.CatalogItem {
 		var out []*app.CatalogItem
 		filter := d.filter.Get()
-		owned := map[int64]bool{}
-		if filter != anyCatalogApp {
-			for _, card := range v.cards.Get() {
-				owned[card.RepositoryID] = true
-			}
-		}
 		if view := d.view.Get(); view != nil {
 			if cachedView != view {
+				cells = d.marketCells(cells, cachedView, view)
 				cachedView = view
 				terms = view.MarketSearch()
 			}
@@ -72,8 +102,8 @@ func (d *catalogUI) browse() {
 				d.refreshed.Get()
 			}
 			for j := range view.Items {
-				i := &view.Items[j]
-				if filter != anyCatalogApp && (filter == collectedApp) != owned[i.Package.Repository.NumericID()] {
+				i := cells[view.Items[j].Package.ID]
+				if filter != anyCatalogApp && (filter == collectedApp) != (owned.Get()[i.Package.Repository.NumericID()] != nil) {
 					continue
 				}
 				if !i.MatchesMarket(d.query.Get(), terms) {
@@ -90,17 +120,17 @@ func (d *catalogUI) browse() {
 	counts := ui.NewMemoFunc(func() map[string]int { return marketCounts(filtered.Get()) }, nil)
 	rows := ui.NewMemoFunc(func() []*app.CatalogItem {
 		id := d.category.Get()
-		if id == emptyString {
-			return filtered.Get()
-		}
 		var out []*app.CatalogItem
 		for _, i := range filtered.Get() {
-			if classFilterID(i.Package.Category) == id {
+			if id == emptyString || classFilterID(i.Package.Category) == id {
 				out = append(out, i)
 			}
 		}
+		if len(out) > singleItem {
+			d.sortMarket(out, d.order.Get(), owned.Get())
+		}
 		return out
-	}, nil)
+	}, slices.Equal[[]*app.CatalogItem])
 	ui.Row().Style(pageFill, s.Gap(categoryRailGap)).Children(func() {
 		ui.Show(func() bool { return !v.categories.narrow() }, func() {
 			ui.Column().Style(surfaceStyle, s.Width(categoryRailWidth), s.Height(s.Fill), s.Padding(dip10), s.Shrink(dip0), s.Radius(dip18)).Children(func() {
@@ -136,7 +166,7 @@ func (d *catalogUI) browse() {
 					return v.tr(catNone)()
 				}).Style(captionStyle)
 			})
-			d.marketGrid(rows.Get)
+			d.marketGrid(rows.Get, owned.Get)
 		})
 	})
 }

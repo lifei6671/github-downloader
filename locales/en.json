@@ -765,6 +765,7 @@
   "relay_range_readable": "Range readable",
   "cli_relay_test_args": "Usage: relay-test <source ID>",
   "market_count": "%d open-source apps",
+  "market_by_listing": "Recently listed",
   "market_refreshing": "Refreshing",
   "market_refreshed": "Refreshed",
   "market_refresh_failed": "Refresh failed",

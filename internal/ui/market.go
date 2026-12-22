@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -92,14 +93,27 @@ func (v *desktopShell) marketplace() {
 
 func (d *catalogUI) loadMarket(mode app.MarketLoad, done func(error)) {
 	a := d.v.app
+	previous := d.view.Peek()
 	d.run(func(ctx context.Context) (func(), error) {
 		revision := a.CatalogChanges()
 		view, err := a.MarketView(ctx, mode)
-		snapshots := prepareMarketSnapshots(ctx, &view)
+		// An unchanged check only updates bookkeeping. Keep the mounted grid,
+		// current scroll position, artwork and prepared releases intact.
+		if view.Binding.ID != unsetID {
+			revision = view.Changes
+		}
+		unchanged := sameMarketView(previous, &view)
+		var snapshots map[*app.CatalogItem]*marketRelease
+		if !unchanged {
+			snapshots = prepareMarketSnapshots(ctx, &view)
+		}
 		return func() {
 			d.changes = revision
 			if done != nil {
 				done(err)
+			}
+			if unchanged {
+				return
 			}
 			if view.Binding.ID == unsetID {
 				if err != nil && mode == app.MarketRefresh && d.view.Peek() != nil {
@@ -114,6 +128,17 @@ func (d *catalogUI) loadMarket(mode app.MarketLoad, done func(error)) {
 			d.update(&view)
 		}, err
 	})
+}
+
+func sameMarketView(old, next *app.CatalogView) bool {
+	if old == nil || next.Binding.ID == unsetID {
+		return false
+	}
+	a, b := old.Binding, next.Binding
+	return a.ID == b.ID && a.Commit == b.Commit && a.Hash == b.Hash &&
+		a.Revision == b.Revision && a.Reason == b.Reason &&
+		reflect.DeepEqual(old.Items, next.Items) && reflect.DeepEqual(old.Icons, next.Icons) &&
+		reflect.DeepEqual(old.Repositories, next.Repositories) && reflect.DeepEqual(old.Listed, next.Listed)
 }
 
 const (
@@ -167,6 +192,9 @@ func (d *catalogUI) marketHeader() {
 		}
 		return fmt.Sprintf(v.tr(keyMarketCount)(), len(view.Items))
 	}).Style(captionStyle, flexible, s.SingleLine(true), s.Margin(dip6, dip0, dip0, dip4)).TooltipTruncated()
+	choiceSelect(v, d.order, []marketOrder{marketByStars, marketByRelease, marketByListing, marketByName}, keySortOrder, func(order marketOrder) string {
+		return v.tr(string(order))()
+	})
 	d.marketRefreshButton(func(done func(error)) { d.loadMarket(app.MarketRefresh, done) })
 }
 
@@ -219,25 +247,15 @@ func marketTab(text func() string, active func() bool, choose func()) {
 	ui.Button(text).Style(downloadTabStyle, s.Height(dip28), s.Padding(dip0, dip10), s.Radius(dip6), s.When(active, s.Background(insetColor), s.TextColor(accentText), s.FontWeight(s.Semibold))).OnClick(choose)
 }
 
-func (d *catalogUI) marketGrid(items func() []*app.CatalogItem) {
+func (d *catalogUI) marketGrid(items func() []*app.CatalogItem, owned func() map[int64]*library.Card) {
 	v := d.v
-	owned := ui.NewMemoFunc(func() map[int64]*library.Card {
-		cards := v.cards.Get()
-		index := make(map[int64]*library.Card, len(cards))
-		for i := range cards {
-			if cards[i].RepositoryID != unsetID {
-				index[cards[i].RepositoryID] = &cards[i]
-			}
-		}
-		return index
-	}, nil)
 	var grid *ui.GridElement[*app.CatalogItem, string]
 	grid = ui.GridView(items, func(i *app.CatalogItem) string { return i.Package.ID }, func(i *app.CatalogItem, row ui.ListRow) {
 		p := i.Package
 		row.Element().Style(s.Padding(dip0), s.Background(s.Transparent), s.TextColor(s.Palette.Text))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(dip6)).Children(func() {
 			id := p.Repository.NumericID()
-			card := ui.NewMemo(func() *library.Card { return owned.Get()[id] })
+			card := ui.NewMemo(func() *library.Card { return owned()[id] })
 			hover := ui.NewSignal(false)
 			panel := ui.Column().OnHover(hover.Set)
 			active := func() bool { return hover.Get() || panel.FocusWithin() || row.Selected() && grid.FocusVisible() }
@@ -437,7 +455,7 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 			quietButtonStyle, labelStyle, s.Height(dip36), s.MinWidth(dip108), s.Padding(dip0, dip12), s.Gap(dip6), s.Radius(dip10), s.Shrink(dip0),
 			s.Background(marketActionFill), s.TextColor(marketActionInk),
 			s.When(active, marketActionActive), s.Hover(marketActionActive), s.FocusVisible(marketActionActive),
-			s.Pressed(s.Background(s.Hex(marketIndigo10)), s.TextColor(white)),
+			s.Pressed(s.Background(s.Hex(marketIndigo10)), s.TextColor(white)), s.Disabled(s.Opacity(dip1)),
 		).Disabled(d.busy)
 		v.cardInfo(open)
 	})
@@ -499,11 +517,15 @@ func (d *catalogUI) marketMetadata(i *app.CatalogItem, c library.Card, detail bo
 	})
 }
 
-func (d *catalogUI) marketTime(i *app.CatalogItem) {
-	at := snapshotPublished(i)
+func (d *catalogUI) marketPublished(i *app.CatalogItem) time.Time {
 	if live := d.live[i.Package.ID]; live != nil {
-		at = live.publishedAt
+		return live.publishedAt
 	}
+	return snapshotPublished(i)
+}
+
+func (d *catalogUI) marketTime(i *app.CatalogItem) {
+	at := d.marketPublished(i)
 	if at.IsZero() {
 		ui.Text(emDash).Style(captionStyle)
 		return

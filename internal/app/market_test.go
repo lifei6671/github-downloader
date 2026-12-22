@@ -186,6 +186,9 @@ func TestMarketWithFullLegacySources(t *testing.T) {
 	mustCatalog(t, err)
 	refreshed, err := a.MarketView(ctx, MarketRefresh)
 	mustCatalog(t, err)
+	if refreshed.Changes <= started.Changes || refreshed.Changes != a.CatalogChanges() {
+		t.Fatal(started.Changes, refreshed.Changes, a.CatalogChanges())
+	}
 	if !started.Binding.IsMarket() || started.Binding.ID != refreshed.Binding.ID || len(refreshed.Items) != len(c.Packages) {
 		t.Fatal(started.Binding, refreshed.Binding)
 	}

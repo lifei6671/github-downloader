@@ -183,6 +183,20 @@ func TestMarketVisibleArt(t *testing.T) {
 		t.Fatal(p.Name)
 	}
 	before := v.artUsers[key].image.Peek()
+	// A directory refresh may change the binding without changing this icon.
+	d := v.market
+	panel := d.anchors[key]
+	d.busy.Set(true)
+	tt.Frame()
+	next := *d.view.Peek()
+	next.Binding.Commit = testB
+	next.Items = slices.Clone(next.Items)
+	d.busy.Set(false)
+	d.update(&next)
+	tt.Frame()
+	if d.anchors[key] != panel || !panel.Valid() || v.artUsers[key] == nil || v.artUsers[key].image.Peek() != before {
+		t.Fatal(p.Name, keyMarketRefreshed)
+	}
 	cards := sampleCards(singleItem)
 	card := &cards[firstIndex]
 	card.RepositoryID, card.Repo = p.Repository.NumericID(), marketRepo(p)

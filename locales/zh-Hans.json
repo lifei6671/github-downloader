@@ -765,6 +765,7 @@
   "relay_range_readable": "分段可读",
   "cli_relay_test_args": "用法：relay-test <服务 ID>",
   "market_count": "共 %d 款精选开源软件",
+  "market_by_listing": "最近收录",
   "market_refreshing": "刷新中",
   "market_refreshed": "已刷新",
   "market_refresh_failed": "刷新失败",
