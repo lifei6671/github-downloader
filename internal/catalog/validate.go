@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lifei6671/github-downloader/internal/library"
 )
 
 const (
@@ -39,6 +41,7 @@ const (
 	errRepository           = "invalid id, name or repository"
 	errPolicy               = "invalid release or locked_assets"
 	errCategory             = "invalid category_id"
+	errIconURL              = "icon_url must be an HTTPS GitHub repository image"
 	errProfile              = "profiles[%d]: %w"
 	errPackage              = "packages[%d]: %w"
 	errDisplay              = "display[%d]: %w"
@@ -121,6 +124,11 @@ func (p Profile) valid() bool {
 	return label(p.ID) && label(p.Name) && optionalText(p.Product) && optionalText(p.Build)
 }
 func (p Package) validate(s Source) error {
+	if p.IconURL != empty {
+		if _, err := library.ParseIconURL(p.IconURL); err != nil {
+			return errors.New(errIconURL)
+		}
+	}
 	r := p.Repository
 	if number(r.ID) == zero || p.ID != Prefix+r.ID || !owner.MatchString(r.Owner) || !repo.MatchString(r.Name) || r.Name == current || r.Name == parent || !label(p.Name) {
 		return errors.New(errRepository)
@@ -264,6 +272,9 @@ func (c Catalog) validate() error {
 	}
 	byID := map[string]Package{}
 	for _, p := range c.Packages {
+		if p.IconURL != empty {
+			return ErrInvalid
+		}
 		byID[p.ID] = p
 	}
 	for i, d := range c.Display {

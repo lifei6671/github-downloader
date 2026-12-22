@@ -180,7 +180,7 @@ func (a *App) PlanExport(ctx context.Context, record store.Draft, kind ExportKin
 			if e != nil || r.Digest != catalog.Digest(r.Snapshot) {
 				return p, ErrCatalogRevision
 			}
-			if (catalog.Tree{Source: prior.Source, Packages: prior.Packages}).Fingerprint() == t.Fingerprint() {
+			if (catalog.Tree{Source: prior.Source, Packages: prior.Packages}).Fingerprint() == t.PublishedFingerprint() {
 				p.data = r.Snapshot
 			}
 		}
@@ -290,7 +290,7 @@ func (a *App) CheckPublication(ctx context.Context, repo string, p ExportPlan) (
 				return fetched, e
 			}
 			wanted = []catalog.Package{item}
-		} else if (catalog.Tree{Source: fetched.Source, Packages: fetched.Packages}).Fingerprint() != p.draft.Tree.Fingerprint() {
+		} else if (catalog.Tree{Source: fetched.Source, Packages: fetched.Packages}).Fingerprint() != p.draft.Tree.PublishedFingerprint() {
 			return fetched, ErrCatalogRevision
 		}
 		got := map[string]string{}
@@ -298,7 +298,7 @@ func (a *App) CheckPublication(ctx context.Context, repo string, p ExportPlan) (
 			got[item.ID] = item.Hash()
 		}
 		for _, item := range wanted {
-			if got[item.ID] != item.Hash() {
+			if got[item.ID] != item.PublishedHash() {
 				return fetched, catalog.ErrChanged
 			}
 		}

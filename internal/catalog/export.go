@@ -51,6 +51,10 @@ func (p Package) Submission(target Tree) ([]byte, error) {
 			if old.SubmissionPath() != p.SubmissionPath() {
 				return nil, ErrChanged
 			}
+			// A draft copied from a published catalog cannot see the source icon.
+			if p.IconURL == empty {
+				p.IconURL = old.IconURL
+			}
 			items[i] = p
 			found = true
 		}
@@ -312,5 +316,12 @@ func (t Tree) ExportDirectory(ctx context.Context, path string) error {
 func (t Tree) Fingerprint() string {
 	t.Packages = append([]Package{}, t.Packages...)
 	slices.SortFunc(t.Packages, func(a, b Package) int { return strings.Compare(a.ID, b.ID) })
+	return hash(t)
+}
+
+// PublishedFingerprint compares a source tree to a v1 snapshot without
+// changing the full fingerprint used to detect concurrent source edits.
+func (t Tree) PublishedFingerprint() string {
+	t.Packages = t.publishedPackages()
 	return hash(t)
 }

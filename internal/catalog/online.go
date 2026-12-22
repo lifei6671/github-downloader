@@ -33,7 +33,7 @@ func (t Tree) collect(ctx context.Context, client *github.Client, old Catalog, n
 		o := Observation{ID: p.ID, Repository: repo, Policy: p.Policy, Assets: []Asset{}}
 		if err == nil {
 			err = o.collect(ctx, src)
-		} else if prev[p.ID] != p.Hash() {
+		} else if prev[p.ID] != p.PublishedHash() {
 			return Facts{}, fmt.Errorf(collectError, p.ID, err)
 		}
 		if ctx.Err() != nil {

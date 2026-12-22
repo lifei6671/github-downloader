@@ -22,6 +22,27 @@ out=$(mktemp -d)
 "$tool" diff "$data/catalog.json" "$out/catalog.json"
 ```
 
+当前源码的 `cmd/registry` 支持在单包定义里选填 `icon_url`。只接受 GitHub 仓库文件的 HTTPS 地址，例如 `https://github.com/owner/repo/blob/main/assets/icon.png`。发布器把地址转换为 GitHub Raw 路径，不携带凭据或跟随重定向。外站图片须经维护者核对后收录到源仓库的 `icons/<仓库数字 ID>.png` 或同名静态 SVG，再引用 GitHub 地址。
+
+本地验证使用从当前源码构建的工具，先执行 `validate <源目录>`，再设置 `REGISTRY_ICON_SOURCE` 为同一源目录，执行 `icons <catalog.json> <上次 icons.json 或 --init> <输出路径>`。指定图标优先，远程获取失败时保留已有图标，缺图时继续自动查找。客户端只接收 `icons.json` 内的图像数据。`icon_url` 不进入 v1 发布清单，也不触发版本重查。
+
+### 生成单包投稿
+
+使用当前源码构建的 Registry CLI，或已发布且经源仓库工具锁核验的支持版本。工具必须同时支持 `add` 与 `icon_url`。在软件源工作副本根目录执行下列命令，或以 `--tree` 指定源目录。
+
+```sh
+registry add --help
+registry validate .
+registry add https://github.com/OWNER/REPO
+registry add owner/repo --category development --tags editor,cli --yes
+```
+
+默认跟踪最新稳定版，预览最新一版和三版历史附件。选择分类时优先匹配分类 ID，输入 `#1` 可直接选择列表第一项。输入 `e` 编辑，再输入 `y` 保存。编辑时回车保留原值，简介、标签或图标输入 `-` 可清空该字段。清空图标后恢复自动采集。等待输入时可按 Ctrl+C 取消。
+
+仅保存核验过的模板，可用 `--profiles` 提供逗号分隔的模板 ID。可用 `--name`、`--description`、`--icon-url` 覆盖对应字段。历史不足或无可靠命中时停止，明确加 `--browse` 才生成仅浏览定义。使用 `--yes` 跳过确认时，有分类的源须指定 `--category`。
+
+标准输出返回投稿相对路径、包 ID 和模板数，诊断和交互预览写入标准错误。`--pr` 额外返回 `issue_url`，只预填公开仓库身份。由用户在 GitHub 确认提交后，官方源工作流独立核验并生成草稿 PR。要保留本地自定义内容，请直接通过 Git 提交生成的单包文件。两条路径无需重复操作。
+
 正式采集、权限分离与故障恢复见[源仓库维护手册](https://github.com/lifei6671/github-downloader-registry/tree/master/automation)。
 
 ## 开发与构建

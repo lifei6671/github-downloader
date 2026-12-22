@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"io"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -25,14 +26,82 @@ const (
 	imageElement         = "image"
 	scriptElement        = "script"
 	svgForeignObject     = "foreignObject"
+	svgStyleSheet        = "xml-stylesheet"
+	svgStyle             = "style"
+	svgResourceAttribute = `^(?:fill|stroke|clip-path|cursor|filter|color-profile|marker(?:-start|-mid|-end)?|mask(?:-image)?|background(?:-image)?|shape-inside|shape-outside|offset-path)$`
+	svgAnimate           = "animate"
+	svgAnimateMotion     = "animateMotion"
+	svgAnimateTransform  = "animateTransform"
+	svgAnimateColor      = "animateColor"
+	svgSet               = "set"
+	svgDiscard           = "discard"
+	svgAnimationPattern  = `|@(?:-[a-z]+-)?keyframes\b|\b(?:animation|transition)(?:-[a-z-]+)?\s*:`
+	// A paint URL may start with # directly or immediately after its CSS quote.
+	svgExternalPattern = "(?i)url\\s*\\(\\s*(?:[^#'\"\\s]|['\"][^#])|@import|\\\\"
+	iconRawPrefix      = httpsScheme + "://" + rawHost + slash
+	iconWebPrefix      = "https://github.com/"
+	iconBlob           = "blob/"
+	iconRaw            = "raw/"
+	maxIconAddress     = 1024
+	iconSegmentPattern = "^[A-Za-z0-9_.-]+$"
 )
+
+var (
+	iconSegment       = regexp.MustCompile(iconSegmentPattern)
+	unsafeSVG         = regexp.MustCompile(svgExternalPattern + svgAnimationPattern)
+	resourceAttribute = regexp.MustCompile(svgResourceAttribute)
+)
+
+// IconSource is a repository file. Never use an author's URL directly as a request.
+type IconSource struct {
+	Repository, Ref, Path string
+}
+
+func ParseIconURL(address string) (IconSource, error) {
+	raw, direct := strings.CutPrefix(address, iconRawPrefix)
+	if !direct {
+		var ok bool
+		if raw, ok = strings.CutPrefix(address, iconWebPrefix); !ok {
+			return IconSource{}, ErrInvalidIcon
+		}
+	}
+	if len(address) > maxIconAddress || !validIconPath(raw) || path.Clean(raw) != raw {
+		return IconSource{}, ErrInvalidIcon
+	}
+	for part := range strings.SplitSeq(raw, slash) {
+		if part == dot || !iconSegment.MatchString(part) {
+			return IconSource{}, ErrInvalidIcon
+		}
+	}
+	owner, rest, _ := strings.Cut(raw, slash)
+	repo, rest, _ := strings.Cut(rest, slash)
+	if !direct {
+		var ok bool
+		if rest, ok = strings.CutPrefix(rest, iconBlob); !ok {
+			if rest, ok = strings.CutPrefix(rest, iconRaw); !ok {
+				return IconSource{}, ErrInvalidIcon
+			}
+		}
+	}
+	ref, name, _ := strings.Cut(rest, slash)
+	source := IconSource{owner + slash + repo, ref, name}
+	if !iconRepo.MatchString(source.Repository) || ref == emptyString || name == emptyString || iconPath(source.Repository, ref, name) == emptyString {
+		return IconSource{}, ErrInvalidIcon
+	}
+	return source, nil
+}
+
+func (src IconSource) Collect(ctx context.Context, transport iconTransport) ([]byte, bool, error) {
+	return (&Icons{net: transport}).collectImage(ctx, src.Repository, src.Ref, src.Path)
+}
 
 // ValidateIconSVG limits both collected and locally rendered artwork to static SVG.
 func ValidateIconSVG(data []byte) error {
 	if len(data) > MaxArtworkBytes {
 		return ErrInvalidIcon
 	}
-	var root bool
+	var root, inStyle bool
+	var css bytes.Buffer
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	for {
 		token, err := dec.Token()
@@ -45,7 +114,27 @@ func ValidateIconSVG(data []byte) error {
 		switch el := token.(type) {
 		case xml.Directive:
 			return ErrInvalidIcon
+		case xml.ProcInst:
+			if strings.EqualFold(el.Target, svgStyleSheet) {
+				return ErrInvalidIcon
+			}
+		case xml.CharData:
+			if inStyle {
+				css.Write(el)
+			}
+		case xml.EndElement:
+			if inStyle {
+				// XML comments and CDATA can split one CSS expression into several tokens.
+				if unsafeSVG.Match(css.Bytes()) {
+					return ErrInvalidIcon
+				}
+				css.Reset()
+				inStyle = false
+			}
 		case xml.StartElement:
+			if inStyle {
+				return ErrInvalidIcon
+			}
 			if !root {
 				if el.Name.Local != svgElement {
 					return ErrInvalidIcon
@@ -66,11 +155,16 @@ func ValidateIconSVG(data []byte) error {
 				root = true
 			}
 			switch el.Name.Local {
-			case scriptElement, imageElement, svgForeignObject, iframeElement:
+			case svgStyle:
+				inStyle = true
+			case scriptElement, imageElement, svgForeignObject, iframeElement,
+				svgAnimate, svgAnimateMotion, svgAnimateTransform, svgAnimateColor, svgSet, svgDiscard:
 				return ErrInvalidIcon
 			}
 			for _, a := range el.Attr {
-				if strings.HasPrefix(a.Name.Local, eventAttributePrefix) || a.Name.Local == hrefAttribute && !strings.HasPrefix(strings.TrimSpace(a.Value), hashSign) {
+				if strings.HasPrefix(a.Name.Local, eventAttributePrefix) ||
+					(a.Name.Local == svgStyle || resourceAttribute.MatchString(a.Name.Local)) && unsafeSVG.MatchString(a.Value) ||
+					a.Name.Local == hrefAttribute && !strings.HasPrefix(strings.TrimSpace(a.Value), hashSign) {
 					return ErrInvalidIcon
 				}
 			}
@@ -92,7 +186,7 @@ func CollectIcon(ctx context.Context, transport iconTransport, repo, name string
 		}
 		name = iconPath(repo, collectionRef, name)
 		if name != emptyString {
-			data, svg, err = i.collectImage(ctx, repo, name)
+			data, svg, err = i.collectImage(ctx, repo, collectionRef, name)
 			if err != nil || len(data) != emptyCount {
 				return data, svg, err
 			}
@@ -107,11 +201,11 @@ func CollectIcon(ctx context.Context, transport iconTransport, repo, name string
 	if candidate == emptyString || candidate == name {
 		return nil, false, nil
 	}
-	return i.collectImage(ctx, repo, candidate)
+	return i.collectImage(ctx, repo, collectionRef, candidate)
 }
 
-func (i *Icons) collectImage(ctx context.Context, repo, name string) ([]byte, bool, error) {
-	rec := iconRecord{Repo: repo, Ref: collectionRef, Path: name}
+func (i *Icons) collectImage(ctx context.Context, repo, ref, name string) ([]byte, bool, error) {
+	rec := iconRecord{Repo: repo, Ref: ref, Path: name}
 	if strings.EqualFold(path.Ext(name), extSvg) {
 		raw, _, err := i.fetch(ctx, &rec, name, &rec.Image, MaxArtworkBytes)
 		if err != nil || len(raw) == emptyCount {
