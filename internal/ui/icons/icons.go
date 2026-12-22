@@ -10,7 +10,13 @@ import (
 var files embed.FS
 
 func Must(name string) *ui.SVG {
-	data, err := files.ReadFile(name + lineIconSuffix)
+	return load(name + lineIconSuffix)
+}
+func Filled(name string) *ui.SVG {
+	return load(name + fillIconSuffix)
+}
+func load(file string) *ui.SVG {
+	data, err := files.ReadFile(file)
 	if err != nil {
 		panic(err)
 	}

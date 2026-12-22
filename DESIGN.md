@@ -15,6 +15,7 @@
 | [版本查询](docs/design/release-query/light.png) | 上方查询区、蓝色发行摘要、附件筛选与列表 |
 | [下载任务](docs/design/downloads/light.png) | 速度、任务概览、存储三列，低矮窗口和空队列使用双卡，下方是任务列表 |
 | [我的应用](docs/design/my-apps/grid-light.png) / [详情](docs/design/my-apps/detail-light.png) | 中性状态汇总、筛选搜索、版本对比卡片、居中详情弹窗 |
+| [应用商城](docs/design/app-store/grid-light.png) / [六种状态](docs/design/README.md#app-store) | 分类侧栏、系统与架构筛选、书签收录与取消、版本详情弹窗、快捷下载弹窗 |
 | [网络诊断](docs/design/diagnostics/collapsed-light.png) / [展开](docs/design/diagnostics/expanded-light.png) | 检测结论、前后对照、备用通道、高级详情 |
 | [应用设置](docs/design/settings/general-light.png) | 保留顶部主导航，设置内部使用左侧分类和右侧表单 |
 
@@ -22,7 +23,7 @@
 
 ## 全局约定
 
-- 主导航固定为 **连接概览 → 版本查询 → 下载任务 → 我的应用 → 网络诊断 → 应用设置**。默认连接概览。IP 地址库和备用通道属于应用设置。
+- 主导航固定为 **连接概览 → 版本查询 → 下载任务 → 我的应用 → 应用商城 → 网络诊断 → 应用设置**。默认连接概览。关闭应用商城时隐藏商城，其余导航顺序不变。IP 地址库和备用通道属于应用设置。
 - 使用 Stitch 的 Cobalt Mist Glass 视觉体系。冷色渐变画布、半透明面板、钴蓝重点区、深墨绿图表和反色选中胶囊共同形成层次。页面标题在 macOS 上为 26 DIP，在 Windows 上为 28 DIP，核心数字 36 DIP，最小文字 12 DIP。色值和字号见[主题与排版](docs/2026-12-13-ui-design.md#tokens)。
 - 图形、按钮、输入和列表由原生组件绘制。截图用于对照，禁止整页贴图、嵌入原型网页或运行时请求原型 CDN。
 - 图中域名数量、速度、成功率、路径、服务商和版本仅作示例。按服务状态渲染，未实现能力不得显示为已启用。

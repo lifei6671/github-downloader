@@ -35,6 +35,7 @@ type categoryEdit struct {
 }
 
 type categoryUI struct {
+	submitting                      *ui.Signal[bool]
 	customOrder                     *ui.Signal[[]int64]
 	sortBy                          *ui.Signal[string]
 	search                          *ui.Signal[string]
@@ -68,6 +69,7 @@ func (v *desktopShell) initCategories() {
 		popup: ui.NewSignal(false), organizing: ui.NewSignal(false), busy: ui.NewSignal(false), adding: ui.NewSignal(false),
 		edit: ui.NewSignal[*categoryEdit](nil), removing: ui.NewSignal(store.Category{}), selected: ui.NewSet[int64]()}
 	a := &v.categories
+	a.submitting = ui.NewSignal(false)
 	a.sortBy = ui.NewSignal(keyByAdded)
 	a.customOrder = ui.NewSignalFunc([]int64(nil), nil)
 	a.cardAnchors = make(map[int64]ui.Element)
@@ -713,6 +715,11 @@ func (a *categoryUI) cardMenu(m *ui.MenuParts, c library.Card) {
 	} else {
 		toggle(keyResumeTracking, iconPlay)
 	}
+	ui.Show(func() bool { return v.showMarketSubmission(c.RepositoryID) }, func() {
+		menuAction(m, v.tr(keyMarketSubmit)(), iconExternalLink).
+			Disabled(func() bool { return a.submitting.Get() || c.Problem == keyIdentityChanged }).
+			OnClick(func() { a.submitToMarket(c) })
+	})
 	menuDivider(m)
 	menuDelete(m, v.tr(keyRemoveApp)()).OnClick(func() { v.inspecting.Set(appInspection{id: c.ID, remove: true}) })
 }

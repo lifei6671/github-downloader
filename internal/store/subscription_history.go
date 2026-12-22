@@ -9,6 +9,15 @@ import (
 
 var ErrDifferentDestination = errors.New(errMsgDestinationConflict)
 
+const sqlSubmissionEntry = `SELECT e.repo, COALESCE(c.name, ''), e.added_at
+ FROM active_library_entries e LEFT JOIN library_categories c ON c.id=e.category_id
+ WHERE e.id=? AND e.repository_id=? AND e.repository_id>0`
+
+func (s *Store) SubmissionEntry(ctx context.Context, id, repo int64) (name, category string, addedAt int64, err error) {
+	err = s.db.QueryRowContext(ctx, sqlSubmissionEntry, id, repo).Scan(&name, &category, &addedAt)
+	return
+}
+
 func (s *Store) HistoryRepository(ctx context.Context, id, repo int64) (string, error) {
 	var name string
 	err := s.db.QueryRowContext(ctx, sqlHistoryRepository, id, repo).Scan(&name)

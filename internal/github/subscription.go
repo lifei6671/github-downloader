@@ -19,6 +19,7 @@ import (
 // SubscriptionSource binds one bounded scan to a verified public repository
 // and a single account generation. It never requests web or relay metadata.
 type SubscriptionSource struct {
+	Topics      []string
 	parent      Repository
 	client      *Client
 	account     auth.Snapshot
@@ -58,7 +59,10 @@ func (c *Client) subscriptionSource(ctx context.Context, owner, repo string, id 
 	if verified && s.Valid() {
 		return s, nil
 	}
-	var parent publicRepository
+	var parent struct {
+		publicRepository
+		Topics []string `json:"topics"`
+	}
 	if _, err := s.get(ctx, emptyString, &parent); err != nil {
 		return nil, err
 	}
@@ -71,6 +75,7 @@ func (c *Client) subscriptionSource(ctx context.Context, owner, repo string, id 
 		return nil, ErrSubscriptionIdentity
 	}
 	s.parent = parent.Repository
+	s.Topics = parent.Topics
 	c.verifiedParent(ctx, s.preview)
 	return s, nil
 }

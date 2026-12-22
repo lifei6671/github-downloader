@@ -135,6 +135,18 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 			return err
 		}
 		state := states[card.ID]
+		// A store observation already supplied the release. Do not spend a
+		// first-check request on the maintenance wake following a download.
+		if !manual && card.Checked.IsZero() {
+			observed := state[store.MarketImport].LastSuccessAt
+			if h := card.Last(); h.CatalogOrigin != emptyString && h.CompletedAt.After(observed) {
+				observed = h.CompletedAt
+			}
+			if !observed.IsZero() && time.Since(observed) < time.Duration(policy.CheckHours)*time.Hour {
+				p.Done++
+				continue
+			}
+		}
 		fallback := state[initialReleaseKey].NextDueAt
 		if !manual && !fallback.IsZero() && card.Checked.IsZero() && card.Latest.Tag == emptyString && card.Problem != keyIdentityChanged {
 			release := state[kind]

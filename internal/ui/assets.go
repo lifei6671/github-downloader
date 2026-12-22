@@ -143,16 +143,17 @@ type assetSuggestion struct {
 	open      func(github.Asset)
 }
 
+func (v *desktopShell) filterTabs(selection *ui.Signal[string], size tabMetrics, keys ...string) ui.Element {
+	return ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(
+		s.Gap(size.gap), s.Padding(size.gap), s.Height(size.height+dip2*size.gap),
+		s.Radius(size.radius+size.gap), recessed, s.Shrink(dip0),
+	).Children(func() { v.tabStrip(keys, selection, size) })
+}
+
 func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMetrics) {
-	tabs := func(selection *ui.Signal[string], keys ...string) {
-		ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(
-			s.Gap(size.gap), s.Padding(size.gap), s.Height(size.height+dip2*size.gap),
-			s.Radius(size.radius+size.gap), recessed, s.Shrink(dip0),
-		).Children(func() { v.tabStrip(keys, selection, size) })
-	}
 	ui.Row().Style(s.Gap(dip10), s.Shrink(dip0)).Children(func() {
-		tabs(system, keyReleasePlatform, keyReleaseWindows, keyReleaseDarwin, keyReleaseLinux, keyReleaseOther)
-		tabs(arch, keyReleaseArch, keyReleaseAmd64, keyReleaseArm64, keyReleaseOther)
+		v.filterTabs(system, size, keyReleasePlatform, keyReleaseWindows, keyReleaseDarwin, keyReleaseLinux, keyReleaseOther)
+		v.filterTabs(arch, size, keyReleaseArch, keyReleaseAmd64, keyReleaseArm64, keyReleaseOther)
 	})
 }
 

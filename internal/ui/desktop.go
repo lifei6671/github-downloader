@@ -27,6 +27,11 @@ func restoreWorkspace(p app.Preferences, categories []store.Category) app.Worksp
 	}
 	saved := p.Workspace
 	switch saved.Page {
+	case pageMarket:
+		w.Page = pageLibrary
+		if p.Recommendations {
+			w.Page = pageMarket
+		}
 	case pageLibrary, pageDownloads, pageOverview, pageSettings, pageDiagnostics, pageRelease:
 		w.Page = saved.Page
 	}
