@@ -1062,11 +1062,13 @@ package_id 中的数字由严格解析器检查并与 package.repository.id 一�
 
 ### 10.3 工具构建、版本锁与升级
 
-**主仓库交付。** [现有发布工作流](../.github/workflows/release.yml)打包 Windows 和 macOS，Ubuntu 作业负责汇总。工作流另有独立的 Linux AMD64 工具构建和实际运行检查，供元数据仓库的 Linux runner 使用。Windows AMD64 和 macOS Universal 用于本地维护，按平台单独验证和登记摘要。工具不接收桌面 OAuth 密钥或更新签名私钥。
+**主仓库构建。** [桌面发布](../.github/workflows/release.yml)继续使用 mygo.json 和 `vX.Y.Z`，随桌面版分发下载 CLI。[Registry CLI 构建](../.github/workflows/registry.yml)从 `registry-vX.Y.Z` 标签提取独立版本，不改 mygo.json。两者共用格式、静态检查、测试与竞态检查。Registry CLI 不打包桌面版或下载 CLI，不接收 OAuth 密钥或更新签名私钥，不在主仓库创建 Release。
 
-工具随主仓库的 `vX.Y.Z` 发行，版本取自 mygo.json。各平台提供可直接执行的独立附件，例如 `github-downloader-registry-<版本>-linux-amd64`，Windows 附件带 .exe 后缀。对最终文件计算 SHA-256，将结果汇总到主仓库 Release 的 SHA256SUMS，不加入桌面自更新清单。D1 可先用主仓库受控预览制品在隔离环境联调，D2 正式工作流只能使用已公开的固定 Release 附件。预览和草稿不作为正式下载入口。
+Linux AMD64、Windows AMD64 和 macOS Universal 作业分别构建并运行固定样例，核对版本、主仓库提交、平台和协议。汇总作业复验各平台摘要，输出 `registry-bundle`，内含三个独立文件和 SHA256SUMS。手动构建版本固定为 `0.0.0`，只供预览。
 
-**元数据仓库锁定。** 维护者在受保护的 `master` 上维护 `automation/tool-version.json`。工具来源固定为 `lifei6671/github-downloader`。锁文件仅影响维护端执行环境，不进入投稿或订阅数据。
+**软件源仓库发行。** 维护者按[取件与发行说明](https://github.com/lifei6671/github-downloader-registry/blob/master/automation/README.md)复核主仓库标签构建，在软件源仓库使用同名 `registry-vX.Y.Z` 标签创建草稿，审核后公开。软件源标签指向软件源提交，工具内嵌的 commit 始终是主仓库构建提交。禁止以草稿、预览或临时制品作为正式取件入口。
+
+**工具版本锁。** 软件源仓库的 `automation/tool-version.json` 对新标签固定使用 `lifei6671/github-downloader-registry`。仅历史版本 `v0.4.1` 至 `v0.4.10` 仍从 `lifei6671/github-downloader` 下载。锁文件仅影响维护端执行环境，不进入投稿或订阅数据。
 
 | 锁定项 | 用途 |
 | --- | --- |
