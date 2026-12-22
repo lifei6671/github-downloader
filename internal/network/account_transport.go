@@ -104,6 +104,11 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 			p.OnDialFailure(host == githubHost, stage)
 		}
 	}
+	if p.registryOnly && host == apiHost && ctx.Err() == nil {
+		if fallback, ok := ctx.Value(registryDNSKey{}).(*registryDNS); ok {
+			return fallback.dial(ctx, p, network, address, err)
+		}
+	}
 	return nil, err
 }
 

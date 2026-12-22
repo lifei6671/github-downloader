@@ -100,7 +100,7 @@ func maintain(ctx context.Context, cmd command, args []string) (any, error) {
 	if in.Mode != catalog.ReplayCheck {
 		svc := network.New(&network.Hosts{}, true)
 		defer svc.Close()
-		reader := svc.NewRegistryReader(token)
+		reader := registryReader(svc, token)
 		if e = in.VerifyPublished(ctx, network.RegistryCatalogReader{Reader: reader}, poll); e != nil {
 			return nil, e
 		}
