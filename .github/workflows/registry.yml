@@ -1,0 +1,116 @@
+name: Build Registry CLI
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['registry-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    with:
+      registry_only: true
+
+  registry:
+    needs: verify
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-amd64
+          - os: windows-latest
+            target: windows-amd64
+          - os: macos-latest
+            target: darwin-universal
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - name: Build, exercise and checksum standalone registry
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          version=0.0.0
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            version=${GITHUB_REF_NAME#registry-v}
+            [[ "$GITHUB_REF_NAME" == "registry-v$version" ]]
+            [[ "$version" =~ ^(0|[1-9][0-9]*)([.](0|[1-9][0-9]*)){2}$ ]]
+          fi
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          out="github-downloader-registry-$version-$TARGET"
+          mkdir -p build/registry
+          flags="-s -w -X main.toolVersion=$version -X main.commit=$GITHUB_SHA -X main.platform=$TARGET"
+          if [[ "$TARGET" == darwin-universal ]]; then
+            for arch in amd64 arm64; do
+              GOARCH=$arch go build -trimpath -ldflags "$flags" -o "build/$arch" ./cmd/registry
+            done
+            lipo -create build/amd64 build/arm64 -output "build/registry/$out"
+            lipo "build/registry/$out" -verify_arch arm64 x86_64
+            codesign --force --sign - "build/registry/$out"
+            codesign --verify --strict "build/registry/$out"
+          else
+            if [[ "$TARGET" == windows-amd64 ]]; then out="$out.exe"; fi
+            go build -trimpath -ldflags "$flags" -o "build/registry/$out" ./cmd/registry
+          fi
+          tool="build/registry/$out"
+          "$tool" version | jq -e --arg version "$version" --arg sha "$GITHUB_SHA" --arg platform "$TARGET" '.version==$version and .commit==$sha and .platform==$platform and .schema_version==1 and .match_version==1'
+          data=internal/catalog/testdata
+          "$tool" validate "$data/source"
+          digest=$("$tool" validate "$data/catalog.json" | jq -r .sha256)
+          jq --arg digest "$digest" '.snapshot_hash=$digest' "$data/check.json" >build/check.json
+          "$tool" check "$data/catalog.json" build/check.json build/health | jq -e '.requests==0 and .complete==1'
+          jq -e '.replay and (.entries|length)==1' build/health/health-state.json
+          "$tool" discover "$data/source" "$data/discovery.json" build/discovery | jq -e '.rows==1 and .requests==0'
+          jq -e '.rows[0].status=="ready" and (.rows[0].reviews|length)==8' build/discovery/report.json
+          "$tool" discover "$data/source" build/discovery/replay.json build/replayed
+          cmp build/discovery/packages/example-owner/editor.json build/replayed/packages/example-owner/editor.json
+          "$tool" resolve "$data/source" --init "$data/facts.json" build/rows.json
+          "$tool" build "$data/source" --init build/rows.json 2026-12-15T12:00:00Z build/catalog.json
+          "$tool" diff "$data/catalog.json" build/catalog.json | jq -e '.changed==false'
+          cd build/registry
+          if [[ "$TARGET" == darwin-universal ]]; then shasum -a 256 "$out"; else sha256sum "$out"; fi | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: registry-${{ matrix.target }}
+          path: build/registry/
+          if-no-files-found: error
+          compression-level: 0
+
+  bundle:
+    needs: registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: registry-*-*
+          path: packages
+      - name: Verify the three binaries and combine checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir assets
+          for target in linux-amd64 windows-amd64 darwin-universal; do
+            dir="packages/registry-$target"
+            (cd "$dir" && sha256sum --strict --check SHA256SUMS)
+            cat "$dir/SHA256SUMS" >> assets/SHA256SUMS
+            cp "$dir"/github-downloader-registry-* assets/
+          done
+          (cd assets && sha256sum --strict --check SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: registry-bundle
+          path: assets/
+          if-no-files-found: error
+          compression-level: 0
