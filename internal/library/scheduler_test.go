@@ -258,6 +258,40 @@ func (a *checkAccount) Get(_ context.Context, _ uint64, endpoint string) (*http.
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
+func TestFirstReleaseSharesAddedRepository(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), testTestDb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	account := &checkAccount{}
+	l := New(db, &github.Client{Account: account, Store: db}, nil)
+	q, err := github.Parse(testOR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := github.NewReleaseCheck()
+	form, closeForm := context.WithCancel(ctx)
+	id, err := l.Add(check.Context(form), q, unsetID)
+	closeForm()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := CheckRequest{ID: id, Manual: true, AfterAdd: check}
+	if err := l.CheckWithSubscriptions(ctx, schedule, request, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := l.Cards(ctx, schedule)
+	if err != nil || len(cards) != singleItem || cards[firstIndex].Latest.Tag != testV100 ||
+		account.repos != wantCount1 || account.releases != wantCount1 {
+		t.Fatal(cards, account, err)
+	}
+	if err := l.Check(ctx, schedule, true, id, nil); err != nil || account.repos != wantCount2 || account.releases != wantCount2 {
+		t.Fatal(account, err)
+	}
+}
+
 func TestRecheckSharesRepositoryWithRelease(t *testing.T) {
 	for _, previews := range []bool{false, true} {
 		ctx := t.Context()

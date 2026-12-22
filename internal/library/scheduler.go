@@ -55,15 +55,22 @@ func (l *Library) Interrupt() {
 	}
 }
 
+type CheckRequest struct {
+	ID       int64
+	Manual   bool
+	AfterAdd *github.ReleaseCheck
+}
+
 // Check runs in a desktop-owned worker. A manual batch has a finite snapshot;
 // stopping it leaves completed work and unrelated foreground queries intact.
 func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id int64, progress func(Progress)) error {
-	return l.CheckWithSubscriptions(ctx, policy, manual, id, progress, nil)
+	return l.CheckWithSubscriptions(ctx, policy, CheckRequest{ID: id, Manual: manual}, progress, nil)
 }
 
 // CheckWithSubscriptions keeps the optional subscription pass inside the same
 // cancellation and foreground priority boundary as ordinary version checks.
-func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, manual bool, id int64, progress func(Progress), after func(context.Context) error) error {
+func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, request CheckRequest, progress func(Progress), after func(context.Context) error) error {
+	manual, id := request.Manual, request.ID
 	if manual {
 		l.mu.Lock()
 		if l.manual {
@@ -95,7 +102,12 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, m
 		defer l.gate.Unlock()
 		defer func() { cancel(); l.mu.Lock(); l.stopAuto = nil; l.mu.Unlock() }()
 	}
-	ctx = github.WithReleaseCheck(network.Background(ctx))
+	ctx = network.Background(ctx)
+	if request.AfterAdd != nil {
+		ctx = request.AfterAdd.Context(ctx)
+	} else {
+		ctx = github.WithReleaseCheck(ctx)
+	}
 	if !manual && !policy.Auto {
 		return after(ctx)
 	}
@@ -141,7 +153,7 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, m
 		if progress != nil {
 			progress(p)
 		}
-		issue, err := l.checkOne(ctx, card, state, manual, id, policy)
+		issue, err := l.checkOne(ctx, card, state, request, policy)
 		if err != nil {
 			return err
 		}
@@ -205,7 +217,8 @@ func due(now time.Time, state store.RefreshState, last time.Time, period time.Du
 	return last.IsZero() || !now.Before(last.Add(period))
 }
 
-func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.RefreshState, manual bool, targetID int64, policy Schedule) (CheckIssue, error) {
+func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.RefreshState, request CheckRequest, policy Schedule) (CheckIssue, error) {
+	manual := request.Manual
 	// Removing an application interrupts automatic work, but a manual batch
 	// keeps its original snapshot even when repository metadata is still fresh.
 	if manual {
@@ -215,7 +228,9 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		}
 	}
 	owner, name, _ := strings.Cut(c.Repo, slash)
-	if manual {
+	// Add just confirmed this repository. Keep that proof for the first release.
+	afterAdd := request.AfterAdd != nil && request.ID == c.ID
+	if manual && !afterAdd {
 		if cache, ok := l.client.(interface {
 			InvalidateReleasePreview(context.Context, string, string) error
 		}); ok {
@@ -285,8 +300,8 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		// Keep the first release batch for imported stars within its budget.
 		repair = !c.Checked.IsZero() && due(now, states[policy.releaseKind()], c.Checked, period, false)
 	}
-	recheck := manual && targetID != unsetID
-	if due(now, metaState, c.Metadata.FetchedAt, metaPeriod, recheck || repair) {
+	recheck := manual && request.ID != unsetID
+	if !afterAdd && due(now, metaState, c.Metadata.FetchedAt, metaPeriod, recheck || repair) {
 		ctx = github.ForRepositoryCheck(ctx)
 		err := run(repositoryKind, metaPeriod, func() error {
 			previous := c.Metadata
