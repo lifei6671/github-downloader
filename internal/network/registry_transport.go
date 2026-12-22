@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 )
 
@@ -33,7 +34,38 @@ const (
 	registryOversize    RegistryCause = "size_limit"
 	registryUnknown     RegistryCause = "other"
 	registryMessage                   = "stage=%s cause=%s status=%d"
+	registryDNSCounts                 = " answers=%d ipv4=%d ipv6=%d non_public=%d already_tried=%d cooling=%d"
 )
+
+// Keep only counts from the final lookup. Neither addresses nor hostnames
+// belong in the registry logs. This runs only when no dial was attempted.
+type dnsRejections struct {
+	answers, ipv4, ipv6, nonPublic, tried, cooling int
+}
+
+func (d *dnsRejections) Error() string { return errNoUsableDNSCandidates.Error() }
+func (d *dnsRejections) Unwrap() error { return errNoUsableDNSCandidates }
+
+func rejectedDNSAnswers(ips []netip.Addr, untried func(netip.Addr) bool) *dnsRejections {
+	d := &dnsRejections{answers: len(ips)}
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if ip.Is4() {
+			d.ipv4++
+		} else if ip.Is6() {
+			d.ipv6++
+		}
+		switch {
+		case !publicIP(ip) && !benchmarkRange.Contains(ip):
+			d.nonPublic++
+		case !untried(ip):
+			d.tried++
+		default:
+			d.cooling++
+		}
+	}
+	return d
+}
 
 // RegistryFailure carries only fixed classifications and quota hints. In
 // particular, never wrap the original error: it may contain a URL or headers.
@@ -42,10 +74,15 @@ type RegistryFailure struct {
 	Cause  RegistryCause
 	Status int
 	Quota  http.Header
+	dns    *dnsRejections
 }
 
 func (e *RegistryFailure) Error() string {
-	return fmt.Sprintf(registryMessage, e.Stage, e.Cause, e.Status)
+	message := fmt.Sprintf(registryMessage, e.Stage, e.Cause, e.Status)
+	if d := e.dns; d != nil {
+		message += fmt.Sprintf(registryDNSCounts, d.answers, d.ipv4, d.ipv6, d.nonPublic, d.tried, d.cooling)
+	}
+	return message
 }
 
 func (e *RegistryFailure) Retryable() bool {
@@ -93,6 +130,7 @@ func registryFailure(stage DialStage, err error, res *http.Response) error {
 		f.Cause = registryCanceled
 	case errors.Is(err, errNoUsableDNSCandidates):
 		f.Stage, f.Cause = DialDNS, registryNoAddress
+		errors.As(err, &f.dns)
 	case errors.As(err, &dns):
 		f.Stage = DialDNS
 		switch {

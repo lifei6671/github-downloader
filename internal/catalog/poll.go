@@ -81,11 +81,15 @@ func (p *Poller) budgetExhausted() bool {
 	return p.Requests >= MaxRequests || p.Budget > zero && p.Requests >= p.Budget
 }
 
-func (p *Poller) wait(ctx context.Context) error {
+func (p *Poller) wait(ctx context.Context, retryAt time.Time) error {
 	if p.budgetExhausted() || p.Cooldown > p.Now().Unix() {
 		return ErrLimit
 	}
-	if delay := time.Second - p.Now().Sub(p.last); delay > zero {
+	next := p.last.Add(time.Second)
+	if retryAt.After(next) {
+		next = retryAt
+	}
+	if delay := next.Sub(p.Now()); delay > zero {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {
@@ -119,15 +123,20 @@ func (p *Poller) observe(r *http.Response) {
 
 const (
 	registryAttempts   = 2
+	dnsSecondDelay     = 3 * time.Second
+	dnsThirdDelay      = 8 * time.Second
 	registryDiagnostic = "registry GET attempt=%d elapsed_ms=%d %s\n"
 )
+
+var dnsRetryDelays = [...]time.Duration{time.Second, dnsSecondDelay, dnsThirdDelay}
 
 // Each attempt shares the original deadline, pacing and request ceiling.
 // Record failed attempts even if a later read succeeds or a package is deferred.
 func (p *Poller) request(ctx context.Context, method string, call func() (*http.Response, error)) (*http.Response, error) {
 	var last error
+	var retryAt time.Time
 	for attempt := one; ; attempt++ {
-		if err := p.wait(ctx); err != nil {
+		if err := p.wait(ctx, retryAt); err != nil {
 			if last != nil {
 				return nil, errors.Join(last, err)
 			}
@@ -155,7 +164,15 @@ func (p *Poller) request(ctx context.Context, method string, call func() (*http.
 				p.Cooldown = max(p.Cooldown, p.poll)
 			}
 		}
-		if attempt >= registryAttempts || !failure.Retryable() || p.Cooldown > p.Now().Unix() {
+		if !failure.Retryable() || p.Cooldown > p.Now().Unix() {
+			return nil, err
+		}
+		if failure.Stage == network.DialDNS && failure.Status == zero {
+			if attempt > len(dnsRetryDelays) {
+				return nil, err
+			}
+			retryAt = p.Now().Add(dnsRetryDelays[attempt-one])
+		} else if attempt >= registryAttempts {
 			return nil, err
 		}
 		last = err
