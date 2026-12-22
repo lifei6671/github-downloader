@@ -238,7 +238,7 @@ func (v *desktopShell) chooseArt(c library.Card, reset bool) {
 				v.report(err)
 				return
 			}
-			data, err = io.ReadAll(io.LimitReader(f, (bitUnit<<mibShift)+overflowByte))
+			data, err = io.ReadAll(io.LimitReader(f, library.MaxIconBytes+overflowByte))
 			err = errors.Join(err, f.Close())
 			if err != nil {
 				v.report(err)

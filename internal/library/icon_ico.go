@@ -10,7 +10,7 @@ import (
 // ends each entry with a resource ID instead of an offset in the file.
 func iconFrames(data []byte, resource func(uint16) []byte) []byte {
 	le := binary.LittleEndian
-	if len(data) < icoHeaderSize || len(data) > maxIconBytes || le.Uint32(data) != icoMagic {
+	if len(data) < icoHeaderSize || len(data) > maxICOBytes || le.Uint32(data) != icoMagic {
 		return nil
 	}
 	stride := icoStride
@@ -42,7 +42,7 @@ func iconFrames(data []byte, resource func(uint16) []byte) []byte {
 			}
 			frame = data[start : start+length]
 		}
-		if len(frame) < dibHeaderSize || len(frame) > maxIconBytes {
+		if len(frame) < dibHeaderSize || len(frame) > maxICOBytes {
 			continue
 		}
 		var png []byte
