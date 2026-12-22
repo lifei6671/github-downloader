@@ -150,8 +150,10 @@ type Client struct {
 	Store    *store.Store
 	timeout  time.Duration
 	mu       sync.Mutex
+	mixedMu  sync.Mutex // Orders writes from the picker and background tracking.
 	pending  map[string]*releaseCall
 	previews map[string]*previewRepository
+	picker   pickerDetails
 }
 
 // Fetch tries official API, official HTML, then a source-labelled local cache.

@@ -43,6 +43,16 @@ func (a *App) Recent(ctx context.Context) ([]string, error) {
 	return list, err
 }
 
+// MenuReleases uses the same notification as download completion. Reading
+// the updated card does not schedule another release request.
+func (a *App) MenuReleases(ctx context.Context, owner, repo string, page, size int) (github.ReleaseListPage, error) {
+	list, err := a.GitHub.MenuReleases(ctx, owner, repo, page, size)
+	if list.TrackingUpdated && a.Preferences().Library.IncludePrereleases {
+		a.Library.Notify()
+	}
+	return list, err
+}
+
 // LookupRelease shares the query cache without recording a search or refreshing
 // the library when a user browses a specific tag in the app dialog.
 func (a *App) LookupRelease(ctx context.Context, q github.Query, refresh bool) (github.Release, error) {

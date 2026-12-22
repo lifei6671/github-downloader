@@ -58,6 +58,36 @@ type previewPage struct {
 	rawCount    int
 }
 
+// Keep at most one full menu page across all repositories. The page cache
+// itself only holds summaries, including on disk and in subscription previews.
+type pickerDetails struct {
+	prefix string
+	page   int
+	rows   []Release
+}
+
+func (c *Client) pickerRelease(q Query) (Release, bool) {
+	a := c.account()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p := c.previews[previewPath(q.Owner, q.Repo)]
+	if p == nil || p.accountID != a.ID || p.generation != a.Generation || p.active != a.Active || c.picker.prefix != q.cachePrefix {
+		return Release{}, false
+	}
+	page, ok := p.pages[c.picker.page]
+	if !ok || !freshPreview(page.at, pickerPageTTL) {
+		return Release{}, false
+	}
+	for _, r := range c.picker.rows {
+		if r.Tag == q.Tag && r.ID > previewUnknownID && !r.PublishedAt.IsZero() && r.FetchedAt.Equal(page.at) &&
+			strings.EqualFold(r.Owner, q.Owner) && strings.EqualFold(r.Repo, q.Repo) {
+			r.Assets = slices.Clone(r.Assets)
+			return r, true
+		}
+	}
+	return Release{}, false
+}
+
 type previewAssets struct {
 	tag  string
 	rows []Asset
