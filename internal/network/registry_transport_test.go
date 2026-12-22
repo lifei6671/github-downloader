@@ -69,6 +69,39 @@ func TestRegistrySearchDNSFailure(t *testing.T) {
 	}
 }
 
+func TestRegistryDNSRejectionCounts(t *testing.T) {
+	const (
+		emptyAnswers    = "answers=0 ipv4=0 ipv6=0 non_public=0 already_tried=0 cooling=0"
+		rejectedAnswers = "answers=2 ipv4=1 ipv6=1 non_public=1 already_tried=0 cooling=1"
+	)
+	svc := New(nil, true)
+	defer svc.Close()
+	svc.rejectAddress(apiHost, test2606470047001111, true)
+	reader := RegistryCatalogReader{svc.NewRegistryReader(registrySecret)}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, registryRefURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.dialSocket = func(context.Context, string, string) (net.Conn, error) {
+		t.Error(errMsgNonPublicDestination)
+		return nil, context.Canceled
+	}
+	for _, tc := range []struct {
+		answers []netip.Addr
+		want    string
+	}{
+		{nil, emptyAnswers},
+		{[]netip.Addr{netip.MustParseAddr(test19216801), netip.MustParseAddr(test2606470047001111)}, rejectedAnswers},
+	} {
+		svc.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return tc.answers, nil }
+		_, err := reader.Do(req)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), test19216801) ||
+			strings.Contains(err.Error(), test2606470047001111) || strings.Contains(err.Error(), registrySecret) {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
 func TestRegistryFailureClassification(t *testing.T) {
 	for _, tc := range []struct {
 		err   error

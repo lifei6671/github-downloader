@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lifei6671/github-downloader/internal/network"
 )
@@ -137,25 +139,53 @@ func (r *dnsSearch) Discover(ctx context.Context, kind network.DiscoveryResource
 }
 
 func TestSearchDNSRetryBudget(t *testing.T) {
-	const dnsDiagnostic = "stage=dns_failed cause=resolver_error status=0"
-	for _, tc := range []struct {
-		failures, budget, attempts int
-		success                    bool
-	}{
-		{one, MaxRequests, registryAttempts, true},
-		{registryAttempts + one, MaxRequests, registryAttempts, false},
-		{one, one, one, false},
-	} {
-		p, _ := fakePoll(http.StatusOK)
-		var log bytes.Buffer
-		reader := &dnsSearch{failures: tc.failures}
-		client := DiscoveryClient{Reader: reader, Now: p.Now, Diagnostics: &log, report: &DiscoveryReport{}}
-		client.poll.Budget = tc.budget
-		var data upstream
-		err := client.get(t.Context(), network.DiscoverySearch, []string{discoveryPath}, &data)
-		if (err == nil) != tc.success || reader.calls != tc.attempts || client.report.Searches != tc.attempts ||
-			client.report.Requests != tc.attempts || strings.Count(log.String(), dnsDiagnostic) != min(tc.failures, tc.attempts) {
-			t.Fatal(tc, err, client.report, log.String())
+	const (
+		dnsDiagnostic  = "stage=dns_failed cause=resolver_error status=0"
+		maxDNSAttempts = 4
+		fullBackoff    = 12 * time.Second
+		partialBackoff = 4 * time.Second
+	)
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			failures, budget, attempts int
+			success                    bool
+			elapsed                    time.Duration
+		}{
+			{one, MaxRequests, registryAttempts, true, time.Second},
+			{registryAttempts, MaxRequests, registryAttempts + one, true, partialBackoff},
+			{maxDNSAttempts - one, MaxRequests, maxDNSAttempts, true, fullBackoff},
+			{maxDNSAttempts, MaxRequests, maxDNSAttempts, false, fullBackoff},
+			{maxDNSAttempts, registryAttempts, registryAttempts, false, time.Second},
+			{one, one, one, false, zero},
+		} {
+			start := time.Now()
+			var log bytes.Buffer
+			reader := &dnsSearch{failures: tc.failures}
+			client := DiscoveryClient{Reader: reader, Now: time.Now, Diagnostics: &log, report: &DiscoveryReport{}}
+			client.poll.Budget = tc.budget
+			var data upstream
+			err := client.get(t.Context(), network.DiscoverySearch, []string{discoveryPath}, &data)
+			if (err == nil) != tc.success || reader.calls != tc.attempts || client.report.Searches != tc.attempts ||
+				client.report.Requests != tc.attempts || strings.Count(log.String(), dnsDiagnostic) != min(tc.failures, tc.attempts) {
+				t.Fatal(tc, err, client.report, log.String())
+			}
+			if elapsed := time.Since(start); elapsed != tc.elapsed {
+				t.Fatal(tc, elapsed)
+			}
 		}
-	}
+	})
+}
+
+func TestDNSBackoffDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 2 * time.Second
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+		p := Poller{Now: time.Now}
+		f := &network.RegistryFailure{Stage: network.DialDNS, Cause: network.RegistryDNSResolver}
+		_, err := p.request(ctx, http.MethodGet, func() (*http.Response, error) { return nil, f })
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, f) || p.Requests != registryAttempts {
+			t.Fatal(err, p.Requests)
+		}
+	})
 }

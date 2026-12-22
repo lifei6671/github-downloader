@@ -231,11 +231,11 @@ func TestPollBudget(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	p, _ := fakePoll(http.StatusOK)
-	if !errors.Is(p.wait(ctx), context.Canceled) {
+	if !errors.Is(p.wait(ctx, time.Time{}), context.Canceled) {
 		t.Fatal(ErrIncomplete)
 	}
 	p.Requests = MaxRequests
-	if !errors.Is(p.wait(t.Context()), ErrLimit) {
+	if !errors.Is(p.wait(t.Context(), time.Time{}), ErrLimit) {
 		t.Fatal(ErrLimit)
 	}
 }

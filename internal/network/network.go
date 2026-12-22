@@ -473,6 +473,9 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			break
 		}
 	}
+	if last == errNoUsableDNSCandidates {
+		return nil, rejectedDNSAnswers(ips, untried)
+	}
 	return nil, last
 }
 
