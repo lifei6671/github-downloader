@@ -67,15 +67,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          name=$(jq -r .name mygo.json)
           cd build/release
           shasum -a 256 -c SHA256SUMS
           mount="$RUNNER_TEMP/volume"
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" ./*.dmg
           trap 'hdiutil detach "$mount"' EXIT
-          app="$mount/GitHub Downloader.app"
+          app="$mount/$name.app"
           codesign --verify --deep --strict "$app"
-          lipo "$app/Contents/MacOS/GitHub Downloader" -verify_arch arm64
-          lipo "$app/Contents/MacOS/GitHub Downloader" -verify_arch x86_64
+          lipo "$app/Contents/MacOS/$name" -verify_arch arm64
+          lipo "$app/Contents/MacOS/$name" -verify_arch x86_64
           test -s "$app/Contents/Resources/licenses/mygo-LICENSE"
           test -s "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
           unzip -q ./*-cli-*.zip -d "$RUNNER_TEMP/cli"
@@ -124,12 +125,12 @@ jobs:
 
           macOS 版使用临时签名，未使用 Apple Developer ID 签名，也未经过 Apple 公证。
 
-          1. 下载本页的 `.dmg` 文件并打开，将 **GitHub Downloader** 拖入「应用程序」，再从「应用程序」中双击打开。
+          1. 下载本页的 `.dmg` 文件并打开，将 **GitTrove**（`GitHub Downloader.app`）拖入「应用程序」，再从「应用程序」中双击打开。
           2. 如果 macOS 提示无法验证开发者或无法检查 App 是否包含恶意软件，请先关闭提示。仅在确认下载来源可信、文件未被篡改后继续。可用本页的 `SHA256SUMS` 核对安装包。
-          3. 打开「系统设置」→「隐私与安全性」，向下滚动到「安全性」，在 **GitHub Downloader** 的提示旁点击「仍要打开」。
+          3. 打开「系统设置」→「隐私与安全性」，向下滚动到「安全性」，在 **GitTrove** 的提示旁点击「仍要打开」。
           4. 按系统提示完成身份验证，在确认框中点击「打开」。
 
           如果系统明确提示 App 已损坏或会损害电脑，请停止安装。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
           EOF
           gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --draft --title "GitHub Downloader $GITHUB_REF_NAME" --notes-file notes.md
+            --verify-tag --draft --title "GitTrove $GITHUB_REF_NAME" --notes-file notes.md

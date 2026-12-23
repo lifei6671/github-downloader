@@ -47,18 +47,18 @@ registry add owner/repo --category development --tags editor,cli --yes
 
 ## 开发与构建
 
-依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.14、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。
+依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.15、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。
 
 ### macOS
 
 在安装了 Xcode Command Line Tools 的 Mac 上，从仓库根目录执行以下命令。
 
 ```sh
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -platform darwin/universal -skip-dmg
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -platform darwin/universal -skip-dmg
 open "build/darwin-universal/GitHub Downloader.app"
 ```
 
-用 `⌘,` 打开设置。启用「关闭窗口后在菜单栏保持运行」后，关窗不会中断下载，单击菜单栏图标可恢复窗口，`⌘Q` 退出应用。默认下载目录为 `~/Downloads/GitHub Downloader`，状态保存在 `~/Library/Application Support/GitHubDownloader/state.db`。
+用 `⌘,` 打开设置。启用「关闭窗口后在菜单栏保持运行」后，关窗不会中断下载，单击菜单栏图标可恢复窗口，`⌘Q` 退出应用。默认下载目录为 `~/Downloads/GitTrove`，状态保存在 `~/Library/Application Support/GitHubDownloader/state.db`。
 
 运行 `go run ./scripts/release -out build/preview` 可在新目录中生成 DMG、独立的 Universal CLI ZIP 和 `SHA256SUMS`。打开 DMG 后将应用拖到「应用程序」，从可写位置启动。当前使用临时签名，未做 Developer ID 签名或公证。构建目标为 macOS 13.0 起，旧系统和 Intel 实机兼容性待验证。
 
@@ -68,15 +68,15 @@ open "build/darwin-universal/GitHub Downloader.app"
 go test ./...
 go vet ./...
 go test -race ./internal/...
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -skip-installer
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -skip-installer
 go build -o build/github-downloader-cli.exe ./cmd/cli
 ```
 
-原生程序输出为 `build/windows-amd64/GitHub Downloader.exe`。状态默认保存在系统用户配置目录下的 `GitHubDownloader/state.db`；Windows 对应 `%APPDATA%/GitHubDownloader/state.db`。CLI 可通过 `--data-dir` 使用独立状态目录。
+原生程序输出为 `build/windows-amd64/GitHub Downloader.exe`。MyGo 使用 `mygo.json` 的 `name` 生成可执行文件和 macOS 应用包的文件名。Windows 更新器按原路径重启，因此固定保留旧文件名，平台显示名单独配置为 GitTrove。状态默认保存在系统用户配置目录下的 `GitHubDownloader/state.db`；Windows 对应 `%APPDATA%/GitHubDownloader/state.db`。CLI 可通过 `--data-dir` 使用独立状态目录。
 
 ### Windows x64 打包
 
-在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.14/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
+在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.15/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
 
 推荐使用安装器按当前用户安装。免安装版需将整个目录解压到可写位置，保留 `.mygo-files` 及资源文件。两个版本共用用户配置和下载记录。
 

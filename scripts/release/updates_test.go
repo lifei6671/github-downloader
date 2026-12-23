@@ -11,6 +11,30 @@ import (
 	"testing"
 )
 
+const (
+	repoRoot           = "../.."
+	windowsUpdateEntry = "GitHub Downloader.exe"
+	productDisplayName = "GitTrove"
+)
+
+// Installed versions restart the original executable path after applying an update.
+func TestWindowsUpdateEntryPoint(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repoRoot, configFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var build struct {
+		Name    string
+		Windows struct{ DisplayName string }
+	}
+	if err := json.Unmarshal(data, &build); err != nil {
+		t.Fatal(err)
+	}
+	if build.Name+exeSuffix != windowsUpdateEntry || build.Windows.DisplayName != productDisplayName {
+		t.Fatal(build)
+	}
+}
+
 func TestCollectSignedUpdates(t *testing.T) {
 	for _, target := range []string{windowsTarget, macTarget} {
 		t.Run(target, func(t *testing.T) { checkSignedUpdates(t, target) })
