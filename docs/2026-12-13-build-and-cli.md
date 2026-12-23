@@ -6,12 +6,12 @@
 
 ## 软件源维护工具
 
-`cmd/registry` 与下载命令行分开交付。维护者从 [v0.4.1](https://github.com/lifei6671/github-downloader/releases/tag/v0.4.1) 下载对应的 `github-downloader-registry-0.4.1-<平台>`。平台为 linux-amd64、darwin-universal 或 windows-amd64，Windows 文件加 .exe。核对 SHA256SUMS、[版本锁](https://github.com/lifei6671/github-downloader-registry/blob/master/automation/tool-version.json)和 version 输出后再运行。客户端无需安装此工具。Linux 附件仅用于目录维护。
+`cmd/registry` 与下载命令行分开交付。维护者从[软件源正式发行页](https://github.com/lifei6671/github-downloader-registry/releases)下载版本锁指定的 `github-downloader-registry-<版本>-<平台>`。平台为 linux-amd64、darwin-universal 或 windows-amd64，Windows 文件加 .exe。核对 SHA256SUMS、[版本锁](https://github.com/lifei6671/github-downloader-registry/blob/master/automation/tool-version.json)和 version 输出后再运行。客户端无需安装此工具。Linux 附件仅用于目录维护。
 
 在主仓库根目录可以用已验工具离线重放内置样本。下面以 Linux 为例，将附件放在当前目录，确认摘要后授予执行权限。
 
 ```sh
-tool=./github-downloader-registry-0.4.1-linux-amd64
+tool=./github-downloader-registry-0.4.11-linux-amd64
 data=internal/catalog/testdata
 out=$(mktemp -d)
 "$tool" version
@@ -24,7 +24,7 @@ out=$(mktemp -d)
 
 当前源码的 `cmd/registry` 支持在单包定义里选填 `icon_url`。只接受 GitHub 仓库文件的 HTTPS 地址，例如 `https://github.com/owner/repo/blob/main/assets/icon.png`。发布器把地址转换为 GitHub Raw 路径，不携带凭据或跟随重定向。外站图片须经维护者核对后收录到源仓库的 `icons/<仓库数字 ID>.png` 或同名静态 SVG，再引用 GitHub 地址。
 
-本地验证使用从当前源码构建的工具，先执行 `validate <源目录>`，再设置 `REGISTRY_ICON_SOURCE` 为同一源目录，执行 `icons <catalog.json> <上次 icons.json 或 --init> <输出路径>`。指定图标优先，远程获取失败时保留已有图标，缺图时继续自动查找。客户端只接收 `icons.json` 内的图像数据。`icon_url` 不进入 v1 发布清单，也不触发版本重查。
+本地验证使用从当前源码构建的工具，先执行 `validate <源目录>`，再设置 `REGISTRY_ICON_SOURCE` 为同一源目录，执行 `icons <catalog.json> <上次完整图标包或 --init> <输出路径>`。指定图标优先，远程获取失败时保留已有图标，缺图时继续自动查找。输出为未裁剪的完整包。超过 1 MiB 时由商城源在写入阶段生成索引、分片和旧版兼容文件。下一轮必须按索引还原完整包，不能用裁剪过的兼容文件代替。客户端只使用发布提交内的图像数据。`icon_url` 不进入 v1 发布清单，也不触发版本重查。
 
 ### 生成单包投稿
 

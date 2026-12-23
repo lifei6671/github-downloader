@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +248,62 @@ func TestMarketPublication(t *testing.T) {
 	}
 	if _, err = collectIcons(t.Context(), checkCatalog, prior, filepath.Join(root, marketFixtureNew)); err != catalog.ErrInvalid {
 		t.Fatal(err)
+	}
+}
+
+func TestCompleteIconPackPreservesArtworkAndReleaseLists(t *testing.T) {
+	const (
+		fixtureCount   = 100
+		iconWhitespace = 9 << 10
+		identityStart  = 900000
+		filler         = " "
+	)
+	dir := t.TempDir()
+	t.Setenv(iconSourceEnv, empty)
+	t.Setenv(marketEnv, empty)
+	c, err := readFile(checkCatalog, catalog.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, d := c.Packages[first], c.Display[first]
+	c.Packages = nil
+	c.Display = nil
+	image := base64.StdEncoding.EncodeToString([]byte(marketFixtureIcon + strings.Repeat(filler, iconWhitespace)))
+	icons := catalog.IconPack{ID: c.ID, Snapshot: catalog.Digest(nil)}
+	for i := range fixtureCount {
+		key := strconv.Itoa(identityStart + i)
+		p.Repository.ID = key
+		p.Repository.Name = key
+		p.ID = catalog.Prefix + key
+		d.ID = p.ID
+		c.Packages = append(c.Packages, p)
+		c.Display = append(c.Display, d)
+		icons.Icons = append(icons.Icons, catalog.ProjectIcon{Repository: p.Repository, SVG: true, Data: image})
+		file := d.Profiles[first].Assets[first]
+		icons.Apps = append(icons.Apps, catalog.MarketApp{ID: p.ID, Repository: p.Repository, Language: marketFixtureLanguage, Checked: d.Observed, Release: d.Release, Assets: []catalog.Asset{{ID: file.ID, Name: file.Name, Size: file.Size}}})
+	}
+	input, prior, next := filepath.Join(dir, marketFixtureData), filepath.Join(dir, marketFixtureOld), filepath.Join(dir, marketFixtureNew)
+	if err = saveJSON(input, c); err != nil {
+		t.Fatal(err)
+	}
+	if err = saveJSON(prior, icons); err != nil {
+		t.Fatal(err)
+	}
+	offline := iconRequest(func(*http.Request) (*http.Response, error) { t.Fatal(checkCatalog); return nil, catalog.ErrInvalid })
+	if _, err = collectWithTransport(t.Context(), input, prior, next, offline); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(next)
+	if err != nil || len(b) <= catalog.IconPartBytes {
+		t.Fatal(len(b), err)
+	}
+	got, err := catalog.ReadIcons(bytes.NewReader(b))
+	if err != nil || len(got.Icons) != fixtureCount || len(got.Apps) != fixtureCount {
+		t.Fatal(err, len(got.Icons), len(got.Apps))
+	}
+	for i, app := range got.Apps {
+		if got.Icons[i] != icons.Icons[i] || len(app.Assets) != one || app.Assets[first] != icons.Apps[i].Assets[first] {
+			t.Fatal(i)
+		}
 	}
 }
