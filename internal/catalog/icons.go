@@ -84,7 +84,13 @@ type ProjectIcon struct {
 	Data       string     `json:"data"`
 }
 
-const MaxIconsBytes = network.CatalogMetadataLimit
+// The transport limit applies to a single file. The aggregate limit also
+// bounds offline decoding, publication input and the number of requests.
+const (
+	IconPartBytes = network.CatalogMetadataLimit
+	MaxIconParts  = 64
+	MaxIconsBytes = MaxIconParts * IconPartBytes
+)
 const maxIconSide = 128
 
 func (i ProjectIcon) Bytes() ([]byte, error) {
@@ -129,6 +135,13 @@ func readIcons(r io.Reader, cache bool) (IconPack, error) {
 		return IconPack{}, ErrInvalid
 	}
 	seen := make(map[string]bool)
+	appIDs := make(map[string]bool)
+	for _, app := range pack.Apps {
+		if appIDs[app.ID] {
+			return IconPack{}, ErrInvalid
+		}
+		appIDs[app.ID] = true
+	}
 	valid := pack.Icons[:zero]
 	for _, icon := range pack.Icons {
 		r := icon.Repository

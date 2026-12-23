@@ -124,7 +124,10 @@ Registry CLI 解析、聚合、比较 → 发布作业写入 catalog 分支的 c
 
 ```
     lifei6671/github-downloader-registry/ (catalog)
-      catalog.json                 # 完整生成物，客户端唯一读取文件
+      catalog.json                 # v1 目录
+      icons.json                   # 官方商城图标及应用资料，旧版兼容
+      icons-index.json             # 大包索引，小包省略
+      icons-0.part                 # 按编号递增的原始字节分片
 ```
 
 软件源推荐输入为 https://github.com/lifei6671/github-downloader-registry 。客户端固定根据公开仓库地址请求 catalog 分支根目录的 catalog.json，不读取 packages 目录、PR 分支、临时构建产物或默认分支内容。发布分支可由维护者初始化，首次成功生成之后该源即可订阅；已有目录更新失败时，继续提供上次有效清单。
