@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/github"
@@ -15,11 +16,27 @@ import (
 const (
 	marketIconCacheKey = "market/icons"
 	marketIconEvent    = "market_icons"
+	marketIconTimeout  = 90 * time.Second
 )
 
 type marketIconCache struct {
 	Commit string
 	Data   []byte
+}
+
+func readMarketArtwork(ctx context.Context, reader github.CatalogReader, commit, id, snapshot string, cached []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, marketIconTimeout)
+	defer cancel()
+	index, err := reader.MarketIconIndex(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	if index == nil {
+		return reader.MarketIcons(ctx, commit)
+	}
+	return catalog.JoinIconParts(index, id, snapshot, cached, func(n int) ([]byte, error) {
+		return reader.MarketIconPart(ctx, commit, n)
+	})
 }
 
 type marketRecord struct {
@@ -48,7 +65,7 @@ func (a *App) marketArtwork(ctx context.Context, v *CatalogView, mode MarketLoad
 			ctx = network.Background(ctx)
 		}
 		cache.Commit = s.Commit
-		cache.Data, err = a.catalogReader().MarketIcons(ctx, s.Commit)
+		cache.Data, err = readMarketArtwork(ctx, a.catalogReader(), s.Commit, s.UUID, s.Hash, cache.Data)
 		if err != nil {
 			if ctx.Err() == nil {
 				a.RecordEvent(marketIconEvent, err)

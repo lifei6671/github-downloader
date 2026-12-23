@@ -23,9 +23,10 @@ import (
 
 const (
 	sampleIconsTail = "/contents/icons.json"
+	sampleIconIndex = "/contents/icons-index.json"
 	marketRefQuery  = "ref="
 	marketAccept    = "Accept"
-	marketRequests  = sourceRequests + singleItem
+	marketRequests  = sourceRequests + singleItem + singleItem
 )
 
 const (

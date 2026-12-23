@@ -180,60 +180,8 @@ func collectWithTransport(ctx context.Context, input, previousPath, output strin
 			return nil, err
 		}
 	}
-	// Reserve space for existing artwork before spending the remaining budget.
-	header, err := json.Marshal(pack)
-	if err != nil {
-		return nil, err
-	}
-	available := catalog.MaxIconsBytes - len(header) - one
-	// Prefer summary data and existing icons to long asset lists. v1 still
-	// provides the profile samples for packages whose file lists do not fit.
-	for _, pkg := range c.Packages {
-		if icon, ok := cached[pkg.Repository]; ok {
-			b, _ := json.Marshal(icon)
-			available -= len(b) + one
-		}
-	}
-	for n := range pack.Apps {
-		if available >= first {
-			break
-		}
-		if len(pack.Apps[n].Assets) > first {
-			b, _ := json.Marshal(pack.Apps[n].Assets)
-			pack.Apps[n].Assets = nil
-			available += len(b)
-		}
-	}
-	header, err = json.Marshal(pack)
-	if err != nil {
-		return nil, err
-	}
-	available = catalog.MaxIconsBytes - len(header) - one
-	if available < first {
-		return nil, catalog.ErrLimit
-	}
-	positions := make(map[catalog.Repository]int)
-	add := func(icon catalog.ProjectIcon) {
-		b, _ := json.Marshal(icon)
-		if pos, ok := positions[icon.Repository]; ok {
-			old, _ := json.Marshal(pack.Icons[pos])
-			if len(b)-len(old) <= available {
-				available += len(old) - len(b)
-				pack.Icons[pos] = icon
-			}
-			return
-		}
-		if len(b)+one <= available {
-			available -= len(b) + one
-			positions[icon.Repository] = len(pack.Icons)
-			pack.Icons = append(pack.Icons, icon)
-		}
-	}
-	for _, p := range c.Packages {
-		if icon, ok := cached[p.Repository]; ok {
-			add(icon)
-		}
-	}
+	// Keep one complete cache for the next publication. The publisher splits
+	// the output for transport, independently of which icons were refreshed.
 	attempts, failed := first, first
 	offset := iconOffset(len(c.Packages), time.Now())
 	for j := range c.Packages {
@@ -246,7 +194,7 @@ func collectWithTransport(ctx context.Context, input, previousPath, output strin
 			attempts++
 			data, svg, fetchErr := src.Collect(collect, net)
 			if fetchErr == nil && len(data) != first {
-				add(catalog.ProjectIcon{Repository: p.Repository, SVG: svg, Data: base64.StdEncoding.EncodeToString(data)})
+				cached[p.Repository] = catalog.ProjectIcon{Repository: p.Repository, SVG: svg, Data: base64.StdEncoding.EncodeToString(data)}
 				continue
 			}
 			failed++
@@ -271,14 +219,26 @@ func collectWithTransport(ctx context.Context, input, previousPath, output strin
 			continue
 		}
 		if len(data) != first {
-			add(catalog.ProjectIcon{Repository: p.Repository, SVG: svg, Data: base64.StdEncoding.EncodeToString(data)})
+			cached[p.Repository] = catalog.ProjectIcon{Repository: p.Repository, SVG: svg, Data: base64.StdEncoding.EncodeToString(data)}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	for _, p := range c.Packages {
+		if icon, ok := cached[p.Repository]; ok {
+			pack.Icons = append(pack.Icons, icon)
+		}
+	}
 	slices.SortFunc(pack.Icons, func(a, b catalog.ProjectIcon) int { return strings.Compare(a.Repository.ID, b.Repository.ID) })
-	if err := saveJSON(output, pack); err != nil {
+	raw, err := json.Marshal(pack)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) >= catalog.MaxIconsBytes {
+		return nil, catalog.ErrLimit
+	}
+	if err := save(output, append(raw, lineFeed)); err != nil {
 		return nil, err
 	}
 	return struct{ Total, Included, Attempted, Failed int }{len(c.Packages), len(pack.Icons), attempts, failed}, nil

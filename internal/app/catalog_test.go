@@ -63,6 +63,8 @@ func (c *catalogHTTP) Do(r *http.Request) (*http.Response, error) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, sampleRefTail):
 		body = sampleRef + strings.Repeat(c.sha, shaLength) + sampleEnd
+	case strings.HasSuffix(r.URL.Path, sampleIconIndex):
+		status = http.StatusNotFound
 	case strings.HasSuffix(r.URL.Path, sampleIconsTail):
 		if r.URL.RawQuery != marketRefQuery+strings.Repeat(c.sha, shaLength) || r.Header.Get(marketAccept) != github.CatalogMedia {
 			return nil, github.ErrCatalog
