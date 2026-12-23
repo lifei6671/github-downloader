@@ -449,6 +449,18 @@ const (
 	appCellGap    = 16 - 12
 )
 
+const libraryFormHeight = dip36
+
+// MyGo moves focus before OnPressOutside runs. Closing a toast should
+// leave the form open so the user can correct the input.
+func (v *desktopShell) outsideLibraryForm(dismiss func()) func() {
+	return func() {
+		if !v.toastBox.FocusWithin() {
+			dismiss()
+		}
+	}
+}
+
 // Keep the normal action slots when the address, picker and buttons all fit.
 func (v *desktopShell) compactAddForm() bool {
 	if v.language.Get() == languageEnglish {
@@ -475,19 +487,18 @@ func (v *desktopShell) addButtonStyle() s.Attr {
 
 func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), added func(int64, int64)) {
 	categoryDraft := ui.NewSignal[*categoryEdit](nil)
-	input, message := ui.NewSignal(emptyString), ui.NewSignal(emptyString)
+	input := ui.NewSignal(emptyString)
 	category := ui.NewSignal(int64(uncategorizedID))
 	var start, end int
 	reset := func() {
 		start, end = firstIndex, firstIndex
 		input.Set(emptyString)
-		message.Set(emptyString)
 		categoryDraft.Set(nil)
 		category.Set(uncategorizedID)
 	}
 	// In compact windows the returning actions need part of the form's space.
 	// Clip the departing fields at that boundary without clipping active menus.
-	form := ui.Row().Style(flexible, s.Height(dip36), s.Gap(dip8), s.Align(s.Center),
+	form := ui.Row().Style(flexible, s.Height(libraryFormHeight), s.Gap(dip8), s.Align(s.Center),
 		s.When(func() bool { return !open.Get() && !v.account.choosing(pageLibrary) && v.compactAddForm() }, s.Overflow(s.Clip)))
 	form.Children(func() {
 		v.starSourceForm(pageLibrary)
@@ -500,6 +511,8 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 			busy := ui.NewSignal(false)
 			ctx, cancel := context.WithCancel(v.ctx)
 			ui.OnCleanup(cancel)
+			clearNotice := func() { v.window.CloseToast(keyAddRepo) }
+			ui.OnCleanup(clearNotice)
 			dismiss := func() {
 				if !busy.Peek() && !v.categories.busy.Peek() {
 					open.Set(false)
@@ -523,11 +536,11 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 				}
 				q, err := github.Parse(input.Peek())
 				if err != nil || q.AssetURL != emptyString {
-					message.Set(v.tr(keyInvalidRepo)())
+					v.toastError(keyAddRepo, v.tr(keyInvalidRepo)())
 					return
 				}
 				busy.Set(true)
-				message.Set(emptyString)
+				clearNotice()
 				v.window.CloseToast(libraryQuotaEvent)
 				account := v.app.Account.Snapshot()
 				categoryID := category.Peek()
@@ -545,7 +558,7 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 						}
 						busy.Set(false)
 						if errors.Is(err, library.ErrAlreadyAdded) {
-							message.Set(v.tr(keyAppExists)())
+							v.window.AddToast(ui.Toast{ID: keyAddRepo, Title: v.tr(keyAppExists)()})
 						} else if quotaLimited(err) {
 							text := v.tr(keyQuotaExhausted)()
 							if retry := network.RetryAt(err); !retry.IsZero() {
@@ -553,7 +566,7 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 							}
 							v.libraryQuota(account, text)
 						} else if err != nil {
-							message.Set(errorText(v.language.Peek(), err, false))
+							v.toastError(keyAddRepo, errorText(v.language.Peek(), err, false))
 						} else {
 							reset()
 							open.Set(false)
@@ -565,14 +578,14 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 					})
 				})
 			}
-			form.OnPressOutside(dismiss)
+			form.OnPressOutside(v.outsideLibraryForm(dismiss))
 			ui.Row().Style(flexible, s.Height(dip36), s.Gap(dip8), s.Align(s.Center), s.Dynamic(func() s.Attr {
 				if v.window.Preferences().ReduceMotion {
 					return s.Of()
 				}
 				return addFormMotion
 			})).Children(func() {
-				field := ui.TextInput(input).Placeholder(v.tr(keyRepoInput)).OnTextKey(formKeys(submit, nil)).OnChange(func() { message.Set(emptyString) })
+				field := ui.TextInput(input).Placeholder(v.tr(keyRepoInput)).OnTextKey(formKeys(submit, nil)).OnChange(clearNotice)
 				if input.Peek() != emptyString {
 					field.SetTextSelection(start, end)
 				}
@@ -582,7 +595,6 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 					}
 				})
 				field.Label(v.tr(keyRepoInput)).Style(flexible, s.Height(dip36), bodyStyle).Disabled(busy.Get).AutoFocus()
-				ui.Text(message.Get).Hidden(func() bool { return categoryDraft.Get() != nil }).Style(s.Position(s.Absolute), s.Top(dip38), s.Left(dip0), s.Width(s.Fill), s.Height(dip18), captionStyle, s.SingleLine(true), s.TextColor(s.Palette.Danger)).TooltipTruncated()
 				ui.Text(v.tr(keyAppCategory)).Style(labelStyle, s.Shrink(dip0))
 				ui.Box().Style(s.Height(dip36), s.Shrink(dip0)).Children(func() {
 					v.categories.picker(category.Get, category.Set, dip190, busy.Get, categoryDraft)
@@ -648,7 +660,8 @@ func (v *desktopShell) applicationGrid() {
 		ui.Watch(order.Get, func(now, _ string) { w.Order = now })
 		ui.Watch(a.active.Get, func(now, _ int64) { w.Category = now })
 	}
-	scroll := ui.NewScrollState()
+	pages := newAppGridPages()
+	scroll := pages.scroll
 	type viewKey struct {
 		category      int64
 		status, order string
@@ -656,9 +669,9 @@ func (v *desktopShell) applicationGrid() {
 		searching     bool
 	}
 	type position struct {
-		id          int64
-		y           float32
-		index, cols int
+		id                 int64
+		y                  float32
+		index, cols, limit int
 	}
 	offsets := make(map[viewKey]position)
 	currentView := func() viewKey {
@@ -726,13 +739,7 @@ func (v *desktopShell) applicationGrid() {
 	a.filtered = filtered
 	// MyGo preserves the first grid row on a resize. Rebase that row on its
 	// repository ID when a refresh or a change of view replaces the records.
-	columns := func() int {
-		w := v.layout.Peek().width
-		if !a.narrow() {
-			w -= categoryRailWidth + categoryRailGap
-		}
-		return max(singleColumn, int((w+appCellGap)/(minCellWidth+appCellGap)))
-	}
+	columns := v.appGridColumns
 	lastView := currentView()
 	lastQuery := search.Peek()
 	keepDropPosition := false
@@ -742,7 +749,7 @@ func (v *desktopShell) applicationGrid() {
 		cols := columns()
 		y := scroll.Y()
 		index := max(firstIndex, int(y/appCellPitch)*cols)
-		pos := position{y: y, index: index, cols: cols}
+		pos := position{y: y, index: index, cols: cols, limit: pages.limit.Peek()}
 		if index < len(before) {
 			pos.id = before[index].ID
 		}
@@ -756,6 +763,9 @@ func (v *desktopShell) applicationGrid() {
 				offsets[lastView] = pos
 			}
 			pos = offsets[next]
+			if !dropped {
+				pages.restore(pos.limit)
+			}
 			lastView, lastQuery = next, query
 		} else if y <= dip0 || pos.id == unsetID {
 			return
@@ -768,6 +778,9 @@ func (v *desktopShell) applicationGrid() {
 			i := slices.IndexFunc(cards, func(c library.Card) bool { return c.ID == pos.id })
 			if i < firstIndex {
 				i = min(pos.index, max(firstIndex, len(cards)-lastIndexOffset))
+			}
+			if pos.y > dip0 {
+				pages.include(i + pages.fit + appGridPreloadRows*cols)
 			}
 			target += float32(i/cols-pos.index/pos.cols) * appCellPitch
 		}
@@ -1014,10 +1027,11 @@ func (v *desktopShell) applicationGrid() {
 				motion := a.organizeMotion()
 				preview := newCardOrderPreview()
 				items := func() []library.Card {
-					if projected := preview.items.Get(); projected != nil {
-						return projected
+					cards := preview.items.Get()
+					if cards == nil {
+						cards = filtered()
 					}
-					return filtered()
+					return cards[:min(len(cards), pages.limit.Get())]
 				}
 				var press mygo.Point
 				grid := ui.GridView(items, func(c library.Card) int64 { return c.ID }, func(c library.Card, row ui.ListRow) {
@@ -1052,12 +1066,7 @@ func (v *desktopShell) applicationGrid() {
 					}
 					v.inspecting.Set(appInspection{id: c.ID})
 				}).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr {
-					l := v.layout.Get()
-					w := l.width
-					if !a.narrow() {
-						w -= categoryRailWidth + categoryRailGap
-					}
-					return l.edgeScroll(w, dip0, dip0)
+					return v.layout.Get().edgeScroll(v.appGridWidth(), dip0, dip0)
 				}))
 				a.grid = grid.Element
 				a.bindCardOrder(preview, scroll, columns, func(ids []int64) {
@@ -1068,9 +1077,17 @@ func (v *desktopShell) applicationGrid() {
 				if v.win != nil && desktopCardDrag {
 					grid.OnPressInside(func() { press = mygo.Screen.CursorScreenPoint() })
 				}
-				verticalScroll(grid.TrackScroll(scroll))
+				pages.track(grid.Element, v)
 				grid.Label(v.tr(pageLibrary))
 				grid.OnKey(func(k ui.KeyEvent) bool {
+					if k.Key == ui.KeyEnd && k.Mods == noModifiers && len(filtered()) > pages.limit.Peek() {
+						cards := filtered()
+						last := len(cards) - lastIndexOffset
+						pages.include(last)
+						cursor.Set(cards[last].ID)
+						grid.ScrollTo(last, s.End)
+						return true
+					}
 					if k.Key == ui.KeySpace && cursor.Peek() != unsetID && (k.Mods == noModifiers || k.Mods == ui.Cmd) {
 						a.selectCard(cursor.Peek(), k.Mods)
 						return true
@@ -1111,6 +1128,7 @@ func (v *desktopShell) applicationGrid() {
 					if a.pivot == unsetID {
 						a.pivot = cards[i].ID
 					}
+					pages.include(to)
 					cursor.Set(cards[to].ID)
 					a.selectCard(cards[to].ID, ui.Shift)
 					if el := anchors[cards[to].ID]; el.Valid() {
@@ -1138,6 +1156,7 @@ func (v *desktopShell) applicationGrid() {
 					return missingIndex
 				}, func(i, _ int) {
 					if i >= firstIndex {
+						pages.include(i)
 						grid.ScrollTo(i, s.Start)
 						revealAdded.Set(unsetID)
 					}
@@ -1957,7 +1976,6 @@ const (
 	maxSVGSize           = 2048
 	mediaSearch          = "yingyinyule yyyl"
 	million              = 1000000
-	minCellWidth         = 300
 	minIconAspect        = .8
 
 	networkSearch      = "wangluogongju wlgj"

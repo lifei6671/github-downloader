@@ -30,11 +30,18 @@ func (v *desktopShell) toastViewport() {
 	mainWindow := ui.Current() == v.window
 	bar := ui.Current().TitleBar()
 	ui.ToastViewportBase(func(box ui.Element) {
+		if mainWindow {
+			v.toastBox = box
+		}
 		box.Style(s.Attach(s.AnchorTop, s.AnchorTop), s.Top(func() float32 {
 			if !mainWindow {
 				return dip12
 			}
-			return titleExtent(v.viewport.Get(), bar.Get().Height) + dip4
+			top := titleExtent(v.viewport.Get(), bar.Get().Height)
+			if v.page.Get() == pageLibrary && (v.categories.adding.Get() || v.account.choosing(pageLibrary)) {
+				return top + v.layout.Get().top + libraryFormHeight + dip8
+			}
+			return top + dip4
 		}), s.Gap(dip10), s.Align(s.Center))
 	}, func(t ui.ToastParts) {
 		t.Root.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(dip10), s.Padding(dip9, dip10, dip9, dip12), s.MaxWidth(dip440), s.Radius(dip16),

@@ -33,6 +33,8 @@
   "clipboard-manager": "productivity",
   "network-monitor": "network",
   "turn-server": "network",
+  "mistake-notebook": "education",
+  "wrong-notebook": "education",
   "game-launcher": "games",
   "game-emulator": "games"
 }

@@ -44,14 +44,6 @@ func marketTabMatch(platform catalog.Platform, arch catalog.Architecture, system
 		(cpu == keyReleaseArch || cpu == archKey || arch == catalog.AnyArch || arch == catalog.Universal)
 }
 
-func (d *catalogUI) gridWidth() float32 {
-	w := d.v.layout.Get().width
-	if !d.v.categories.narrow() {
-		w -= categoryRailWidth + categoryRailGap
-	}
-	return w
-}
-
 // GridView compares pointer items even when keys match. Give each cell its own
 // copy so keeping one unchanged card does not retain an entire old directory.
 func (d *catalogUI) marketCells(previous map[string]*app.CatalogItem, old, view *app.CatalogView) map[string]*app.CatalogItem {
@@ -173,7 +165,7 @@ func (d *catalogUI) browse() {
 func (d *catalogUI) marketFilters(counts func() map[string]int) {
 	v := d.v
 	stack := func() bool {
-		return v.categories.narrow() || d.gridWidth() < dip960 || v.language.Get() == languageEnglish && d.gridWidth() < dip1100
+		return v.categories.narrow() || v.appGridWidth() < dip960 || v.language.Get() == languageEnglish && v.appGridWidth() < dip1100
 	}
 	tabs := func() { v.platformTabs(d.platform, d.arch, toolbarTabs) }
 	ui.Show(stack, func() { ui.Row().Style(s.Padding(dip0, dip4), s.Shrink(dip0)).Children(tabs) })

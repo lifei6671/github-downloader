@@ -28,10 +28,11 @@ import (
 
 const (
 	// MaxIconBytes bounds PNG and JPEG input before decoding and scaling.
-	MaxIconBytes    = 5 << 20
-	maxICOBytes     = 1 << 20
-	iconScanVersion = 1
-	maxReadmeBytes  = 64 << 10
+	MaxIconBytes            = 5 << 20
+	maxICOBytes             = 1 << 20
+	iconScanVersion         = 1
+	maxReadmeBytes          = 64 << 10
+	iconTransportRetryDelay = 3 * time.Second
 )
 
 // ErrInvalidIcon indicates unsupported image data, size or proportions.
@@ -214,7 +215,15 @@ func (i *Icons) Refresh(ctx context.Context, id int64, repo, branch string, rend
 	return data, err
 }
 
-// Only a budget deferral schedules another attempt while the card is visible.
+// Respect server cooldowns and retry a missing thumbnail once after a
+// transient failure. Remounting a card must not restart its backoff.
+func (rec iconRecord) visibleRetry() time.Time {
+	if rec.Reason == codeRateLimited || rec.Reason == codeRequestFailed && rec.Failures == firstFailure {
+		return rec.Next
+	}
+	return time.Time{}
+}
+
 func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) ([]byte, time.Time, error) {
 	id, repo, branch := card.ID, card.Repo, card.Metadata.DefaultBranch
 	var retry time.Time
@@ -278,10 +287,7 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 		rec.Next = time.Time{}
 	}
 	if time.Now().Before(rec.Next) {
-		if rec.Reason == codeRateLimited {
-			retry = rec.Next
-		}
-		return old, retry, nil
+		return old, rec.visibleRetry(), nil
 	}
 	img, err := i.discover(ctx, &rec, old, card.Metadata.Language, renderSVG)
 	if ctx.Err() != nil {
@@ -295,11 +301,20 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 		rec.Reason = codeRequestFailed
 		rec.Next = now.Add(min(maxBackoffHours*time.Hour, initialBackoffMinutes*time.Minute<<min(maxBackoffShift, rec.Failures)))
 		rec.Failures++
+		var status *network.StatusError
 		if errors.Is(err, network.ErrBudget) {
 			rec.Reason = codeRateLimited
 			if until := network.RetryAt(err); until.After(now) {
 				rec.Next = until
 			}
+		} else if errors.As(err, &status) {
+			if !status.Retryable() {
+				rec.Reason = codeRequestRejected
+			}
+		} else if len(old) == emptyCount && rec.Failures == firstFailure {
+			// Only a missing image gets a short transport retry. HTTP responses
+			// keep the server's cooldown or the normal refresh backoff.
+			rec.Next = now.Add(iconTransportRetryDelay)
 		}
 	case img == nil:
 		rec.Hash = emptyString
@@ -324,10 +339,7 @@ func (i *Icons) refresh(ctx context.Context, card Card, renderSVG SVGRenderer) (
 	if local, loadErr := i.local(ctx, id, repo); loadErr != nil || local != nil {
 		return local, retry, loadErr
 	}
-	if rec.Reason == codeRateLimited {
-		retry = rec.Next
-	}
-	return img, retry, err
+	return img, rec.visibleRetry(), err
 }
 
 func (i *Icons) discover(ctx context.Context, rec *iconRecord, old []byte, language string, renderSVG SVGRenderer) ([]byte, error) {

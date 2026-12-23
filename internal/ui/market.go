@@ -249,8 +249,26 @@ func marketTab(text func() string, active func() bool, choose func()) {
 
 func (d *catalogUI) marketGrid(items func() []*app.CatalogItem, owned func() map[int64]*library.Card) {
 	v := d.v
+	pages := newAppGridPages()
+	type marketView struct {
+		query, category, platform, arch string
+		filter                          catalogFilter
+		order                           marketOrder
+	}
+	ui.Watch(func() marketView {
+		return marketView{d.query.Get(), d.category.Get(), d.platform.Get(), d.arch.Get(), d.filter.Get(), d.order.Get()}
+	}, func(now, before marketView) {
+		if now != before {
+			pages.restore(appGridBatchSize)
+			pages.scroll.ScrollTo(dip0, dip0)
+		}
+	})
+	visible := func() []*app.CatalogItem {
+		all := items()
+		return all[:min(len(all), pages.limit.Get())]
+	}
 	var grid *ui.GridElement[*app.CatalogItem, string]
-	grid = ui.GridView(items, func(i *app.CatalogItem) string { return i.Package.ID }, func(i *app.CatalogItem, row ui.ListRow) {
+	grid = ui.GridView(visible, func(i *app.CatalogItem) string { return i.Package.ID }, func(i *app.CatalogItem, row ui.ListRow) {
 		p := i.Package
 		row.Element().Style(s.Padding(dip0), s.Background(s.Transparent), s.TextColor(s.Palette.Text))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(dip6)).Children(func() {
@@ -262,8 +280,8 @@ func (d *catalogUI) marketGrid(items func() []*app.CatalogItem, owned func() map
 			panel.Style(panelStyle, s.Height(s.Fill), s.Radius(dip16), s.Padding(dip15, dip16), s.Gap(dip10), s.When(active, s.BorderColor(marketActionInk)))
 			panel.Children(func() { d.marketCard(i, card.Get, panel, active) })
 		})
-	}).CellSize(appCellWidth, appCellHeight).ItemLabel(func(i *app.CatalogItem) string { return marketRepo(i.Package) }).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr { l := v.layout.Get(); return l.edgeScroll(d.gridWidth(), dip0, dip0) }))
-	verticalScroll(grid.Element)
+	}).CellSize(appCellWidth, appCellHeight).ItemLabel(func(i *app.CatalogItem) string { return marketRepo(i.Package) }).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr { return v.layout.Get().edgeScroll(v.appGridWidth(), dip0, dip0) }))
+	pages.track(grid.Element, v)
 	grid.Label(v.tr(pageMarket))
 }
 

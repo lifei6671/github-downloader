@@ -223,7 +223,8 @@ func TestAddAppErrorKeepsLayout(t *testing.T) {
 		}
 		before := positions()
 		click(t, tt, v.tr(keyAddRepo)())
-		if !tt.HasText(v.tr(keyInvalidRepo)()) {
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		if !tt.HasText(v.tr(keyInvalidRepo)()) || !tt.HasText(v.tr(keyDismiss)()) {
 			t.Fatal(tt.Texts())
 		}
 		if dir := os.Getenv(testStitchPreview); dir != emptyString {
@@ -231,6 +232,14 @@ func TestAddAppErrorKeepsLayout(t *testing.T) {
 		}
 		if after := positions(); before != after {
 			t.Errorf(msgSChangedOnErrorVV, lang, before, after)
+		}
+		click(t, tt, v.tr(keyDismiss)())
+		if tt.HasText(v.tr(keyInvalidRepo)()) || before != positions() {
+			t.Fatal(msgToastLeftBehind, tt.Texts())
+		}
+		click(t, tt, v.tr(keyAddRepo)())
+		if !tt.HasText(v.tr(keyInvalidRepo)()) {
+			t.Fatal(tt.Texts())
 		}
 		click(t, tt, v.tr(keyRepoInput)())
 		tt.Key(ui.Cmd, ui.KeyA)
@@ -310,8 +319,14 @@ func TestAddAppAndReadReleaseAfterRestart(t *testing.T) {
 		t.Fatal(tt.Texts(), calls)
 	}
 	add(testORReleaseActionsWithFilters)
-	if calls != wantCount2 || !tt.HasText(v.tr(keyAppExists)()) {
+	if calls != wantCount2 || !tt.HasText(v.tr(keyAppExists)()) || !tt.HasText(v.tr(keyDismiss)()) {
 		t.Fatal(tt.Texts(), calls)
+	}
+	tt.Advance(testMilliseconds300 * time.Millisecond)
+	menuPreview(t, tt, keyAppExists)
+	tt.Advance(testSeconds7 * time.Second)
+	if tt.HasText(v.tr(keyAppExists)()) || !tt.HasText(v.tr(keyRepoInput)()) {
+		t.Fatal(msgToastLeftBehind, tt.Texts())
 	}
 	click(t, tt, v.tr(keyCancel)())
 	v.app = nil

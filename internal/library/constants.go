@@ -7,6 +7,7 @@ const (
 	codeNoCandidate      iconReason = "no_candidate"
 	codeRateLimited      iconReason = "rate_limited"
 	codeRequestFailed    iconReason = "request_failed"
+	codeRequestRejected  iconReason = "request_rejected"
 	codeUnsupportedImage iconReason = "unsupported_image"
 )
 

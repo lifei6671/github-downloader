@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	classCount          = 18
+	classCount          = 19
 	classDictionaryFile = "../app/market_dictionary.json"
 	classOfficialID     = "96893f84-8b64-4537-aec9-70cef06f4ec2"
 	classOfficialRepo   = 1500376503

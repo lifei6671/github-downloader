@@ -23,9 +23,13 @@ import (
 )
 
 const (
-	iconBudgetRepo = "jimmgreen/pulse"
-	svgIconRepo    = "Koimsurai/Arke"
-	svgLogoPath    = "crates/app/assets/brand/arke.svg"
+	iconBudgetRepo     = "jimmgreen/pulse"
+	svgIconRepo        = "Koimsurai/Arke"
+	svgLogoPath        = "crates/app/assets/brand/arke.svg"
+	kazumiRepo         = "Predidit/Kazumi"
+	kazumiLogo         = "assets/images/logo/logo_rounded.png"
+	kazumiHeader       = "<div align=center>\n\n<h1>Kazumi</h1>\n\n<img src=\"" + kazumiLogo + "\" width=200></img>"
+	wantIconRetryDelay = 3 * time.Second
 )
 
 func icoFixture(frame []byte, side byte) []byte {
@@ -254,6 +258,108 @@ func TestVisibleIconResumesAfterBudget(t *testing.T) {
 			t.Fatal(msgMissingLogo, calls, err)
 		}
 	})
+}
+
+func TestVisibleIconResumesAfterRequestFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var card Card
+		card.ID, card.Repo, card.Metadata.DefaultBranch = sampleCount1, testOwnerRepo, testDev
+		start := time.Now()
+		calls := emptyCount
+		i := iconsForTest(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			switch calls {
+			case sampleCount1:
+				return nil, io.ErrUnexpectedEOF
+			case sampleCount2:
+				if time.Since(start) != wantIconRetryDelay || r.URL.Path != testOwnerRepoDev+readmeFilename {
+					t.Fatal(msgUnexpectedReadmeRequest, r.URL, time.Since(start))
+				}
+				return iconResponse(http.StatusOK, testReadme, []byte(testLogoAppIconPng)), nil
+			case sampleCount3:
+				return iconResponse(http.StatusOK, testFirst, iconFixture(t, sampleCount64, sampleCount64)), nil
+			default:
+				t.Fatal(msgUnexpectedRequest, calls)
+				return nil, nil
+			}
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := i.RefreshVisible(ctx, card, nil); !errors.Is(err, context.DeadlineExceeded) || calls != wantCount1 {
+			t.Fatal(msgHiddenCardKeptWorking, calls, err)
+		}
+		data, err := i.RefreshVisible(t.Context(), card, nil)
+		if err != nil || len(data) == emptyCount || calls != wantCount3 {
+			t.Fatal(msgMissingLogo, calls, err)
+		}
+	})
+}
+
+func TestVisibleIconRetriesTimedOutImageWithoutRepeatingReadme(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var card Card
+		card.ID, card.Repo, card.Metadata.DefaultBranch = sampleCount1, kazumiRepo, testMain
+		calls := emptyCount
+		var failed time.Time
+		i := iconsForTest(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			switch calls {
+			case sampleCount1:
+				if r.URL.Path != slash+kazumiRepo+testMainReadmeMd {
+					t.Fatal(msgUnexpectedReadmeRequest, r.URL)
+				}
+				return iconResponse(http.StatusOK, testReadme, []byte(kazumiHeader)), nil
+			case sampleCount2, sampleCount3:
+				if r.URL.Path != slash+kazumiRepo+testMain2+kazumiLogo {
+					t.Fatal(msgUnexpectedRequest, r.URL)
+				}
+				if calls == sampleCount2 {
+					<-r.Context().Done()
+					failed = time.Now()
+					return nil, r.Context().Err()
+				}
+				if time.Since(failed) != wantIconRetryDelay {
+					t.Fatal(msgDidNotResumeDeferredImage, time.Since(failed))
+				}
+				return iconResponse(http.StatusOK, testFirst, iconFixture(t, sampleCount64, sampleCount64)), nil
+			default:
+				t.Fatal(msgUnexpectedRequest, calls)
+				return nil, nil
+			}
+		})
+		data, err := i.RefreshVisible(t.Context(), card, nil)
+		if err != nil || len(data) == emptyCount || calls != wantCount3 {
+			t.Fatal(msgMissingLogo, calls, err)
+		}
+	})
+}
+
+func TestVisibleIconBoundsRequestRetries(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusBadGateway} {
+		synctest.Test(t, func(t *testing.T) {
+			var card Card
+			card.ID, card.Repo, card.Metadata.DefaultBranch = sampleCount1, testOwnerRepo, testDev
+			calls := emptyCount
+			want := wantCount1
+			if status == http.StatusBadGateway {
+				want = wantCount2
+			}
+			i := iconsForTest(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				if calls > want {
+					t.Fatal(msgUnexpectedRequest, calls)
+				}
+				return iconResponse(status, emptyString, nil), nil
+			})
+			var failure *network.StatusError
+			if _, err := i.RefreshVisible(t.Context(), card, nil); !errors.As(err, &failure) || failure.Status != status || calls != want {
+				t.Fatal(status, calls, err)
+			}
+			if _, err := i.RefreshVisible(t.Context(), card, nil); err != nil || calls != want {
+				t.Fatal(msgNoBackoff, calls, err)
+			}
+		})
+	}
 }
 
 func TestVisibleIconResumesAfterServerLimit(t *testing.T) {

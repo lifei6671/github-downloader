@@ -123,7 +123,7 @@ func (d *starDialog) start() {
 		var err error
 		name, err = github.StarUser(d.user.Peek())
 		if err != nil {
-			d.message.Set(keyStarsInvalid)
+			v.toastError(keyStarsInvalid, v.tr(keyStarsInvalid)())
 			return
 		}
 	} else if !state.Active {

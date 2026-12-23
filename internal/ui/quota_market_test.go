@@ -57,7 +57,7 @@ func TestAddAppQuotaOpensAccountSettings(t *testing.T) {
 		}
 		cause = &network.StatusError{Status: http.StatusForbidden}
 		click(t, tt, v.tr(keyAddRepo)())
-		if tt.HasText(action) || !tt.HasText(v.tr(keyPermissionDenied)()) {
+		if tt.HasText(action) || !tt.HasText(v.tr(keyPermissionDenied)()) || !tt.HasText(v.tr(keyDismiss)()) {
 			t.Fatal(tt.Texts())
 		}
 	}

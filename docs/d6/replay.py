@@ -33,9 +33,9 @@ def preview():
         assert not package.get("tags") and change["tags"][0] in dictionary["purposes"]
         assert set(change["tags"]) <= dictionary["purposes"].keys() | dictionary["forms"].keys()
         package.update(category_id=change["category_id"], tags=change["tags"])
-    assert not rows and len(cats) == 18
+    assert not rows and len(cats) == 19
     used = {p["category_id"] for p in result["packages"]}
-    assert used == set(cats) - {"games", "productivity", "design"}
+    assert used == set(cats) - {"games", "productivity", "education", "design"}
     result["categories"] = [{"id": key, "name": c["zh"]} for key, c in cats.items()]
     return result
 

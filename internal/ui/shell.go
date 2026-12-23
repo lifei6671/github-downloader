@@ -75,6 +75,7 @@ type desktopShell struct {
 	layout        ui.Reader[pageLayout]
 
 	window                        *ui.Context
+	toastBox                      ui.Element
 	trayWindow                    *ui.Context
 	controls                      *windowControls
 	login, loginBusy, trayOn      *ui.Signal[bool]

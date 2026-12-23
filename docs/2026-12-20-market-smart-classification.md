@@ -26,6 +26,8 @@
 
 ## 2. 分类字典与图标预览
 
+初版迁移后新增「教育与学习」，分类字典共 19 类。下表数量仍按修订版 9 的 34 款应用统计。小马错题本归入 `education`，用途标签为 `mistake-notebook`。自动分类将 `wrong-notebook` 识别为同一用途。
+
 表中顺序就是拟发布顺序。分类 ID 为稳定英文键，中英文为客户端资源建议。图标列直接引用仓库里的 [Remix Icon 4.8.0](../internal/ui/icons/icons.go) 源文件，供辨认轮廓。显示色由原生主题决定。为避免新增依赖，部分前期建议的图形用现有素材替代，例如代码编辑器用笔形、截图用相机、远程控制用显示器。
 
 | 预览 | 中文 / English | ID | 本地图标键 / Radix 色阶族 | 数量 | 分类边界 |
@@ -47,6 +49,7 @@
 | <img src="../internal/ui/icons/palette-line.svg" alt="图像与设计" width="20" height="20"> | 图像与设计 / Graphics & Design | `design` | `palette` / Pink | 0 | 图像编辑、绘画和视觉设计 |
 | <img src="../internal/ui/icons/file-text-line.svg" alt="办公与文档" width="20" height="20"> | 办公与文档 / Office & Documents | `documents` | `file-text` / Blue | 2 | 办公文档、阅读、排版与 Markdown 渲染 |
 | <img src="../internal/ui/icons/speed-up-line.svg" alt="效率工具" width="20" height="20"> | 效率工具 / Productivity | `productivity` | `speed-up` / Orange | 0 | 启动器、剪贴板、任务和工作流自动化 |
+| <img src="../internal/ui/icons/book-open-line.svg" alt="教育与学习" width="20" height="20"> | 教育与学习 / Education & Learning | `education` | `book-open` / Teal | 0 | 错题整理、练习复习和教学辅助 |
 | <img src="../internal/ui/icons/gamepad-line.svg" alt="游戏与娱乐" width="20" height="20"> | 游戏与娱乐 / Games & Entertainment | `games` | `gamepad` / Green | 0 | 游戏、模拟器与游戏管理 |
 
 ### 2.1 使用同一套图形
