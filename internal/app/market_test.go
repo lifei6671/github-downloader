@@ -796,12 +796,19 @@ func TestMarketProvisionalBookmark(t *testing.T) {
 	}
 	entries, err = a.Store.Library(ctx)
 	mustCatalog(t, err)
-	if len(entries) != singleItem || entries[firstIndex].ID != id || entries[firstIndex].RepositoryID != p.Repository.NumericID() || entries[firstIndex].Tracking || entries[firstIndex].CategoryID != personal.ID || len(entries[firstIndex].History) != singleItem {
+	if len(entries) != wantCount2 {
+		t.Fatal(entries)
+	}
+	old, added := entries[firstIndex], entries[secondIndex]
+	if old.ID != id || old.RepositoryID != unsetID || old.Tracking || old.CategoryID != personal.ID ||
+		len(old.History) != singleItem || old.History[firstIndex].TaskID != catalogAssetKey ||
+		added.ID == id || added.RepositoryID != p.Repository.NumericID() || !added.Tracking ||
+		added.CategoryID != unsetID || len(added.History) != emptyCount {
 		t.Fatal(entries)
 	}
 	var meta github.Repository
-	mustCatalog(t, a.Store.Get(ctx, store.RepositoryMetadataKey(id), &meta))
-	state, err := a.Store.Refresh(ctx, id, store.MarketImport)
+	mustCatalog(t, a.Store.Get(ctx, store.RepositoryMetadataKey(added.ID), &meta))
+	state, err := a.Store.Refresh(ctx, added.ID, store.MarketImport)
 	mustCatalog(t, err)
 	if meta.ID != p.Repository.NumericID() || state.LastSuccessAt.IsZero() {
 		t.Fatal(meta, state)

@@ -360,9 +360,13 @@ func TestLibraryVersionFollowsConfirmedSnapshot(t *testing.T) {
 	cards = sampleCards(cardCount2)
 	cards[secondIndex].Problem = keyRefreshFailed
 	cards[secondIndex].Candidate = testV300
+	cards[secondIndex].Latest.Cached = true
+	cards[secondIndex].Latest.Provider = sourceOfficialAPI
+	cards[secondIndex].Latest.FetchedAt = v.clock.Peek().Add(-github.ReleaseCacheTTL)
 	v.cards.Set(cards)
 	tt.Frame()
-	if !tt.HasText(v.tr(keyLastKnown)()+doubleSpace+testV200) || tt.HasText(testV300) {
+	if !tt.HasText(v.tr(keyLastKnown)()+doubleSpace+testV200) || tt.HasText(testV300) ||
+		!tt.HasText(v.releaseSource(cards[secondIndex].Latest)) {
 		t.Fatal(tt.Texts())
 	}
 	cards = sampleCards(cardCount2)

@@ -12,10 +12,9 @@ func trailingCheck(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string
 	t.Helper()
 	mark, ok := tt.Find(checkMark)
 	var current ui.Rect
-	for _, n := range tt.Access().Nodes {
-		if n.Role == role && n.Label == label {
-			r := n.Bounds
-			current = ui.Rect{X: float32(r.X), Y: float32(r.Y), W: float32(r.W), H: float32(r.H)}
+	for _, n := range tt.AccessAll() {
+		if n.Role == role && n.Name == label {
+			current = n.Bounds
 		}
 	}
 	if !ok || !current.Contains(mark.Center()) || mark.Center().X <= current.Center().X {

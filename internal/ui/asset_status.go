@@ -57,7 +57,7 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 	out := make(map[github.Asset]assetMatches)
 	indexed := make(map[string]bool)
 	match := func(a github.Asset, res downloader.Resource) bool {
-		return app.ReleaseResource(unsetID, r, a).SameAsset(res)
+		return app.ReleaseResource(r.RepositoryID, r, a).SameAsset(res)
 	}
 	for _, c := range cards {
 		if c.Problem == keyIdentityChanged || !strings.EqualFold(c.Repo, r.Owner+pathSlash+r.Repo) {
@@ -68,7 +68,7 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 			if !ok {
 				continue
 			}
-			if match(a, downloader.Resource{Tag: h.Tag, AssetID: h.AssetID, ReleaseID: h.ReleaseID, UpdatedAt: h.UpdatedAt, SHA256: h.FinalSHA256, DigestSource: h.DigestSource, Size: h.Size}) {
+			if match(a, downloader.Resource{RepositoryID: c.RepositoryID, Tag: h.Tag, AssetID: h.AssetID, ReleaseID: h.ReleaseID, UpdatedAt: h.UpdatedAt, SHA256: h.FinalSHA256, DigestSource: h.DigestSource, Size: h.Size}) {
 				out[a] = append(out[a], assetStatus{h.TaskID, downloader.StateCompleted, h.Path, h.Size, h.CompletedAt, false})
 				indexed[h.TaskID] = true
 			}

@@ -15,7 +15,7 @@ import (
 
 const avatarByteLimit = 512 << 10
 
-// Quota is the last reported core allowance. A zero reset means unknown.
+// Quota is the last reported resource allowance. A zero reset means unknown.
 type Quota struct {
 	Limit, Remaining, Used int
 	Reset                  time.Time
@@ -34,13 +34,32 @@ func (s *Service) BackgroundAPIRetryAt(id int64) time.Time {
 }
 
 func (s *Service) Quota(id int64) Quota {
+	return s.quota(id, coreResource)
+}
+
+// SearchQuota reports the independent repository search allowance.
+func (s *Service) SearchQuota(id int64) Quota {
+	return s.quota(id, searchResource)
+}
+
+func (s *Service) quota(id int64, resource apiResource) Quota {
 	s.budget.mu.Lock()
 	defer s.budget.mu.Unlock()
-	q := s.budget.primary[id]
+	q := s.budget.quotas(resource)[id]
 	if !q.Reset.After(time.Now()) {
 		return Quota{}
 	}
 	return q
+}
+
+// APICooldown reports service-wide Retry-After and secondary limits.
+func (s *Service) APICooldown() time.Time {
+	s.budget.mu.Lock()
+	defer s.budget.mu.Unlock()
+	if until := s.budget.cooldown[apiHost]; until.After(time.Now()) {
+		return until
+	}
+	return time.Time{}
 }
 
 var (
@@ -165,6 +184,8 @@ func allowedAccountURL(u *url.URL) bool {
 	}
 	path := u.EscapedPath()
 	switch path {
+	case searchPath:
+		return allowedSearchURL(u)
 	case userPath, rateLimitPath:
 		return u.RawQuery == emptyString
 	case starredAPIPath:
@@ -211,6 +232,12 @@ func (p *AccountTransport) API(ctx context.Context, id int64, endpoint, token st
 		return nil, ErrAccountEndpoint
 	}
 	accept, limit := accountJSON, RepositoryResponseLimit(u)
+	if u.Path == searchPath {
+		if p.registryOnly {
+			return nil, ErrAccountEndpoint
+		}
+		ctx = context.WithValue(ctx, searchRequest{}, true)
+	}
 	if u.Path == starredAPIPath {
 		accept, limit = starredJSON, starredResponseLimit
 	}

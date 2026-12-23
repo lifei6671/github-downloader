@@ -554,8 +554,8 @@ func TestAssetFindAndEscape(t *testing.T) {
 
 func TestWorkspaceRestoration(t *testing.T) {
 	p := app.Defaults()
-	p.Workspace = app.Workspace{Page: pageLibrary, Order: keyByName, Category: sampleCount18}
-	if w := restoreWorkspace(p, nil); w.Page != pageOverview || w.Category != allCategories || w.Order != keyByAdded {
+	p.Workspace = app.Workspace{Page: pageDownloads, Order: keyByName, Category: sampleCount18}
+	if w := restoreWorkspace(p, nil); w.Page != pageLibrary || w.Category != allCategories || w.Order != keyByAdded {
 		t.Fatal(w)
 	}
 	p.RestoreWorkspace = true
@@ -565,9 +565,13 @@ func TestWorkspaceRestoration(t *testing.T) {
 			t.Fatal(w)
 		}
 	}
+	p.Workspace.Page = pageOverview
+	if w := restoreWorkspace(p, []store.Category{{ID: sampleID18}}); w.Page != pageLibrary || w.Order != keyByCustom || w.Category != sampleID18 {
+		t.Fatal(w)
+	}
 	p.Workspace.Page = pageIPs
 	p.Workspace.Order = sampleObsolete
-	if w := restoreWorkspace(p, nil); w.Page != pageOverview || w.Category != allCategories || w.Order != keyByAdded {
+	if w := restoreWorkspace(p, nil); w.Page != pageLibrary || w.Category != allCategories || w.Order != keyByAdded {
 		t.Fatal(w)
 	}
 }

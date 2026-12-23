@@ -1,0 +1,116 @@
+package ui
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/lifei6671/github-downloader/internal/app"
+	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
+)
+
+func TestMarketSharedReleaseDialogs(t *testing.T) {
+	ctx := t.Context()
+	a, err := app.Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	raw, err := os.ReadFile(catalogSample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source catalog.Catalog
+	if err := json.Unmarshal(raw, &source); err != nil {
+		t.Fatal(err)
+	}
+	source.Source.ID = fixtureCatalogID
+	saveMarketFixture(t, a, source)
+	a.Library.Icons = library.NewIcons(a.Store, &marketIconFixture{}, t.TempDir())
+	view, err := a.CatalogView(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := &view.Items[firstIndex]
+	p := item.Package
+	repo := p.Repository
+	checked := time.Now().Add(-time.Minute)
+	asset := github.Asset{ID: sampleID2, Name: testWinX64Zip, State: sampleUploaded, Size: sampleBytes20,
+		URL: githubBaseURL + marketRepo(p) + pathReleasesDownload + testV2 + pathSlash + testWinX64Zip}
+	r := github.Release{Owner: repo.Owner, Repo: repo.Name, ID: sampleID1, Tag: testV2, Provider: sourceOfficialAPI,
+		PublishedAt: checked.Add(-time.Hour), FetchedAt: checked, Assets: []github.Asset{asset}}
+	if err := a.GitHub.SaveRepositoryRelease(ctx, repo.NumericID(), r, emptyString, false); err != nil {
+		t.Fatal(err)
+	}
+	requests := emptyCount
+	a.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) {
+		requests++
+		return nil, network.ErrBudget
+	})
+	tt, v := shellWithTheme(t, false)
+	tt.SetReduceMotion(true)
+	tt.Resize(testDIP1440, testDIP900)
+	v.app, v.ctx = a, ctx
+	v.background = func(f func()) { f() }
+	v.post = v.background
+	d := v.market
+	d.view.Set(&view)
+	v.page.Set(pageMarket)
+	tt.Frame()
+	click(t, tt, p.Name)
+	tt.Frame()
+	hit := d.live[p.ID]
+	if requests != emptyCount || hit == nil || hit.tag != r.Tag || !tt.HasExactText(v.tr(keyCached)()) ||
+		!tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
+		t.Fatal(requests, tt.Texts())
+	}
+	click(t, tt, v.tr(catLive)())
+	tt.Frame()
+	if requests != singleItem || !tt.HasExactText(v.tr(catLimited)()) || !tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
+		t.Fatal(requests, tt.Texts())
+	}
+	click(t, tt, v.tr(keyMarketBack)())
+	tt.Frame()
+	if err := a.GitHub.InvalidateReleasePreview(ctx, r.Owner, r.Repo); err != nil {
+		t.Fatal(err)
+	}
+	click(t, tt, v.tr(keyMarketDownload)())
+	tt.Frame()
+	q := d.quick.Peek()
+	if requests != sampleCount2 || q == nil || q.release.Peek() == nil || !q.release.Peek().plan.Cached ||
+		!tt.HasExactText(v.tr(catLimited)()) || !tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
+		t.Fatal(requests, tt.Texts())
+	}
+	// A permanent move while refreshing the quick dialog also invalidates
+	// the detail behind it. Neither may restore the catalog's older files.
+	d.quick.Set(nil)
+	tt.Frame()
+	click(t, tt, p.Name)
+	tt.Frame()
+	click(t, tt, v.tr(keyMarketDownload)())
+	tt.Frame()
+	a.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) {
+		return projectResponse(http.StatusMovedPermanently, emptyString), nil
+	})
+	click(t, tt, v.tr(catLive)())
+	tt.Frame()
+	if d.live[p.ID] != nil || d.quick.Peek() == nil || d.quick.Peek().release.Peek() != nil {
+		t.Fatal(tt.Texts())
+	}
+	d.quick.Set(nil)
+	tt.Frame()
+	if !tt.HasText(v.tr(keyMarketBack)()) || tt.HasExactText(asset.Name) || tt.HasExactText(v.tr(keyMarketSnapshot)()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyMarketBack)())
+	click(t, tt, p.Name)
+	tt.Frame()
+	if !tt.HasText(v.tr(catRepo)()) || tt.HasExactText(v.tr(keyMarketSnapshot)()) || tt.HasExactText(asset.Name) {
+		t.Fatal(tt.Texts())
+	}
+}

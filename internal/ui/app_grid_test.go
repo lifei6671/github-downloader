@@ -15,17 +15,11 @@ func checkAppGrid(t *testing.T, tt *ui.Tester, label string, want int) ui.Rect {
 	t.Helper()
 	tt.Frame()
 	tt.Frame()
-	for _, n := range tt.Access().Nodes {
-		if n.Role == ui.RoleList && n.Label == label {
-			if n.SetSize != want {
-				t.Fatal(label, n.SetSize, want, n.Bounds)
-			}
-			b := n.Bounds
-			return ui.Rect{X: float32(b.X), Y: float32(b.Y), W: float32(b.W), H: float32(b.H)}
-		}
+	n, found := tt.AccessByRole(ui.RoleList, label)
+	if !found || n.SetSize != want {
+		t.Fatal(label, n.SetSize, want, n.Bounds)
 	}
-	t.Fatal(label)
-	return ui.Rect{}
+	return n.Bounds
 }
 
 func TestAppGridPreload(t *testing.T) {

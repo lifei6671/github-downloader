@@ -1,6 +1,6 @@
 # Stitch 界面索引
 
-**这里的 PNG 是桌面端视觉验收基准。** 按[设计基准](../../DESIGN.md)选择对应稿件，先看 PNG，再查同名 HTML。截图与 HTML 有出入时以 PNG 的可见结果为准。Windows 和 macOS 的标题栏分别看下方平台稿，主导航默认显示顶部七项胶囊，关闭应用商城后隐藏应用商城。
+**这里的 PNG 是桌面端视觉验收基准。** 按[设计基准](../../DESIGN.md)选择对应稿件，先看 PNG，再查同名 HTML。截图与 HTML 有出入时以 PNG 的可见结果为准。Windows 和 macOS 的标题栏分别看下方平台稿，导航顺序以[当前规范](../2026-12-13-ui-design.md)为准。顶部胶囊默认六项，「我的应用」在首位，「应用商城」在第二位，关闭软件推荐后隐藏商城。
 
 共 42 组 Stitch 稿，含 27 组原稿、9 组[我的应用 / 自动下载](#auto-download)和 6 组[应用商城](#app-store)补充稿。每组 HTML 和 PNG 在同一目录下，只有扩展名不同。点击截图查看原图，点击 HTML 查看对应源码。表中「—」表示本次未提供该主题。GitHub 账号与收藏的 MyGo 离屏截图单独列出，不计入配对数。
 
@@ -10,7 +10,7 @@
 
 | 页面与状态 | 浅色 | 深色 |
 | --- | --- | --- |
-| 连接概览 | [![连接概览，浅色](overview/light.png)](overview/light.png)<br>[HTML](overview/light.html)　[原图](overview/light.png) | [![连接概览，深色](overview/dark.png)](overview/dark.png)<br>[HTML](overview/dark.html)　[原图](overview/dark.png) |
+| 连接概览（历史稿） | [![连接概览，浅色](overview/light.png)](overview/light.png)<br>[HTML](overview/light.html)　[原图](overview/light.png) | [![连接概览，深色](overview/dark.png)](overview/dark.png)<br>[HTML](overview/dark.html)　[原图](overview/dark.png) |
 | 版本查询 | [![版本查询，浅色](release-query/light.png)](release-query/light.png)<br>[HTML](release-query/light.html)　[原图](release-query/light.png) | [![版本查询，深色](release-query/dark.png)](release-query/dark.png)<br>[HTML](release-query/dark.html)　[原图](release-query/dark.png) |
 | 下载任务 | [![下载任务，浅色](downloads/light.png)](downloads/light.png)<br>[HTML](downloads/light.html)　[原图](downloads/light.png) | [![下载任务，深色](downloads/dark.png)](downloads/dark.png)<br>[HTML](downloads/dark.html)　[原图](downloads/dark.png) |
 | 我的应用 / 卡片网格 | [![我的应用 / 卡片网格，浅色](my-apps/grid-light.png)](my-apps/grid-light.png)<br>[HTML](my-apps/grid-light.html)　[原图](my-apps/grid-light.png) | [![我的应用 / 卡片网格，深色](my-apps/grid-dark.png)](my-apps/grid-dark.png)<br>[HTML](my-apps/grid-dark.html)　[原图](my-apps/grid-dark.png) |

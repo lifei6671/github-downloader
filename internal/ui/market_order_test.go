@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"context"
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/catalog"
 )
@@ -44,6 +46,54 @@ func TestMarketOrder(t *testing.T) {
 		if !slices.Equal(items, tc.want) {
 			t.Fatal(tc.order, items, tc.want)
 		}
+	}
+}
+
+func TestMarketRefreshBlocksDetailUntilComplete(t *testing.T) {
+	tt, v := shellWithTheme(t, false)
+	tt.SetReduceMotion(true)
+	d := v.market
+	view := classPreview(t, false)
+	view.Items = view.Items[:singleItem]
+	p := view.Items[firstIndex].Package
+	d.update(view)
+	v.page.Set(pageMarket)
+	tt.Frame()
+	v.ctx, v.app = t.Context(), &app.App{}
+	var complete func()
+	v.background = func(fn func()) { complete = fn }
+	v.post = func(fn func()) { fn() }
+	refreshed := false
+	d.run(func(ctx context.Context) (func(), error) {
+		return func() { refreshed = ctx.Err() == nil }, nil
+	})
+	tt.Frame()
+	panel := d.anchors[-p.Repository.NumericID()].Bounds()
+	name := categoryPoint(t, tt, p.Name)
+	icon := ui.Point{X: panel.X + testDIP36, Y: panel.Y + testDIP36}
+	for _, pt := range []ui.Point{name, icon, categoryPoint(t, tt, v.tr(keyAppDetails)())} {
+		tt.ClickAt(pt)
+		tt.Frame()
+		if d.item.Peek() != nil || !d.busy.Peek() {
+			t.Fatal(pt, tt.Texts())
+		}
+	}
+	tt.RightClickAt(name)
+	tt.Frame()
+	click(t, tt, v.tr(keyAppDetails)())
+	if d.item.Peek() != nil || !d.busy.Peek() {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(noModifiers, ui.KeyEscape)
+	tt.Frame()
+	complete()
+	tt.Frame()
+	if !refreshed || d.busy.Peek() {
+		t.Fatal(refreshed, d.busy.Peek())
+	}
+	click(t, tt, p.Name)
+	if d.item.Peek() == nil {
+		t.Fatal(tt.Texts())
 	}
 }
 

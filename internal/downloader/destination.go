@@ -53,6 +53,11 @@ func (r Resource) SameAsset(other Resource) bool {
 	if r.AssetID != unsetID && other.AssetID != unsetID {
 		return r.AssetID == other.AssetID
 	}
+	// A URL alone cannot connect an unverified download to a known
+	// repository after an owner/name was reused.
+	if r.RepositoryID != other.RepositoryID {
+		return false
+	}
 	return r.URL != emptyString && r.URL == other.URL
 }
 

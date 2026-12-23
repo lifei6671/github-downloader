@@ -79,10 +79,9 @@ func TestLibraryHeaderModes(t *testing.T) {
 			}
 			for _, tab := range []ui.Rect{systems, cpus} {
 				var group ui.Rect
-				for _, node := range tt.Access().Nodes {
+				for _, node := range tt.AccessAll() {
 					if node.Role == ui.RoleTabList {
-						b := node.Bounds
-						r := ui.Rect{X: float32(b.X), Y: float32(b.Y), W: float32(b.W), H: float32(b.H)}
+						r := node.Bounds
 						if r.Contains(tab.Center()) {
 							group = r
 							break

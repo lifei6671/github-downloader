@@ -332,6 +332,9 @@ func (d *catalogUI) choice(i *app.CatalogItem) app.CatalogChoice {
 	return app.CatalogChoice{SourceID: s.ID, Snapshot: s.Hash, Commit: s.Commit, PackageID: i.Package.ID, Hash: i.Package.Hash()}
 }
 func (d *catalogUI) openMarket(i *app.CatalogItem) {
+	if d.busy.Peek() {
+		return
+	}
 	d.problem.Set(emptyString)
 	d.item.Set(i)
 }
@@ -393,13 +396,13 @@ func (d *catalogUI) marketCardData(i *app.CatalogItem, owned *library.Card) libr
 	return c
 }
 
-func marketTitle(name, repo string, open func()) {
+func (d *catalogUI) marketTitle(name, repo string, open func()) {
 	ui.Column().Style(flexible, s.Gap(dip1)).Children(func() {
 		title := func() { ui.Text(name).Style(headingStyle, s.SingleLine(true), s.Shrink(flexUnit)).TooltipTruncated() }
 		if open == nil {
 			title()
 		} else {
-			ui.Button(emptyString).Label(name).Style(titleButtonStyle, s.Padding(dip0), s.AlignSelf(s.Start), s.MaxWidth(s.Fill)).OnClick(open).Children(title)
+			ui.Button(emptyString).Label(name).Style(titleButtonStyle, s.Padding(dip0), s.AlignSelf(s.Start), s.MaxWidth(s.Fill)).Disabled(d.busy).OnClick(open).Children(title)
 		}
 		ui.Text(repo).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 	})
@@ -431,23 +434,25 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 		}
 	})
 	open := func() { d.openMarket(i) }
-	download := func() { d.startQuick(i, d.live[p.ID], nil) }
+	// The library or search may have published a newer release since the
+	// last visit. Only an open detail dialog owns an explicit selection.
+	download := func() { d.startQuick(i, nil, nil) }
 	pending := func() bool { return d.pending.Has(id) }
 	libraryMenu(ui.ContextMenuBase(panel, ui.NewSignal(false)), func(m *ui.MenuParts) {
 		if card := owned(); card != nil {
 			v.categories.cardMenu(m, *card)
 			return
 		}
-		menuAction(m, v.tr(keyAppDetails)(), iconInformation).OnClick(open)
+		menuAction(m, v.tr(keyAppDetails)(), iconInformation).Disabled(d.busy).OnClick(open)
 		menuAction(m, v.tr(keyMarketDownload)(), keyDownload).Disabled(d.busy).OnClick(download)
 		menuAction(m, v.tr(keyMarketSave)(), iconBookmark).Disabled(pending).OnClick(func() { d.addMarket(i) })
 	})
 	ui.Row().Style(rowStyle, s.Height(dip40), s.Align(s.Start), s.Shrink(dip0)).Children(func() {
 		ui.Row().Style(flexible, s.Height(dip40), s.Align(s.Center), s.Gap(dip7)).Children(func() {
-			ui.Box().Style(s.Shrink(dip0)).OnClick(open).Children(func() {
+			ui.Box().Style(s.Shrink(dip0)).Disabled(d.busy).OnClick(open).Children(func() {
 				ui.DynamicOn(entryID, func(_ int64) { d.marketArt(i, owned(), dip40) })
 			})
-			marketTitle(p.Name, marketRepo(p), open)
+			d.marketTitle(p.Name, marketRepo(p), open)
 		})
 		ui.DynamicOn(entryID, func(_ int64) { d.marketBookmark(i, owned(), s.Of()) })
 	})
@@ -475,7 +480,7 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 			s.When(active, marketActionActive), s.Hover(marketActionActive), s.FocusVisible(marketActionActive),
 			s.Pressed(s.Background(s.Hex(marketIndigo10)), s.TextColor(white)), s.Disabled(s.Opacity(dip1)),
 		).Disabled(d.busy)
-		v.cardInfo(open)
+		v.cardInfo(open).Disabled(d.busy)
 	})
 }
 

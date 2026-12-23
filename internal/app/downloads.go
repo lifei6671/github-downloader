@@ -45,8 +45,8 @@ func (a *App) Recent(ctx context.Context) ([]string, error) {
 
 // MenuReleases uses the same notification as download completion. Reading
 // the updated card does not schedule another release request.
-func (a *App) MenuReleases(ctx context.Context, owner, repo string, page, size int) (github.ReleaseListPage, error) {
-	list, err := a.GitHub.MenuReleases(ctx, owner, repo, page, size)
+func (a *App) MenuReleases(ctx context.Context, owner, repo string, id int64, page, size int) (github.ReleaseListPage, error) {
+	list, err := a.GitHub.RepositoryMenuReleases(ctx, owner, repo, id, page, size)
 	if list.TrackingUpdated && a.Preferences().Library.IncludePrereleases {
 		a.Library.Notify()
 	}
@@ -67,20 +67,33 @@ func (a *App) LookupRelease(ctx context.Context, q github.Query, refresh bool) (
 	return a.GitHub.Fetch(ctx, q)
 }
 
+// LookupRepositoryRelease keeps tag switches bound to the app's repository.
+func (a *App) LookupRepositoryRelease(ctx context.Context, q github.Query, id int64, refresh bool) (github.Release, error) {
+	if id <= unsetID {
+		return a.LookupRelease(ctx, q, refresh)
+	}
+	return a.GitHub.LookupRepositoryRelease(ctx, q, id, refresh)
+}
+
 func (a *App) Query(ctx context.Context, q github.Query, refresh bool) (github.Release, error) {
 	r, err := a.LookupRelease(ctx, q, refresh)
 	if err != nil {
 		return github.Release{}, err
 	}
 	defer a.Library.Notify()
+	return r, a.recordRecent(ctx, q.Owner+slash+q.Repo)
+}
+
+func (a *App) recordRecent(ctx context.Context, path string) error {
+	a.recentMu.Lock()
+	defer a.recentMu.Unlock()
 	list, err := a.Recent(ctx)
 	if err != nil {
-		return r, err
+		return err
 	}
-	path := q.Owner + slash + q.Repo
 	list = slices.DeleteFunc(list, func(v string) bool { return strings.EqualFold(v, path) })
 	list = append([]string{path}, list...)
-	return r, a.Store.Put(ctx, recentQueriesKey, list[:min(len(list), recentQueryLimit)])
+	return a.Store.Put(ctx, recentQueriesKey, list[:min(len(list), recentQueryLimit)])
 }
 
 const (

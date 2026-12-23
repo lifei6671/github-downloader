@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// ErrUnconfirmedHistory marks a path-only entry that cannot be attributed to
+// the verified repository currently at that path.
+var ErrUnconfirmedHistory = errors.New(errMsgGitHubRepositoryIdentityChanged)
+
 // Entry identifies one repository. Repo holds the canonical owner/name.
 type Entry struct {
 	ID, RepositoryID, CategoryID int64
@@ -116,20 +120,19 @@ func downloadEntry(ctx context.Context, tx *sql.Tx, repo string, repositoryID in
 		if !errors.Is(err, sql.ErrNoRows) {
 			return unsetID, err
 		}
-	}
-	err := tx.QueryRowContext(ctx, sqlUnidentifiedEntryByName, repo).Scan(&id)
-	if err == nil {
-		if repositoryID != unsetID {
-			_, err = tx.ExecContext(ctx, sqlDownloadEntryUpdateLibraryEntries, repositoryID, repo, id)
+		// Only another unidentified download can join a path-only history.
+		// A new verified ID says nothing about the repository at that path
+		// when an older task finished.
+		err = tx.QueryRowContext(ctx, sqlUnidentifiedEntryByName, repo).Scan(&id)
+		if err == nil {
+			return id, nil
 		}
-		return id, err
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return unsetID, err
-	}
-	if repositoryID == unsetID {
-		// Only Identify can restore a removed repository from a new path-only download.
-		err = tx.QueryRowContext(ctx, sqlUnambiguousEntryByName, repo).Scan(&id)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return unsetID, err
+		}
+		// An older completed task can be reconciled after the new owner's
+		// entry. It must not inherit that owner's identity.
+		err = tx.QueryRowContext(ctx, sqlUnambiguousEntryByName, repo, timestamp(completedAt)).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
@@ -370,6 +373,15 @@ func (s *Store) Identify(ctx context.Context, id, repositoryID int64, repo strin
 		return unsetID, err
 	}
 	if target != id {
+		// Looking up today's owner is not evidence about an older record
+		// when both entries already have the same path.
+		var ambiguous bool
+		if err = tx.QueryRowContext(ctx, sqlUnconfirmedHistory, id, target).Scan(&ambiguous); err != nil {
+			return unsetID, err
+		}
+		if ambiguous {
+			return unsetID, ErrUnconfirmedHistory
+		}
 		if err = mergeEntry(ctx, tx, id, target); err != nil {
 			return unsetID, err
 		}

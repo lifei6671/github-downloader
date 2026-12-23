@@ -32,6 +32,7 @@ const (
 )
 
 type desktopShell struct {
+	projects           *projectSearch
 	market             *catalogUI
 	libraryTab         ui.Element
 	fallbackBusy       *ui.Signal[bool]
@@ -71,6 +72,7 @@ type desktopShell struct {
 	stopSelection context.CancelFunc
 	settingsTab   *ui.Signal[string]
 	account       accountUI
+	projectQuotas projectQuotaState
 	viewport      ui.Reader[ui.Size]
 	layout        ui.Reader[pageLayout]
 
@@ -141,6 +143,7 @@ func formKeys(submit, cancel func()) func(ui.TextKey) bool {
 func (v *desktopShell) render() {
 	v.updates = newSoftwareUpdates()
 	c := ui.Current()
+	v.window = c
 	v.viewport = c.Size()
 	bar := c.TitleBar()
 	v.layout = ui.NewMemo(func() pageLayout { return layoutFor(v.viewport.Get(), bar.Get().Height) })
@@ -207,8 +210,11 @@ func (v *desktopShell) render() {
 			})
 		}
 	})
-	v.notifications()
 	v.initAccount()
+	v.initCategories()
+	// Toast placement reads both library forms on the first frame.
+	v.toastViewport()
+	v.watchProjectQuota()
 	v.initPlatform()
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvasColor), s.Align(s.Center), s.FontWeight(s.Regular)).Draw(drawCanvas).Children(func() {
@@ -221,26 +227,30 @@ func (v *desktopShell) render() {
 			page := func(key string, body func()) {
 				ui.Column().Hidden(func() bool { return v.page.Get() != key }).Style(pageFill, s.Gap(dip14), arrival).Children(body)
 			}
-			page(pageOverview, func() {
-				v.checkHeader(pageOverview)
-				v.overview()
+			// The retired dashboard has no navigation or workspace entry. Keep
+			// its controls unmounted unless explicitly previewing the layout.
+			ui.Show(func() bool { return v.page.Get() == pageOverview }, func() {
+				ui.Column().Style(pageFill, s.Gap(dip14), arrival).Children(func() {
+					v.checkHeader(pageOverview)
+					v.overview()
+				})
 			})
 			page(pageRelease, func() {
+				v.initProjectSearch()
 				v.pageHeader(pageRelease, v.tr(keyReleaseHint), func() {
 					ui.Show(func() bool {
-						return v.release.Get().Tag != emptyString && !v.querying.Get() && v.layout.Get().width >= dip960
+						return !v.projects.resultsVisible() && v.release.Get().Tag != emptyString && !v.querying.Get() && v.layout.Get().width >= dip960
 					}, func() {
 						ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleasePolicy)(), v.downloadPath()) }).Style(captionStyle, s.SingleLine(true))
 					})
-					v.ioAction(keyRefresh, v.tr(keyRefreshPage), func() {
-						v.requery()
-					}).Style(v.pageActionStyle(), controlStyle, s.Height(dip36), s.Radius(dip10)).Disabled(func() bool {
+					v.ioAction(keyRefresh, v.tr(keyRefreshPage), func() { v.requery() }).Hidden(v.projects.resultsVisible).Style(v.pageActionStyle(), controlStyle, s.Height(dip36), s.Radius(dip10)).Disabled(func() bool {
 						q, err := github.Parse(v.input.Get())
-						return v.querying.Get() || err != nil || q.AssetURL != emptyString
+						return v.querying.Get() || v.projects.choosing.Get() != unsetID || err != nil || q.AssetURL != emptyString
 					})
 				})
 				v.composer()
-				v.releaseContent()
+				v.projects.results()
+				ui.Show(func() bool { return !v.projects.resultsVisible() }, v.releaseContent)
 			})
 			page(pageDownloads, func() { v.taskContent(filter) })
 			v.market = v.newCatalogUI()
@@ -288,7 +298,14 @@ func (v *desktopShell) titleBar() {
 			} else {
 				brandIcon(dip36)
 			}
-			ui.Show(func() bool { return v.viewport.Get().Width >= max(dip1100, dip1020+dip2*bar.Get().Left) }, func() { ui.Text(v.tr(keyTitle)).Style(title) })
+			ui.Show(func() bool { return v.viewport.Get().Width >= max(dip1100, dip1020+dip2*bar.Get().Left) }, func() {
+				ui.Column().Style(s.Gap(dip2)).Children(func() {
+					ui.Text(v.tr(keyTitle)).Style(title)
+					ui.Show(func() bool { return v.language.Get() == languageChinese }, func() {
+						ui.Text(v.tr(keyProductDescription)).Style(captionStyle, s.SingleLine(true))
+					})
+				})
+			})
 		})
 		ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(surfaceStyle, s.Background(pair(hexFFFFFFF2, hex202333F2)), s.Padding(dip4), s.Radius(dip24), s.Gap(dip4), s.Align(s.Center), s.Shrink(dip0), s.Shadow(s.BoxShadow{Y: dip2, Blur: dip5, Color: s.Hex(hex0000000E)})).Children(v.slidingTabs)
 		ui.Box().Style(flexible, s.Height(s.Fill), s.Dynamic(func() s.Attr { return s.MinWidth(bar.Get().Right + dip8) }))
@@ -327,7 +344,13 @@ func (v *desktopShell) pageActionStyle() s.Attr {
 
 func (v *desktopShell) pageHeader(key string, subtitle func() string, actions func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Shrink(dip0), s.Gap(dip3)).Children(func() {
-		line(func() {
+		title := ui.Row().Style(rowStyle)
+		// Switching between a keyword and a repository toggles the refresh
+		// button and shortcut. Keep the input and submit action anchored.
+		if key == pageRelease {
+			title.Style(s.MinHeight(dip36))
+		}
+		title.Children(func() {
 			ui.Text(v.tr(key)).Style(flexible, pageTitleStyle, s.SingleLine(true))
 			if key == pageRelease {
 				ui.Show(func() bool { return v.querying.Get() && v.queryNotice.Get() }, func() { ui.Text(v.tr(keyWorking)).Style(captionStyle) })
@@ -339,7 +362,16 @@ func (v *desktopShell) pageHeader(key string, subtitle func() string, actions fu
 			}
 			actions()
 		})
-		if subtitle != nil {
+		if key == pageRelease {
+			ui.Row().Style(rowStyle, s.MinHeight(dip22)).Children(func() {
+				ui.Text(subtitle).Style(captionStyle, s.FontSize(fontSize13), flexible, s.SingleLine(true)).TooltipTruncated()
+				ui.Show(v.projects.resultsVisible, func() {
+					ui.Text(v.tr(keyProjectShortcut)).Style(captionStyle)
+					ui.Text(ui.ShortcutText(ui.Cmd, ui.KeyK)).Style(versionStyle, s.Background(insetColor), hairline, s.Padding(dip2, dip6))
+					ui.Text(v.tr(keyProjectFocus)).Style(captionStyle)
+				})
+			})
+		} else if subtitle != nil {
 			ui.Text(subtitle).Style(captionStyle, s.FontSize(fontSize13), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
 		}
 	})

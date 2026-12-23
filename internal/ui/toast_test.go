@@ -33,7 +33,7 @@ func TestSoftwareUpdateBadgesAndDialog(t *testing.T) {
 		v.updates.offer.Set(&mygo.Update{Version: sample123})
 		tt.Frame()
 		badge, ok := tt.Find(label)
-		left, _ := tt.Find(v.tr(pageOverview)())
+		left, _ := tt.Find(v.tr(pageLibrary)())
 		right, _ := tt.Find(v.tr(pageSettings)())
 		edge := right.X + right.W
 		center := (left.X + edge) / testDIP2

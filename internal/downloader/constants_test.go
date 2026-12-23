@@ -23,7 +23,7 @@ const (
 
 // destination_test.go
 const (
-	applicationName        = "GitHub Downloader"
+	applicationName        = "GitTrove"
 	msgAccepted            = "accepted %q"
 	msgExistingFileChanged = "existing file changed: %q %v"
 	parentDir              = ".."

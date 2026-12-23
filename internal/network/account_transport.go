@@ -247,6 +247,9 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 			return nil, res.StatusCode, ErrOAuthTransport
 		}
 		if int64(len(data)) > limit {
+			if ctx.Value(searchRequest{}) != nil {
+				return nil, res.StatusCode, ErrSearchSize
+			}
 			if ctx.Value(subscriptionRequest{}) != nil && res.StatusCode == http.StatusOK {
 				return nil, res.StatusCode, ErrSubscriptionPageSize
 			}
@@ -254,6 +257,11 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 		}
 	}
 	if res.StatusCode/statusClassDivisor == redirectClass && !(p.registryOnly && res.StatusCode == http.StatusNotModified) {
+		// Keep permanent moves distinguishable without exposing Location or
+		// following it with account credentials.
+		if method == http.MethodGet && (res.StatusCode == http.StatusMovedPermanently || res.StatusCode == http.StatusPermanentRedirect) {
+			return nil, res.StatusCode, errors.Join(ErrAccountEndpoint, &StatusError{Status: res.StatusCode})
+		}
 		return nil, res.StatusCode, ErrAccountEndpoint
 	}
 	if method == http.MethodGet && res.StatusCode == http.StatusOK && res.Header.Get(headerSelectedVersion) != githubAPIVersion {

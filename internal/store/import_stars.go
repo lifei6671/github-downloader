@@ -101,23 +101,6 @@ func (s *Store) importEntries(ctx context.Context, items []StarEntry, category i
 			batch.Conflicts++
 			continue
 		}
-		// A provisional entry can already have downloads, preferences and a
-		// category. Bind its identity without replacing the user's settings.
-		var provisional int64
-		err = tx.QueryRowContext(ctx, sqlImportEntryID, item.Repo).Scan(&provisional)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return result, err
-		}
-		bind := provisional > unsetID && !existing
-		if bind {
-			if _, err = tx.ExecContext(ctx, sqlDownloadEntryUpdateLibraryEntries, item.ID, item.Repo, provisional); err != nil {
-				return result, err
-			}
-			if kind != MarketImport {
-				batch.Skipped++
-				continue
-			}
-		}
 		data, err := json.Marshal(item.Metadata)
 		if err != nil {
 			return result, err
@@ -127,13 +110,9 @@ func (s *Store) importEntries(ctx context.Context, items []StarEntry, category i
 		if kind == MarketImport && existing {
 			destination = personal
 		}
-		id := provisional
-		if bind {
-			// Keep the existing category, tracking preference and API cooldown.
-			_, err = tx.ExecContext(ctx, sqlPutInsertSettings, RepositoryMetadataKey(id), data)
-		} else {
-			id, err = addRepository(ctx, tx, item.Repo, item.ID, destination, data, now, item.Fetched)
-		}
+		// The import identifies today's repository, not past downloads at
+		// the same path. Let addRepository match only the numeric ID.
+		id, err := addRepository(ctx, tx, item.Repo, item.ID, destination, data, now, item.Fetched)
 		if err != nil {
 			return result, err
 		}
@@ -168,7 +147,6 @@ const (
 	secondsPerDay           = 86400
 	sqlImportAlreadyAdded   = "SELECT EXISTS(SELECT 1 FROM library_entries WHERE repo=? AND repository_id>0 AND repository_id<>?)"
 	sqlImportCategoryExists = "SELECT EXISTS(SELECT 1 FROM library_categories WHERE id=?)"
-	sqlImportEntryID        = "SELECT id FROM active_library_entries WHERE repo=? AND repository_id=0"
 	sqlImportPrevious       = "SELECT removed_at,category_id FROM library_entries WHERE repository_id=? AND repository_id>0"
 	sqlImportRemovedAt      = "SELECT removed_at FROM library_entries WHERE repository_id=? AND repository_id>0"
 )

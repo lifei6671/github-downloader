@@ -78,6 +78,17 @@ func recentRuleReleases(ctx context.Context, src *github.SubscriptionSource, fou
 	return pages.Rows, nil
 }
 
+// VerifySubscriptionRepository uses the active entry even when there is no
+// release to preview. Saving rules always requires a fresh parent lookup.
+func (a *App) VerifySubscriptionRepository(ctx context.Context, cfg Subscription) error {
+	path, err := a.Store.HistoryRepository(ctx, cfg.EntryID, cfg.RepositoryID)
+	if err != nil {
+		return err
+	}
+	owner, name, _ := strings.Cut(path, slash)
+	return a.GitHub.VerifyRepository(ctx, owner, name, cfg.RepositoryID)
+}
+
 func (a *App) ruleSource(ctx context.Context, cfg Subscription) (*github.SubscriptionSource, error) {
 	path, err := a.Store.HistoryRepository(ctx, cfg.EntryID, cfg.RepositoryID)
 	if err != nil {

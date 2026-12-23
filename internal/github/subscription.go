@@ -19,14 +19,15 @@ import (
 // SubscriptionSource binds one bounded scan to a verified public repository
 // and a single account generation. It never requests web or relay metadata.
 type SubscriptionSource struct {
-	Topics      []string
-	parent      Repository
-	client      *Client
-	account     auth.Snapshot
-	owner, repo string
-	id          int64
-	foreground  bool
-	preview     *previewRepository
+	Topics          []string
+	parent          Repository
+	client          *Client
+	account         auth.Snapshot
+	owner, repo     string
+	id              int64
+	foreground      bool
+	keepReleaseBody bool
+	preview         *previewRepository
 }
 
 var ErrSubscriptionIdentity = errors.New(errMsgSubscriptionRepository)
@@ -74,6 +75,9 @@ func (c *Client) subscriptionSource(ctx context.Context, owner, repo string, id 
 		c.mu.Unlock()
 		return nil, ErrSubscriptionIdentity
 	}
+	if err := c.confirmRepositoryIdentity(ctx, owner, repo, id); err != nil {
+		return nil, err
+	}
 	s.parent = parent.Repository
 	s.Topics = parent.Topics
 	c.verifiedParent(ctx, s.preview)
@@ -87,6 +91,10 @@ func (c *Client) CatalogSource(ctx context.Context, owner, repo string, id int64
 	if err != nil {
 		return nil, Repository{}, err
 	}
+	if err := c.confirmRepositoryIdentity(ctx, owner, repo, id); err != nil {
+		return nil, Repository{}, err
+	}
+	src.keepReleaseBody = true
 	return src, src.parent, nil
 }
 
@@ -120,7 +128,7 @@ func (s *SubscriptionSource) get(ctx context.Context, tail string, out any) (lin
 	}
 	res, err := s.client.rest(req, s.account)
 	if err != nil {
-		return nil, err
+		return nil, metadataFailure(s.account, err)
 	}
 	defer func() { err = errors.Join(err, res.Body.Close()) }()
 	if err = network.CheckStatus(res); err != nil {
@@ -241,7 +249,9 @@ func (s *SubscriptionSource) FreshReleasePage(ctx context.Context, size, page in
 		if err = s.summary(&r); err != nil {
 			return nil, false, err
 		}
-		r.Body = emptyString
+		if !s.keepReleaseBody {
+			r.Body = emptyString
+		}
 		result = append(result, r)
 	}
 	if s.preview != nil {

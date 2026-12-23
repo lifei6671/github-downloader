@@ -63,6 +63,8 @@ func catalogProblem(err error) string {
 		return catStale
 	case errors.Is(err, app.ErrCatalogWait), !network.RetryAt(err).IsZero():
 		return catLimited
+	case github.ReleaseAccessDenied(err):
+		return keyPermissionDenied
 	case errors.Is(err, github.ErrSubscriptionIdentity):
 		return catRepo
 	case errors.Is(err, library.ErrAlreadyAdded):

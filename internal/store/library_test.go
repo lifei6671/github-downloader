@@ -121,6 +121,10 @@ func TestHistoryAndRemovalAcrossRestart(t *testing.T) {
 	if !reflect.DeepEqual(entry.History, []History{newer, older}) || !entry.Tracking {
 		t.Fatal(entry)
 	}
+	// Restoration of all prior downloads requires a known repository
+	// identity before removal. A path alone is not enough.
+	_, err = db.Identify(ctx, entry.ID, sampleID42, testExampleProject)
+	requireOK(t, err)
 	requireOK(t, db.RemoveEntry(ctx, entry.ID))
 	requireOK(t, db.Close())
 	db = openLibrary(t, path)
@@ -132,6 +136,43 @@ func TestHistoryAndRemovalAcrossRestart(t *testing.T) {
 	resumed := entries(t, db, sampleCount1)[firstIndex]
 	if resumed.AddedAt.Before(readded) || !resumed.Tracking || resumed.RepositoryID != sampleID42 || len(resumed.History) != wantCount4 || resumed.History[firstIndex].TaskID != testReturn {
 		t.Fatal(resumed)
+	}
+}
+
+func TestVerifiedDownloadDoesNotClaimProvisionalHistory(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), databaseFilename)
+	db, err := Open(path)
+	requireOK(t, err)
+	old := History{TaskID: testOld, Path: testXZip, Tag: testV1}
+	current := History{TaskID: testNew, Path: testXZip, Tag: testV1, CompletedAt: time.Now()}
+	requireOK(t, db.RecordDownload(ctx, testOR, unsetID, old))
+	entry := entries(t, db, singleItem)[firstIndex]
+	requireOK(t, db.SetPinned(ctx, entry.ID, true))
+	requireOK(t, db.RecordDownload(ctx, testOR2, sampleID42, current))
+	requireOK(t, db.Close())
+	db = openLibrary(t, path)
+	requireOK(t, db.RecordDownload(ctx, testOR, unsetID, old))
+	requireOK(t, db.RecordDownload(ctx, testOR2, sampleID42, current))
+	if _, err = db.Identify(ctx, entry.ID, sampleID42, testOR); !errors.Is(err, ErrUnconfirmedHistory) {
+		t.Fatal(err)
+	}
+	all := entries(t, db, wantCount2)
+	before, after := all[firstIndex], all[secondIndex]
+	if before.RepositoryID != unsetID || !before.Pinned || after.RepositoryID != sampleID42 || after.Pinned || len(before.History) != singleItem || len(after.History) != singleItem || before.History[firstIndex].TaskID != testOld || after.History[firstIndex].TaskID != testNew {
+		t.Fatal(all)
+	}
+}
+
+func TestDelayedPathOnlyDownloadPredatesVerifiedEntry(t *testing.T) {
+	ctx := t.Context()
+	db := openLibrary(t, filepath.Join(t.TempDir(), databaseFilename))
+	now := time.Now()
+	requireOK(t, db.RecordDownload(ctx, testOR, sampleID42, History{TaskID: testNew, CompletedAt: now}))
+	requireOK(t, db.RecordDownload(ctx, testOR, unsetID, History{TaskID: testDelayed, CompletedAt: now.Add(-time.Hour)}))
+	all := entries(t, db, wantCount2)
+	if all[firstIndex].RepositoryID != sampleID42 || all[secondIndex].RepositoryID != unsetID || all[secondIndex].History[firstIndex].TaskID != testDelayed {
+		t.Fatal(all)
 	}
 }
 

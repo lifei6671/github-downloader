@@ -386,7 +386,7 @@ func TestMenuAndDownloadReuseTrackedRelease(t *testing.T) {
 		}
 	}
 	consumeChange()
-	page, err := a.MenuReleases(ctx, menuOwner, menuRepo, sampleCount1, github.ReleasesPageSize)
+	page, err := a.MenuReleases(ctx, menuOwner, menuRepo, unsetID, sampleCount1, github.ReleasesPageSize)
 	if err != nil || len(page.Items) != wantCount2 {
 		t.Fatal(page, err)
 	}

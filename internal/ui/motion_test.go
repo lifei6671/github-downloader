@@ -9,6 +9,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/network"
 )
@@ -306,11 +307,8 @@ func TestOrganizeMotionKeepsTextOnPixelGrid(t *testing.T) {
 	hitArea := func() ui.Rect {
 		t.Helper()
 		// The moving caption and the fixed button share a label.
-		for _, n := range tt.Access().Nodes {
-			if n.Role == ui.RoleButton && n.Label == target {
-				r := n.Bounds
-				return ui.Rect{X: float32(r.X), Y: float32(r.Y), W: float32(r.W), H: float32(r.H)}
-			}
+		if n, ok := tt.AccessByRole(ui.RoleButton, target); ok {
+			return n.Bounds
 		}
 		t.Fatal(target)
 		return ui.Rect{}
@@ -343,7 +341,7 @@ func TestNavigationAnimationKeepsLongListLayout(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.language.Set(languageEnglish)
 	v.cards.Set(sampleCards(cardCount300))
-	v.page.Set(pageOverview)
+	v.page.Set(pageLibrary)
 	tt.Frame()
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(pageSettings)())
@@ -524,13 +522,20 @@ func TestCenteredSlidingTabs(t *testing.T) {
 		tt.SetTitleBar(bar)
 		for _, lang := range []string{languageChinese, languageEnglish} {
 			v.language.Set(lang)
+			if opts := mainWindowOptions(lang, false, false); opts.Title != app.ProductName {
+				t.Fatal(lang, opts.Title)
+			}
 			for _, width := range []float32{testDIP820, testDIP1000, testDIP1180, testDIP1280, testDIP1440, testDIP1920, testDIP2560} {
 				tt.Resize(width, testDIP840)
 				tt.Frame()
-				left, l := tt.Find(v.tr(pageOverview)())
+				left, l := tt.Find(v.tr(pageLibrary)())
 				right, r := tt.Find(v.tr(pageSettings)())
 				if title, shown := tt.Find(v.tr(keyTitle)()); shown && (title.X < bar.Left || title.X+title.W >= left.X) {
 					t.Errorf(msgBrandOverlapsWindowControlsOrNavigationS, lang, width, bar, title, left)
+				}
+				brand, shown := tt.Find(v.tr(keyProductDescription)())
+				if shown != (lang == languageChinese && tt.HasExactText(app.ProductName)) || shown && (brand.X < bar.Left || brand.X+brand.W >= left.X) {
+					t.Errorf(msgBrandOverlapsWindowControlsOrNavigationS, lang, width, bar, brand, left)
 				}
 				if offset := (left.X + right.X + right.W - width) / testDIP2; !l || !r || offset < -unitStep || offset > testDIP1 {
 					t.Errorf(msgControlsNavigationOffset, lang, width, bar, offset)

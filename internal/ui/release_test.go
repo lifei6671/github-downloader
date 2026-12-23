@@ -125,6 +125,55 @@ func TestReleaseRecommendations(t *testing.T) {
 	}
 }
 
+const recentPanelPreview = "query-recent-"
+
+func TestReleaseRecentPanel(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		t.Run(lang, func(t *testing.T) {
+			tt, v := shellWithTheme(t, lang == languageEnglish)
+			if lang == languageEnglish {
+				tt.Resize(testDIP820, testDIP600)
+			}
+			v.language.Set(lang)
+			v.input.Set(emptyString)
+			tt.Frame()
+			tt.Advance(time.Second)
+			search := v.tr(keyCatSearch)()
+			before, ok := tt.Find(search)
+			if !ok || !tt.HasText(v.tr(keyReleaseRecent)()) || tt.HasText(testJqlangJq) {
+				t.Fatal(tt.Texts())
+			}
+			v.recent.Set([]string{testJqlangJq, testCliCli, testNeovimNeovim, testOtherRepo, fixtureProjectPath})
+			tt.Frame()
+			if tt.HasText(testJqlangJq) {
+				t.Fatal(tt.Texts())
+			}
+			click(t, tt, v.tr(keyReleaseRecent)())
+			tt.Advance(time.Second)
+			tt.Frame()
+			after, ok := tt.Find(search)
+			recent, visible := tt.Find(testJqlangJq)
+			if !ok || before != after || !visible || recent.Y < after.Y+after.H+dip12 || !tt.HasText(v.tr(keyReleaseRecent)()) {
+				t.Fatal(before, after, recent, tt.Texts())
+			}
+			menuPreview(t, tt, recentPanelPreview+lang)
+			v.input.Set(testTool)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			if tt.HasText(testJqlangJq) {
+				t.Fatal(tt.Texts())
+			}
+			click(t, tt, v.tr(keyReleaseRecent)())
+			tt.Advance(time.Second)
+			tt.Frame()
+			if restored, found := tt.Find(testJqlangJq); !found || restored != recent {
+				t.Fatal(recent, restored, tt.Texts())
+			}
+		})
+	}
+}
+
 func TestReleaseActionsWithFilters(t *testing.T) {
 	tt, v := shellFixture(t)
 	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, URL: urlExampleOrg, Body: fixtureReleaseActionsWithFilters, Provider: sourceOfficialAPI, Assets: []github.Asset{
@@ -422,6 +471,50 @@ func TestReleasePickerFetchesOnlyOnDemand(t *testing.T) {
 	}
 }
 
+func TestAppReleasePickerRevokesOpenDetails(t *testing.T) {
+	for _, code := range []int{http.StatusOK, http.StatusForbidden, http.StatusNotFound, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			tt, v := projectFixture(t, languageChinese)
+			cards := sampleCards(cardCount1)
+			card := &cards[firstIndex]
+			card.Repo, card.RepositoryID = testOR, sampleID43
+			card.State, card.History[firstIndex].Tag = keyDownloadedLatest, testV1
+			card.Latest = github.Release{Owner: testO, Repo: testR, RepositoryID: card.RepositoryID,
+				ID: sampleID1, Tag: testV1, Provider: sourceOfficialAPI, FetchedAt: time.Now(),
+				Assets: []github.Asset{{ID: sampleID7, Name: testWinX64Zip, Size: sampleBytes100}}}
+			v.artUsers[card.ID] = &artLease{users: sampleCount1, image: ui.NewSignal[*ui.Bitmap](nil)}
+			v.cards.Set(cards)
+			v.page.Set(pageLibrary)
+			tt.Frame()
+			click(t, tt, v.tr(keySeeVersions)())
+			tt.Frame()
+			if !tt.HasText(testWinX64Zip) {
+				t.Fatal(tt.Texts())
+			}
+			select {
+			case <-v.app.Library.Changed:
+			default:
+			}
+			var reported error
+			v.report = func(err error) { reported = err }
+			v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path != pathReposOR {
+					t.Fatal(req.URL)
+				}
+				// A successful lookup now returns a different public repository.
+				return projectResponse(code, jsonSubscriptionSuggestionId42Full), nil
+			})
+			click(t, tt, v.tr(keyReleaseVersions)())
+			tt.Frame()
+			revoked := code != http.StatusServiceUnavailable
+			if reported == nil || (v.inspecting.Peek().id == unsetID) != revoked ||
+				tt.HasText(testWinX64Zip) == revoked || (len(v.app.Library.Changed) != emptyCount) != revoked {
+				t.Fatal(reported, v.inspecting.Peek(), len(v.app.Library.Changed), tt.Texts())
+			}
+		})
+	}
+}
+
 func TestAppReleasePicker(t *testing.T) {
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		t.Run(lang, func(t *testing.T) {
@@ -439,10 +532,14 @@ func TestAppReleasePicker(t *testing.T) {
 			}
 			defer db.Close()
 			var calls []string
+			parentChecks := emptyCount
 			client := &github.Client{Store: db, HTTP: releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
 				calls = append(calls, req.URL.Path)
 				body := fixtureReleasePickerFetchesOnlyOnDemand
 				switch req.URL.Path {
+				case pathReposOR:
+					parentChecks++
+					body = jsonSubscriptionSuggestionId42Full
 				case testReposORReleases:
 				case pathReposORReleasesTagsOlder:
 					body = jsonAppReleasePickerTagNameOlder
@@ -497,6 +594,9 @@ func TestAppReleasePicker(t *testing.T) {
 				run()
 			}
 			open()
+			if len(calls) != wantCount2 || calls[firstIndex] != pathReposOR || calls[secondIndex] != testReposORReleases {
+				t.Fatal(calls)
+			}
 			trailingCheck(t, tt, ui.RoleButton, testV1)
 			menuPreview(t, tt, sampleAppVersions+lang)
 			// The first page can refresh the tracked tag while the picker is open.
@@ -537,7 +637,13 @@ func TestAppReleasePicker(t *testing.T) {
 			if got.AssetID != sampleID7 || got.ReleaseID != sampleID2 || got.RepositoryID != sampleID42 || got.Tag != testOlderRelease || !got.Prerelease {
 				t.Fatal(got)
 			}
+			// The missing beta invalidates the menu containing it, even
+			// though no detail had been cached for that tag.
+			beforeReload := len(calls)
 			open()
+			if len(calls) != beforeReload+wantCount2 || calls[beforeReload] != pathReposOR || calls[beforeReload+singleItem] != testReposORReleases {
+				t.Fatal(calls)
+			}
 			click(t, tt, testV1)
 			clickKey(keyReleaseNotes)
 			if !tt.HasText(sampleRefreshedNotes) || len(jobs) != emptyCount {
@@ -549,6 +655,7 @@ func TestAppReleasePicker(t *testing.T) {
 			if !tt.HasText(v.tr(keyReleaseStable)()+doubleSpace+testV2) || tt.HasText(v.tr(keyReleaseNotes)()) || !tt.HasText(v.tr(keyReleaseSources)()) {
 				t.Fatal(msgReleaseWithoutNotesShouldShowItsAssets, tt.Texts())
 			}
+			beforeCachedLookup := len(calls)
 			open()
 			click(t, tt, testOlderRelease)
 			var late func()
@@ -569,7 +676,8 @@ func TestAppReleasePicker(t *testing.T) {
 			open()
 			click(t, tt, testOlderRelease)
 			run()
-			if !tt.HasText(sampleFixedExport) || !tt.HasText(v.tr(keyCached)()) || len(calls) != wantCount4 {
+			if !tt.HasText(sampleFixedExport) || !tt.HasText(v.tr(keyCached)()) ||
+				len(calls) != beforeCachedLookup || parentChecks != wantCount5 || len(calls)-parentChecks != wantCount5 {
 				t.Fatal(msgExpectedACachedTagLookup, calls, tt.Texts())
 			}
 			changed := append([]library.Card(nil), updated...)

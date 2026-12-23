@@ -86,6 +86,24 @@ func TestBatchSourceArchiveUnknownSize(t *testing.T) {
 	}
 }
 
+func TestSearchAssetStatusRequiresIdentity(t *testing.T) {
+	a := github.Asset{ID: sampleID2, URL: testWinX64Zip, Size: sampleBytes2}
+	r := github.Release{RepositoryID: sampleID8, Owner: testO, Repo: testR, Assets: []github.Asset{a}}
+	h := store.History{TaskID: testA, AssetID: a.ID, Size: a.Size}
+	cards := []library.Card{{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID1, History: []store.History{h}}}}
+	tasks := []downloader.Task{
+		{ID: testB, State: downloader.StateQueued, Resource: downloader.Resource{RepositoryID: sampleID1, AssetID: a.ID, URL: a.URL, Size: a.Size}},
+		{ID: testC, State: downloader.StateQueued, Resource: downloader.Resource{URL: a.URL, Size: a.Size}},
+	}
+	if got := releaseStatuses(r, r.Assets, tasks, cards)[a]; len(got) != emptyCount {
+		t.Fatal(got)
+	}
+	tasks[secondIndex].Resource.AssetID = a.ID
+	if got := releaseStatuses(r, r.Assets, tasks, cards)[a]; len(got) != singleItem || got[firstIndex].id != testC {
+		t.Fatal(got)
+	}
+}
+
 func TestAssetStatusAfterMetadataEdit(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)

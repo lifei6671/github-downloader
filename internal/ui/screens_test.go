@@ -58,7 +58,7 @@ func TestTrayScreens(t *testing.T) {
 		v.language.Set(lang)
 		populateSamples(v)
 		tasks := append([]downloader.Task(nil), v.tasks.Peek()...)
-		tasks[firstIndex].Path = fileGitHubDownloaderWindowsAmd64SetupExe
+		tasks[firstIndex].Path = fileGitTroveWindowsAmd64SetupExe
 		tasks[secondIndex].Path = fileFilee260Zip
 		v.tasks.Set(append(tasks, downloader.Task{ID: sampleExtra, Path: filePulseSetupExe, State: downloader.StateDownloading, Resource: downloader.Resource{Size: -unitStep}}))
 		panel := ui.NewTester(v.trayPanel, trayPreviewWidth, testDIP300)
@@ -116,10 +116,10 @@ func TestStitchScreens(t *testing.T) {
 				tt.Frame()
 				savePreview(t, filepath.Join(dir, name+hyphen+spec.name+extPng), tt.Image())
 			}
-			v.page.Set(pageOverview)
+			v.page.Set(restoreWorkspace(v.prefs.Peek(), nil).Page)
 			capture(testStart)
 			populateSamples(v)
-			for _, key := range []string{pageOverview, pageRelease, pageDownloads, pageLibrary, pageDiagnostics, pageSettings} {
+			for _, key := range []string{pageLibrary, pageMarket, pageRelease, pageDownloads, pageDiagnostics, pageSettings} {
 				v.page.Set(key)
 				if key == pageDiagnostics {
 					v.checks.Set(withCheck(v.checks.Peek(), sampleArchiveCheck(v.clock.Peek())))
@@ -281,7 +281,7 @@ func TestResponsiveScreens(t *testing.T) {
 				for _, size := range windowSizes {
 					w, h := size[firstIndex], size[secondIndex]
 					tt.Resize(float32(w), float32(h))
-					for _, key := range []string{pageOverview, pageRelease, pageDownloads, pageLibrary, pageDiagnostics, keyAppearance, pageIPs, pageChannels} {
+					for _, key := range []string{pageLibrary, pageMarket, pageRelease, pageDownloads, pageDiagnostics, keyAppearance, pageIPs, pageChannels} {
 						switch key {
 						case keyAppearance, pageIPs, pageChannels:
 							v.openSettings(key)
@@ -304,15 +304,15 @@ func TestResponsiveScreens(t *testing.T) {
 }
 
 const (
-	cardCount40                              = 40
-	fileFilee260Zip                          = "Filee-2.6.0.zip"
-	fileGitHubDownloaderWindowsAmd64SetupExe = "GitHub-Downloader-windows-amd64-setup.exe"
-	filePulseSetupExe                        = "PulseSetup.exe"
-	fileTrayDSPng                            = "tray-%d-%s.png"
-	sample122                                = "1.2.2"
-	sampleExtra                              = "extra"
-	sampleOwner1                             = "owner1"
-	sampleProgress                           = "progress"
-	sampleTray                               = "tray-"
-	sampleUpdate                             = "update-"
+	cardCount40                      = 40
+	fileFilee260Zip                  = "Filee-2.6.0.zip"
+	fileGitTroveWindowsAmd64SetupExe = "GitTrove-windows-amd64-setup.exe"
+	filePulseSetupExe                = "PulseSetup.exe"
+	fileTrayDSPng                    = "tray-%d-%s.png"
+	sample122                        = "1.2.2"
+	sampleExtra                      = "extra"
+	sampleOwner1                     = "owner1"
+	sampleProgress                   = "progress"
+	sampleTray                       = "tray-"
+	sampleUpdate                     = "update-"
 )

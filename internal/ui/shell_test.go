@@ -53,8 +53,11 @@ func TestStitchNavigationAndWindowControls(t *testing.T) {
 		if tt.HasText(wantIpDatabase2) || tt.HasText(testFallback) {
 			t.Fatal(msgSettingsCategoriesEscapedTheirPage)
 		}
+		if tt.HasExactText(v.tr(pageOverview)()) {
+			t.Fatal(pageOverview, tt.Texts())
+		}
 		x := bar.Left
-		for _, key := range []string{pageOverview, pageRelease, pageDownloads, pageLibrary, pageDiagnostics, pageSettings} {
+		for _, key := range []string{pageLibrary, pageMarket, pageRelease, pageDownloads, pageDiagnostics, pageSettings} {
 			label := v.tr(key)()
 			rect, ok := tt.Find(label)
 			if !ok || rect.Y > testDIP60 || rect.X < x || rect.X+rect.W > testDIP820-bar.Right {
@@ -168,6 +171,21 @@ func shellWithTheme(t *testing.T, night bool) (*ui.Tester, *desktopShell) {
 	return tt, v
 }
 func renderFixture(night bool) *desktopShell {
+	return renderFixtureAt(night, pageRelease)
+}
+
+func TestLibraryStartup(t *testing.T) {
+	start := restoreWorkspace(app.Defaults(), nil)
+	var v *desktopShell
+	tt := ui.NewTester(func() { v = renderFixtureAt(false, start.Page) }, testDIP1180, testDIP840)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if !tt.Checked(v.tr(pageLibrary)()) || !tt.HasExactText(v.tr(keyAddApp)()) {
+		t.Fatal(tt.Texts())
+	}
+}
+
+func renderFixtureAt(night bool, page string) *desktopShell {
 	light, dark := themes()
 	if night {
 		ui.Current().SetTheme(dark)
@@ -175,7 +193,7 @@ func renderFixture(night bool) *desktopShell {
 		ui.Current().SetTheme(light)
 	}
 	v := &desktopShell{
-		language: ui.NewSignal(languageChinese), page: ui.NewSignal(pageRelease), input: ui.NewSignal(testJqlangJq),
+		language: ui.NewSignal(languageChinese), page: ui.NewSignal(page), input: ui.NewSignal(testJqlangJq),
 		status: ui.NewSignal(keyReady), busy: ui.NewSignal(false),
 		release: ui.NewSignalFunc(github.Release{}, nil), tasks: ui.NewSignalFunc([]downloader.Task{}, nil),
 		light: light, dark: dark, query: func() {}, requery: func() {}, refresh: func(func(string)) {}, download: func(downloader.Resource, string) {},

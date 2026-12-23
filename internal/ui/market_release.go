@@ -29,6 +29,7 @@ type marketFile struct {
 type marketRelease struct {
 	plan                   *app.CatalogPlan
 	tag                    string
+	warning                string
 	publishedAt, checkedAt time.Time
 	files                  []marketFile
 	results                []catalog.Result
@@ -186,6 +187,10 @@ func (d *catalogUI) releaseFor(i *app.CatalogItem) *marketRelease {
 	if live := d.live[i.Package.ID]; live != nil {
 		return live
 	}
+	return d.marketSnapshot(i)
+}
+
+func (d *catalogUI) marketSnapshot(i *app.CatalogItem) *marketRelease {
 	if d.snapshots == nil {
 		d.snapshots = make(map[*app.CatalogItem]*marketRelease)
 	}
@@ -274,15 +279,22 @@ func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choic
 		preview = d.v.app.PreviewCatalogDownload
 	}
 	plan, err := preview(ctx, choice)
-	if err != nil {
+	if err != nil && plan.ReleaseID == unsetID {
 		return nil, err
 	}
-	r := &marketRelease{plan: &plan, tag: plan.Tag, publishedAt: plan.PublishedAt}
-	if refresh {
-		r.checkedAt = time.Now()
-	} else if len(i.MarketAssets()) == emptyCount {
+	r := &marketRelease{plan: &plan, tag: plan.Tag, publishedAt: plan.PublishedAt, checkedAt: plan.CheckedAt}
+	samples := plan.CheckedAt.IsZero() && len(i.MarketAssets()) == emptyCount
+	if samples {
 		r = snapshotRelease(i)
 		r.plan = &plan
+	}
+	if err != nil {
+		r.warning = keyMarketRefreshFailed
+		if quotaLimited(err) || catalogProblem(err) == catLimited {
+			r.warning = catLimited
+		}
+	}
+	if samples {
 		return r, nil
 	}
 	release := github.Release{ID: plan.ReleaseID, Tag: plan.Tag, Prerelease: plan.Prerelease, Owner: plan.Owner, Repo: plan.Repo}

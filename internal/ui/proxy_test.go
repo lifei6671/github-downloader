@@ -66,8 +66,8 @@ func TestProxyDraftCredentialsBoundToEndpoint(t *testing.T) {
 				tt.Frame()
 			}
 			if field != proxyPasteSame {
-				for _, node := range tt.Access().Nodes {
-					if node.Label == v.tr(keyProxyUser)() && node.Value != emptyString {
+				for _, node := range tt.AccessAll() {
+					if node.Name == v.tr(keyProxyUser)() && node.Value != emptyString {
 						t.Error(msgProxyLoginDraft)
 					}
 				}

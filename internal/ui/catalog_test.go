@@ -300,6 +300,13 @@ func TestMarketNavigationAndSettings(t *testing.T) {
 	if v.prefs.Peek().Recommendations || tt.HasExactText(v.tr(pageMarket)()) {
 		t.Fatal(tt.Texts())
 	}
+	if err := tt.Focus(v.tr(pageLibrary)()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(noModifiers, ui.KeyRight)
+	if !tt.Focused(v.tr(pageRelease)()) {
+		t.Fatal(msgArrowShouldMoveFocusWithoutCommitting)
+	}
 	p := v.prefs.Peek()
 	p.RestoreWorkspace = true
 	p.Workspace.Page = pageMarket

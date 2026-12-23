@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -12,7 +13,13 @@ import (
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
-const marketProvider = "catalog_snapshot"
+const (
+	marketProvider       = "catalog_snapshot"
+	marketUploaded       = "uploaded"
+	marketPathSeparators = "/\\"
+)
+
+func (p CatalogPlan) MarketSnapshot() bool { return p.Provider == marketProvider }
 
 func (a *App) checkMarketIdentity(ctx context.Context, row store.CatalogPackage, p catalog.Package) error {
 	if row.VerifiedRepo == store.CatalogIdentityConflict {
@@ -27,7 +34,7 @@ func (a *App) checkMarketIdentity(ctx context.Context, row store.CatalogPackage,
 	if current != unsetID && (current != id || !strings.EqualFold(repo, path) || problem == library.IdentityChanged) {
 		return github.ErrSubscriptionIdentity
 	}
-	return nil
+	return a.GitHub.CheckRepositoryIdentity(ctx, p.Repository.Owner, p.Repository.Name, id)
 }
 
 // Called under catalog.mu. Only the pinned project catalog can substitute
@@ -126,18 +133,99 @@ func (i *CatalogItem) MarketAssets() []catalog.Asset {
 	return i.Market.Assets
 }
 
+func marketReleaseKey(policy catalog.Policy, c CatalogChoice) (string, bool) {
+	if c.History != unsetID {
+		return c.HistoryTag, false
+	}
+	if policy.Mode == catalog.Pinned {
+		return policy.Tag, false
+	}
+	return emptyString, policy.Channel == catalog.Mixed
+}
+
+// Opening a market item never requires an initial upstream lookup. A prior
+// official result takes precedence over the catalog's offline snapshot.
 func (a *App) PreviewMarketDownload(ctx context.Context, c CatalogChoice) (CatalogPlan, error) {
+	plan, err := a.localMarketDownload(ctx, c, false)
+	if err != nil || plan.ReleaseID != unsetID {
+		return plan, err
+	}
+	return a.PreviewCatalogDownload(ctx, c)
+}
+
+// A zero plan without an error requests an upstream check. Following a
+// transient failure, read only local data and retain the original check time.
+func (a *App) localMarketDownload(ctx context.Context, c CatalogChoice, allowExpired bool) (CatalogPlan, error) {
 	a.catalog.mu.Lock()
 	s, item, err := a.marketItem(ctx, c)
 	a.catalog.mu.Unlock()
 	if err != nil {
 		return CatalogPlan{}, err
 	}
+	p := item.Package
+	if c.History != unsetID && (p.Policy.Mode == catalog.Pinned || c.HistoryTag == emptyString) {
+		return CatalogPlan{}, catalog.ErrChanged
+	}
+	repo := p.Repository
+	tag, mixed := marketReleaseKey(p.Policy, c)
+	if r, ok := a.GitHub.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, repo.NumericID(), tag, mixed); ok {
+		if !allowExpired && !a.GitHub.PreviewFresh(ctx, repo.Owner, repo.Name, r.FetchedAt) {
+			return CatalogPlan{}, nil
+		}
+		if c.History != unsetID && r.ID != c.History || !marketReleaseValid(r) {
+			return CatalogPlan{}, catalog.ErrChanged
+		}
+		return officialCatalogPlan(s, p, c, r)
+	}
+	if err := ctx.Err(); err != nil {
+		return CatalogPlan{}, err
+	}
+	if c.History != unsetID {
+		return CatalogPlan{}, nil
+	}
+	plan, err := marketSnapshotPlan(s, item, c)
+	if err != nil {
+		return CatalogPlan{}, err
+	}
+	if err := a.checkMarketRelease(ctx, plan, p.Policy); err != nil {
+		return CatalogPlan{}, err
+	}
+	return plan, nil
+}
+
+func (a *App) checkMarketRelease(ctx context.Context, plan CatalogPlan, policy catalog.Policy) error {
+	tag, mixed := marketReleaseKey(policy, plan.Choice)
+	r := github.Release{Owner: plan.Owner, Repo: plan.Repo, RepositoryID: plan.RepoID, Tag: plan.Tag, FetchedAt: plan.observed}
+	return a.GitHub.CheckRepositoryRelease(ctx, r, tag, mixed)
+}
+
+// Other entry points may have cached an embedded Release response. Apply
+// the same file identity checks as the market's paginated asset scan.
+func marketReleaseValid(r github.Release) bool {
+	if r.PublishedAt.IsZero() {
+		return false
+	}
+	seen := make(map[int64]bool, len(r.Assets))
+	for _, file := range r.Assets {
+		if file.ID <= unsetID || seen[file.ID] || file.State != marketUploaded ||
+			strings.TrimSpace(file.Name) == emptyString || strings.ContainsAny(file.Name, marketPathSeparators) {
+			return false
+		}
+		u, err := url.Parse(file.URL)
+		if err != nil || !strings.HasSuffix(u.Path, slash+file.Name) {
+			return false
+		}
+		seen[file.ID] = true
+	}
+	return true
+}
+
+func marketSnapshotPlan(s store.CatalogSource, item CatalogItem, c CatalogChoice) (CatalogPlan, error) {
 	p, h := item.Package, item.Display.Release
 	if item.assetConflict {
 		return CatalogPlan{}, catalog.ErrChanged
 	}
-	if h == nil || c.History != unsetID {
+	if h == nil {
 		return CatalogPlan{}, github.ErrReleaseWithdrawn
 	}
 	id, err := strconv.ParseInt(h.ID, catalogBase, catalogBits)
@@ -149,6 +237,10 @@ func (a *App) PreviewMarketDownload(ctx context.Context, c CatalogChoice) (Catal
 		return CatalogPlan{}, err
 	}
 	r := github.Release{ID: id, Tag: h.Tag, Owner: p.Repository.Owner, Repo: p.Repository.Name, Prerelease: h.Prerelease, Provider: marketProvider, PublishedAt: published}
+	r.FetchedAt, err = time.Parse(time.RFC3339, item.Display.Observed)
+	if err != nil {
+		return CatalogPlan{}, err
+	}
 	entries := item.MarketAssets()
 	if len(entries) == emptyCount {
 		// Older catalogs provide bounded samples rather than the complete release.

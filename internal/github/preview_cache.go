@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	ReleaseCacheTTL           = 2 * time.Hour
 	ReleasePreviewTTL         = 15 * time.Minute
 	releaseCheckTTL           = time.Minute
 	pickerPageTTL             = 5 * time.Minute
@@ -253,7 +254,7 @@ func (c *Client) InvalidateReleasePreview(ctx context.Context, owner, repo strin
 }
 
 func (c *Client) PreviewFresh(ctx context.Context, owner, repo string, at time.Time) bool {
-	if !freshPreview(at, ReleasePreviewTTL) {
+	if !freshPreview(at, ReleaseCacheTTL) {
 		return false
 	}
 	var refresh time.Time

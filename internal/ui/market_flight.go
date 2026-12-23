@@ -66,7 +66,7 @@ func (d *catalogUI) playFlight(m marketFlight) {
 			ui.LivePose(func() s.Transform { return m.pose(progress(), frame.Get().target) }),
 			ui.LiveOpacity(func() float32 { return min(fullProgress, (fullProgress-progress())*fadeOutRate) })).Children(func() {
 			marketIcon(m.name, dip40, func() *ui.Bitmap { return m.icon })
-			marketTitle(m.name, m.card.Repo, nil)
+			d.marketTitle(m.name, m.card.Repo, nil)
 		})
 	})
 	var elapsed time.Duration

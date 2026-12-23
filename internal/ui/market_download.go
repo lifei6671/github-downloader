@@ -24,18 +24,19 @@ const (
 )
 
 type marketDownload struct {
-	d         *catalogUI
-	item      *app.CatalogItem
-	release   *ui.Signal[*marketRelease]
-	dir       *ui.Signal[string]
-	selected  *ui.Set[int64]
-	also      *ui.Signal[bool]
-	requested []marketFile
-	previous  *app.CatalogPlan
-	onRefresh func(*marketRelease)
-	filter    marketFilters
-	changed   bool
-	history   int64
+	d          *catalogUI
+	item       *app.CatalogItem
+	release    *ui.Signal[*marketRelease]
+	dir        *ui.Signal[string]
+	selected   *ui.Set[int64]
+	also       *ui.Signal[bool]
+	requested  []marketFile
+	previous   *app.CatalogPlan
+	onRefresh  func(*marketRelease)
+	filter     marketFilters
+	changed    bool
+	history    int64
+	historyTag string
 }
 
 func (d *catalogUI) startQuick(i *app.CatalogItem, source *marketRelease, files []marketFile) *marketDownload {
@@ -45,6 +46,7 @@ func (d *catalogUI) startQuick(i *app.CatalogItem, source *marketRelease, files 
 	q := &marketDownload{d: d, item: i, release: ui.NewSignal[*marketRelease](nil), dir: ui.NewSignal(d.v.prefs.Peek().Directory), selected: ui.NewSet[int64](), requested: files, also: ui.NewSignal(false), filter: newMarketFilters()}
 	if source != nil && source.plan != nil {
 		q.history = source.plan.Choice.History
+		q.historyTag = source.plan.Choice.HistoryTag
 	}
 	d.problem.Set(emptyString)
 	d.quick.Set(q)
@@ -56,7 +58,7 @@ func (q *marketDownload) load(source *marketRelease, retry bool) {
 	d := q.d
 	choice := d.choice(q.item)
 	if retry {
-		choice.History = q.history
+		choice.History, choice.HistoryTag = q.history, q.historyTag
 		if source != nil {
 			q.previous = source.plan
 		}
@@ -73,12 +75,20 @@ func (q *marketDownload) load(source *marketRelease, retry bool) {
 			var err error
 			r, err = d.marketRelease(ctx, q.item, choice, retry)
 			if err != nil {
+				if marketReleaseRevoked(err) {
+					return func() {
+						d.rememberRelease(q.item, nil)
+						if q.onRefresh != nil {
+							q.onRefresh(nil)
+						}
+					}, err
+				}
 				return nil, err
 			}
 		}
 		return func() {
 			q.dir.Set(dir)
-			if retry && choice.History == unsetID {
+			if q.history == unsetID && (retry || source == nil) {
 				d.rememberRelease(q.item, r)
 			}
 			if retry && q.onRefresh != nil {
@@ -265,6 +275,7 @@ func (q *marketDownload) dialog(panel ui.Element) {
 				if r == nil {
 					return
 				}
+				v.marketCacheStatus(i, r, false)
 				q.filePicker(r)
 				ui.Text(v.tr(keyMarketPath)).Style(labelStyle)
 				line(func() {

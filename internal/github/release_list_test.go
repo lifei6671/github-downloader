@@ -181,6 +181,104 @@ func TestMenuSharesOnlyFirstPublishedWithMixedTracking(t *testing.T) {
 	}
 }
 
+func TestPickerRejectsTagWithdrawnBySearch(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), databaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	q := Query{Owner: anchorTag, Repo: testB, Tag: testV2}
+	if err := db.BindReleaseCache(ctx, previewPath(q.Owner, q.Repo), sampleID1); err != nil {
+		t.Fatal(err)
+	}
+	c := Client{Store: db, HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == searchTestParent:
+			return apiResult(http.StatusOK, jsonGetId1Full), nil
+		case req.URL.RawQuery == listTestLargeQuery:
+			return apiResult(http.StatusOK, listTestRows), nil
+		case strings.HasSuffix(req.URL.Path, pathTags+q.Tag):
+			return apiResult(http.StatusNotFound, emptyString), nil
+		default:
+			return nil, ErrSubscriptionPage
+		}
+	})}
+	if _, err := c.MenuReleases(ctx, q.Owner, q.Repo, previewFirstPage, ReleasesPageSize); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := c.CachedRelease(ctx, q); !ok || r.Tag != q.Tag {
+		t.Fatal(r, ok)
+	}
+	selection, err := c.SelectRepository(ctx, q.Owner, q.Repo, sampleID1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := selection.Release(ctx, q.Tag, false); !errors.Is(err, ErrReleaseWithdrawn) {
+		t.Fatal(err)
+	}
+	if r, ok := c.CachedRelease(ctx, q); ok {
+		t.Error(r)
+	}
+	q.Tag = testV1
+	if r, ok := c.CachedRelease(ctx, q); !ok || r.Tag != q.Tag {
+		t.Fatal(r, ok)
+	}
+}
+
+func TestRepositoryMenuIsolatesReusedPath(t *testing.T) {
+	ctx := t.Context()
+	c, prior := searchCacheClient(t, time.Minute)
+	var parents, pages int
+	c.HTTP = doerFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == searchTestParent {
+			parents++
+			return apiResult(http.StatusOK, jsonGetId1Full), nil
+		}
+		pages++
+		return apiResult(http.StatusOK, listTestRows), nil
+	})
+	// A recently opened path-only picker must not supply an old card.
+	if _, err := c.MenuReleases(ctx, prior.Owner, prior.Repo, previewFirstPage, ReleasesPageSize); err != nil {
+		t.Fatal(err)
+	}
+	for _, signed := range []bool{false, true} {
+		if signed {
+			c.Account = &mockAccount{}
+		}
+		list, err := c.RepositoryMenuReleases(ctx, prior.Owner, prior.Repo, sampleID2, previewFirstPage, ReleasesPageSize)
+		if !errors.Is(err, ErrSubscriptionIdentity) || list.TrackingUpdated || len(list.Items) != previewNoRows || pages != singleItem {
+			t.Fatal(signed, list, err, pages)
+		}
+		if r, ok := c.CachedTrackedLatest(ctx, prior.Owner, prior.Repo, sampleID2, true); ok {
+			t.Fatal(r)
+		}
+		if r, ok := c.CachedRepositoryRelease(ctx, prior.Owner, prior.Repo, sampleID2, emptyString, true); ok {
+			t.Fatal(r)
+		}
+	}
+	c.Account = nil
+	for _, first := range []bool{true, false} {
+		list, err := c.RepositoryMenuReleases(ctx, prior.Owner, prior.Repo, prior.RepositoryID, previewFirstPage, ReleasesPageSize)
+		if err != nil || list.TrackingUpdated != first || len(list.Items) != wantCount2 ||
+			list.Items[listTestFirst].RepositoryID != prior.RepositoryID || list.Items[listTestFirst].Body != emptyString ||
+			parents != wantCount2 || pages != wantCount2 {
+			t.Fatal(list, err, parents, pages)
+		}
+	}
+	head, ok := c.CachedRepositoryRelease(ctx, prior.Owner, prior.Repo, prior.RepositoryID, emptyString, true)
+	if !ok || !head.Prerelease || head.Body != testV1 || head.Tag != testV1 {
+		t.Fatal(head)
+	}
+	if err := c.WithdrawRelease(ctx, prior.Owner, prior.Repo, prior.RepositoryID, head.Tag); err != nil {
+		t.Fatal(err)
+	}
+	c.Account = &mockAccount{private: true}
+	if _, err := c.RepositoryMenuReleases(ctx, prior.Owner, prior.Repo, prior.RepositoryID, previewFirstPage, ReleasesPageSize); !errors.Is(err, ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+}
+
 func TestPreviousMenuSummaryNeedsMatchingOfficialDetail(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(filepath.Join(t.TempDir(), databaseFilename))
@@ -212,6 +310,9 @@ func TestPreviousMenuSummaryNeedsMatchingOfficialDetail(t *testing.T) {
 		if !ok || r.ID != id || id == head.ID && (r.Body != sampleChanges || !r.FetchedAt.Equal(now) || r.ETag != emptyString) {
 			t.Fatal(r, ok)
 		}
+	}
+	if r, ok := c.CachedTrackedLatest(ctx, q.Owner, q.Repo, previewTestRepositoryID, true); !ok || r.ID != old.ID {
+		t.Fatal(r, ok)
 	}
 	if err := db.BindReleaseCache(ctx, legacyRepoPath, previewTestRepositoryID); err != nil {
 		t.Fatal(err)

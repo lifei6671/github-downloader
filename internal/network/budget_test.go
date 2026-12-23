@@ -42,6 +42,10 @@ func TestBudgetRestoredOnRestart(t *testing.T) {
 	account.Header.Set(headerXRateLimitRemaining, text129)
 	account.Header.Set(headerXRateLimitLimit, text5000)
 	s.budget.observeFor(sampleCount77, apiHost, account, now)
+	search := budgetResponse(nil, http.StatusOK)
+	search.Header.Set(headerXRateLimitRemaining, zeroText)
+	s.budget.observeResource(sampleCount77, apiHost, searchResource, search, now)
+	s.budget.observeResource(anonymousPrincipal, apiHost, searchResource, search, now.Add(-time.Hour))
 	res := budgetResponse(nil, http.StatusTooManyRequests)
 	res.Header.Set(headerRetryAfter, test120)
 	s.budget.observe(githubHost, res, now)
@@ -52,6 +56,9 @@ func TestBudgetRestoredOnRestart(t *testing.T) {
 	next, db := open()
 	if next.Quota(sampleCount77).Remaining != wantCount129 || next.Quota(sampleCount0).Remaining != wantCount15 {
 		t.Fatal(msgPrincipalBalancesWereNotRestored)
+	}
+	if !next.SearchQuota(sampleCount77).Reset.Equal(now.Add(time.Minute)) || len(next.budget.search) != singleItem {
+		t.Fatal(next.budget.search)
 	}
 	defer func() {
 		if err := db.Close(); err != nil {

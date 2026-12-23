@@ -492,6 +492,12 @@ func (s *Service) Do(req *http.Request) (*http.Response, error) {
 	if err := validateRequest(req); err != nil {
 		return nil, err
 	}
+	if req.URL.Path == searchPath || strings.EqualFold(req.URL.Hostname(), apiHost) && strings.HasPrefix(req.URL.Path, searchRoot) {
+		if req.Method != http.MethodGet || req.Body != nil || !allowedSearchURL(req.URL) || req.Context().Value(registryValidators{}) != nil {
+			return nil, ErrAccountEndpoint
+		}
+		req = req.WithContext(context.WithValue(FirstHop(req.Context()), searchRequest{}, true))
+	}
 	return s.do(req, nil)
 }
 
@@ -697,9 +703,19 @@ func (e *StatusError) Retryable() bool {
 }
 
 func CheckStatus(res *http.Response) error {
+	return checkStatus(res, apiResource(res.Header.Get(headerXRateLimitResource)))
+}
+
+// CheckSearchStatus retains the search reset window even if GitHub omits
+// X-RateLimit-Resource on a failed repository search.
+func CheckSearchStatus(res *http.Response) error {
+	return checkStatus(res, searchResource)
+}
+
+func checkStatus(res *http.Response, resource apiResource) error {
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
 		status := &StatusError{Status: res.StatusCode, RetryAfter: res.Header.Get(headerRetryAfter)}
-		if until := limitUntil(res, time.Now()); !until.IsZero() {
+		if until := resourceLimitUntil(res, time.Now(), resource); !until.IsZero() {
 			return errors.Join(status, &budgetError{until})
 		}
 		return status

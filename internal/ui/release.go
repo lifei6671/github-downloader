@@ -22,6 +22,9 @@ func (v *desktopShell) downloadRelease(r github.Release, asset github.Asset) {
 }
 
 func (v *desktopShell) releaseResource(r github.Release, asset github.Asset) downloader.Resource {
+	if r.RepositoryID != unsetID {
+		return app.ReleaseResource(r.RepositoryID, r, asset)
+	}
 	resource := app.ReleaseResource(firstIndex, r, asset)
 	matched := false
 	for _, card := range v.cards.Peek() {
@@ -70,12 +73,18 @@ func (v *desktopShell) beginQuery() bool {
 }
 
 func (v *desktopShell) queryRelease(input string) {
-	if v.querying.Peek() {
+	if v.querying.Peek() || (v.projects.choosing.Peek() != unsetID && v.input.Peek() == input) {
 		return
 	}
+	v.projects.edit(input)
 	v.input.Set(input)
 	v.page.Set(pageRelease)
-	v.query()
+	switch app.ClassifySearch(input).Kind {
+	case app.SearchKeyword:
+		v.projects.submit(false)
+	case app.SearchExact:
+		v.query()
+	}
 }
 
 var releaseAction = s.Of(s.Direction(s.Horizontal), s.Gap(dip6), s.Shrink(dip0), s.Padding(dip0, dip14), s.FontWeight(s.Medium))
@@ -110,26 +119,51 @@ func (v *desktopShell) releaseSource(r github.Release) string {
 
 func (v *desktopShell) composer() {
 	showRecent := ui.NewSignal(false)
-	hasResult := func() bool { return v.release.Get().Tag != emptyString }
-	ui.Column().Style(panelStyle, s.Padding(dip16), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
-		line(func() {
-			ui.Row().Style(flexible, recessed, s.Height(dip38), s.Radius(dip11), s.Padding(dip0, dip10, dip0, dip16), s.Align(s.Center), s.Gap(dip4)).Children(func() {
-				ui.Icon(icons.Must(iconSearch)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(s.Palette.TextMuted))
-				ui.TextInput(v.input).Placeholder(v.tr(keyPlaceholder)).OnTextKey(formKeys(func() { v.queryRelease(v.input.Peek()) }, nil)).Style(flexible, s.Height(dip34), bodyStyle, s.BorderWidth(float32(dip0)), s.Background(s.Transparent), s.Padding(dip0, dip4))
-				ui.Show(func() bool { return hasResult() && len(v.recent.Get()) > emptyCount }, func() {
-					iconButton(iconTime, v.tr(keyReleaseRecent), func() { showRecent.Set(!showRecent.Peek()) }).Expanded(showRecent.Get)
-				})
-				iconButton(iconClipboard, v.tr(keyPaste), func() { v.input.Set(strings.TrimSpace(v.window.Clipboard().Text())) })
-				ui.Show(func() bool { return v.input.Get() != emptyString }, func() { iconButton(iconClose, v.tr(keyReleaseClear), func() { v.input.Set(emptyString) }) })
+	ui.Watch(v.input.Get, func(_, _ string) { showRecent.Set(false) })
+	ui.Show(func() bool {
+		return v.page.Get() == pageRelease && v.projects.detail.Get() == nil && v.projects.picker.Get() == nil
+	}, func() {
+		ui.Shortcut(ui.Cmd, ui.KeyK, v.projects.focusAndSelectAll)
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Shrink(dip0)).Children(func() {
+		ui.Row().Style(rowStyle, projectPanel, s.Height(dip48), s.Padding(dip0, dip8, dip0, dip16), s.Gap(dip4),
+			s.When(v.projects.showSearchMotion, s.BorderColor(accentText.Alpha(ratio0p55)),
+				s.Shadow(s.BoxShadow{Spread: dip2, Color: accentText.Alpha(ratio0p08)}))).Children(func() {
+			ui.Icon(icons.Must(iconSearch)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(accentText))
+			v.projects.field = ui.TextInput(v.input)
+			v.projects.field.Placeholder(v.tr(keyPlaceholder)).OnTextKey(formKeys(func() { v.queryRelease(v.input.Peek()) }, v.projects.cancel)).Label(v.tr(keyPlaceholder)).Style(flexible, s.Height(dip34), s.FontSize(fontSize14), s.BorderWidth(float32(dip0)), s.Background(s.Transparent), s.Padding(dip0, dip4))
+			v.projects.field.KeyShortcuts(ui.Cmd, ui.KeyK)
+			ui.Show(func() bool { return v.input.Get() != emptyString }, func() { iconButton(iconClose, v.tr(keyReleaseClear), func() { v.input.Set(emptyString) }) })
+			iconButton(iconTime, v.tr(keyReleaseRecent), func() { showRecent.Set(!showRecent.Peek()) }).Expanded(showRecent.Get).Disabled(func() bool { return len(v.recent.Get()) == emptyCount })
+			iconButton(iconClipboard, v.tr(keyPaste), func() { v.input.Set(strings.TrimSpace(v.window.Clipboard().Text())) })
+			ui.Box().Style(s.Width(hairlineWidth), s.Height(dip20), s.Margin(dip0, dip4), s.Background(separatorColor))
+			// Reserve the same space for search, exact lookups and their spinner.
+			actionStyle := s.Of(primaryStyle, releaseAction, s.Height(dip33), s.Radius(dip7), s.FontWeight(s.Semibold),
+				s.Dynamic(func() s.Attr { return s.Width(projectActionWidth(v.language.Get())) }))
+			submit := func() { v.queryRelease(v.input.Peek()) }
+			disabled := func() bool {
+				kind := app.ClassifySearch(v.input.Get()).Kind
+				return v.querying.Get() || kind == app.SearchEmpty || kind == app.SearchInvalid || v.projects.loading.Get() != emptyCount || v.projects.choosing.Get() != unsetID
+			}
+			ui.Show(func() bool { return app.ClassifySearch(v.input.Get()).Kind == app.SearchExact }, func() {
+				v.ioButton(v.tr(keyQuery), submit).Style(actionStyle).Disabled(disabled)
+			}, func() {
+				// Keyword searches own their cancellation and the 200 ms reveal timer.
+				search := v.renderProgress(emptyString, v.tr(keyCatSearch), v.projects.showSearchMotion, nil, noDelay).
+					Style(actionStyle).Disabled(disabled).OnClick(submit)
+				ui.Watch(func() bool {
+					return app.ClassifySearch(v.input.Get()).Kind == app.SearchEmpty || v.projects.loading.Get() == firstMenuPage && v.projects.phase.Get() == searchQuiet
+				}, func(quiet, _ bool) { search.DimDisabled(!quiet) })
 			})
-			v.ioAction(iconSearch, v.tr(keyQuery), func() { v.queryRelease(v.input.Peek()) }).Style(primaryStyle, releaseAction, s.Height(dip38), s.Radius(dip11), s.Padding(dip0, dip22)).Disabled(v.querying)
 		})
-		disclosure(func() bool { return len(v.recent.Get()) > emptyCount && (!hasResult() || showRecent.Get()) }, s.Gap(dip0), func() {
-			line(func() {
+		disclosure(func() bool { return len(v.recent.Get()) > emptyCount && showRecent.Get() }, s.Padding(dip12, dip0, dip0), func() {
+			ui.Row().Style(rowStyle, hairline, s.Radius(dip16), s.Background(panelColor), s.Padding(dip8, dip16)).Children(func() {
 				ui.Text(v.tr(keyReleaseRecent)).Style(captionStyle, s.Shrink(dip0))
 				horizontalScroll(ui.Row()).Style(flexible, s.Height(dip30), s.Align(s.Center), s.Gap(dip5)).Children(func() {
 					ui.For(v.recent, func(repo string) string { return repo }, func(repo string) {
-						v.ioButton(func() string { return repo }, func() { v.queryRelease(repo) }).Style(quietButtonStyle, s.Background(insetColor), s.FontSize(fontSize12), s.Height(dip26), s.Padding(dip0, dip9), s.Shrink(dip0), s.Dynamic(func() s.Attr {
+						v.ioButton(func() string { return repo }, func() {
+							v.queryRelease(repo)
+						}).Style(quietButtonStyle, s.Background(insetColor), s.FontSize(fontSize12), s.Height(dip26), s.Padding(dip0, dip9), s.Shrink(dip0), s.Dynamic(func() s.Attr {
 							if r := v.release.Get(); strings.EqualFold(r.Owner+pathSlash+r.Repo, repo) {
 								return s.TextColor(accentText)
 							}
@@ -137,7 +171,10 @@ func (v *desktopShell) composer() {
 						})).Disabled(v.querying)
 					})
 				})
-				ui.Show(func() bool { return !hasResult() && v.layout.Get().width >= dip960 }, func() {
+				ui.Show(func() bool {
+					kind := app.ClassifySearch(v.input.Get()).Kind
+					return v.layout.Get().width >= dip960 && (kind == app.SearchEmpty || kind == app.SearchExact && v.release.Get().Tag == emptyString)
+				}, func() {
 					ui.Text(func() string {
 						return fmt.Sprintf(v.tr(keyReleasePolicy)(), v.downloadPath())
 					}).Style(captionStyle, s.Shrink(dip0))
@@ -165,7 +202,9 @@ func (v *desktopShell) resultMatchesInput() bool {
 }
 
 func (v *desktopShell) releaseContent() {
-	ui.Show(func() bool { return v.release.Get().Tag == emptyString }, func() { emptyState(iconSearch, v.tr(keyQueryEmpty)) }, func() {
+	ui.Show(func() bool { return v.release.Get().Tag == emptyString }, func() {
+		ui.Column().Style(projectPanel, pageFill).Children(v.projects.startPanel)
+	}, func() {
 		ui.Row().Style(panelStyle, blueFill, s.Padding(dip12, dip20), s.Align(s.Center), s.Gap(dip10), s.Shrink(dip0)).Children(func() {
 			ui.Box().Style(s.Width(dip36), s.Height(dip36), s.Radius(dip18), s.Background(s.Hex(accentBlueHex)), s.Padding(dip9)).Children(func() {
 				ui.Icon(icons.Must(iconBox3)).Style(s.Width(dip18), s.Height(dip18), s.TextColor(white))
@@ -240,10 +279,12 @@ func standaloneNotesBlock(d *parser.Document, i int) bool {
 
 func (v *desktopShell) markdownNotes(body func() string) {
 	notes := ui.NewMemo(func() string { return renderEmoji(body()) })
-	openLink := func(raw string) {
+	openLink := func(raw string) bool {
 		if u, err := url.Parse(raw); err == nil && u.Scheme == httpsScheme && u.Hostname() != emptyString && u.User == nil {
 			v.openPolicy(u.String())
 		}
+		// Suppress MyGo's default opener even for a rejected URL.
+		return true
 	}
 	markdown.View(notes.Get, &markdown.Options{WrapCode: true, PreserveLineBreaks: true, CodeBlock: v.notesCode,
 		OnLink: openLink,
@@ -312,9 +353,11 @@ func (v *desktopShell) releasePicker() {
 		space()
 		ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(white))
 	})
-	v.releaseMenu(trigger, v.release.Get, func() bool {
-		return !v.resultMatchesInput() || v.querying.Get() || releaseURL(v.release.Get()) == emptyString
-	}, func(item github.Release) { v.queryRelease(releaseURL(item)) })
+	v.releaseMenu(trigger, v.release.Get, nil, func() bool {
+		return !v.resultMatchesInput() || v.querying.Get() || v.projects.choosing.Get() != unsetID || releaseURL(v.release.Get()) == emptyString
+	}, func(item github.Release) {
+		v.queryRelease(releaseURL(item))
+	}, func(err error) { v.report(err) })
 }
 
 const (
@@ -323,7 +366,7 @@ const (
 	eventReleaseList = "release_list"
 )
 
-func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Release, disabled func() bool, choose func(github.Release), placement ...ui.Placement) {
+func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Release, choice *app.SearchSelection, disabled func() bool, choose func(github.Release), failed func(error), placement ...ui.Placement) {
 	open := ui.NewSignal(false)
 	trigger.Disabled(func() bool { return v.app == nil || disabled() }).OnClick(func() { open.Set(!open.Peek()) })
 	// Loading the menu itself may update the tracked tag for this repository.
@@ -344,17 +387,29 @@ func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Rel
 			ui.OnCleanup(cancel)
 			loading.Set(true)
 			v.work(func() {
-				list, err := v.app.MenuReleases(ctx, r.Owner, r.Repo, n, size)
+				var list github.ReleaseListPage
+				var err error
+				if choice != nil {
+					list, err = choice.Menu(ctx, n, size)
+				} else {
+					list, err = v.app.MenuReleases(ctx, r.Owner, r.Repo, r.RepositoryID, n, size)
+				}
 				if err != nil && ctx.Err() == nil {
 					v.app.RecordEvent(eventReleaseList, err)
 				}
 				v.post(func() {
-					if ctx.Err() != nil {
+					if ctx.Err() != nil || choice != nil && v.projects.detail.Peek() != choice {
 						return
 					}
 					if err != nil {
 						open.Set(false)
-						v.report(err)
+						failed(err)
+						return
+					}
+					if choice != nil && list.ConfirmedEmpty {
+						open.Set(false)
+						v.projects.detail.Set(nil)
+						v.projects.noRelease()
 						return
 					}
 					shown.Set(list)

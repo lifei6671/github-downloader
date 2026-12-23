@@ -182,7 +182,7 @@ const (
 	textHelloGitHub = "HelloGitHub"
 	textHttps       = "HTTPS"
 	transportTCP    = "tcp"
-	userAgent       = "GitHub-Downloader"
+	userAgent       = "GitTrove"
 )
 
 // network.go

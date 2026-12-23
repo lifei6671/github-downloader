@@ -210,7 +210,13 @@ func (c *Client) Latest(ctx context.Context, owner, repo string, includePrerelea
 }
 
 func (c *Client) CachedLatest(ctx context.Context, owner, repo string, includePrereleases bool) (Release, bool) {
-	return c.CachedRelease(ctx, Query{Owner: owner, Repo: repo, includePrereleases: includePrereleases})
+	return c.CachedTrackedLatest(ctx, owner, repo, unsetID, includePrereleases)
+}
+
+// CachedTrackedLatest applies the card's revocations even when a snapshot
+// predates repository binding. A path-only result still has no verified ID.
+func (c *Client) CachedTrackedLatest(ctx context.Context, owner, repo string, id int64, mixed bool) (Release, bool) {
+	return c.CachedRelease(ctx, Query{Owner: owner, Repo: repo, repositoryID: id, includePrereleases: mixed})
 }
 
 // CachedRelease reuses the newest matching API snapshot. An explicit tag
@@ -219,11 +225,11 @@ func (c *Client) CachedRelease(ctx context.Context, q Query) (Release, bool) {
 	if !validRepo(q.Owner, q.Repo) {
 		return Release{}, false
 	}
-	var err error
-	q.cachePrefix, err = c.releasePrefix(ctx, q.Owner, q.Repo)
-	if err != nil {
+	prefix, bound, err := c.releaseIdentity(ctx, q.Owner, q.Repo)
+	if err != nil || q.repositoryID > unsetID && bound != unsetID && bound != q.repositoryID {
 		return Release{}, false
 	}
+	q.cachePrefix = prefix
 	r, ok := c.readRelease(ctx, q, emptyString)
 	// The previous two formats both tracked five entries. Only reuse the
 	// selected release for display, never the page size or its validators.
@@ -237,13 +243,21 @@ func (c *Client) CachedRelease(ctx context.Context, q Query) (Release, bool) {
 		r.ETag, r.LastModified = emptyString, emptyString
 	}
 	ok = ok && r.Provider == sourceOfficialAPI
-	if q.includePrereleases && c.Store != nil {
+	if q.includePrereleases && c.Store != nil && q.repositoryID == unsetID {
+		// Only path-only consumers may restore an unverified menu head.
+		menu := q
+		menu.repositoryID = bound
+		menu.cachePrefix += menuHeadPrefix
+		if head, found := c.readRelease(ctx, menu, emptyString); found && head.Provider == sourceOfficialAPI && head.FetchedAt.After(r.FetchedAt) {
+			r, ok = head, true
+		}
 		if restored, found := c.menuDetail(ctx, q, r.FetchedAt); found {
 			r, ok = restored, true
 		}
 	}
 	if q.Tag != emptyString {
-		if row, found := c.pickerRelease(q); found && (!ok || r.ID <= unsetID || row.FetchedAt.After(r.FetchedAt)) {
+		if row, found := c.pickerRelease(q); found && (!ok || r.ID <= unsetID || row.FetchedAt.After(r.FetchedAt)) &&
+			c.checkRevocation(ctx, q, row) == nil {
 			r, ok = row, true
 		}
 		for _, mixed := range []bool{false, true} {
@@ -293,6 +307,7 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 	}()
 	if conditional && res.StatusCode == http.StatusNotModified {
 		previous.FetchedAt = time.Now()
+		c.verifiedParent(ctx, c.previewFor(owner, repo, previous.ID, a))
 		return previous, nil
 	}
 	var wire publicRepository
@@ -315,6 +330,9 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 	r.LastModified = res.Header.Get(headerLastModified)
 	r.FetchedAt = time.Now()
 	if wire.public() {
+		if err := c.confirmRepositoryIdentity(ctx, o, n, r.ID); err != nil {
+			return Repository{}, err
+		}
 		c.verifiedParent(ctx, c.previewFor(o, n, r.ID, a))
 	}
 	return r, nil

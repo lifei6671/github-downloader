@@ -82,6 +82,9 @@ func (c *Client) releaseREST(req *http.Request, a auth.Snapshot, owner, repo str
 			c.discardPreview(owner, repo)
 			return nil, errors.New(errMsgInvalidRepositoryMetadata)
 		}
+		if err := c.confirmRepositoryIdentity(req.Context(), owner, repo, v.ID); err != nil {
+			return nil, err
+		}
 		c.verifiedParent(req.Context(), c.previewFor(owner, repo, v.ID, a))
 	}
 	return c.rest(req, a)

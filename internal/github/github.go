@@ -142,6 +142,9 @@ type Release struct {
 	LastModified string `json:"last_modified,omitempty"`
 	// Local to a live response. Neither a saved cursor nor a 304 restores it.
 	confirmedAssetsAt time.Time
+	// RepositoryID is restored from a verified cache key, never from wire data.
+	RepositoryID int64 `json:"-"`
+	searchTag    string
 }
 
 type Client struct {
@@ -224,7 +227,11 @@ func (c *Client) releaseIdentity(ctx context.Context, owner, repo string) (strin
 	if err != nil || id == unsetID {
 		return emptyString, previewUnknownID, err
 	}
-	return repositoryCachePrefix + strconv.FormatInt(id, decimalBase) + slash, id, nil
+	return repositoryPrefix(id), id, nil
+}
+
+func repositoryPrefix(id int64) string {
+	return repositoryCachePrefix + strconv.FormatInt(id, decimalBase) + slash
 }
 
 func releaseKey(q Query) string {
@@ -272,7 +279,7 @@ func (c *Client) readReleaseAt(ctx context.Context, q Query, suffix, prefix stri
 	if (r.Owner != emptyString && !strings.EqualFold(r.Owner, q.Owner)) || (r.Repo != emptyString && !strings.EqualFold(r.Repo, q.Repo)) {
 		return Release{}, false
 	}
-	if validateReleaseContent(&r, q, suffix == webCacheSuffix) != nil {
+	if validateReleaseContent(&r, q, suffix == webCacheSuffix) != nil || c.checkRevocation(ctx, q, r) != nil {
 		return Release{}, false
 	}
 	r.Owner, r.Repo = q.Owner, q.Repo

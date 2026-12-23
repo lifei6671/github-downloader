@@ -22,7 +22,7 @@ type diskSnapshot struct {
 	downloader.Volume
 }
 
-const downloadFolder = "GitHub Downloader"
+const downloadFolder = app.ProductName
 
 // Store the effective path. Previously saved directories and existing tasks
 // keep their exact destinations until the user explicitly chooses a folder.

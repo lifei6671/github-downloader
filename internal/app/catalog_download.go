@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
-	"slices"
-	"strconv"
-	"time"
 )
 
 const (
@@ -28,6 +31,7 @@ type CatalogChoice struct {
 	Snapshot, Commit string
 	Profile          string
 	History          int64
+	HistoryTag       string
 }
 
 type CatalogOrigin struct {
@@ -54,9 +58,13 @@ type CatalogPlan struct {
 	PublishedAt                time.Time
 	Files                      []CatalogFile
 	Result                     catalog.Result
-	seal                       string
-	market                     bool
-	meta                       github.Repository
+	// Display-only. Rechecking the same files does not change the plan seal.
+	CheckedAt time.Time `json:"-"`
+	Cached    bool      `json:"-"`
+	seal      string
+	market    bool
+	meta      github.Repository
+	observed  time.Time
 }
 
 func (a *App) catalogTarget(ctx context.Context, c CatalogChoice) (store.CatalogSource, store.CatalogPackage, catalog.Package, error) {
@@ -98,10 +106,17 @@ func (a *App) catalogUpstream(ctx context.Context, c CatalogChoice) (store.Catal
 		return s, p, nil, github.Repository{}, err
 	}
 	src, meta, err := a.GitHub.CatalogSource(ctx, repo.Owner, repo.Name, id)
+	if s.IsMarket() && (github.RepositoryUnavailable(err) || github.ReleaseAccessDenied(err)) {
+		// The public parent can no longer be confirmed. A release endpoint's
+		// 404, in contrast, only concerns that particular release.
+		err = errors.Join(err, github.ErrSubscriptionIdentity)
+	}
 	if err == nil || errors.Is(err, github.ErrSubscriptionIdentity) && s.IsMarket() {
 		verified := id
 		if err != nil {
 			verified = store.CatalogIdentityConflict
+			err = errors.Join(err, a.GitHub.InvalidateRepositoryRelease(ctx, repo.Owner, repo.Name, id))
+			a.Library.Notify()
 		}
 		a.catalog.mu.Lock()
 		defer a.catalog.mu.Unlock()
@@ -166,6 +181,9 @@ func (a *App) CatalogHistory(ctx context.Context, c CatalogChoice, page int) ([]
 	if err != nil {
 		return nil, false, err
 	}
+	for j := range rows {
+		rows[j].Body = emptyString
+	}
 	return slices.DeleteFunc(rows, func(r github.Release) bool { return r.Draft || r.Prerelease && p.Policy.Channel != catalog.Mixed }), more && page < github.MaxPickerPage, nil
 }
 
@@ -177,30 +195,89 @@ func (p CatalogPlan) fingerprint() string {
 }
 func (a *App) PreviewCatalogDownload(ctx context.Context, c CatalogChoice) (CatalogPlan, error) {
 	s, p, src, meta, err := a.catalogUpstream(ctx, c)
-	if err != nil {
-		return CatalogPlan{}, err
+	market := s.IsMarket() && s.Name == github.ProjectCatalog
+	var r github.Release
+	if err == nil {
+		r, err = catalog.OfficialRelease(ctx, src, p.Policy, c.History)
+		if err == nil && r.ID == unsetID {
+			err = github.ErrReleaseWithdrawn
+		}
+		if market && err != nil {
+			err = a.marketReleaseFailure(ctx, p, c, err)
+		}
 	}
-	r, err := catalog.OfficialRelease(ctx, src, p.Policy, c.History)
 	if err != nil {
-		return CatalogPlan{}, err
-	}
-	if r.ID == unsetID {
-		return CatalogPlan{}, github.ErrReleaseWithdrawn
-	}
-	r, err = p.Policy.Restrict(r)
-	if err != nil {
+		if market && github.CanReuseRelease(ctx, err) {
+			// Re-read local identity, policy and assets after the failed call.
+			// Returning the error alongside the plan keeps the failure visible.
+			plan, readErr := a.localMarketDownload(ctx, c, true)
+			if readErr == nil {
+				return plan, err
+			}
+			return CatalogPlan{}, errors.Join(err, readErr)
+		}
 		return CatalogPlan{}, err
 	}
 	if !src.Valid() {
 		return CatalogPlan{}, github.ErrSubscriptionIdentity
 	}
-	plan, err := catalogPlan(s, p, c, meta.ID, r)
+	if c.History != unsetID && c.HistoryTag != emptyString && c.HistoryTag != r.Tag {
+		return CatalogPlan{}, catalog.ErrChanged
+	}
+	if market {
+		// Publish the complete official scan. A catalog lock may intentionally
+		// select just one of the release's files for this download.
+		tag, mixed := marketReleaseKey(p.Policy, c)
+		if c.History != unsetID {
+			tag = r.Tag
+		}
+		if err := a.GitHub.SaveRepositoryRelease(ctx, meta.ID, r, tag, mixed); err != nil {
+			return CatalogPlan{}, err
+		}
+		if tag == emptyString {
+			a.Library.Notify()
+		}
+	}
+	plan, err := officialCatalogPlan(s, p, c, r)
 	plan.meta = meta
+	return plan, err
+}
+
+func (a *App) marketReleaseFailure(ctx context.Context, p catalog.Package, c CatalogChoice, cause error) error {
+	tag, mixed := marketReleaseKey(p.Policy, c)
+	var status *network.StatusError
+	if c.History != unsetID && errors.As(cause, &status) && status.Status == http.StatusNotFound {
+		cause = errors.Join(cause, github.ErrReleaseWithdrawn)
+	}
+	missing := errors.Is(cause, github.ErrReleaseWithdrawn)
+	repo := p.Repository
+	var err error
+	switch {
+	case github.ReleaseAccessDenied(cause):
+		err = a.GitHub.InvalidateRepositoryRelease(ctx, repo.Owner, repo.Name, repo.NumericID())
+	case missing && mixed:
+		err = a.GitHub.RecordEmptyReleases(ctx, repo.Owner, repo.Name, repo.NumericID(), time.Now())
+	case missing && (c.History == unsetID || tag != emptyString):
+		err = a.GitHub.WithdrawRelease(ctx, repo.Owner, repo.Name, repo.NumericID(), tag)
+	default:
+		return cause
+	}
+	a.Library.Notify()
+	return errors.Join(cause, err)
+}
+
+func officialCatalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, r github.Release) (CatalogPlan, error) {
+	r, err := p.Policy.Restrict(r)
+	if err != nil {
+		return CatalogPlan{}, err
+	}
+	plan, err := catalogPlan(s, p, c, p.Repository.NumericID(), r)
+	plan.CheckedAt, plan.Cached = r.FetchedAt, r.Cached
 	return plan, err
 }
 func catalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, repoID int64, r github.Release) (CatalogPlan, error) {
 	origin := CatalogOrigin{Local: s.Local, SourceID: s.ID, Source: s.Name, UUID: s.UUID, Commit: s.Commit, Snapshot: s.Hash, Revision: s.Revision, Schema: s.Schema, Match: s.Match, PackageID: p.ID, Hash: c.Hash, Profile: c.Profile}
-	plan := CatalogPlan{market: s.IsMarket() && s.Name == github.ProjectCatalog, Origin: origin, Choice: c, RepoID: repoID, ReleaseID: r.ID, Owner: r.Owner, Repo: r.Repo, Tag: r.Tag, Provider: r.Provider, Prerelease: r.Prerelease, PublishedAt: r.PublishedAt}
+	plan := CatalogPlan{market: s.IsMarket() && s.Name == github.ProjectCatalog, Origin: origin, Choice: c, RepoID: repoID, ReleaseID: r.ID, Owner: r.Owner, Repo: r.Repo, Tag: r.Tag, Provider: r.Provider, Prerelease: r.Prerelease, PublishedAt: r.PublishedAt, observed: r.FetchedAt}
 	locks := map[string]string{}
 	for _, lock := range p.Policy.Locked {
 		locks[lock.ID] = lock.SHA
@@ -294,6 +371,9 @@ func (a *App) EnqueueCatalog(ctx context.Context, p CatalogPlan, ids []int64, di
 	}
 	if p.market {
 		if err := a.checkMarketIdentity(ctx, row, pkg); err != nil {
+			return result, err
+		}
+		if err := a.checkMarketRelease(ctx, p, pkg.Policy); err != nil {
 			return result, err
 		}
 		// The optional file list may have arrived since the preview opened.

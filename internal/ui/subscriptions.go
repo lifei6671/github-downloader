@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -248,12 +249,30 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 		}
 		return unsetID
 	}
+	settingsChanged := ui.NewMemo(func() bool {
+		e.saved.Get()
+		c := e.config
+		if c.Channel != e.channel.Get() || c.Mode != e.mode.Get() ||
+			c.Start != e.start.Get() || c.Layout != e.layout.Get() || c.Directory != strings.TrimSpace(e.dir.Get()) ||
+			e.count.Get() != strconv.Itoa(c.MaxFiles) || e.mib.Get() != strconv.FormatInt(c.MaxBytes>>mibShift, decimalBase) ||
+			c.Backfill != e.backfill.Get() || e.rematch.Get() || e.start.Get() == app.StartHistory && c.InitialReleaseID != e.anchor.Get() {
+			return true
+		}
+		if len(e.fields.Get()) == emptyCount {
+			return len(c.Rules()) != emptyCount
+		}
+		rules, err := assetmatch.NormalizeRules(e.rules())
+		return err != nil || !reflect.DeepEqual(c.Rules(), rules)
+	})
 	save := func() {
 		if e.busy.Peek() {
 			return
 		}
 		cfg := e.config
 		cfg.Enabled = e.enabled.Peek()
+		// Revoking an existing authorization needs only the local revision
+		// check. Never recapture expectations from a different preview here.
+		disableOnly := e.config.Enabled && !cfg.Enabled && !settingsChanged.Get()
 		cfg.Channel, cfg.Mode, cfg.Start, cfg.Layout, cfg.Directory = e.channel.Peek(), e.mode.Peek(), e.start.Peek(), e.layout.Peek(), strings.TrimSpace(e.dir.Peek())
 		count, err1 := strconv.Atoi(e.count.Peek())
 		if err1 != nil || count < minFiles {
@@ -271,6 +290,11 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 		}
 		rules := e.rules()
 		snapshot := release()
+		origin := source()
+		if !disableOnly && origin.RepositoryID != unsetID && origin.RepositoryID != cfg.RepositoryID {
+			e.message.Set(keyIdentityChanged)
+			return
+		}
 		capture := verified() || snapshot.Provider == sourceOfficialAPI
 		var rematch []int64
 		if id := rematchID(); e.rematch.Peek() && id != unsetID {
@@ -283,7 +307,12 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 		e.busy.Set(true)
 		v.work(func() {
 			var err error
-			if capture {
+			if disableOnly {
+				rules = cfg.Rules()
+			} else {
+				err = v.app.VerifySubscriptionRepository(ctx, cfg)
+			}
+			if err == nil && capture && !disableOnly {
 				rules, err = assetmatch.Capture(snapshot, rules)
 			}
 			var updated app.Subscription
@@ -299,6 +328,14 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 				}
 				e.busy.Set(false)
 				if err != nil {
+					if quotaLimited(err) {
+						e.message.Set(keyCheckLimited)
+						return
+					}
+					if errors.Is(err, github.ErrSubscriptionIdentity) {
+						e.message.Set(keyIdentityChanged)
+						return
+					}
 					e.message.Set(keyInvalidSelection)
 					return
 				}
@@ -321,18 +358,7 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 
 	dirty := ui.NewMemo(func() bool {
 		e.saved.Get()
-		c := e.config
-		if c.Enabled != e.enabled.Get() || c.Channel != e.channel.Get() || c.Mode != e.mode.Get() ||
-			c.Start != e.start.Get() || c.Layout != e.layout.Get() || c.Directory != strings.TrimSpace(e.dir.Get()) ||
-			e.count.Get() != strconv.Itoa(c.MaxFiles) || e.mib.Get() != strconv.FormatInt(c.MaxBytes>>mibShift, decimalBase) ||
-			c.Backfill != e.backfill.Get() || e.rematch.Get() || e.start.Get() == app.StartHistory && c.InitialReleaseID != e.anchor.Get() {
-			return true
-		}
-		if len(e.fields.Get()) == emptyCount {
-			return len(c.Rules()) != emptyCount
-		}
-		rules, err := assetmatch.NormalizeRules(e.rules())
-		return err != nil || !reflect.DeepEqual(c.Rules(), rules)
+		return e.config.Enabled != e.enabled.Get() || settingsChanged.Get()
 	})
 	ui.Watch(e.mode.Get, func(mode, _ app.SubscriptionMode) {
 		if mode == app.ModeLatest && e.start.Peek() == app.StartHistory {
@@ -476,18 +502,34 @@ func subscriptionReady(c *library.Card) bool {
 	return c != nil && c.RepositoryID > unsetID && c.Problem != keyIdentityChanged
 }
 
-func (v *desktopShell) subscriptionFromAsset() assetSuggestion {
-	existing := func() *library.Card {
-		r := v.release.Get()
-		path := r.Owner + pathSlash + r.Repo
-		for _, c := range v.cards.Get() {
-			if strings.EqualFold(c.Repo, path) {
-				return &c
-			}
+// A nil card permits adding a new repository only when the match is unambiguous.
+func subscriptionCardForRelease(r github.Release, cards []library.Card) (*library.Card, bool) {
+	path := r.Owner + pathSlash + r.Repo
+	var match *library.Card
+	found := false
+	for i := range cards {
+		c := &cards[i]
+		if !strings.EqualFold(c.Repo, path) || r.RepositoryID != unsetID && c.RepositoryID != r.RepositoryID {
+			continue
 		}
-		return nil
+		found = true
+		if !subscriptionReady(c) {
+			continue
+		}
+		if match != nil && match.RepositoryID != c.RepositoryID {
+			return nil, false
+		}
+		match = c
+	}
+	return match, !found || match != nil
+}
+
+func (v *desktopShell) subscriptionFromAsset() assetSuggestion {
+	existing := func() (*library.Card, bool) {
+		return subscriptionCardForRelease(v.release.Get(), v.cards.Get())
 	}
 	open := ui.NewSignal(false)
+	selected := ui.NewSignal[*library.Card](nil)
 	asset := ui.NewSignal[*github.Asset](nil)
 	ui.Dialog(open, func(panel ui.Element) {
 		r := v.release.Peek()
@@ -499,9 +541,8 @@ func (v *desktopShell) subscriptionFromAsset() assetSuggestion {
 			ui.Text(r.Owner+pathSlash+r.Repo).Style(flexible, dialogTitleStyle, s.SingleLine(true)).TooltipTruncated()
 			iconButton(iconClose, v.tr(keyDismiss), func() { open.Set(false) })
 		})
-		card := ui.NewSignal(ui.Untrack(existing))
 		busy := ui.NewSignal(false)
-		ui.DynamicOn(card.Get, func(c *library.Card) {
+		ui.DynamicOn(selected.Get, func(c *library.Card) {
 			if c != nil {
 				v.subscriptionTab(c.ID, c.RepositoryID, ui.NewSignal(subTab), func() github.Release { return r }, asset, advanced)
 				return
@@ -510,16 +551,14 @@ func (v *desktopShell) subscriptionFromAsset() assetSuggestion {
 			ui.Button(v.tr(keyAddApp)).Style(primaryStyle).Disabled(busy.Get).OnClick(func() {
 				busy.Set(true)
 				v.work(func() {
-					id, err := v.app.Library.Add(ctx, github.Query{Owner: r.Owner, Repo: r.Repo}, uncategorizedID)
+					id, err := v.app.Library.AddVerified(ctx, github.Query{Owner: r.Owner, Repo: r.Repo}, uncategorizedID, r.RepositoryID)
 					var added *library.Card
 					if err == nil {
 						var cards []library.Card
 						cards, err = v.app.Library.Cards(ctx, v.app.Preferences().Library)
-						for _, c := range cards {
-							if c.ID == id {
-								added = &c
-								break
-							}
+						added, _ = subscriptionCardForRelease(r, cards)
+						if err == nil && (added == nil || added.ID != id) {
+							err = github.ErrSubscriptionIdentity
 						}
 					}
 					v.post(func() {
@@ -531,7 +570,7 @@ func (v *desktopShell) subscriptionFromAsset() assetSuggestion {
 							v.report(err)
 							return
 						}
-						card.Set(added)
+						selected.Set(added)
 					})
 				})
 			})
@@ -539,11 +578,12 @@ func (v *desktopShell) subscriptionFromAsset() assetSuggestion {
 	})
 	return assetSuggestion{
 		available: func() bool {
-			c := existing()
-			return c == nil || subscriptionReady(c)
+			_, ok := existing()
+			return ok
 		},
 		open: func(a github.Asset) {
-			if v.app != nil && v.app.Library != nil {
+			if c, ok := existing(); ok && v.app != nil && v.app.Library != nil {
+				selected.Set(c)
 				asset.Set(&a)
 				open.Set(true)
 			}

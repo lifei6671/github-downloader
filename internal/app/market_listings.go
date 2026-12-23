@@ -6,7 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"maps"
+	"sync"
 )
 
 const (
@@ -20,6 +20,12 @@ const (
 //go:embed market_listings.json
 var listingHistory []byte
 
+var marketListingBaseline = sync.OnceValues(func() (map[string]int32, error) {
+	var baseline map[string]int32
+	err := json.Unmarshal(listingHistory, &baseline)
+	return baseline, err
+})
+
 // Called under catalog.mu. New arrivals in the same sync share a rank.
 // Keep the prior revision across upstream updates, including after restart.
 func (a *App) marketListings(ctx context.Context, view *CatalogView) {
@@ -29,27 +35,33 @@ func (a *App) marketListings(ctx context.Context, view *CatalogView) {
 		a.RecordEvent(marketListingsEvent, err)
 		return
 	}
-	var baseline map[string]int32
-	if prior == nil {
-		if err := json.Unmarshal(listingHistory, &baseline); err != nil {
-			a.RecordEvent(marketListingsEvent, err)
-			return
-		}
+	baseline, err := marketListingBaseline()
+	if err != nil {
+		a.RecordEvent(marketListingsEvent, err)
+		return
 	}
+	if prior == nil {
+		prior = make(map[string]int32, len(view.Items))
+	}
+	// Keep delisted packages in history, but expose only the current catalog.
+	changed := false
 	view.Listed = make(map[string]int32, len(view.Items))
 	for i := range view.Items {
 		id := view.Items[i].Package.ID
-		revision, ok := prior[id]
-		if !ok {
-			revision, ok = baseline[id]
+		revision := view.Binding.Revision
+		if first, ok := baseline[id]; ok {
+			revision = min(revision, first)
 		}
-		if !ok || revision > view.Binding.Revision {
-			revision = view.Binding.Revision
+		if saved, ok := prior[id]; ok && saved <= revision {
+			revision = saved
+		} else {
+			prior[id] = revision
+			changed = true
 		}
 		view.Listed[id] = revision
 	}
-	if !maps.Equal(prior, view.Listed) {
-		if err := a.Store.Put(ctx, marketListingsKey, view.Listed); err != nil {
+	if changed {
+		if err := a.Store.Put(ctx, marketListingsKey, prior); err != nil {
 			a.RecordEvent(marketListingsEvent, err)
 		}
 	}

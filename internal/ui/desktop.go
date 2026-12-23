@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
@@ -21,18 +22,17 @@ import (
 )
 
 func restoreWorkspace(p app.Preferences, categories []store.Category) app.Workspace {
-	w := app.Workspace{Page: pageOverview, Order: keyByAdded, Category: allCategories}
+	w := app.Workspace{Page: pageLibrary, Order: keyByAdded, Category: allCategories}
 	if !p.RestoreWorkspace {
 		return w
 	}
 	saved := p.Workspace
 	switch saved.Page {
 	case pageMarket:
-		w.Page = pageLibrary
 		if p.Recommendations {
 			w.Page = pageMarket
 		}
-	case pageLibrary, pageDownloads, pageOverview, pageSettings, pageDiagnostics, pageRelease:
+	case pageLibrary, pageDownloads, pageSettings, pageDiagnostics, pageRelease:
 		w.Page = saved.Page
 	}
 	switch saved.Order {
@@ -59,8 +59,8 @@ func Run(a *app.App) error {
 	var workers sync.WaitGroup
 	var win *mygo.Window
 	controls := &windowControls{}
-	mygo.Updater.SetHTTPClient(a.UpdateClient())
-	defer mygo.Updater.SetHTTPClient(nil)
+	updater.SetHTTPClient(a.UpdateClient())
+	defer updater.SetHTTPClient(nil)
 	mygo.App.SetLanguages(languageChinese, languageEnglish)
 	// A second launch can arrive before the first frame is ready to focus.
 	ready, showOnReady := false, false
@@ -323,7 +323,11 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 					if q.Tag != emptyString {
 						target += atSign + q.Tag
 					}
-					v.alert(fmt.Sprintf(v.tr(keyQueryFailedFor)(), target, errorText(language.Get(), err, false)))
+					message := v.projectQuotaMessage(false, err)
+					if message == emptyString {
+						message = errorText(language.Get(), err, false)
+					}
+					v.alert(fmt.Sprintf(v.tr(keyQueryFailedFor)(), target, message))
 				})
 				return
 			}

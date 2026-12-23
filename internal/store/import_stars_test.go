@@ -8,6 +8,29 @@ import (
 	"time"
 )
 
+func TestStarImportKeepsUnconfirmedHistorySeparate(t *testing.T) {
+	ctx := t.Context()
+	db := openLibrary(t, filepath.Join(t.TempDir(), sampleAppDb))
+	requireOK(t, db.RecordDownload(ctx, sampleOwnerRepo, unsetID, History{TaskID: testOld, CompletedAt: time.Now()}))
+	old := entries(t, db, singleItem)[firstIndex]
+	requireOK(t, db.SetPinned(ctx, old.ID, true))
+	cat, err := db.SaveCategory(ctx, Category{Name: sampleKeep})
+	requireOK(t, err)
+	items := []StarEntry{{ID: sampleID42, Repo: sampleOwnerRepo, Metadata: sampleAdded, Fetched: time.Now()}}
+	result, err := db.ImportBatch(ctx, items, cat.ID, func() bool { return true })
+	requireOK(t, err)
+	if result.Added != singleItem || result.Skipped != emptyCount {
+		t.Fatal(result)
+	}
+	rows := entries(t, db, wantCount2)
+	prior, added := rows[firstIndex], rows[secondIndex]
+	if prior.ID != old.ID || prior.RepositoryID != unsetID || !prior.Pinned || prior.CategoryID != unsetID ||
+		len(prior.History) != singleItem || prior.History[firstIndex].TaskID != testOld ||
+		added.RepositoryID != sampleID42 || added.CategoryID != cat.ID || added.Pinned || len(added.History) != emptyCount {
+		t.Fatal(rows)
+	}
+}
+
 func TestStarBatchAtomicIdentity(t *testing.T) {
 	ctx := t.Context()
 	db := openLibrary(t, filepath.Join(t.TempDir(), sampleAppDb))

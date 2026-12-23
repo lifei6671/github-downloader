@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -801,6 +802,184 @@ func TestHistoryPreviewKeepsSelection(t *testing.T) {
 	check(next, emptyCount)
 }
 
+func TestSearchSubscriptionDoesNotReusePathOnlyCard(t *testing.T) {
+	r := github.Release{RepositoryID: sampleID42, Owner: testO, Repo: testR}
+	cards := []library.Card{
+		{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID1}},
+		{Entry: store.Entry{Repo: testOR}},
+	}
+	if c, ok := subscriptionCardForRelease(r, cards); !ok || c != nil {
+		t.Fatal(c)
+	}
+	cards = append(cards, library.Card{Entry: store.Entry{Repo: testOR, RepositoryID: r.RepositoryID}})
+	if c, ok := subscriptionCardForRelease(r, cards); !ok || c == nil || c.RepositoryID != r.RepositoryID {
+		t.Fatal(c)
+	}
+}
+
+func TestPathOnlySubscriptionSelectsUniqueVerifiedCard(t *testing.T) {
+	r := github.Release{Owner: testO, Repo: testR}
+	old := library.Card{Entry: store.Entry{Repo: testOR}, Problem: keyIdentityChanged}
+	verified := library.Card{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID42}}
+	for _, cards := range [][]library.Card{{old, verified}, {verified, old}} {
+		if c, ok := subscriptionCardForRelease(r, cards); !ok || c == nil || c.RepositoryID != verified.RepositoryID {
+			t.Fatal(c, ok)
+		}
+	}
+	other := library.Card{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID1}}
+	for _, cards := range [][]library.Card{{old}, {verified, other}} {
+		if c, ok := subscriptionCardForRelease(r, cards); ok || c != nil {
+			t.Fatal(c, ok)
+		}
+	}
+}
+
+func TestSubscriptionReenableUsesBoundRepository(t *testing.T) {
+	for _, latest := range []github.Release{{}, {Owner: testO, Repo: testR, Tag: testV1, Cached: true}} {
+		tt, v := projectFixture(t, languageChinese)
+		ctx := t.Context()
+		id, err := v.app.Store.AddRepository(ctx, testOR, sampleID42, uncategorizedID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := v.app.Subscription(ctx, id, sampleID42)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Enabled = true
+		cfg, err = v.app.SaveSubscription(ctx, cfg, []assetmatch.Rule{{ID: testR, Enabled: true, Extension: sampleDmg, Policy: assetmatch.All}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := emptyCount
+		v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path != pathReposOR {
+				t.Fatal(req.URL)
+			}
+			calls++
+			return projectResponse(http.StatusNotFound, emptyString), nil
+		})
+		v.artUsers[id] = &artLease{users: sampleCount1, image: ui.NewSignal[*ui.Bitmap](nil)}
+		v.cards.Set([]library.Card{{Entry: store.Entry{ID: id, Repo: testOR, RepositoryID: sampleID42, Tracking: true}, Latest: latest}})
+		v.page.Set(pageLibrary)
+		tt.Frame()
+		click(t, tt, v.tr(keyAppDetails)())
+		click(t, tt, v.tr(subTab)())
+		toggle := func() app.Subscription {
+			t.Helper()
+			click(t, tt, v.tr(keySubEnabled)())
+			click(t, tt, v.tr(keySubApply)())
+			tt.Frame()
+			saved, err := v.app.Subscription(ctx, id, cfg.RepositoryID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return saved
+		}
+		disabled := toggle()
+		if disabled.Enabled || calls != emptyCount {
+			t.Fatal(disabled, calls)
+		}
+		if blocked := toggle(); blocked.Enabled || blocked.Revision != disabled.Revision || calls != singleItem || !tt.HasText(v.tr(keyIdentityChanged)()) {
+			t.Fatal(latest, blocked, calls, tt.Texts())
+		}
+		v.app.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) {
+			return projectResponse(http.StatusOK, jsonSubscriptionSuggestionId42Full), nil
+		})
+		click(t, tt, v.tr(keySubApply)())
+		tt.Frame()
+		if enabled, err := v.app.Subscription(ctx, id, cfg.RepositoryID); err != nil || !enabled.Enabled {
+			t.Fatal(enabled, err)
+		}
+	}
+}
+
+func TestSubscriptionSaveRechecksCachedRepository(t *testing.T) {
+	tt, v := projectFixture(t, languageChinese)
+	ctx := t.Context()
+	r := github.Release{RepositoryID: sampleID42, ID: sampleID1, Owner: testO, Repo: testR, Tag: sampleV251,
+		Provider: sourceOfficialAPI, FetchedAt: time.Now().Add(-github.ReleaseCacheTTL - time.Minute),
+		Assets: []github.Asset{{ID: sampleID8, Name: fileApp251Arm64V8A, Size: sampleBytes100, URL: urlGithubComORReleasesDownloadSubscriptions}}}
+	if err := v.app.GitHub.SaveRepositoryRelease(ctx, r.RepositoryID, r, emptyString, false); err != nil {
+		t.Fatal(err)
+	}
+	meta := github.Repository{ID: r.RepositoryID, FullName: testOR}
+	id, err := v.app.Store.AddRepository(ctx, testOR, r.RepositoryID, uncategorizedID, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		return officialRuleFixture(r, req), nil
+	})
+	v.cards.Set([]library.Card{{Entry: store.Entry{ID: id, Repo: testOR, RepositoryID: r.RepositoryID}, Latest: r}})
+	v.page.Set(pageRelease)
+	v.release.Set(r)
+	tt.Frame()
+	for _, key := range []string{keyReleaseExtras, keySubMore, keySubSuggest} {
+		click(t, tt, v.tr(key)())
+		tt.Frame()
+	}
+	calls := emptyCount
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != pathRepos+testOR {
+			t.Fatal(req.URL)
+		}
+		calls++
+		return projectResponse(http.StatusNotFound, emptyString), nil
+	})
+	click(t, tt, v.tr(keySubSave)())
+	tt.Frame()
+	cfg, err := v.app.Subscription(ctx, id, r.RepositoryID)
+	if err != nil || calls != singleItem || len(cfg.Rules()) != emptyCount || !tt.HasText(v.tr(keyIdentityChanged)()) {
+		t.Fatal(err, calls, cfg.Rules(), tt.Texts())
+	}
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return officialRuleFixture(r, req), nil
+	})
+	click(t, tt, v.tr(keySubSave)())
+	tt.Frame()
+	cfg, err = v.app.Subscription(ctx, id, r.RepositoryID)
+	if err != nil || calls != wantCount2 || len(cfg.Rules()) != singleItem {
+		t.Fatal(err, calls, cfg.Rules())
+	}
+	applyToggle := func() app.Subscription {
+		t.Helper()
+		click(t, tt, v.tr(keySubEnabled)())
+		click(t, tt, v.tr(keySubApply)())
+		tt.Frame()
+		current, err := v.app.Subscription(ctx, id, r.RepositoryID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+	enabled := applyToggle()
+	if !enabled.Enabled || calls != wantCount3 {
+		t.Fatal(enabled, calls, tt.Texts())
+	}
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, io.ErrUnexpectedEOF
+	})
+	// Changing a rule while switching off is still a configuration edit.
+	click(t, tt, v.tr(keySubDuplicate)())
+	if blocked := applyToggle(); !blocked.Enabled || blocked.Revision != enabled.Revision || calls != wantCount4 {
+		t.Fatal(blocked, calls, tt.Texts())
+	}
+	click(t, tt, v.tr(keyCancel)())
+	tt.Frame()
+	before := calls
+	disabled := applyToggle()
+	if disabled.Enabled || calls != before || disabled.Revision != enabled.Revision+indexStep ||
+		!reflect.DeepEqual(disabled.Versions, enabled.Versions) {
+		t.Fatal(disabled, calls, tt.Texts())
+	}
+	if blocked := applyToggle(); blocked.Enabled || blocked.Revision != disabled.Revision || calls != before+singleItem {
+		t.Fatal(blocked, calls, tt.Texts())
+	}
+}
+
 func TestSubscriptionSuggestion(t *testing.T) {
 	tt, v := shellWithTheme(t, false)
 	tt.SetReduceMotion(true)
@@ -843,6 +1022,20 @@ func TestSubscriptionSuggestion(t *testing.T) {
 	provisional := sampleCards(cardCount1)
 	provisional[firstIndex].Repo, provisional[firstIndex].Latest = testOR, r
 	v.cards.Set(provisional)
+	tt.Frame()
+	if _, ok := tt.Find(v.tr(keySubMore)()); ok {
+		t.Fatal(v.tr(keySubMore)())
+	}
+	provisional[firstIndex].Problem = keyIdentityChanged
+	verified := library.Card{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID42}}
+	v.cards.Set(append(provisional, verified))
+	tt.Frame()
+	if _, ok := tt.Find(v.tr(keySubMore)()); !ok {
+		t.Fatal(tt.Texts())
+	}
+	other := verified
+	other.RepositoryID = sampleID1
+	v.cards.Set([]library.Card{verified, other})
 	tt.Frame()
 	if _, ok := tt.Find(v.tr(keySubMore)()); ok {
 		t.Fatal(v.tr(keySubMore)())

@@ -21,11 +21,6 @@ import (
 	"github.com/lifei6671/github-downloader/locales"
 )
 
-func (v *desktopShell) notifications() {
-	v.window = ui.Current()
-	v.toastViewport()
-}
-
 func (v *desktopShell) toastViewport() {
 	mainWindow := ui.Current() == v.window
 	bar := ui.Current().TitleBar()

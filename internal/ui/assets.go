@@ -85,7 +85,7 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 	}
 	result := ui.NewSignal[*releaseRanking](nil)
 	sameRelease := func(a, b github.Release) bool {
-		return a.ID == b.ID && a.Owner == b.Owner && a.Repo == b.Repo && a.Tag == b.Tag
+		return a.RepositoryID == b.RepositoryID && a.ID == b.ID && a.Owner == b.Owner && a.Repo == b.Repo && a.Tag == b.Tag
 	}
 	ui.WatchFunc(func() request { return request{release(), v.language.Get()} }, func(next, prev request) {
 		r := next.r
@@ -170,9 +170,10 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		}
 		return files
 	}, nil)
+	// Dialogs stay on their owning page, including search and marketplace.
 	page := pageRelease
-	if !showHeading {
-		page = pageLibrary
+	if activeTab != nil {
+		page = v.page.Peek()
 	}
 	status := v.observeAssets(page, release, assets.Get)
 	multi := ui.NewSignal(false)
@@ -198,9 +199,9 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	// size, update time and digest, including for web releases without IDs.
 	type releaseKey struct {
 		owner, repo, tag string
-		id               int64
+		id, repositoryID int64
 	}
-	identity := func() releaseKey { r := release(); return releaseKey{r.Owner, r.Repo, r.Tag, r.ID} }
+	identity := func() releaseKey { r := release(); return releaseKey{r.Owner, r.Repo, r.Tag, r.ID, r.RepositoryID} }
 	var previous releaseKey
 	var picks map[github.Asset]*ui.Signal[bool]
 	checked := ui.NewMemoFunc(func() map[github.Asset]*ui.Signal[bool] {
