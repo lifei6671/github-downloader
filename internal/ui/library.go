@@ -978,7 +978,7 @@ func (v *desktopShell) applicationGrid() {
 				}
 				return a.narrow() || v.layout.Get().width-categoryRailWidth-categoryRailGap < minWidth
 			}
-			tabs := func() { v.platformTabs(a.system, a.arch, toolbarTabs, nil) }
+			tabs := func() { v.platformTabs(a.system, a.arch, toolbarTabs, nil, false) }
 			ui.Show(stackTabs, func() {
 				ui.Row().Style(s.Padding(dip0, dip4), s.Shrink(dip0)).Children(tabs)
 			})

@@ -101,9 +101,6 @@ func (q *marketDownload) load(source *marketRelease, retry bool) {
 		assets, matches := r.quickAssets()
 		return func() {
 			q.loading.Set(false)
-			if retry {
-				q.filter = newMarketFilters()
-			}
 			q.assets, q.matches = assets, matches
 			q.dir.Set(dir)
 			if q.history == unsetID && (retry || source == nil) {

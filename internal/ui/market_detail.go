@@ -33,6 +33,14 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 	snapshot := d.marketSnapshot(i)
 	unavailable := &marketRelease{tag: emDash}
 	current := ui.NewSignal(d.releaseFor(i))
+	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
+	platform, cpu := current.Peek().recommendedTarget()
+	if platform != catalog.AnyOS {
+		system.Set(marketSystemKey(platform))
+	}
+	if cpu != catalog.AnyArch {
+		arch.Set(marketArchKey(cpu))
+	}
 	blocked := func() bool { return current.Get() == unavailable }
 	history := ui.NewSignal[*catalogHistory](nil)
 	verified := ui.NewSignal(i.Verified)
@@ -219,7 +227,7 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 						if r.plan != nil && r.plan.Choice.History == unsetID && differs(i.Display, *r.plan) {
 							ui.Text(v.tr(catDifference)).Style(captionStyle, s.TextColor(accentText))
 						}
-						d.marketFiles(i, r, download)
+						d.marketFiles(i, r, download, system, arch)
 					})
 				})
 				ui.Column().Style(marketPanel, s.Gap(dip2), s.Padding(dip16), s.Dynamic(func() s.Attr {
@@ -272,16 +280,8 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 	})
 }
 
-func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download func([]marketFile)) {
+func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download func([]marketFile), system, arch *ui.Signal[string]) {
 	v := d.v
-	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
-	platform, cpu := r.recommendedTarget()
-	if platform != catalog.AnyOS {
-		system.Set(marketSystemKey(platform))
-	}
-	if cpu != catalog.AnyArch {
-		arch.Set(marketArchKey(cpu))
-	}
 	canSelect := multipleMarketFiles(r.files)
 	selected := ui.NewSet[int64]()
 	targets := make(platformTargets)
@@ -342,7 +342,7 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download f
 				return dip8
 			}
 		}
-		v.platformTabs(system, arch, size, func() platformTargets { return targets })
+		v.platformTabs(system, arch, size, func() platformTargets { return targets }, true)
 	})
 	ui.Show(func() bool { return len(rows.Get()) == emptyCount }, func() {
 		key := keyReleaseNoMatches

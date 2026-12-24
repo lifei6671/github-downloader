@@ -190,7 +190,7 @@ func (d *catalogUI) marketFilters(counts func() map[string]int) {
 	stack := func() bool {
 		return v.categories.narrow() || v.appGridWidth() < dip1100 || v.language.Get() == languageEnglish && v.appGridWidth() < marketWideToolbar
 	}
-	tabs := func() { v.platformTabs(d.platform, d.arch, toolbarTabs, nil) }
+	tabs := func() { v.platformTabs(d.platform, d.arch, toolbarTabs, nil, false) }
 	ui.Show(stack, func() { ui.Row().Style(s.Padding(dip0, dip4), s.Shrink(dip0)).Children(tabs) })
 	ui.Row().Style(rowStyle, s.Shrink(dip0), s.Padding(dip0, dip4)).Children(func() {
 		ui.Show(func() bool { return !stack() }, tabs)

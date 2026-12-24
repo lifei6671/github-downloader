@@ -733,6 +733,9 @@ func TestMarketDetailTabs(t *testing.T) {
 	}
 	click(t, tt, v.tr(keyReleaseAmd64)())
 	click(t, tt, v.tr(keyReleaseLinux)())
+	if x64, ok := tt.AccessNamed(v.tr(keyReleaseAmd64)()); !ok || !x64.Disabled || !tt.Checked(v.tr(keyReleaseArch)()) {
+		t.Fatal(x64, tt.Texts())
+	}
 	if !tt.HasExactText(testLinuxArm64) || tt.HasExactText(win) || !tt.HasExactText(catalogLinux+singleSpace+testTargetARM64) {
 		t.Fatal(tt.Texts())
 	}
@@ -1080,21 +1083,35 @@ func TestMarketQuickTabs(t *testing.T) {
 		tt.Frame()
 		device := func(s string) string { return fmt.Sprintf(v.tr(keyMarketDevice)(), s) }
 		system, arch := device(platformLabel(local.platform)), device(marketArch(v.language.Peek(), local.platform, local.arch))
-		// The expanded fixture adds a Universal build alongside the native Mac build.
-		wantArch := catalog.AnyArch
-		if dark && local.platform == catalog.Mac {
-			wantArch = local.arch
-			if !tt.Checked(arch) || !tt.HasExactText(marketUniversal) {
-				t.Fatal(tt.Texts())
-			}
-		} else if tt.HasExactText(arch) {
+		if dark && !tt.HasExactText(marketUniversal) {
 			t.Fatal(tt.Texts())
 		}
-		if !tt.Checked(system) || q.filter.arch.Peek() != wantArch || q.selected.Len() != emptyCount || !tt.HasExactText(v.tr(keyReleaseRecommended)()) {
-			t.Fatal(q.filter.arch.Peek(), wantArch, tt.Texts())
+		if !tt.Checked(system) || !tt.Checked(arch) || q.filter.arch.Peek() != local.arch || q.selected.Len() != emptyCount || !tt.HasExactText(v.tr(keyReleaseRecommended)()) {
+			t.Fatal(q.filter.arch.Peek(), tt.Texts())
+		}
+		otherArch := marketArch(v.language.Peek(), other.platform, other.arch)
+		tab, ok := tt.AccessNamed(otherArch)
+		// The expanded fixture includes a Universal build for both Mac CPUs.
+		universal := dark && local.platform == catalog.Mac
+		if !ok || tab.Disabled == universal {
+			t.Fatal(tab, tt.Texts())
+		}
+		tt.ClickAt(tab.Bounds.Center())
+		tt.Frame()
+		if universal {
+			if !tt.Checked(otherArch) || !tt.HasExactText(testDarwinArm64Zip) || tt.HasExactText(local.Name) || tt.HasExactText(other.Name) {
+				t.Fatal(tt.Texts())
+			}
+			click(t, tt, arch)
+		}
+		if !tt.Checked(arch) || !tt.HasExactText(local.Name) || tt.HasExactText(other.Name) {
+			t.Fatal(tt.Texts())
 		}
 		menuPreview(t, tt, keyMarketDownload+hyphen+v.language.Peek())
 		click(t, tt, platformLabel(other.platform))
+		if active, found := tt.AccessNamed(otherArch); !found || active.Disabled || !tt.Checked(v.tr(keyReleaseArch)()) {
+			t.Fatal(active, tt.Texts())
+		}
 		if q.selected.Len() != emptyCount || tt.HasExactText(v.tr(keyReleaseRecommended)()) || !tt.HasExactText(other.Name) || q.filter.arch.Peek() != catalog.AnyArch {
 			t.Fatal(q.selected.Keys(), tt.Texts())
 		}
@@ -1124,6 +1141,21 @@ func TestMarketQuickTabs(t *testing.T) {
 			if !tt.HasExactText(mobileNetIPA) || tt.HasExactText(androidX86File) {
 				t.Fatal(tt.Texts())
 			}
+		}
+		// A new version with only one target must clear both hidden filters.
+		// A signature for a different target must not keep either group visible.
+		q.filter.os.Set(other.platform)
+		q.filter.arch.Set(other.arch)
+		tt.Frame()
+		signature := other
+		signature.auxiliary = true
+		next := &marketRelease{tag: r.tag, files: []marketFile{local, signature}}
+		next.files[firstIndex].recommended = false
+		showQuickFixture(q, next)
+		tt.Frame()
+		if q.filter.os.Peek() != catalog.AnyOS || q.filter.arch.Peek() != catalog.AnyArch ||
+			tt.HasExactText(system) || tt.HasExactText(arch) || !tt.HasExactText(local.Name) {
+			t.Fatal(q.filter.os.Peek(), q.filter.arch.Peek(), tt.Texts())
 		}
 	}
 }

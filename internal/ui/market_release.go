@@ -459,7 +459,7 @@ func (f marketFilters) matches(a marketFile) bool {
 	return (os == catalog.AnyOS || os == a.platform || a.platform == catalog.AnyOS) && (arch == catalog.AnyArch || arch == a.arch || a.arch == catalog.Universal || a.arch == catalog.AnyArch)
 }
 
-func marketFilterTabs[T ~string](v *desktopShell, field *ui.Signal[T], title, allKey string, all, device T, label func(T) string, values []T) {
+func marketFilterTabs[T ~string](v *desktopShell, field *ui.Signal[T], title, allKey string, all, device T, label func(T) string, values []T, disabled func(T) bool) {
 	keys := []string{allKey}
 	for _, value := range values {
 		keys = append(keys, string(value))
@@ -480,6 +480,9 @@ func marketFilterTabs[T ~string](v *desktopShell, field *ui.Signal[T], title, al
 		}
 	})
 	size := compactTabs
+	if disabled != nil {
+		size.disabled = func(key string) bool { return key != allKey && disabled(T(key)) }
+	}
 	size.label = func(key string) string {
 		if key == allKey {
 			return v.tr(allKey)()
@@ -500,61 +503,61 @@ func marketFilterTabs[T ~string](v *desktopShell, field *ui.Signal[T], title, al
 
 func (f marketFilters) controls(v *desktopShell, files []marketFile) {
 	var systems []catalog.Platform
+	var arches []catalog.Architecture
+	available := make(map[catalog.Platform]map[catalog.Architecture]bool)
 	for _, file := range files {
-		if !file.auxiliary && file.platform != emptyString && file.platform != catalog.AnyOS && !slices.Contains(systems, file.platform) {
+		if file.auxiliary {
+			continue
+		}
+		if file.platform != emptyString && file.platform != catalog.AnyOS && !slices.Contains(systems, file.platform) {
 			systems = append(systems, file.platform)
 		}
+		if file.arch == emptyString || file.arch == catalog.AnyArch {
+			continue
+		}
+		if !slices.Contains(arches, file.arch) {
+			arches = append(arches, file.arch)
+		}
+		if available[file.platform] == nil {
+			available[file.platform] = make(map[catalog.Architecture]bool)
+		}
+		available[file.platform][file.arch] = true
 	}
-	if len(systems) <= singleItem {
+	if mac := available[catalog.Mac]; mac[catalog.Universal] {
+		// A Universal build is available to both Mac CPUs. Keep its own
+		// filter when the release also contains architecture-specific builds.
+		if len(arches) == singleItem {
+			arches = nil
+		}
+		for _, cpu := range []catalog.Architecture{catalog.X64, catalog.ARM64} {
+			mac[cpu] = true
+			if !slices.Contains(arches, cpu) {
+				arches = append(arches, cpu)
+			}
+		}
+	}
+	if len(systems) <= singleItem || !slices.Contains(systems, f.os.Peek()) {
 		f.os.Set(catalog.AnyOS)
 	}
-	arches := ui.NewMemoFunc(func() []catalog.Architecture {
+	disabled := func(arch catalog.Architecture) bool {
 		os := f.os.Get()
-		var values []catalog.Architecture
-		var macUniversal bool
-		for _, file := range files {
-			if file.auxiliary || os != catalog.AnyOS && file.platform != os && file.platform != catalog.AnyOS {
-				continue
-			}
-			macUniversal = macUniversal || file.macUniversal()
-			if file.arch != emptyString && file.arch != catalog.AnyArch && !slices.Contains(values, file.arch) {
-				values = append(values, file.arch)
-			}
-		}
-		if macUniversal {
-			// Keep the Universal-only filter when separate builds are also available.
-			macCPUs := []catalog.Architecture{catalog.X64, catalog.ARM64}
-			if len(values) == singleItem {
-				return macCPUs
-			}
-			for _, cpu := range macCPUs {
-				if !slices.Contains(values, cpu) {
-					values = append(values, cpu)
-				}
-			}
-		}
-		if len(values) <= singleItem {
-			return nil
-		}
-		return values
-	}, slices.Equal[[]catalog.Architecture])
+		return os != catalog.AnyOS && !available[os][arch] && !available[catalog.AnyOS][arch]
+	}
 	ui.Watch(f.os.Get, func(os, previous catalog.Platform) {
 		current := f.arch.Peek()
 		if os == catalog.Android && previous == catalog.Platform(runtime.GOOS) && current == catalog.Architecture(runtime.GOARCH) ||
-			!slices.Contains(arches.Get(), current) {
+			len(arches) <= singleItem || !slices.Contains(arches, current) || disabled(current) {
 			f.arch.Set(catalog.AnyArch)
 		}
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Start), s.Gap(dip10), s.Shrink(dip0)).Children(func() {
 		if len(systems) > singleItem {
-			marketFilterTabs(v, f.os, keyMarketOS, keyReleasePlatform, catalog.AnyOS, catalog.Platform(runtime.GOOS), platformLabel, systems)
+			marketFilterTabs(v, f.os, keyMarketOS, keyReleasePlatform, catalog.AnyOS, catalog.Platform(runtime.GOOS), platformLabel, systems, nil)
 		}
-		ui.Dynamic(func() {
-			if values := arches.Get(); len(values) > emptyCount {
-				marketFilterTabs(v, f.arch, keyMarketCPU, keyReleaseArch, catalog.AnyArch, catalog.Architecture(runtime.GOARCH), func(a catalog.Architecture) string {
-					return marketArch(v.language.Get(), f.os.Get(), a)
-				}, values)
-			}
-		})
+		if len(arches) > singleItem {
+			marketFilterTabs(v, f.arch, keyMarketCPU, keyReleaseArch, catalog.AnyArch, catalog.Architecture(runtime.GOARCH), func(a catalog.Architecture) string {
+				return marketArch(v.language.Get(), f.os.Get(), a)
+			}, arches, disabled)
+		}
 	})
 }
