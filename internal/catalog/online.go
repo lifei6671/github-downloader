@@ -51,11 +51,14 @@ func (t Tree) collect(ctx context.Context, client *github.Client, old Catalog, n
 		}
 		o.Observed = now().UTC().Format(time.RFC3339)
 		if err == nil && apps != nil {
-			apps[p.ID] = MarketApp{ID: p.ID, Repository: repo, Stars: meta.Stars, Language: meta.Language, Checked: o.Observed, Release: o.Release, Assets: o.Assets}
+			apps[p.ID] = o.marketApp(meta.Stars, meta.Language)
 		}
 		f.Observations = append(f.Observations, o)
 	}
 	return f, nil
+}
+func (o Observation) marketApp(stars *int64, language string) MarketApp {
+	return MarketApp{ID: o.ID, Repository: o.Repository, Stars: stars, Language: language, Checked: o.Observed, Release: o.Release, Assets: o.Assets}
 }
 func (o *Observation) collect(ctx context.Context, src *github.SubscriptionSource) error {
 	r, err := OfficialRelease(ctx, src, o.Policy, zero)
