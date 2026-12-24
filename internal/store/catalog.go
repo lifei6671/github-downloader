@@ -25,25 +25,31 @@ const (
  ) WITHOUT ROWID;
  ALTER TABLE download_history ADD COLUMN catalog_origin TEXT NOT NULL DEFAULT '';
  ALTER TABLE download_history ADD COLUMN expected_sha256 TEXT NOT NULL DEFAULT '';`
+	// The unique remote repository index allows a single built-in market
+	// alongside the existing user sources, including local copies of its UUID.
 	MaxCatalogSources = 20
+	MarketRepository  = 1500376503
+	MarketOwner       = 3665700
+	MarketCatalog     = "96893f84-8b64-4537-aec9-70cef06f4ec2"
 	sqlCatalogColumns = `SELECT local,id,generation,repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,`
 	sqlCatalogTail    = `,enabled,success,due,retry,reason FROM catalog_sources`
 	sqlCatalogFull    = sqlCatalogColumns + `snapshot` + sqlCatalogTail
 	sqlCatalogByID    = sqlCatalogFull + ` WHERE id=?`
 	sqlCatalogOnly    = sqlCatalogFull + ` WHERE (SELECT count(*) FROM catalog_sources)=1`
 	sqlCatalogList    = sqlCatalogColumns + `NULL` + sqlCatalogTail + ` ORDER BY id`
-	sqlNextCatalog    = sqlCatalogFull + ` WHERE local=0 AND enabled=1 AND due<=? AND retry<=? ORDER BY due,id LIMIT 1`
-	sqlCatalogCount   = `SELECT count(*) FROM catalog_sources`
+	sqlNextCatalog    = sqlCatalogFull + ` WHERE local=0 AND enabled=1 AND repo_id<>? AND due<=? AND retry<=? ORDER BY due,id LIMIT 1`
+	sqlCatalogCount   = `SELECT count(*) FROM catalog_sources
+ WHERE NOT (local=0 AND repo_id=? AND owner_id=? AND catalog_id=?)`
 	errCatalogLimit   = "software source limit reached"
 	sqlInsertSource   = `INSERT INTO catalog_sources(local,repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,snapshot,success,due,retry,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-	sqlUpdateSource   = `UPDATE catalog_sources SET generation=generation+1,canonical=?,commit_sha=?,representation=?,etag=?,modified=?,revision=?,schema_version=?,match_version=?,snapshot_hash=?,snapshot=?,success=?,due=?,retry=?,reason=? WHERE id=? AND generation=? AND repo_id=? AND owner_id=? AND catalog_id=? AND (revision<? OR (revision=? AND snapshot_hash=?))`
+	sqlUpdateSource   = `UPDATE catalog_sources SET generation=generation+1,canonical=?,commit_sha=?,representation=?,etag=?,modified=?,revision=?,schema_version=?,match_version=?,snapshot_hash=?,snapshot=?,enabled=?,success=?,due=?,retry=?,reason=? WHERE id=? AND generation=? AND repo_id=? AND owner_id=? AND catalog_id=? AND (revision<? OR (revision=? AND snapshot_hash=?))`
 	sqlUpdateCheck    = `UPDATE catalog_sources SET success=?,due=?,retry=?,reason=?,etag=?,modified=?,enabled=?,generation=generation+1 WHERE id=? AND generation=?`
 	sqlRemoveSource   = `DELETE FROM catalog_sources WHERE id=? AND generation=?`
 	sqlIndexIDs       = `SELECT package_id FROM catalog_packages WHERE source_id=?`
 	sqlDropIndexEntry = `DELETE FROM catalog_packages WHERE source_id=? AND package_id=?`
 	sqlIndexPackage   = `INSERT INTO catalog_packages(source_id,package_id,definition,display,package_hash,display_hash) VALUES(?,?,?,?,?,?)
  ON CONFLICT(source_id,package_id) DO UPDATE SET definition=excluded.definition,display=excluded.display,
- verified_repo=CASE WHEN package_hash=excluded.package_hash THEN verified_repo ELSE 0 END,
+ verified_repo=CASE WHEN verified_repo<0 OR package_hash=excluded.package_hash THEN verified_repo ELSE 0 END,
  package_hash=excluded.package_hash,display_hash=excluded.display_hash`
 	sqlReadIndex     = `SELECT package_id,definition,display,package_hash,display_hash,verified_repo FROM catalog_packages WHERE source_id=?`
 	sqlReadPage      = sqlReadIndex + ` AND package_id>? ORDER BY package_id LIMIT ?`
@@ -69,6 +75,11 @@ type CatalogSource struct {
 	Success, Due, Retry                                time.Time
 	Reason                                             string
 }
+
+func (c CatalogSource) IsMarket() bool {
+	return !c.Local && c.RepoID == MarketRepository && c.OwnerID == MarketOwner && c.UUID == MarketCatalog
+}
+
 type CatalogPackage struct {
 	ID                  string
 	Definition, Display []byte
@@ -83,8 +94,8 @@ func (s *Store) CatalogSource(ctx context.Context, ids ...int64) (CatalogSource,
 	}
 	return scanCatalog(s.db.QueryRowContext(ctx, sqlCatalogOnly))
 }
-func (s *Store) NextCatalog(ctx context.Context, now time.Time) (CatalogSource, error) {
-	return scanCatalog(s.db.QueryRowContext(ctx, sqlNextCatalog, timestamp(now), timestamp(now)))
+func (s *Store) NextCatalog(ctx context.Context, now time.Time, excludeRepo int64) (CatalogSource, error) {
+	return scanCatalog(s.db.QueryRowContext(ctx, sqlNextCatalog, excludeRepo, timestamp(now), timestamp(now)))
 }
 func (s *Store) CatalogSources(ctx context.Context) ([]CatalogSource, error) {
 	rows, e := s.db.QueryContext(ctx, sqlCatalogList)
@@ -147,12 +158,14 @@ func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []Cat
 				return err
 			}
 		}
-		var count int
-		if err = tx.QueryRowContext(ctx, sqlCatalogCount).Scan(&count); err != nil {
-			return err
-		}
-		if count >= MaxCatalogSources {
-			return ErrCatalogLimit
+		if !c.IsMarket() {
+			var count int
+			if err = tx.QueryRowContext(ctx, sqlCatalogCount, MarketRepository, MarketOwner, MarketCatalog).Scan(&count); err != nil {
+				return err
+			}
+			if count >= MaxCatalogSources {
+				return ErrCatalogLimit
+			}
 		}
 		r, e := tx.ExecContext(ctx, sqlInsertSource, c.Local, c.RepoID, c.OwnerID, c.Name, c.Commit, c.Representation, c.ETag, c.Modified, c.UUID, c.Revision, c.Schema, c.Match, c.Hash, c.Snapshot, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason)
 		if e != nil {
@@ -163,7 +176,7 @@ func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []Cat
 			return err
 		}
 	} else {
-		err = catalogChanged(tx.ExecContext(ctx, sqlUpdateSource, c.Name, c.Commit, c.Representation, c.ETag, c.Modified, c.Revision, c.Schema, c.Match, c.Hash, c.Snapshot, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason, c.ID, c.Generation, c.RepoID, c.OwnerID, c.UUID, c.Revision, c.Revision, c.Hash))
+		err = catalogChanged(tx.ExecContext(ctx, sqlUpdateSource, c.Name, c.Commit, c.Representation, c.ETag, c.Modified, c.Revision, c.Schema, c.Match, c.Hash, c.Snapshot, c.Enabled, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason, c.ID, c.Generation, c.RepoID, c.OwnerID, c.UUID, c.Revision, c.Revision, c.Hash))
 		if err != nil {
 			return err
 		}
@@ -225,4 +238,35 @@ func (s *Store) CatalogItem(ctx context.Context, id int64, key string) (CatalogP
 }
 func (s *Store) VerifyCatalogItem(ctx context.Context, id int64, p CatalogPackage, repo int64) error {
 	return catalogChanged(s.db.ExecContext(ctx, sqlVerifyPackage, repo, id, p.ID, p.Hash))
+}
+
+// Failed official identity checks survive a catalog refresh. Only a new
+// successful upstream check may replace this marker with a repository ID.
+const CatalogIdentityConflict int64 = -1
+
+const sqlMarketIdentity = `SELECT e.repository_id, e.repo, coalesce(r.last_error,'')
+ FROM library_entries e LEFT JOIN refresh_state r ON r.entry_id=e.id AND r.kind=?
+ WHERE e.repository_id>0 AND (e.repo=? OR e.repository_id=?) AND (e.removed_at=? OR r.last_error=?)
+ ORDER BY r.last_success_at DESC, e.id DESC LIMIT 1`
+
+// MarketIdentity returns the most recently confirmed identity for the path or ID.
+func (s *Store) MarketIdentity(ctx context.Context, repo string, id int64, conflict string) (int64, string, string, error) {
+	var current int64
+	var name, problem string
+	err := s.db.QueryRowContext(ctx, sqlMarketIdentity, repositoryKey, repo, id, noTimestamp, conflict).Scan(&current, &name, &problem)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return current, name, problem, err
+}
+
+const sqlResolveRemovedConflict = `UPDATE refresh_state SET last_error=?
+ WHERE kind=? AND last_error=? AND entry_id IN (
+ SELECT id FROM library_entries WHERE repository_id=? AND removed_at<>?)`
+
+// ResolveRemovedConflict follows the officially verified ID across renames.
+// Active entries still require the library's own refresh to reconcile their data.
+func (s *Store) ResolveRemovedConflict(ctx context.Context, id int64, conflict string) error {
+	_, err := s.db.ExecContext(ctx, sqlResolveRemovedConflict, emptyString, repositoryKey, conflict, id, noTimestamp)
+	return err
 }

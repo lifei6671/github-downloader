@@ -51,9 +51,15 @@ var ErrImportCategory = errors.New(errMsgCategoryMissing)
 // ImportBatch rechecks identity and category in the same write transaction.
 // Existing subscriptions are read-only even when a repository has moved.
 func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int64, valid func() bool) (result ImportResult, returnErr error) {
-	return s.ImportSelected(ctx, items, category, valid, nil)
+	return s.importEntries(ctx, items, category, valid, initialReleaseKey)
 }
-func (s *Store) ImportSelected(ctx context.Context, items []StarEntry, category int64, valid func() bool, restore map[int64]bool) (result ImportResult, returnErr error) {
+
+const MarketImport = "market_import"
+
+func (s *Store) ImportMarket(ctx context.Context, item StarEntry) (ImportResult, error) {
+	return s.importEntries(ctx, []StarEntry{item}, unsetID, func() bool { return ctx.Err() == nil }, MarketImport)
+}
+func (s *Store) importEntries(ctx context.Context, items []StarEntry, category int64, valid func() bool, kind string) (result ImportResult, returnErr error) {
 	if len(items) > MaxImportBatch {
 		return result, errors.New(errMsgBatchSize)
 	}
@@ -77,10 +83,10 @@ func (s *Store) ImportSelected(ctx context.Context, items []StarEntry, category 
 		if item.ID <= unsetID {
 			return result, errors.New(errMsgMissingGitHubRepositoryID)
 		}
-		var removed int64
-		err = tx.QueryRowContext(ctx, sqlImportRemovedAt, item.ID).Scan(&removed)
+		var removed, personal int64
+		err = tx.QueryRowContext(ctx, sqlImportPrevious, item.ID).Scan(&removed, &personal)
 		existing := err == nil
-		if existing && (removed == noTimestamp || restore != nil && !restore[item.ID]) {
+		if existing && removed == noTimestamp {
 			batch.Skipped++
 			continue
 		}
@@ -95,31 +101,29 @@ func (s *Store) ImportSelected(ctx context.Context, items []StarEntry, category 
 			batch.Conflicts++
 			continue
 		}
-		// A provisional entry can already have downloads, preferences and a
-		// category. Bind its identity without replacing the user's settings.
-		var provisional int64
-		err = tx.QueryRowContext(ctx, sqlImportEntryID, item.Repo).Scan(&provisional)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return result, err
-		}
-		if provisional > unsetID && !existing {
-			if _, err = tx.ExecContext(ctx, sqlDownloadEntryUpdateLibraryEntries, item.ID, item.Repo, provisional); err != nil {
-				return result, err
-			}
-			batch.Skipped++
-			continue
-		}
 		data, err := json.Marshal(item.Metadata)
 		if err != nil {
 			return result, err
 		}
-		id, err := addRepository(ctx, tx, item.Repo, item.ID, category, data, now, item.Fetched)
+		// A restored bookmark keeps the user's category. Star imports use the explicit destination.
+		destination := category
+		if kind == MarketImport && existing {
+			destination = personal
+		}
+		// The import identifies today's repository, not past downloads at
+		// the same path. Let addRepository match only the numeric ID.
+		id, err := addRepository(ctx, tx, item.Repo, item.ID, destination, data, now, item.Fetched)
 		if err != nil {
 			return result, err
 		}
 		// Keep a staggered fallback for failed anonymous first checks.
-		due := now.Add(initialDelayMinutes*time.Minute + time.Duration((id%secondsPerDay)*scheduleMultiplier%secondsPerDay)*time.Second)
-		if _, err = tx.ExecContext(ctx, sqlSaveRefreshInsertRefreshState, id, initialReleaseKey, timestamp(due), noTimestamp, noTimestamp, noTimestamp, emptyCount, emptyString); err != nil {
+		due, observed := int64(noTimestamp), int64(noTimestamp)
+		if kind == MarketImport {
+			observed = timestamp(now)
+		} else {
+			due = timestamp(now.Add(initialDelayMinutes*time.Minute + time.Duration((id%secondsPerDay)*scheduleMultiplier%secondsPerDay)*time.Second))
+		}
+		if _, err = tx.ExecContext(ctx, sqlSaveRefreshInsertRefreshState, id, kind, due, noTimestamp, observed, noTimestamp, emptyCount, emptyString); err != nil {
 			return result, err
 		}
 		batch.Added++
@@ -143,6 +147,6 @@ const (
 	secondsPerDay           = 86400
 	sqlImportAlreadyAdded   = "SELECT EXISTS(SELECT 1 FROM library_entries WHERE repo=? AND repository_id>0 AND repository_id<>?)"
 	sqlImportCategoryExists = "SELECT EXISTS(SELECT 1 FROM library_categories WHERE id=?)"
-	sqlImportEntryID        = "SELECT id FROM active_library_entries WHERE repo=? AND repository_id=0"
+	sqlImportPrevious       = "SELECT removed_at,category_id FROM library_entries WHERE repository_id=? AND repository_id>0"
 	sqlImportRemovedAt      = "SELECT removed_at FROM library_entries WHERE repository_id=? AND repository_id>0"
 )

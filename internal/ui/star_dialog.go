@@ -49,20 +49,18 @@ func (v *desktopShell) starSourceForm(page string) {
 		if !v.window.Preferences().ReduceMotion {
 			motion = addFormMotion
 		}
-		ui.Row().Style(rowStyle, s.Height(dip36), motion).OnPressOutside(dismiss).Children(func() {
+		ui.Row().Style(rowStyle, s.Height(libraryFormHeight), motion).OnPressOutside(v.outsideLibraryForm(dismiss)).Children(func() {
 			ui.Show(d.mine.Get, func() {
 				ui.Row().Style(flexible, s.Justify(s.End)).Children(func() {
 					ui.Text(func() string { return atSign + a.state.Get().Login }).
 						Style(captionStyle, s.Shrink(flexUnit), s.SingleLine(true)).TooltipTruncated()
 				})
 			}, func() {
+				clearNotice := func() { v.window.CloseToast(keyStarsInvalid) }
+				ui.OnCleanup(clearNotice)
 				ui.TextInput(d.user).Placeholder(v.tr(keyStarsUsername)).OnTextKey(formKeys(d.start, nil)).
-					OnChange(func() { d.message.Set(emptyString) }).Label(v.tr(keyStarsUsername)).
+					OnChange(clearNotice).Label(v.tr(keyStarsUsername)).
 					Style(flexible, s.Height(dip36), bodyStyle).AutoFocus()
-				ui.Show(func() bool { return d.message.Get() == keyStarsInvalid }, func() {
-					ui.Text(v.tr(keyStarsInvalid)).Style(s.Position(s.Absolute), s.Top(dip38), s.Left(dip0), s.Width(s.Fill),
-						s.Height(dip18), captionStyle, s.SingleLine(true), s.TextColor(s.Palette.Danger)).TooltipTruncated()
-				})
 			})
 			ui.Show(func() bool { return a.state.Get().Active }, func() {
 				ui.Checkbox(d.mine, emptyString).Label(v.tr(keyStarsMine)).Style(s.Shrink(dip0), s.Gap(dip6)).Children(func() {

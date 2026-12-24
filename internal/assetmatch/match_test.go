@@ -89,7 +89,8 @@ func TestOpenBox(t *testing.T) {
 	r := sample(testOpenBox, testOpenBoxV01513DockerLinuxArm64TarGz, fixtureOpenBoxPrefix+testAppTarGz, fixtureOpenBoxPrefix+testGeoTarGz, fixtureOpenBoxPrefix+testKernelTarGz, fixtureOpenBoxPrefix+testComponentsJson, fixtureOpenBoxFull, fixtureOpenBoxFull+extSha256, fixtureOpenBoxSetup, fixtureOpenBoxSetup+extSha256, testOpenBoxAndroid01513Apk, testMihomoV11934Openbox30SourceTarGz)
 	rows := expect(t, r, systemLinux, archArm64, fixtureOpenBoxFull)
 	for _, row := range rows {
-		if row.Name != fixtureOpenBoxSetup && row.Name != fixtureOpenBoxFull && row.Program() {
+		wantProgram := row.Name == fixtureOpenBoxSetup || row.Name == fixtureOpenBoxFull || row.Name == testOpenBoxAndroid01513Apk
+		if row.Program() != wantProgram {
 			t.Fatalf(msgUnexpectedProgram, row)
 		}
 	}
@@ -126,6 +127,55 @@ func TestReleaseNotesCannotOverrideKnownPlatform(t *testing.T) {
 	expect(t, r, systemWindows, archArm64, emptyString)
 	r.Body = testWindowsArm64AppSetupExe
 	expect(t, r, systemWindows, archArm64, testAppSetupExe)
+}
+
+const (
+	mobileSampleAPK  = "net-sample.apk"
+	mobileDebugAPK   = "sample-debug-arm64-v8a.APK"
+	mobileArmv7APK   = "sample-armeabi-v7a-release.apk"
+	mobileArmv7Alt   = "app_ARMEABI_V7A.apk"
+	mobileX86APK     = "app-x86.apk"
+	mobileX64APK     = "app-X86_64.apk"
+	mobileSet        = "bundle.apks"
+	mobileSplit      = "sample.xapk"
+	mobileBundle     = "sample.aab"
+	mobileIPA        = "sample-arm64.IPA"
+	mobileIOSZip     = "sample-ios.zip"
+	mobileAndroidZip = "sample-android-arm64v8.zip"
+	mobileLinuxAPK   = "sing-box_linux_aarch64.apk"
+	mobileOpenWrtAPK = "sing-box_openwrt_armv7.apk"
+)
+
+func TestMobileReleasePackages(t *testing.T) {
+	for _, tc := range []struct {
+		name, os, arch string
+		kind           Kind
+	}{
+		{mobileSampleAPK, systemAndroid, systemOther, Installer},
+		{mobileDebugAPK, systemAndroid, archArm64, Installer},
+		{mobileArmv7APK, systemAndroid, tokenArmv7, Installer},
+		{mobileArmv7Alt, systemAndroid, tokenArmv7, Installer},
+		{mobileX86APK, systemAndroid, arch386, Installer},
+		{mobileX64APK, systemAndroid, archAmd64, Installer},
+		{mobileSet, systemAndroid, systemOther, Installer},
+		{mobileSplit, systemAndroid, systemOther, Installer},
+		{mobileBundle, systemAndroid, systemOther, Archive},
+		{mobileIPA, systemIos, archArm64, Installer},
+		{mobileIOSZip, systemIos, systemOther, Archive},
+		{mobileAndroidZip, systemAndroid, archArm64, Archive},
+		{mobileLinuxAPK, systemLinux, archArm64, Installer},
+		{mobileOpenWrtAPK, systemOther, tokenArmv7, Installer},
+	} {
+		rows := Rank(sample(testTool, tc.name), systemWindows, archAmd64)
+		m := rows[firstIndex]
+		os, arch, auxiliary := DisplayTarget(m.Asset, emptyString, testTool)
+		if m.System != tc.os || m.Arch != tc.arch || m.Kind != tc.kind || m.Candidate || m.Recommended || os != tc.os || tc.arch != systemOther && arch != tc.arch || auxiliary {
+			t.Error(tc, m, os, arch, auxiliary)
+		}
+	}
+	if m := Rank(sample(testTool, mobileSampleAPK+extSha256), systemWindows, archAmd64)[firstIndex]; m.Kind != Checksum || m.Program() {
+		t.Fatal(m)
+	}
 }
 
 func TestNoIncompleteOrWrongTarget(t *testing.T) {

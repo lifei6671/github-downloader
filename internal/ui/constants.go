@@ -5,7 +5,6 @@ const (
 	codeCanceled         = "canceled"
 	codeConnectionFailed = "connection_failed"
 	codeDeadline         = "deadline"
-	eventAttributePrefix = "on"
 	eventCheckUpdate     = "check_update"
 	eventLoadDiagnostics = "load_diagnostics"
 	eventLoadIcon        = "load_icon"
@@ -227,14 +226,9 @@ const (
 	hexFF977D         = "#ff977d"
 	hexFFCA76         = "#ffca76"
 	hexFFF0CF         = "#fff0cf"
-	hrefAttribute     = "href"
-	iframeElement     = "iframe"
-	imageElement      = "image"
 	libraryCheckEvent = "library-check"
 	monospaceFont     = "monospace" // MyGo prefers Cascadia Mono on Windows.
 	releaseTagPath    = "/releases/tag/"
-	scriptElement     = "script"
-	svgForeignObject  = "foreignObject"
 	textPNGJPEG       = "PNG / JPEG"
 )
 

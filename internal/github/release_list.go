@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ const (
 	minReleasePageSize     = 1
 	MaxPickerPage          = 100
 	nextReleaseLink        = `rel="next"`
+	menuHeadPrefix         = "path-menu/"
 )
 
 type ReleaseListPage struct {
@@ -26,6 +28,8 @@ type ReleaseListPage struct {
 	More               bool
 	ETag, LastModified string
 	FetchedAt          time.Time
+	TrackingUpdated    bool `json:"-"`
+	ConfirmedEmpty     bool `json:"-"` // A complete search traversal found no public releases.
 	links              []string
 	rawCount           int
 	reduced            bool
@@ -38,6 +42,16 @@ func releasePageKey(prefix, owner, repo string, size, page int) string {
 // A nil Items slice indicates a validated 304. An empty 200 response must
 // remain distinguishable even if every release on this page is a draft.
 func (c *Client) readList(ctx context.Context, q Query, a auth.Snapshot, page, size int, etag, modified string) (result ReleaseListPage, err error) {
+	result, err = c.fetchListPage(ctx, q, a, page, size, etag, modified)
+	// Tracking relies on a continuous sequence. Interactive search can
+	// instead let the user explicitly advance past an empty page.
+	if err == nil && result.More && result.rawCount == previewNoRows {
+		return result, ErrSubscriptionPage
+	}
+	return result, err
+}
+
+func (c *Client) fetchListPage(ctx context.Context, q Query, a auth.Snapshot, page, size int, etag, modified string) (result ReleaseListPage, err error) {
 	endpoint := fmt.Sprintf(releasePageURLFormat, q.Owner, q.Repo, size, page)
 	req, err := apiRequest(network.SubscriptionRequest(ctx, q.Owner, q.Repo), endpoint)
 	if err != nil {
@@ -75,9 +89,6 @@ func (c *Client) readList(ctx context.Context, q Query, a auth.Snapshot, page, s
 			result.More = true
 		}
 	}
-	if result.More && len(rows) == previewNoRows {
-		return result, ErrSubscriptionPage
-	}
 	result.Items = make([]Release, previewNoRows, len(rows))
 	for _, r := range rows {
 		if r.Draft {
@@ -107,6 +118,49 @@ func (p *ReleaseListPage) summarize() {
 		p.Items[i].Assets = nil
 		p.Items[i].Body = emptyString
 	}
+}
+
+// Take a copy before summarize drops the body and assets. A reduced page
+// establishes order, but its validators cannot be sent for a standard page.
+func (p ReleaseListPage) trackedHead() Release {
+	r := FirstPublished(p.Items)
+	r.ETag, r.LastModified = emptyString, emptyString
+	if p.Number == previewFirstPage && p.Size == ReleasesPageSize {
+		r.ETag, r.LastModified = p.ETag, p.LastModified
+	}
+	return r
+}
+
+func (c *Client) saveMixed(ctx context.Context, q Query, r Release) error {
+	c.mixedMu.Lock()
+	defer c.mixedMu.Unlock()
+	if previous, ok := c.readRelease(ctx, q, emptyString); ok && previous.FetchedAt.After(r.FetchedAt) {
+		return nil
+	}
+	return c.Store.Put(ctx, releaseKey(q), r)
+}
+
+// Older pickers saved only summaries. The first page proves order, while a
+// matching official tag lookup supplies the missing body and assets.
+func (c *Client) menuDetail(ctx context.Context, q Query, checked time.Time) (Release, bool) {
+	var page ReleaseListPage
+	key := releasePageKey(q.cachePrefix, q.Owner, q.Repo, ReleasesPageSize, previewFirstPage)
+	if !c.loadCache(ctx, key, &page) || page.Number != previewFirstPage || page.Size != ReleasesPageSize || !page.FetchedAt.After(checked) {
+		return Release{}, false
+	}
+	head := page.trackedHead()
+	if head.ID <= previewUnknownID || head.Provider != sourceOfficialAPI || !strings.EqualFold(head.Owner, q.Owner) || !strings.EqualFold(head.Repo, q.Repo) {
+		return Release{}, false
+	}
+	q.Tag, q.includePrereleases = head.Tag, false
+	detail, ok := c.readRelease(ctx, q, emptyString)
+	if !ok || detail.Provider != sourceOfficialAPI || detail.ID != head.ID || detail.Prerelease != head.Prerelease ||
+		!detail.PublishedAt.Equal(head.PublishedAt) || detail.FetchedAt.Before(head.FetchedAt) {
+		return Release{}, false
+	}
+	detail.FetchedAt = page.FetchedAt
+	detail.ETag, detail.LastModified = emptyString, emptyString
+	return detail, true
 }
 
 // trackedRelease retains the full first eligible release. Subsequent pages
@@ -141,16 +195,18 @@ func (c *Client) trackedRelease(ctx context.Context, q Query, a auth.Snapshot) (
 					return Release{}, err
 				}
 			}
+			previous.FetchedAt = list.FetchedAt
 			return previous, nil
 		}
-		selected := FirstPublished(list.Items)
+		if id := c.ConfirmedRepositoryID(ctx, q.Owner, q.Repo); id > unsetID {
+			c.observeReleases(ctx, q.Owner, q.Repo, id, list.Items, page == firstPage && !list.More, list.FetchedAt)
+		}
+		selected := list.trackedHead()
 		list.summarize()
 		list.reduced = size < ReleasesPageSize
 		c.rememberPickerPage(preview, list)
 		if selected.ID > previewUnknownID {
-			selected.ETag, selected.LastModified = emptyString, emptyString
 			if page == previewFirstPage && size == ReleasesPageSize {
-				selected.ETag, selected.LastModified = list.ETag, list.LastModified
 				if c.Store != nil {
 					if err := c.Store.Put(ctx, key, list); err != nil {
 						return Release{}, err
@@ -171,10 +227,65 @@ func (c *Client) trackedRelease(ctx context.Context, q Query, a auth.Snapshot) (
 	return Release{}, errors.New(errMsgInvalidReleaseResponse)
 }
 
-// ListReleases returns summaries only. A tag selection fetches full metadata.
+// ListReleases returns summaries only.
 func (c *Client) ListReleases(ctx context.Context, owner, repo string, page int) ([]Release, error) {
 	list, err := c.MenuReleases(ctx, owner, repo, page, ReleasesPageSize)
 	return list.Items, err
+}
+
+func (c *Client) cachedRepositoryMenu(ctx context.Context, q Query, page, size int) (ReleaseListPage, bool) {
+	key := releasePageKey(q.cachePrefix, q.Owner, q.Repo, size, page)
+	var saved ReleaseListPage
+	if c.Store == nil || !c.loadCache(ctx, key, &saved) || saved.Number != page || saved.Size != size ||
+		!freshPreview(saved.FetchedAt, pickerPageTTL) || !c.PreviewFresh(ctx, q.Owner, q.Repo, saved.FetchedAt) {
+		return ReleaseListPage{}, false
+	}
+	bound, err := c.Store.ReleaseCacheID(ctx, previewPath(q.Owner, q.Repo))
+	if err != nil || bound != unsetID && bound != q.repositoryID {
+		return ReleaseListPage{}, false
+	}
+	for i := range saved.Items {
+		if c.checkRevocation(ctx, q, saved.Items[i]) != nil {
+			return ReleaseListPage{}, false
+		}
+		saved.Items[i].RepositoryID = q.repositoryID
+	}
+	return saved, true
+}
+
+// RepositoryMenuReleases never joins an unverified path preview. Only the
+// first verified page can establish the mixed tracking head.
+func (c *Client) RepositoryMenuReleases(ctx context.Context, owner, repo string, id int64, page, size int) (ReleaseListPage, error) {
+	if id == unsetID {
+		return c.MenuReleases(ctx, owner, repo, page, size)
+	}
+	if id < unsetID || !validRepo(owner, repo) {
+		return ReleaseListPage{}, ErrSubscriptionIdentity
+	}
+	q := repositoryQuery(owner, repo, id, emptyString, true)
+	if saved, ok := c.cachedRepositoryMenu(ctx, q, page, size); ok {
+		return saved, nil
+	}
+	list, err := c.searchSelection(owner, repo, id).readMenu(ctx, page, size)
+	if err != nil {
+		return ReleaseListPage{}, err
+	}
+	if c.Store != nil && list.Number == previewFirstPage {
+		if head := list.trackedHead(); head.ID > unsetID {
+			if err := c.SaveRepositoryRelease(ctx, id, head, emptyString, true); err != nil {
+				return ReleaseListPage{}, err
+			}
+			list.TrackingUpdated = true
+		}
+	}
+	list.summarize()
+	if c.Store != nil {
+		key := releasePageKey(q.cachePrefix, owner, repo, list.Size, list.Number)
+		if err := c.Store.Put(ctx, key, list); err != nil {
+			return ReleaseListPage{}, err
+		}
+	}
+	return list, nil
 }
 
 func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, size int) (ReleaseListPage, error) {
@@ -198,7 +309,9 @@ func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, siz
 		ctx = WithReleaseCheck(ctx)
 	}
 	requestedSize := size
-	q := Query{Owner: owner, Repo: repo}
+	// A path-only picker may supply unbound downloads but must not overwrite
+	// a card's tracking snapshot.
+	q := Query{Owner: owner, Repo: repo, cachePrefix: prefix + menuHeadPrefix, repositoryID: id, includePrereleases: true}
 	for {
 		if cached, ok := c.previewPage(p, page, pickerPageTTL); ok && ctx.Err() == nil && (cached.size == size || page == previewFirstPage && cached.reduced && cached.size < size) {
 			return ReleaseListPage{Items: cached.rows, Number: page, Size: cached.size, More: cached.more, FetchedAt: cached.at}, nil
@@ -228,10 +341,29 @@ func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, siz
 		if err != nil {
 			return ReleaseListPage{}, err
 		}
+		var head Release
 		if list.Items == nil {
 			saved.FetchedAt = list.FetchedAt
 			list = saved
+			if page == previewFirstPage && size == ReleasesPageSize {
+				previous, ok := c.readRelease(ctx, q, emptyString)
+				if ok && previous.ID == FirstPublished(saved.Items).ID && previous.ETag == saved.ETag && previous.LastModified == saved.LastModified {
+					head = previous
+					head.FetchedAt = list.FetchedAt
+				}
+			}
 		} else {
+			if verified := c.ConfirmedRepositoryID(ctx, owner, repo); !publicFallback && verified > unsetID {
+				c.observeReleases(ctx, owner, repo, verified, list.Items, page == firstPage && !list.More, list.FetchedAt)
+			}
+			if page == previewFirstPage {
+				head = list.trackedHead()
+			}
+			if !publicFallback && page <= previewPageLimit {
+				c.mu.Lock()
+				c.picker = pickerDetails{prefix: prefix, page: page, rows: slices.Clone(list.Items)}
+				c.mu.Unlock()
+			}
 			list.summarize()
 			list.reduced = size < requestedSize
 			// Keep anonymous rows out of the account's subscription preview.
@@ -242,6 +374,12 @@ func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, siz
 		if c.Store != nil {
 			if err = c.Store.Put(ctx, key, list); err != nil {
 				return ReleaseListPage{}, err
+			}
+			if head.ID > previewUnknownID {
+				if err = c.saveMixed(ctx, q, head); err != nil {
+					return ReleaseListPage{}, err
+				}
+				list.TrackingUpdated = true
 			}
 		}
 		return list, nil

@@ -371,13 +371,13 @@ func TestStarInlineSource(t *testing.T) {
 		tt.Type(sampleBadName)
 		tt.Key(noModifiers, ui.KeyEnter)
 		capture(sampleInvalid)
-		if !tt.HasText(v.tr(keyStarsInvalid)()) || v.account.dialog.Peek() != nil {
+		if !tt.HasText(v.tr(keyStarsInvalid)()) || !tt.HasText(v.tr(keyDismiss)()) || v.account.dialog.Peek() != nil {
 			t.Fatal(msgInvalidInputShouldStayInTheHeader)
 		}
 		tt.Key(noModifiers, ui.KeyEscape)
 		tt.Frame()
 		tt.Advance(testMilliseconds300 * time.Millisecond)
-		if v.account.source.Peek() != nil || !tt.Focused(label) {
+		if v.account.source.Peek() != nil || !tt.Focused(label) || tt.HasText(v.tr(keyStarsInvalid)()) {
 			t.Fatal(msgEscapeDidNotRestoreFocus, theme, v.account.source.Peek() != nil, tt.Focused(label))
 		}
 		click(t, tt, label)

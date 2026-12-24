@@ -7,6 +7,11 @@ const (
 	sqlEntryByRepositoryID               = `SELECT id FROM library_entries WHERE repository_id=? AND repository_id>0`
 	sqlHasEntrySelectLibraryEntries      = `SELECT EXISTS(SELECT 1 FROM active_library_entries WHERE id=?)`
 	sqlIdentifySelectLibraryEntries      = `SELECT repository_id FROM active_library_entries WHERE id=?`
+	sqlUnconfirmedHistory                = `SELECT EXISTS(
+		SELECT 1 FROM library_entries p JOIN library_entries k ON k.id=?2
+		WHERE p.id=?1 AND p.repository_id=0 AND p.repo=k.repo AND
+		(k.removed_at=-9223372036854775808 OR p.added_at<=k.removed_at)
+	)`
 
 	// A removed repository still matters when a path is reused.
 	sqlLibraryEntries = `SELECT e.id,e.repository_id,e.repo,e.tracking,e.pinned,e.category_id,e.added_at,
@@ -26,7 +31,7 @@ const (
 		SELECT 1 FROM active_library_entries WHERE repository_id=? AND repository_id>0 AND repo=?
 	)`
 	sqlKnownPath = `SELECT EXISTS(
-		SELECT 1 FROM active_library_entries e WHERE e.repo=?
+		SELECT 1 FROM active_library_entries e WHERE e.repo=? AND e.repository_id>0
 		AND NOT EXISTS(SELECT 1 FROM library_entries other
 		               WHERE other.repo=e.repo AND other.repository_id>0 AND other.id<>e.id)
 		AND NOT EXISTS(SELECT 1 FROM refresh_state f
@@ -74,7 +79,8 @@ const (
 	sqlSetTrackingUpdateLibraryEntries = `UPDATE library_entries SET tracking=? WHERE id=? AND removed_at=-9223372036854775808`
 	sqlUnambiguousEntryByName          = `SELECT MIN(id) FROM library_entries e WHERE repo=? AND NOT EXISTS (
 		SELECT 1 FROM refresh_state f WHERE f.entry_id=e.id AND f.kind='repository' AND f.last_error='identity_changed'
-	) HAVING COUNT(*)=1 AND MAX(removed_at)=-9223372036854775808`
+	) HAVING COUNT(*)=1 AND MAX(removed_at)=-9223372036854775808
+	AND (?2=-9223372036854775808 OR MAX(added_at)<=?2)`
 	sqlUnidentifiedEntryByName = `SELECT id FROM library_entries WHERE repo=? AND repository_id=0`
 )
 

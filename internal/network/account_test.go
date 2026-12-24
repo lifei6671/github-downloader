@@ -45,6 +45,20 @@ const (
 	testListOverLimit    = (16 << 20) + 1
 )
 
+func TestAccountRepositoryMovePreservesStatus(t *testing.T) {
+	s := New(nil, true)
+	defer s.Close()
+	p := s.NewAccountTransport()
+	p.transport.RegisterProtocol(httpsScheme, diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+		return budgetResponse(req, http.StatusMovedPermanently), nil
+	}))
+	_, err := p.API(t.Context(), testListAccountID, urlApiGithubCom+pathReposAB, testListCredential)
+	var status *StatusError
+	if !errors.Is(err, ErrAccountEndpoint) || !errors.As(err, &status) || status.Status != http.StatusMovedPermanently {
+		t.Fatal(err)
+	}
+}
+
 func TestAccountReleaseListResponseLimits(t *testing.T) {
 	service := New(nil, true)
 	defer service.Close()

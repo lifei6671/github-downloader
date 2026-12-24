@@ -72,8 +72,10 @@ var (
 // releaseRanking caches lowercase names alongside immutable ranked rows.
 // Search only scans this index, without running the classifier on each key.
 type releaseRanking struct {
-	rows  []assetmatch.Match
-	names []string
+	rows      []assetmatch.Match
+	names     []string
+	targets   platformTargets
+	fileCount int
 }
 
 const largeRelease = 64
@@ -85,7 +87,7 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 	}
 	result := ui.NewSignal[*releaseRanking](nil)
 	sameRelease := func(a, b github.Release) bool {
-		return a.ID == b.ID && a.Owner == b.Owner && a.Repo == b.Repo && a.Tag == b.Tag
+		return a.RepositoryID == b.RepositoryID && a.ID == b.ID && a.Owner == b.Owner && a.Repo == b.Repo && a.Tag == b.Tag
 	}
 	ui.WatchFunc(func() request { return request{release(), v.language.Get()} }, func(next, prev request) {
 		r := next.r
@@ -98,10 +100,19 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 		rank := func() *releaseRanking {
 			rows := assetmatch.RankForLanguage(r, runtime.GOOS, runtime.GOARCH, next.lang)
 			names := make([]string, len(rows))
+			index := &releaseRanking{rows: rows, names: names, targets: make(platformTargets)}
 			for i, row := range rows {
 				names[i] = strings.ToLower(row.Name)
+				switch row.Kind {
+				case assetmatch.Source, assetmatch.Checksum, assetmatch.Signature, assetmatch.Metadata:
+					continue
+				}
+				index.fileCount++
+				if row.Program() || row.System != systemOther || row.Arch != systemOther {
+					index.targets.add(prefixRelease+row.System, prefixRelease+row.Arch)
+				}
 			}
-			return &releaseRanking{rows, names}
+			return index
 		}
 		apply := func(index *releaseRanking) {
 			// Preserve a manual choice on refresh if it is still available.
@@ -138,29 +149,100 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 	return result
 }
 
-type assetSuggestion struct {
-	available func() bool
-	open      func(github.Asset)
+func (v *desktopShell) filterTabs(selection *ui.Signal[string], size tabMetrics, keys ...string) ui.Element {
+	return ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(
+		s.Gap(size.gap), s.Padding(size.gap), s.Height(size.height+dip2*size.gap),
+		s.Radius(size.radius+size.gap), recessed, s.Shrink(dip0),
+	).Children(func() { v.tabStrip(keys, selection, size) })
 }
 
-func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMetrics) {
-	tabs := func(selection *ui.Signal[string], keys ...string) {
-		ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(
-			s.Gap(size.gap), s.Padding(size.gap), s.Height(size.height+dip2*size.gap),
-			s.Radius(size.radius+size.gap), recessed, s.Shrink(dip0),
-		).Children(func() { v.tabStrip(keys, selection, size) })
+// Index architectures by system and keep their union for the all-systems tab.
+type platformTargets map[string]map[string]bool
+
+func (t platformTargets) add(system, arch string) {
+	for _, key := range []string{keyReleasePlatform, system} {
+		if t[key] == nil {
+			t[key] = make(map[string]bool)
+		}
+		t[key][arch] = true
 	}
-	ui.Row().Style(s.Gap(dip10), s.Shrink(dip0)).Children(func() {
-		tabs(system, keyReleasePlatform, keyReleaseWindows, keyReleaseDarwin, keyReleaseLinux, keyReleaseOther)
-		tabs(arch, keyReleaseArch, keyReleaseAmd64, keyReleaseArm64, keyReleaseOther)
+}
+
+func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMetrics, targets func() platformTargets) {
+	if size.inset == nil {
+		size.inset = func() float32 {
+			if v.appGridWidth() < dip880 {
+				return dip4
+			}
+			return dip8
+		}
+	}
+	group := func(field *ui.Signal[string], metrics tabMetrics, all string, options ...string) {
+		if targets == nil {
+			v.filterTabs(field, metrics, append([]string{all}, options...)...)
+			return
+		}
+		keys := ui.NewMemoFunc(func() []string {
+			available := targets()
+			if available == nil {
+				return nil // Ranking is still in flight. Keep the current selection.
+			}
+			var out []string
+			for _, key := range options {
+				if field == system && available[key] != nil || field == arch && available[system.Get()][key] {
+					out = append(out, key)
+				}
+			}
+			if len(out) <= singleItem {
+				return []string{all}
+			}
+			return append([]string{all}, out...)
+		}, slices.Equal[[]string])
+		ui.Watch(func() bool {
+			values := keys.Get()
+			return values != nil && !slices.Contains(values, field.Get())
+		}, func(invalid, _ bool) {
+			if invalid {
+				field.Set(all)
+			}
+		})
+		ui.Dynamic(func() {
+			if values := keys.Get(); len(values) > singleItem {
+				v.filterTabs(field, metrics, values...)
+			}
+		})
+	}
+	ui.Row().Style(s.Gap(dip10), s.Shrink(dip0), s.MaxWidth(s.Fill), s.Wrap(true)).Children(func() {
+		group(system, size, keyReleasePlatform, keyReleaseWindows, keyReleaseDarwin, keyReleaseLinux, keyReleaseAndroid, keyReleaseIOS, keyReleaseOther)
+		size.label = func(key string) string { return v.tr(architectureLabelKey(system.Get(), key))() }
+		group(arch, size, keyReleaseArch, keyReleaseAmd64, keyReleaseArm64, keyReleaseX86, keyReleaseArmv7, keyReleaseOther)
 	})
 }
 
-func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string], suggest assetSuggestion) {
-	showHeading := activeTab == nil
-	canSuggest := ui.NewMemo(suggest.available)
+// Keep the selected CPU stable when switching between desktop and Android labels.
+func architectureLabelKey(system, key string) string {
+	if system == keyReleaseAndroid {
+		switch key {
+		case keyReleaseAmd64:
+			return keyAndroidX64
+		case keyReleaseArm64:
+			return keyAndroidArm64
+		case keyReleaseArmv7:
+			return keyAndroidArmv7
+		}
+	}
+	return key
+}
+
+func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string]) {
 	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
 	ranking := v.rankAssets(release, system, arch)
+	// Don't limit phone builds to the desktop's CPU even if an emulator build exists.
+	ui.Watch(system.Get, func(key, previous string) {
+		if key == keyReleaseAndroid && previous == prefixRelease+runtime.GOOS && arch.Peek() == prefixRelease+runtime.GOARCH {
+			arch.Set(keyReleaseArch)
+		}
+	})
 	sources := ui.NewMemoFunc(func() []assetmatch.Match { return sourceArchives(release()) }, nil)
 	assets := ui.NewMemoFunc(func() []github.Asset {
 		files := append([]github.Asset(nil), release().Assets...)
@@ -169,18 +251,11 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		}
 		return files
 	}, nil)
-	page := pageRelease
-	if !showHeading {
-		page = pageLibrary
-	}
-	status := v.observeAssets(page, release, assets.Get)
+	status := v.observeAssets(v.page.Peek(), release, assets.Get, nil)
 	multi := ui.NewSignal(false)
 	search, searchOpen := ui.NewSignal(emptyString), ui.NewSignal(false)
 	var field *ui.TextInputElement
 	find := func() {
-		if showHeading && !v.resultMatchesInput() {
-			return
-		}
 		if searchOpen.Peek() && field != nil {
 			field.Focus()
 			field.SetTextSelection(firstIndex, len([]rune(search.Peek())))
@@ -188,18 +263,18 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		}
 		searchOpen.Set(true)
 	}
-	if showHeading {
-		v.find[pageRelease] = find
-	} else {
-		ui.Show(func() bool { return activeTab.Get() == keyReleaseAssets }, func() { ui.Shortcut(ui.Cmd, ui.KeyF, find) })
+	hasTools := func() bool {
+		index := ranking.Get()
+		return index != nil && index.fileCount > singleItem
 	}
+	ui.Show(func() bool { return activeTab.Get() == keyReleaseAssets && hasTools() }, func() { ui.Shortcut(ui.Cmd, ui.KeyF, find) })
 	// Keep only unchanged resources from the same release. Asset includes URL,
 	// size, update time and digest, including for web releases without IDs.
 	type releaseKey struct {
 		owner, repo, tag string
-		id               int64
+		id, repositoryID int64
 	}
-	identity := func() releaseKey { r := release(); return releaseKey{r.Owner, r.Repo, r.Tag, r.ID} }
+	identity := func() releaseKey { r := release(); return releaseKey{r.Owner, r.Repo, r.Tag, r.ID, r.RepositoryID} }
 	var previous releaseKey
 	var picks map[github.Asset]*ui.Signal[bool]
 	checked := ui.NewMemoFunc(func() map[github.Asset]*ui.Signal[bool] {
@@ -230,6 +305,16 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			}
 		}
 	}, nil)
+	ui.Watch(ranking.Get, func(index, _ *releaseRanking) {
+		if index != nil && index.fileCount <= singleItem {
+			multi.Set(false)
+			search.Set(emptyString)
+			searchOpen.Set(false)
+			for _, pick := range checked.Get() {
+				pick.Set(false)
+			}
+		}
+	})
 	expanded := make(map[string]*ui.Signal[bool])
 	for _, key := range []string{keyReleaseAliases, keyReleaseComponents, keyReleaseChecks, keyReleaseExtras, keyReleaseSourceGroup, keyReleaseSources} {
 		expanded[key] = ui.NewSignal(false)
@@ -277,11 +362,8 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		return n
 	}
 	var trigger ui.Element
-	ui.Row().Style(rowStyle, s.Padding(dip0, dip10, dip0, dip0), s.Shrink(dip0), s.Wrap(true), s.Justify(s.SpaceBetween)).Children(func() {
+	ui.Row().Hidden(func() bool { return !hasTools() }).Style(rowStyle, s.Padding(dip0, dip10, dip0, dip0), s.Shrink(dip0), s.Wrap(true), s.Justify(s.SpaceBetween)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(dip8)).Children(func() {
-			if showHeading {
-				ui.Text(v.tr(keyReleaseAssets)).Style(headingStyle)
-			}
 			ui.Show(func() bool {
 				return strings.TrimSpace(search.Get()) != emptyString || system.Get() != keyReleasePlatform || arch.Get() != keyReleaseArch
 			}, func() {
@@ -306,7 +388,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 					}
 				}
 				multi.Set(!multi.Peek())
-			}).Disabled(func() bool { return len(assets.Get()) == emptyCount }).Children(func() {
+			}).Children(func() {
 				ui.DynamicOn(multi.Get, func(active bool) {
 					icon := iconCheckboxCircle
 					if active {
@@ -316,9 +398,14 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 				})
 				ui.Text(modeLabel).Style(s.SingleLine(true))
 			})
-			trigger = iconButton(iconSearch, v.tr(keyFindAsset), find).KeyShortcuts(ui.Cmd, ui.KeyF).Disabled(func() bool { return len(assets.Get()) == emptyCount })
+			trigger = iconButton(iconSearch, v.tr(keyFindAsset), find).KeyShortcuts(ui.Cmd, ui.KeyF)
 		})
-		v.platformTabs(system, arch, compactTabs)
+		v.platformTabs(system, arch, compactTabs, func() platformTargets {
+			if index := ranking.Get(); index != nil {
+				return index.targets
+			}
+			return nil
+		})
 	})
 	ui.Show(searchOpen.Get, func() {
 		closeSearch := func() {
@@ -360,7 +447,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 				}
 			}
 			return picked
-		}, checked.Get, func(picked []github.Asset) {
+		}, checked.Get, status, func(picked []github.Asset) {
 			items := make([]downloader.Selection, emptyCount, len(picked))
 			for _, a := range picked {
 				items = append(items, downloader.Selection{Resource: v.releaseResource(release(), a), Name: a.Name})
@@ -379,15 +466,6 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			return v.tr(keyReleaseNoMatches)()
 		})
 	})
-	insets := s.Padding(dip0)
-	if showHeading {
-		// Main release panel: 20 DIP on the left, 10 on the right plus 10 inside the list.
-		insets = s.Dynamic(func() s.Attr {
-			l := v.layout.Get()
-			return l.edgeScroll(l.width-dip40, dip20, dip0)
-		})
-	}
-
 	scroll := ui.NewScrollState()
 
 	type filterKey struct{ system, arch string }
@@ -416,18 +494,6 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			ui.Show(func() bool { return multi.Get() && state().available() }, func() {
 				ui.Checkbox(checked.Get()[row.Asset], emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), row.Name) }).Style(s.Padding(dip8))
 			}, func() {
-				if key != keyReleaseSources && row.ID > unsetID {
-					ui.Show(canSuggest.Get, func() {
-						more := iconButton(iconMore, v.tr(keySubMore), nil)
-						libraryMenu(more.MenuBase(ui.NewSignal(false)), func(m *ui.MenuParts) {
-							menuAction(m, v.tr(keySubSuggest)(), iconAdd).OnClick(func() {
-								if canSuggest.Peek() {
-									suggest.open(row.Asset)
-								}
-							})
-						})
-					})
-				}
 				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, button)
 			})
 		})
@@ -486,10 +552,10 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			} else {
 				drawAsset(e.group, e.row)
 			}
-		}).EstimatedRowHeight(dip68).RowStyle(s.Of(s.Padding(dip0, dip0, dip6, dip0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(pageFill, insets).Hidden(func() bool { return count() == emptyCount })
+		}).EstimatedRowHeight(dip68).RowStyle(s.Of(s.Padding(dip0, dip0, dip6, dip0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(pageFill, s.Padding(dip0)).Hidden(func() bool { return count() == emptyCount })
 		verticalScroll(list.TrackScroll(scroll))
 	}, func() {
-		list := scrollView().Hidden(func() bool { return count() == emptyCount }).Style(pageFill, insets).TrackScroll(scroll)
+		list := scrollView().Hidden(func() bool { return count() == emptyCount }).Style(pageFill, s.Padding(dip0)).TrackScroll(scroll)
 		list.Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(dip6)).Children(func() {
 				for _, key := range keys {
@@ -524,6 +590,10 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func()
 		icon = iconCodeSSlash
 	case row.Kind == assetmatch.Checksum || row.Kind == assetmatch.Signature:
 		icon = iconShieldCheck
+	case prefixRelease+row.System == keyReleaseAndroid:
+		icon = iconAndroid
+	case prefixRelease+row.System == keyReleaseIOS:
+		icon = iconApple
 	case row.CLI || row.System == systemLinux:
 		icon = iconTerminal
 	}
@@ -557,10 +627,11 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func()
 					if row.Size >= emptyBytes {
 						parts = append(parts, size(row.Size))
 					}
-					for _, k := range []string{row.System, row.Arch} {
-						if k != emptyString && k != systemOther {
-							parts = append(parts, v.tr(prefixRelease+k)())
-						}
+					if row.System != emptyString && row.System != systemOther {
+						parts = append(parts, v.tr(prefixRelease+row.System)())
+					}
+					if row.Arch != emptyString && row.Arch != systemOther {
+						parts = append(parts, v.tr(architectureLabelKey(prefixRelease+row.System, prefixRelease+row.Arch))())
 					}
 					if row.Locale != emptyString {
 						parts = append(parts, row.Locale)

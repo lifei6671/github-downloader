@@ -14,7 +14,7 @@ import (
 
 // Only explicit generation reads official pages. Manual edits reuse the
 // immutable verified snapshot for this release.
-func (v *desktopShell) prepareRules(ctx context.Context, e *subEditor, source func() github.Release, one *github.Asset) {
+func (v *desktopShell) prepareRules(ctx context.Context, e *subEditor, source func() github.Release) {
 	if e.busy.Peek() {
 		return
 	}
@@ -23,15 +23,6 @@ func (v *desktopShell) prepareRules(ctx context.Context, e *subEditor, source fu
 	e.message.Set(keySubInferReview)
 	v.work(func() {
 		full, err := v.app.RuleRelease(ctx, cfg, original)
-		var plans []assetmatch.RuleSet
-		if err == nil && one != nil {
-			for _, a := range full.Assets {
-				if a.Name == one.Name && (one.ID <= unsetID || one.ID == a.ID) {
-					plans = assetmatch.InferRules(full, []github.Asset{a}, nil)
-					break
-				}
-			}
-		}
 		v.post(func() {
 			if ctx.Err() != nil {
 				return
@@ -42,16 +33,12 @@ func (v *desktopShell) prepareRules(ctx context.Context, e *subEditor, source fu
 				v.report(err)
 				return
 			}
-			if now := source(); now.Tag != original.Tag || now.ID != original.ID || len(full.Assets) == emptyCount || one != nil && len(plans) == emptyCount {
+			if now := source(); now.Tag != original.Tag || now.ID != original.ID || len(full.Assets) == emptyCount {
 				e.message.Set(keySubInferSelection)
 				return
 			}
 			e.message.Set(emptyString)
 			e.verified.Set(&full)
-			if len(plans) > emptyCount && plans[firstIndex].Diagnostic == emptyString {
-				e.addSelection(full, plans[ruleFirstIndex].Rules)
-				return
-			}
 			e.generate.Set(true)
 		})
 	})

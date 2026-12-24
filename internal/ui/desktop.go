@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/downloader"
@@ -21,13 +22,17 @@ import (
 )
 
 func restoreWorkspace(p app.Preferences, categories []store.Category) app.Workspace {
-	w := app.Workspace{Page: pageOverview, Order: keyByAdded, Category: allCategories}
+	w := app.Workspace{Page: pageLibrary, Order: keyByAdded, Category: allCategories}
 	if !p.RestoreWorkspace {
 		return w
 	}
 	saved := p.Workspace
 	switch saved.Page {
-	case pageLibrary, pageDownloads, pageOverview, pageSettings, pageDiagnostics, pageRelease:
+	case pageMarket:
+		if p.Recommendations {
+			w.Page = pageMarket
+		}
+	case pageLibrary, pageDownloads, pageSettings, pageDiagnostics, pageRelease:
 		w.Page = saved.Page
 	}
 	switch saved.Order {
@@ -54,8 +59,8 @@ func Run(a *app.App) error {
 	var workers sync.WaitGroup
 	var win *mygo.Window
 	controls := &windowControls{}
-	mygo.Updater.SetHTTPClient(a.UpdateClient())
-	defer mygo.Updater.SetHTTPClient(nil)
+	updater.SetHTTPClient(a.UpdateClient())
+	defer updater.SetHTTPClient(nil)
 	mygo.App.SetLanguages(languageChinese, languageEnglish)
 	// A second launch can arrive before the first frame is ready to focus.
 	ready, showOnReady := false, false
@@ -237,55 +242,15 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		})
 	}
 	startTask := func(id string) { launch(id, false) }
-	var downloadBatch func([]downloader.Selection)
-	enqueue := func(items []downloader.Selection, origin uint64) {
-		v.work(func() {
-			dir, err := downloadDirectory(a.Preferences().Directory)
-			if err != nil {
-				report(err)
-				return
-			}
-			a.Network.MaintainDNS(time.Now())
-			result, err := a.Downloads.EnqueueBatch(ctx, dir, items)
-			added := result.Added
-			post(func() {
-				v.refreshTasks(false)
-				if len(added) > emptyCount || err == nil {
-					if v.navigation == origin {
-						v.showDownloads()
-					} else if len(added) > emptyCount && err == nil && result.Skipped == emptyCount {
-						v.window.AddToast(ui.Toast{Title: fmt.Sprintf(v.tr(keyAddedTasks)(), len(added)), Action: v.tr(keyViewTask)(), OnAction: v.showDownloads})
-					}
-				}
-				for _, task := range added {
-					startTask(task.ID)
-				}
-				if len(items) > singleItem && (err != nil || result.Skipped > emptyCount) {
-					toast := ui.Toast{ID: keyQueueReport, Title: fmt.Sprintf(v.tr(keyQueueReport)(), len(added), result.Skipped, len(result.Failed)), Timeout: desktopSeconds10 * time.Second}
-					if err != nil {
-						toast.Title += lineBreak + errorText(language.Get(), err, false)
-						toast.Type = fieldError
-						toast.Action = v.tr(keyRetryFailedItems)()
-						toast.OnAction = func() { downloadBatch(result.Failed) }
-					}
-					v.window.AddToast(toast)
-				} else if err != nil {
-					v.alert(errorText(language.Get(), err, false))
-				} else if len(added) < len(items) {
-					v.notice(keyAlreadyQueued)
-				}
-			})
-		})
-	}
-	downloadBatch = func(items []downloader.Selection) { enqueue(items, v.navigation) }
+	downloadBatch := func(items []downloader.Selection) { v.enqueueDownloads(items, v.navigation) }
 	download := func(resource downloader.Resource, name string) {
 		downloadBatch([]downloader.Selection{{Resource: resource, Name: name}})
 	}
-	query := func(force bool) {
+	query := func(text string, force bool) {
 		if !v.beginQuery() {
 			return
 		}
-		text := input.Peek()
+		original := input.Peek()
 		origin := v.navigation
 		v.work(func() {
 			q, err := github.Parse(text)
@@ -304,7 +269,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 						report(err)
 						return
 					}
-					enqueue([]downloader.Selection{{Resource: downloader.Resource{URL: q.AssetURL, Size: unknownSize}, Name: path.Base(assetURL.Path)}}, origin)
+					v.enqueueDownloads([]downloader.Selection{{Resource: downloader.Resource{URL: q.AssetURL, Size: unknownSize}, Name: path.Base(assetURL.Path)}}, origin)
 				})
 				return
 			}
@@ -318,12 +283,16 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 					if q.Tag != emptyString {
 						target += atSign + q.Tag
 					}
-					v.alert(fmt.Sprintf(v.tr(keyQueryFailedFor)(), target, errorText(language.Get(), err, false)))
+					message := v.projectQuotaMessage(false, err)
+					if message == emptyString {
+						message = errorText(language.Get(), err, false)
+					}
+					v.alert(fmt.Sprintf(v.tr(keyQueryFailedFor)(), target, message))
 				})
 				return
 			}
 			post(func() {
-				v.publishRelease(text, r)
+				v.acceptQuery(original, text, r)
 				v.querying.Set(false)
 				hosts.Set(a.Hosts.Snapshot())
 			})
@@ -349,7 +318,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 	v = desktopShell{controls: controls, app: a, ctx: ctx, win: win, post: post, background: background, report: report, prefs: prefs,
 		workspace: workspace, language: language, page: page, input: input, busy: busy, status: status,
 		release: release, tasks: tasks, light: light, dark: dark,
-		query: func() { query(false) }, requery: func() { query(true) }, download: download, refresh: refresh, resume: startTask,
+		query: func(text string) { query(text, false) }, requery: func() { query(input.Peek(), true) }, download: download, refresh: refresh, resume: startTask,
 		downloadBatch: downloadBatch, restartDownload: func(id string) { launch(id, true) },
 		clock: clock, hosts: hosts, observations: observations, checks: checks, checking: checking, mapping: mapping, proxy: ui.NewSignal(proxy), proxyUnavailable: ui.NewSignal(unavailable), check: v.runChecks,
 
@@ -428,3 +397,39 @@ const (
 	desktopSeconds10 = 10
 	singleWorker     = 1
 )
+
+func (v *desktopShell) enqueueDownloads(items []downloader.Selection, origin uint64) {
+	v.work(func() {
+		dir, err := downloadDirectory(v.app.Preferences().Directory)
+		if err != nil {
+			v.report(err)
+			return
+		}
+		v.app.Network.MaintainDNS(time.Now())
+		result, err := v.app.Downloads.EnqueueBatch(v.ctx, dir, items)
+		added := result.Added
+		v.post(func() {
+			v.refreshTasks(false)
+			if v.navigation != origin && len(added) > emptyCount && err == nil && result.Skipped == emptyCount {
+				v.window.AddToast(ui.Toast{Title: fmt.Sprintf(v.tr(keyAddedTasks)(), len(added)), Action: v.tr(keyViewTask)(), OnAction: v.showDownloads})
+			}
+			for _, task := range added {
+				v.resume(task.ID)
+			}
+			if len(items) > singleItem && (err != nil || result.Skipped > emptyCount) {
+				toast := ui.Toast{ID: keyQueueReport, Title: fmt.Sprintf(v.tr(keyQueueReport)(), len(added), result.Skipped, len(result.Failed)), Timeout: desktopSeconds10 * time.Second}
+				if err != nil {
+					toast.Title += lineBreak + errorText(v.language.Get(), err, false)
+					toast.Type = fieldError
+					toast.Action = v.tr(keyRetryFailedItems)()
+					toast.OnAction = func() { v.downloadBatch(result.Failed) }
+				}
+				v.window.AddToast(toast)
+			} else if err != nil {
+				v.alert(errorText(v.language.Get(), err, false))
+			} else if len(added) < len(items) {
+				v.notice(keyAlreadyQueued)
+			}
+		})
+	})
+}

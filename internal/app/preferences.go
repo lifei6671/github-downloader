@@ -20,6 +20,7 @@ type Workspace struct {
 
 type Preferences struct {
 	PauseSubscriptions         bool
+	Recommendations            bool
 	RestoreWorkspace           bool
 	Workspace                  Workspace
 	Theme, Language, Directory string
@@ -33,7 +34,7 @@ type Preferences struct {
 }
 
 func Defaults() Preferences {
-	return Preferences{Theme: themeSystem, Language: languageChinese, Mapping: true, RefreshMinutes: DefaultRefreshMinutes, MaxActive: DefaultMaxActive, Library: library.Schedule{Auto: true, CheckHours: DefaultCheckHours, MetadataDays: DefaultMetadataDays}, Relays: network.DefaultRelays(), AssetOrder: network.DefaultAssetOrder()}
+	return Preferences{Recommendations: true, Theme: themeSystem, Language: languageChinese, Mapping: true, RefreshMinutes: DefaultRefreshMinutes, MaxActive: DefaultMaxActive, Library: library.Schedule{Auto: true, CheckHours: DefaultCheckHours, MetadataDays: DefaultMetadataDays}, Relays: network.DefaultRelays(), AssetOrder: network.DefaultAssetOrder()}
 }
 func (p Preferences) valid() bool {
 	if !p.AssetOrder.Valid() {
@@ -53,9 +54,10 @@ func (p Preferences) valid() bool {
 }
 
 type preferences struct {
-	mu       sync.RWMutex
-	value    storedPreferences
-	baseline bool
+	mu           sync.RWMutex
+	value        storedPreferences
+	baseline     bool
+	marketChecks map[context.Context]context.CancelCauseFunc
 }
 
 // Keep the channel boundary in the same write as the preference. UI drafts
@@ -117,16 +119,28 @@ func (a *App) Save(ctx context.Context, p Preferences) error {
 		return errors.New(errMsgInvalidPreferences)
 	}
 	a.prefs.mu.Lock()
-	defer a.prefs.mu.Unlock()
 	p.Relays = slices.Clone(p.Relays)
+	stopMarket := a.prefs.value.Recommendations && !p.Recommendations
 	saved := storedPreferences{Preferences: p, PreviewEnabledAt: a.prefs.value.PreviewEnabledAt}
 	if p.Library.IncludePrereleases && !a.prefs.value.Library.IncludePrereleases {
 		saved.PreviewEnabledAt = time.Now().UTC()
 	}
-	if err := a.Store.Put(ctx, preferencesKey, saved); err != nil {
+	err := a.Store.Put(ctx, preferencesKey, saved)
+	if err == nil {
+		a.apply(saved)
+		if stopMarket {
+			for _, cancel := range a.prefs.marketChecks {
+				cancel(ErrMarketDisabled)
+			}
+		}
+	}
+	a.prefs.mu.Unlock()
+	if err != nil {
 		return err
 	}
-	a.apply(saved)
+	if stopMarket {
+		a.stopMarketRefresh()
+	}
 	return nil
 }
 
@@ -174,7 +188,7 @@ func (a *App) RunMaintenance(ctx context.Context, report func(error), runner Sub
 			return
 		}
 		wg.Go(func() {
-			if err := a.RefreshCatalog(ctx, false); err != nil && !errors.Is(err, context.Canceled) {
+			if err := a.refreshMarket(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				report(err)
 			}
 		})

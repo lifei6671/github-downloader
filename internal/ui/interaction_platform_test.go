@@ -181,21 +181,21 @@ func TestSettingsTabCycle(t *testing.T) {
 		v.openSettings(tab)
 		tt.Frame()
 		tt.Advance(time.Second)
-		focus := func() uint64 {
-			a := tt.Access()
-			for _, n := range a.Nodes {
-				if n.ID == a.Focus {
-					if n.Label == emptyString {
-						t.Fatalf(msgSUnnamedV, tab, n.ID)
+		// The settings page has a stable reading order throughout the cycle.
+		focus := func() int {
+			for index, n := range tt.AccessAll() {
+				if n.Focused {
+					if n.Name == emptyString {
+						t.Fatalf(msgSUnnamedV, tab, index)
 					}
-					return n.ID
+					return index
 				}
 			}
 			t.Fatalf(msgSLostFocus, tab)
 			return sampleCount0
 		}
 		tt.Key(noModifiers, ui.KeyTab)
-		seen := map[uint64]bool{}
+		seen := map[int]bool{}
 		for range testDIP100 {
 			id := focus()
 			if seen[id] {
@@ -212,9 +212,9 @@ func TestSettingsTabCycle(t *testing.T) {
 		t.Log(tab, len(seen))
 		// Each group contributes a single stop, on its selected item.
 		var stops []string
-		for _, n := range tt.Access().Nodes {
-			if seen[n.ID] && n.Role == ui.RoleTab {
-				stops = append(stops, n.Label)
+		for index, n := range tt.AccessAll() {
+			if seen[index] && n.Role == ui.RoleTab {
+				stops = append(stops, n.Name)
 			}
 		}
 		if len(stops) != wantCount2 || stops[firstIndex] != v.tr(pageSettings)() || stops[secondIndex] != v.tr(tab)() {
@@ -232,8 +232,11 @@ func TestCardMenuAtWindowEdges(t *testing.T) {
 	tt := ui.NewTester(func() {
 		v.window = ui.Current()
 		v.language = ui.NewSignal(languageChinese)
+		v.page = ui.NewSignal(pageLibrary)
+		v.prefs = ui.NewSignalFunc(app.Defaults(), nil)
 		a := &v.categories
 		a.v = v
+		a.submitting = ui.NewSignal(false)
 		a.organizing = ui.NewSignal(false)
 		a.sortBy = ui.NewSignal(keyByAdded)
 		a.list = ui.NewSignalFunc([]store.Category{{ID: sampleID1, Name: long}, {ID: sampleID2, Name: iconTools}}, nil)
@@ -272,10 +275,10 @@ func TestCardMenuAtWindowEdges(t *testing.T) {
 					t.Fatal(msgGap, scale, pt, i)
 				}
 			}
-			for _, n := range tt.Access().Nodes {
+			for _, n := range tt.AccessAll() {
 				r := n.Bounds
 				if r.X < testDIP0 || r.Y < testDIP0 || r.X+r.W > testDIP820 || r.Y+r.H > testDIP600 {
-					t.Fatal(n.Label, r)
+					t.Fatal(n.Name, r)
 				}
 			}
 			tt.Key(noModifiers, ui.KeyEscape)
@@ -421,12 +424,10 @@ func TestCheckFocusAndPointer(t *testing.T) {
 		if !ok || next == rect || (next.Y < rect.Y+rect.H && next.Y+next.H > rect.Y) {
 			t.Fatal(msgTooltipOverlapsAdd, rect, next)
 		}
-		tree := tt.Access()
 		next = ui.Rect{}
-		for _, n := range tree.Nodes {
-			if n.ID == tree.Focus {
-				r := n.Bounds
-				next = ui.Rect{X: float32(r.X), Y: float32(r.Y), W: float32(r.W), H: float32(r.H)}
+		for _, n := range tt.AccessAll() {
+			if n.Focused {
+				next = n.Bounds
 			}
 		}
 		// Exclude the tooltip below the button.
@@ -461,10 +462,9 @@ func TestDialogOrderAndEscape(t *testing.T) {
 		tt.Advance(time.Second)
 		cancel := categoryPoint(t, tt, v.tr(keyCancel)())
 		var remove ui.Point
-		for _, n := range tt.Access().Nodes {
-			if n.Label == v.tr(keyDeleteCategory)() && n.Role == ui.RoleButton {
-				r := n.Bounds
-				remove = ui.Point{X: float32(r.X + r.W/testDIP2), Y: float32(r.Y + r.H/testDIP2)}
+		for _, n := range tt.AccessAll() {
+			if n.Name == v.tr(keyDeleteCategory)() && n.Role == ui.RoleButton {
+				remove = n.Bounds.Center()
 			}
 		}
 		if (remove.X < cancel.X) != (runtime.GOOS == systemWindows) || math.Abs(float64(remove.Y-cancel.Y)) > wantCount1 || cancel.Y > testDIP584 || !tt.Focused(v.tr(keyCancel)()) {
@@ -485,12 +485,12 @@ func TestNavigationTabGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Key(noModifiers, ui.KeyRight)
-	if !tt.Focused(v.tr(pageDiagnostics)()) || v.page.Peek() != pageLibrary {
+	if !tt.Focused(v.tr(pageMarket)()) || v.page.Peek() != pageLibrary {
 		t.Fatal(msgArrowShouldMoveFocusWithoutCommitting)
 	}
 	tt.Key(noModifiers, ui.KeyEnter)
 	tt.Frame()
-	if v.page.Peek() != pageDiagnostics || !tt.Checked(v.tr(pageDiagnostics)()) {
+	if v.page.Peek() != pageMarket || !tt.Checked(v.tr(pageMarket)()) {
 		t.Fatal(msgSelectedStateMissing)
 	}
 	tt.Key(noModifiers, ui.KeyTab)
@@ -498,7 +498,7 @@ func TestNavigationTabGroup(t *testing.T) {
 		t.Fatal(msgTabTrappedInsideNavigation)
 	}
 	tt.Key(ui.Shift, ui.KeyTab)
-	if !tt.Focused(v.tr(pageDiagnostics)()) {
+	if !tt.Focused(v.tr(pageMarket)()) {
 		t.Fatal(msgDidNotReturnToCurrentTab)
 	}
 }
@@ -514,8 +514,8 @@ func TestTaskProgressAccessRange(t *testing.T) {
 		v.tasks.Set([]downloader.Task{task})
 		tt.Frame()
 		tt.Frame()
-		for _, n := range tt.Access().Nodes {
-			if n.Role == ui.RoleProgress && n.Label == task.Path {
+		for _, n := range tt.AccessAll() {
+			if n.Role == ui.RoleProgress && n.Name == task.Path {
 				if expected < wantCount0 || n.Min != wantCount0 || n.Max != wantCount100 || n.Now != expected {
 					t.Fatalf(msgSGotRangeGGAtG, state, n.Min, n.Max, n.Now)
 				}

@@ -192,6 +192,9 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 		body = strings.NewReader(form.Encode())
 	} else if token == emptyString {
 		return nil, noHTTPStatus, ErrOAuthTransport
+	} else if endpoint == releaseFilterEndpoint && ctx.Value(graphRequest{}) != nil {
+		method = http.MethodPost
+		body = strings.NewReader(ctx.Value(filterDocument{}).(string))
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
@@ -200,8 +203,11 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	req.GetBody = nil
 	req.Header.Set(headerAccept, string(accept))
 	req.Header.Set(headerUserAgent, userAgent)
-	if method == http.MethodPost {
+	if form != nil {
 		req.Header.Set(headerContentType, formMediaType)
+	} else if method == http.MethodPost {
+		req.Header.Set(headerContentType, string(jsonMediaType))
+		req.Header.Set(headerAuthorization, bearerPrefix+token)
 	} else {
 		req.Header.Set(headerAuthorization, bearerPrefix+token)
 		req.Header.Set(headerAPIVersion, githubAPIVersion)
@@ -247,6 +253,9 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 			return nil, res.StatusCode, ErrOAuthTransport
 		}
 		if int64(len(data)) > limit {
+			if ctx.Value(searchRequest{}) != nil {
+				return nil, res.StatusCode, ErrSearchSize
+			}
 			if ctx.Value(subscriptionRequest{}) != nil && res.StatusCode == http.StatusOK {
 				return nil, res.StatusCode, ErrSubscriptionPageSize
 			}
@@ -254,6 +263,11 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 		}
 	}
 	if res.StatusCode/statusClassDivisor == redirectClass && !(p.registryOnly && res.StatusCode == http.StatusNotModified) {
+		// Keep permanent moves distinguishable without exposing Location or
+		// following it with account credentials.
+		if method == http.MethodGet && (res.StatusCode == http.StatusMovedPermanently || res.StatusCode == http.StatusPermanentRedirect) {
+			return nil, res.StatusCode, errors.Join(ErrAccountEndpoint, &StatusError{Status: res.StatusCode})
+		}
 		return nil, res.StatusCode, ErrAccountEndpoint
 	}
 	if method == http.MethodGet && res.StatusCode == http.StatusOK && res.Header.Get(headerSelectedVersion) != githubAPIVersion {

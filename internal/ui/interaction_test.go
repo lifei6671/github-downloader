@@ -161,7 +161,7 @@ func TestNotesKeepPositionWhenChecked(t *testing.T) {
 func TestAssetNameTogglesSelection(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20, URL: urlGithubComORReleasesDownloadInteraction}}})
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20, URL: urlGithubComORReleasesDownloadInteraction}, {ID: sampleID2, Name: testWindowsX64Exe, Size: sampleBytes20}}})
 	tt.Frame()
 	click(t, tt, v.tr(keyMultiSelect)())
 	name := fmt.Sprintf(v.tr(keySelectAsset)(), testWinX64Zip)
@@ -198,7 +198,7 @@ func TestAppDraftAfterDismiss(t *testing.T) {
 func TestAssetRefreshKeepsSelection(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	cards := sampleCards(cardCount6)
-	cards[firstIndex].Latest = github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20, URL: urlGithubComORReleasesDownloadInteraction}}}
+	cards[firstIndex].Latest = github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20, URL: urlGithubComORReleasesDownloadInteraction}, {ID: sampleID2, Name: testWindowsX64Exe, Size: sampleBytes20}}}
 	v.cards.Set(cards)
 	v.inspecting.Set(appInspection{id: sampleID1, tab: keyReleaseAssets})
 	tt.Frame()
@@ -314,6 +314,7 @@ func TestResultInputMismatch(t *testing.T) {
 	}
 	v.input.Set(urlGithubComJqlangJqIssues)
 	tt.Frame()
+	click(t, tt, v.tr(keyProjectView)())
 	if !tt.HasText(testWinX64Zip) {
 		t.Fatal(msgEquivalentRepositoryNotRestored)
 	}
@@ -322,7 +323,7 @@ func TestResultInputMismatch(t *testing.T) {
 func TestFailedActionsFollowReason(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID2, Name: testWinX64Zip, Size: sampleBytes2}}})
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID2, Name: testWinX64Zip, Size: sampleBytes2}}})
 	task := downloader.Task{ID: testB, State: downloader.StateFailed, Path: testWinX64Zip, Resource: downloader.Resource{AssetID: sampleID2, ReleaseID: sampleID8, Size: sampleBytes2}}
 	for _, page := range []string{pageRelease, pageDownloads} {
 		v.page.Set(page)
@@ -507,7 +508,7 @@ func TestSearchCategory(t *testing.T) {
 func TestFindOnlyVisibleAssets(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	cards := sampleCards(cardCount1)
-	cards[firstIndex].Latest = github.Release{Owner: testO, Repo: testR, Tag: testV2, Body: sampleTestNotes, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20}}}
+	cards[firstIndex].Latest = github.Release{Owner: testO, Repo: testR, Tag: testV2, Body: sampleTestNotes, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20}, {ID: sampleID2, Name: testWindowsX64Exe, Size: sampleBytes20}}}
 	v.cards.Set(cards)
 	v.inspecting.Set(appInspection{id: sampleID1, tab: keyReleaseNotes})
 	tt.Frame()
@@ -533,7 +534,7 @@ func TestFindOnlyVisibleAssets(t *testing.T) {
 func TestAssetFindAndEscape(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20}}})
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV2, Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes20}, {ID: sampleID2, Name: testWindowsX64Exe, Size: sampleBytes20}}})
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
@@ -554,8 +555,8 @@ func TestAssetFindAndEscape(t *testing.T) {
 
 func TestWorkspaceRestoration(t *testing.T) {
 	p := app.Defaults()
-	p.Workspace = app.Workspace{Page: pageLibrary, Order: keyByName, Category: sampleCount18}
-	if w := restoreWorkspace(p, nil); w.Page != pageOverview || w.Category != allCategories || w.Order != keyByAdded {
+	p.Workspace = app.Workspace{Page: pageDownloads, Order: keyByName, Category: sampleCount18}
+	if w := restoreWorkspace(p, nil); w.Page != pageLibrary || w.Category != allCategories || w.Order != keyByAdded {
 		t.Fatal(w)
 	}
 	p.RestoreWorkspace = true
@@ -565,9 +566,13 @@ func TestWorkspaceRestoration(t *testing.T) {
 			t.Fatal(w)
 		}
 	}
+	p.Workspace.Page = pageOverview
+	if w := restoreWorkspace(p, []store.Category{{ID: sampleID18}}); w.Page != pageLibrary || w.Order != keyByCustom || w.Category != sampleID18 {
+		t.Fatal(w)
+	}
 	p.Workspace.Page = pageIPs
 	p.Workspace.Order = sampleObsolete
-	if w := restoreWorkspace(p, nil); w.Page != pageOverview || w.Category != allCategories || w.Order != keyByAdded {
+	if w := restoreWorkspace(p, nil); w.Page != pageLibrary || w.Category != allCategories || w.Order != keyByAdded {
 		t.Fatal(w)
 	}
 }

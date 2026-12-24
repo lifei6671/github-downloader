@@ -104,7 +104,7 @@ func TestOverviewNavigationAndRealActions(t *testing.T) {
 	if v.settingsTab.Peek() != keyAbout {
 		t.Fatal(msgLastCategoryUnreachable)
 	}
-	click(t, tt, wantOverview)
+	click(t, tt, wantMyApps)
 	tt.Frame()
 	click(t, tt, wantSettings)
 	if v.page.Peek() != pageSettings {

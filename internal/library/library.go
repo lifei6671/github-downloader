@@ -27,7 +27,17 @@ type Client interface {
 	RepositoryIfChanged(context.Context, string, string, github.Repository) (github.Repository, error)
 	CheckLatest(context.Context, string, string) (string, error)
 	Latest(context.Context, string, string, bool) (github.Release, error)
-	CachedLatest(context.Context, string, string, bool) (github.Release, bool)
+	CachedTrackedLatest(context.Context, string, string, int64, bool) (github.Release, bool)
+}
+
+// Shared snapshots require both a path and a confirmed public repository.
+// Path-only clients can still supply the library's own tracking snapshots.
+type repositoryReleaseCache interface {
+	ConfirmedRepositoryID(context.Context, string, string) int64
+	CachedRepositoryRelease(context.Context, string, string, int64, string, bool) (github.Release, bool)
+	SaveRepositoryRelease(context.Context, int64, github.Release, string, bool) error
+	InvalidateRepositoryRelease(context.Context, string, string, int64) error
+	PreviewFresh(context.Context, string, string, time.Time) bool
 }
 
 type Library struct {
@@ -324,6 +334,33 @@ func (f Filter) Apply(cards []Card) []Card {
 }
 
 func key(kind string, id int64) string { return fmt.Sprintf(idPathFormat, kind, id) }
+
+// Keep the legacy tracker when it has newer data, without promoting a
+// path-only observation to an identity-bound release.
+func (l *Library) newestRelease(ctx context.Context, owner, name string, id int64, mixed bool, tracked github.Release) github.Release {
+	if cache, ok := l.client.(repositoryReleaseCache); ok && id > unsetID {
+		if r, found := cache.CachedRepositoryRelease(ctx, owner, name, id, emptyString, mixed); found &&
+			(tracked.LegacyOrder || tracked.Tag == emptyString || !r.FetchedAt.Before(tracked.FetchedAt)) {
+			return r
+		}
+	}
+	return tracked
+}
+
+// FreshAddedRelease avoids a duplicate first check after a successful add.
+// Use the stored parent, since id here identifies the entry, not the repo.
+func (l *Library) FreshAddedRelease(ctx context.Context, id int64, policy Schedule) bool {
+	cache, ok := l.client.(repositoryReleaseCache)
+	var parent github.Repository
+	if !ok || l.db.Get(ctx, store.RepositoryMetadataKey(id), &parent) != nil || parent.ID <= unsetID {
+		return false
+	}
+	owner, name, _ := strings.Cut(parent.FullName, slash)
+	tracked, _ := l.client.CachedTrackedLatest(ctx, owner, name, parent.ID, policy.IncludePrereleases)
+	r := l.newestRelease(ctx, owner, name, parent.ID, policy.IncludePrereleases, tracked)
+	return !r.LegacyOrder && r.ID > unsetID && cache.PreviewFresh(ctx, owner, name, r.FetchedAt)
+}
+
 func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 	entries, err := l.db.Library(ctx)
 	if err != nil {
@@ -337,8 +374,13 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 	// identity may consume path-keyed results when entries disagree.
 	confirmed := map[string]store.Entry{}
 	duplicate := map[string]bool{}
+	provisional := map[string]bool{}
 	for _, e := range entries {
 		p := strings.ToLower(e.Repo)
+		if e.RepositoryID == unsetID {
+			provisional[p] = true
+			continue
+		}
 		other, ok := confirmed[p]
 		if ok {
 			duplicate[p] = true
@@ -355,14 +397,18 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 			return nil, err
 		}
 		owner, name, _ := strings.Cut(e.Repo, slash)
-		c.Latest, _ = l.client.CachedLatest(ctx, owner, name, policy.IncludePrereleases)
+		path := strings.ToLower(e.Repo)
+		current, known := confirmed[path]
+		unconfirmed := e.RepositoryID == unsetID && known
+		c.Latest, _ = l.client.CachedTrackedLatest(ctx, owner, name, e.RepositoryID, policy.IncludePrereleases)
 		status := states[e.ID]
 		// Repository confirmation alone does not establish ownership of a
 		// path-keyed release. Wait for a fresh foreground or scheduled fetch.
-		if e.SharedPath && (status[repositoryKind].LastSuccessAt.IsZero() ||
+		if (e.SharedPath || provisional[path] && known) && (status[repositoryKind].LastSuccessAt.IsZero() ||
 			status[kind].LastSuccessAt.IsZero() && c.Latest.FetchedAt.Before(status[repositoryKind].LastSuccessAt)) {
 			c.Latest = github.Release{}
 		}
+		c.Latest = l.newestRelease(ctx, owner, name, e.RepositoryID, policy.IncludePrereleases, c.Latest)
 		c.Checked = c.Latest.FetchedAt
 		if at := status[tagKind].LastSuccessAt; !policy.IncludePrereleases && at.After(c.Checked) {
 			var candidate string
@@ -389,7 +435,8 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 				c.Problem = state.LastError
 			}
 		}
-		if current := confirmed[strings.ToLower(e.Repo)]; status[repositoryKind].LastError == keyIdentityChanged || duplicate[strings.ToLower(e.Repo)] && (current.ID != e.ID || status[repositoryKind].LastSuccessAt.IsZero()) {
+		if status[repositoryKind].LastError == keyIdentityChanged || unconfirmed ||
+			duplicate[path] && (current.ID != e.ID || status[repositoryKind].LastSuccessAt.IsZero()) {
 			c.Latest = github.Release{}
 			c.Problem = keyIdentityChanged
 			c.Candidate = emptyString
@@ -411,7 +458,13 @@ var ErrAlreadyAdded = errors.New(errMsgAlreadyInLibrary)
 // Add requires a confirmed public GitHub identity, even for a repository
 // without a stable release. A later download attaches to that same entry.
 func (l *Library) Add(ctx context.Context, q github.Query, categoryID int64) (int64, error) {
-	found, err := l.db.HasRepository(ctx, q.Owner+slash+q.Repo, unsetID)
+	return l.AddVerified(ctx, q, categoryID, unsetID)
+}
+
+// AddVerified rejects a recycled path before changing an existing entry or
+// creating one. The ordinary add form has no prior identity to compare.
+func (l *Library) AddVerified(ctx context.Context, q github.Query, categoryID, expectedID int64) (int64, error) {
+	found, err := l.db.HasRepository(ctx, q.Owner+slash+q.Repo, expectedID)
 	if err != nil {
 		return unsetID, err
 	}
@@ -421,6 +474,9 @@ func (l *Library) Add(ctx context.Context, q github.Query, categoryID int64) (in
 	r, err := l.client.RepositoryIfChanged(ctx, q.Owner, q.Repo, github.Repository{})
 	if err != nil {
 		return unsetID, err
+	}
+	if expectedID != unsetID && (r.ID != expectedID || !strings.EqualFold(r.FullName, q.Owner+slash+q.Repo)) {
+		return unsetID, github.ErrSubscriptionIdentity
 	}
 	found, err = l.db.HasRepository(ctx, r.FullName, r.ID)
 	if err != nil {

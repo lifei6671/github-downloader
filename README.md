@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="resources/icon.png" width="112" height="112" alt="GitHub Downloader">
+  <img src="resources/icon.png" width="112" height="112" alt="GitTrove">
 </p>
 
-<h1 align="center">GitHub Downloader</h1>
+<h1 align="center">GitTrove</h1>
 
 <p align="center">
-  <strong>下载 GitHub 发行版，按分类管理开源项目，跟踪版本更新</strong>
+  <strong>GitHub开源应用精选</strong>
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@
 
 ## 项目介绍
 
-GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应用。粘贴 GitHub 仓库地址，即可查询发行版、阅读更新日志，并按系统和 CPU 架构找到合适的安装包。
+GitTrove 是一款适用于 Windows 和 macOS 的免费开源桌面应用。粘贴 GitHub 仓库地址，即可查询发行版、阅读更新日志，并按系统和 CPU 架构找到合适的安装包。
 
 下载成功后，仓库会自动加入「我的应用」。只想跟踪更新时，点击「添加应用」粘贴仓库链接，或从 GitHub 收藏中挑选项目，直接放进指定分类。
 
@@ -79,7 +79,7 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 
 ### 自动下载与历史版本
 
-在「我的应用」中打开项目详情，切换版本即可查看更新说明和附件。选择一个常用安装包，点击「以后自动下载此类文件」，用最近 4 个版本验证匹配结果，再启用自动下载。
+在「我的应用」中打开项目详情，切换版本即可查看更新说明和附件。进入「自动下载」，点击「从发行附件生成规则」，选择常用安装包。可以用最近 4 个版本验证匹配结果，再启用自动下载。
 
 - **订阅新版本**　可选择「仅最新版本」或「全版本归档」，并设置保存目录、预发布版范围和下载上限。
 - **批量下载历史版本**　选择最近 N 版、指定起始版本、日期范围或全部版本，预览并勾选所需文件后确认下载。此操作不会启用长期订阅。
@@ -101,7 +101,7 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/release-dark.png">
-  <img src="docs/screenshots/release-light.png" width="100%" alt="查询 GitHub Downloader 发行版，筛选 Windows x64 附件并推荐 EXE 安装包">
+  <img src="docs/screenshots/release-light.png" width="100%" alt="查询 GitTrove 发行版，筛选 Windows x64 附件并推荐 EXE 安装包">
 </picture>
 
 ### 下载任务管理
@@ -142,18 +142,18 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 
 **Windows**
 
-运行 EXE 安装程序，或完整解压 ZIP 到可写目录，启动其中的 `GitHub Downloader.exe`。免安装版请保留解压目录内的资源文件。
+运行 EXE 安装程序，或完整解压 ZIP 到可写目录，启动其中的 `GitHub Downloader.exe`。GitTrove 保留旧版文件名，以便原地更新。免安装版请保留解压目录内的资源文件。
 
 **macOS**
 
-打开 DMG，将 GitHub Downloader 拖入「应用程序」文件夹后启动。
+打开 DMG，将 GitTrove 拖入「应用程序」文件夹后启动。应用包文件名沿用 `GitHub Downloader.app`。
 
 <details>
 <summary>macOS 提示无法验证开发者时如何打开？</summary>
 
 当前版本使用临时签名，尚未经过 Apple Developer ID 签名及公证。请先确认安装包来自本项目的官方发行页面，并核对发布的 SHA-256 校验值。
 
-1. 在「应用程序」中尝试打开 GitHub Downloader。
+1. 在「应用程序」中尝试打开 GitTrove。
 2. 前往「系统设置 → 隐私与安全性」。
 3. 找到对应应用的安全提示，点击「仍要打开」，按系统提示操作。
 
@@ -165,18 +165,24 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 
 以下载开源命令行工具 jq 为例：
 
-1. 打开 GitHub Downloader，进入「版本查询」。
-2. 输入 `jqlang/jq` 或粘贴仓库地址 `https://github.com/jqlang/jq`，查询发行版。
-3. 选择所需版本，根据系统和 CPU 架构筛选附件，点击下载。
+1. 打开「应用查询」（App search），输入 `jq`。输入时只在「我的应用」和已开启的应用商城本地目录中查找。
+2. 找到 `jqlang/jq` 后，点击「查看版本」。如果本地没有，按回车或点击「搜索」，从 GitHub 公开仓库中选择。已知仓库地址时也可直接输入 `jqlang/jq` 或粘贴 `https://github.com/jqlang/jq` 查询版本。
+3. 默认查看最新正式版。如果项目只有预发布版，可在版本列表中手动选择。根据系统和 CPU 架构筛选附件，点击下载。
 4. 在「下载任务」中查看进度及校验结果，下载完成后可在「我的应用」中跟踪后续版本。
+
+GitHub 对仓库搜索和版本查询分别计额。达到限额时，应用会提示受影响的操作和可用的重试时间，并保留已有结果。到时请手动重试，应用不会自动重新提交。
 
 如果连接不稳定，先进入「网络诊断」查看具体服务的连接情况，再按需在「应用设置 → IP 地址库」执行本机优选，或在「应用设置 → 网络优化」启用备用下载通道。
 
-默认下载目录为系统下载目录下的 `GitHub Downloader` 子目录，可在设置中修改。
+默认下载目录为系统下载目录下的 `GitTrove` 子目录，可在设置中修改。
 
 ### 使用和分享软件源
 
-开发分支中的 D3 功能从「我的应用 → 软件源」进入。可添加公开 GitHub 源，或使用「导入清单」打开完整的 `catalog.json`。在「切换来源」中切换源或打开编辑器。导入后可以断网查看版本和附件样例。选择多个软件后先核验公开身份和目标分类，再确认收录。下载会重新核验所选官方资源。
+开发分支在「我的应用」后显示「应用商城」，自动加载[官方源](https://github.com/lifei6671/github-downloader-registry)。在「应用设置 → 下载与应用」关闭「开启应用商城」开关可隐藏商城并停止自动加载。点击书签收录或取消收录，点击项目标题、应用图标或详情图标查看详情。图标、仓库信息和版本附件随源同步。下载直接使用快照，手动刷新版本才查询应用仓库。
+
+当前开发版已移除「我的应用」中的「软件源」入口，保留已有订阅和本地数据。以下操作适用于提供该入口的旧版。
+
+可添加公开 GitHub 源，或使用「导入清单」打开完整的 `catalog.json`。在「切换来源」中切换源或打开编辑器。导入后可以断网查看版本和附件样例。选择多个软件后先核验公开身份和目标分类，再确认收录。下载会重新核验所选官方资源。
 
 在编辑器中新增草稿，选择应用库、收藏或公开仓库，进入软件条目后编辑版本和规则，再用真实附件验证。分享给读者时导出完整清单。分享单个软件时先生成独立单包源，再导出。向维护者投稿时选择目标仓库维护目录，只交付生成的单包定义。个人自动维护源可导出整套维护目录。发布步骤由作者在 GitHub 完成，客户端只读核对。详见[分发方案](docs/2026-12-15-package-distribution.md)和[验收记录](docs/2026-12-18-package-distribution-d3-plan.md#records)。
 
@@ -184,7 +190,7 @@ GitHub Downloader 是一款适用于 Windows 和 macOS 的免费开源桌面应�
 
 GitHub 的仓库网页、API 和 Release 附件由不同的服务提供，仓库网页可访问，并不意味着实际文件下载路径也可用。
 
-GitHub Downloader 将网络连接优化与文件下载分开处理：网络层负责地址选择、连接质量检测和故障转移，下载层负责文件传输、断点恢复和完整性校验。
+GitTrove 将网络连接优化与文件下载分开处理：网络层负责地址选择、连接质量检测和故障转移，下载层负责文件传输、断点恢复和完整性校验。
 
 默认的附件下载路径如下：
 
@@ -221,7 +227,7 @@ IP 优选结果与实际下载速度受运营商、地区、线路及目标服�
 <details>
 <summary>会影响浏览器、Git clone 或其他软件的网络连接吗？</summary>
 
-不会接管系统网络。IP 优选和下载通道仅作用于 GitHub Downloader 自身的相关请求，不修改系统 DNS、Hosts、代理设置及证书，也不为其他应用提供全局加速。
+不会接管系统网络。IP 优选和下载通道仅作用于 GitTrove 自身的相关请求，不修改系统 DNS、Hosts、代理设置及证书，也不为其他应用提供全局加速。
 
 </details>
 
@@ -244,7 +250,7 @@ IP 优选结果与实际下载速度受运营商、地区、线路及目标服�
 
 「我的应用」跟踪下载记录和 GitHub 发行版，不扫描电脑上的已安装软件。启用自动下载后，应用只按规则下载文件，安装仍由你手动完成。
 
-GitHub Downloader 自身可在「应用设置 → 关于软件」检查更新。详见[应用更新说明](docs/2026-12-13-software-updates.md)。
+GitTrove 自身可在「应用设置 → 关于软件」检查更新。详见[应用更新说明](docs/2026-12-13-software-updates.md)。
 
 </details>
 
@@ -284,13 +290,13 @@ go test ./...
 Windows x64 桌面版：
 
 ```powershell
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -skip-installer
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -skip-installer
 ```
 
 macOS Universal 桌面版：
 
 ```sh
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -platform darwin/universal -skip-dmg
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -platform darwin/universal -skip-dmg
 ```
 
 完整构建、打包、测试及平台验证说明见[构建与命令行指南](docs/2026-12-13-build-and-cli.md)和[实施与验收记录](docs/2026-12-13-implementation-status.md)。

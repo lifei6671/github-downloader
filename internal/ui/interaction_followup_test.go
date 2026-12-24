@@ -227,21 +227,29 @@ func TestLargeReleaseVirtualSearch(t *testing.T) {
 	stale := r
 	stale.Tag = testV1
 	stale.Assets = r.Assets[:testDIP100]
-	v.release.Set(stale)
+	v.showTestRelease(stale)
 	tt.Frame()
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	if len(jobs) != wantCount2 || tt.HasExactText(r.Assets[firstIndex].Name) {
 		t.Fatal(msgClassificationMustBeDeferred, len(jobs))
 	}
-	click(t, tt, v.tr(keyReleaseLinux)())
+	if tt.HasExactText(v.tr(keyReleasePlatform)()) || tt.HasExactText(v.tr(keyReleaseArch)()) {
+		t.Fatal(tt.Texts())
+	}
 	jobs[secondIndex]()
 	tt.Frame()
-	if tt.HasExactText(r.Assets[firstIndex].Name) || !tt.HasText(v.tr(keyReleaseNoMatches)()) {
+	if tt.HasExactText(v.tr(keyReleasePlatform)()) || tt.HasExactText(v.tr(keyReleaseArch)()) || !tt.HasExactText(r.Assets[firstIndex].Name) {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	jobs[firstIndex]()
+	tt.Frame()
+	if !tt.Focused(v.tr(keyFindAsset)()) {
 		t.Fatal(msgManualFilterOverwrittenWhileRanking)
 	}
-	click(t, tt, v.tr(keyReleaseWindows)())
-	jobs[firstIndex]()
+	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
 	last := r.Assets[testDIP999].Name
 	if tt.HasExactText(last) || !tt.HasExactText(r.Assets[firstIndex].Name) {

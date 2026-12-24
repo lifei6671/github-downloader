@@ -46,14 +46,14 @@ func (v *desktopShell) ruleList(ctx context.Context, e *subEditor, release func(
 			ui.Icon(icons.Must(iconArrowDownS)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(accentText))
 		})
 		libraryMenu(add.MenuBase(ui.NewSignal(false)), func(m *ui.MenuParts) {
-			menuAction(m, v.tr(keySubFromAssets)(), iconFileText).Disabled(len(release().Assets) == emptyCount).OnClick(func() { v.prepareRules(ctx, e, release, nil) })
+			menuAction(m, v.tr(keySubFromAssets)(), iconFileText).Disabled(len(release().Assets) == emptyCount).OnClick(func() { v.prepareRules(ctx, e, release) })
 			menuAction(m, v.tr(keySubManual)(), iconEdit).OnClick(func() { e.add(assetmatch.Rule{Enabled: true}) })
 		})
 	})
 	ui.DynamicOn(func() int { return len(e.fields.Get()) }, func(n int) {
 		if n == firstIndex {
 			ui.Row().Style(rowStyle, s.Wrap(true), s.Background(insetColor), s.Radius(dip12), s.Padding(dip14)).Children(func() {
-				ui.Button(v.tr(keySubFromAssets)).Style(controlStyle, s.TextColor(accentText)).Disabled(func() bool { return e.busy.Get() || len(release().Assets) == emptyCount }).OnClick(func() { v.prepareRules(ctx, e, release, nil) })
+				ui.Button(v.tr(keySubFromAssets)).Style(controlStyle, s.TextColor(accentText)).Disabled(func() bool { return e.busy.Get() || len(release().Assets) == emptyCount }).OnClick(func() { v.prepareRules(ctx, e, release) })
 				ui.Button(v.tr(keySubManual)).Style(controlStyle).Disabled(e.busy.Get).OnClick(func() { e.add(assetmatch.Rule{Enabled: true}) })
 			})
 		}

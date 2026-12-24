@@ -70,16 +70,18 @@ func TestLibraryHeaderModes(t *testing.T) {
 			tt.Resize(width, testDIP800)
 			tt.Frame()
 			tt.Frame()
+			if tt.HasText(v.tr(catTitle)()) {
+				t.Fatal(lang, width, catTitle)
+			}
 			search, systems, cpus, sortBy := box(keySearchApps), box(keyReleasePlatform), box(keyReleaseArch), box(keySortOrder)
 			if systems.H != testDIP32 || systems.H != cpus.H || systems.Y != cpus.Y || systems.X+systems.W >= cpus.X || search.W < testDIP100 {
 				t.Fatal(lang, width, search, systems, cpus)
 			}
 			for _, tab := range []ui.Rect{systems, cpus} {
 				var group ui.Rect
-				for _, node := range tt.Access().Nodes {
+				for _, node := range tt.AccessAll() {
 					if node.Role == ui.RoleTabList {
-						b := node.Bounds
-						r := ui.Rect{X: float32(b.X), Y: float32(b.Y), W: float32(b.W), H: float32(b.H)}
+						r := node.Bounds
 						if r.Contains(tab.Center()) {
 							group = r
 							break
@@ -338,7 +340,7 @@ func TestRightEdgeScrollbarDrag(t *testing.T) {
 						release.Assets[i].Name = fmt.Sprintf(testAssetZip, i)
 						release.Assets[i].URL = fmt.Sprintf(urlGithubComORReleasesDownloadV1AssetZip, i)
 					}
-					v.release.Set(release)
+					v.showTestRelease(release)
 					label = testAsset00Zip
 				case pageDownloads:
 					label = v.tasks.Peek()[firstIndex].Path
@@ -362,8 +364,13 @@ func TestRightEdgeScrollbarDrag(t *testing.T) {
 				if !ok {
 					t.Fatal(label, tt.Texts())
 				}
-				// Press at the last physical pixel, then drag without using the wheel.
-				from := ui.Point{X: w - testDIP1/scale, Y: r.Y + testDIP6}
+				// Drag the last physical pixel of the scroll area, now inside
+				// the version dialog for release assets.
+				right := w
+				if page == pageRelease {
+					right = (w+readingWidth(v.viewport.Peek()))/testDIP2 - dip20 - hairlineWidth
+				}
+				from := ui.Point{X: right - testDIP1/scale, Y: r.Y + testDIP6}
 				tt.MoveTo(from)
 				tt.Frame()
 				tt.Press(from, primaryPointerButton)

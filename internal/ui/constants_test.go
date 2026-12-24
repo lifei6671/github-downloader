@@ -43,7 +43,7 @@ const (
 	wantHistory                     = "历史下载"
 	wantHostsSource                 = "HelloGitHub 数据源"
 	wantHttpsChecks                 = "官方连接检测"
-	wantIpApi                       = "版本查询"
+	wantIpApi                       = "应用查询"
 	wantIpDatabase                  = "IP 地址库"
 	wantIpDatabase2                 = "IP addresses"
 	wantLanguageName                = "简体中文"
@@ -61,7 +61,6 @@ const (
 	wantNewDownload                 = "新建下载"
 	wantNotChecked                  = "未检测"
 	wantOfficialWeb                 = "官方网页"
-	wantOverview                    = "连接概览"
 	wantPaste                       = "粘贴"
 	wantPauseAll                    = "全部暂停"
 	wantPinned                      = "收藏应用"
@@ -417,6 +416,7 @@ const (
 // release_test.go
 const (
 	archAmd64                               = "amd64"
+	arch386                                 = "386"
 	archArm64                               = "arm64"
 	extSha256                               = ".sha256"
 	fixtureReleaseActionsWithFilters        = "<!-- lang:en -->\n\n## Fixes\n\n```sh\ngh release list\n```"

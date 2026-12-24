@@ -83,9 +83,29 @@ func (s *Service) DoIcon(req *http.Request) (*http.Response, error) {
 	return s.do(r, nil)
 }
 
+type apiResource string
+
+const (
+	coreResource   apiResource = "core"
+	searchResource apiResource = "search"
+	graphResource  apiResource = "graphql"
+)
+
+func requestResource(ctx context.Context) apiResource {
+	if ctx.Value(graphRequest{}) != nil {
+		return graphResource
+	}
+	if ctx.Value(searchRequest{}) != nil {
+		return searchResource
+	}
+	return coreResource
+}
+
 type requestBudget struct {
 	mu           sync.Mutex
 	primary      map[int64]Quota
+	search       map[int64]Quota
+	graph        map[int64]Quota
 	reserveUntil time.Time
 	cooldown     map[string]time.Time
 	slots        [requestPriorityCount]chan struct{}
@@ -94,6 +114,17 @@ type requestBudget struct {
 	byHost       map[string]chan struct{}
 	changed      chan struct{}
 	flush        func()
+}
+
+// The caller holds b.mu. A missing map is an unknown allowance.
+func (b *requestBudget) quotas(resource apiResource) map[int64]Quota {
+	if resource == searchResource {
+		return b.search
+	}
+	if resource == graphResource {
+		return b.graph
+	}
+	return b.primary
 }
 
 const (
@@ -150,16 +181,21 @@ func (b *requestBudget) acquireSlots(ctx context.Context, host string, limit cha
 func (b *requestBudget) take(ctx context.Context, host string, now time.Time) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if until := b.cooldown[host]; now.Before(until) {
-		return &budgetError{until}
-	}
+	until := b.cooldown[host]
 	if host == apiHost {
 		id := principal(ctx)
-		q := b.primary[id]
+		resource := requestResource(ctx)
+		q := b.quotas(resource)[id]
+		if q.Remaining == exhaustedQuota && q.Reset.After(until) {
+			until = q.Reset
+		}
+		if now.Before(until) {
+			return &budgetError{until}
+		}
+		if resource == searchResource {
+			return nil
+		}
 		if now.Before(q.Reset) {
-			if q.Remaining == exhaustedQuota {
-				return &budgetError{q.Reset}
-			}
 			reserve := minimumReserve
 			if id != unsetID && q.Limit > exhaustedQuota {
 				reserve = min(q.Limit, max(minimumReserve, (q.Limit+reserveRounding)/reserveDivisor))
@@ -171,6 +207,8 @@ func (b *requestBudget) take(ctx context.Context, host string, now time.Time) er
 		if id != unsetID {
 			return nil
 		}
+	} else if now.Before(until) {
+		return &budgetError{until}
 	}
 	// Reserve remaining REST calls for foreground work only when GitHub
 	// has reported a low balance. Host cooldowns above apply to everyone.
@@ -180,14 +218,21 @@ func (b *requestBudget) take(ctx context.Context, host string, now time.Time) er
 	return nil
 }
 
-func resetTime(h http.Header, now time.Time) time.Time {
+func resetTime(h http.Header, now time.Time, resource apiResource) time.Time {
 	if epoch, err := strconv.ParseInt(h.Get(headerXRateLimitReset), decimalBase, epochBits); err == nil && epoch > now.Unix() {
 		return time.Unix(epoch, noNanoseconds)
+	}
+	if resource == searchResource {
+		return now.Add(time.Minute)
 	}
 	return now.Add(time.Hour)
 }
 
 func limitUntil(res *http.Response, now time.Time) time.Time {
+	return resourceLimitUntil(res, now, apiResource(res.Header.Get(headerXRateLimitResource)))
+}
+
+func resourceLimitUntil(res *http.Response, now time.Time, resource apiResource) time.Time {
 	h := res.Header
 	retry := h.Get(headerRetryAfter)
 	exhausted := h.Get(headerXRateLimitRemaining) == zeroText
@@ -201,7 +246,7 @@ func limitUntil(res *http.Response, now time.Time) time.Time {
 	} else if date, err := http.ParseTime(retry); err == nil {
 		until = date
 	}
-	if unavailable {
+	if unavailable || res.StatusCode == http.StatusForbidden && !exhausted {
 		// Only a future Retry-After establishes a shared service cooldown.
 		if !until.After(now) {
 			return time.Time{}
@@ -209,7 +254,7 @@ func limitUntil(res *http.Response, now time.Time) time.Time {
 		return until
 	}
 	if exhausted {
-		if reset := resetTime(h, now); reset.After(until) {
+		if reset := resetTime(h, now, resource); reset.After(until) {
 			until = reset
 		}
 	}
@@ -224,24 +269,36 @@ func (b *requestBudget) observe(host string, res *http.Response, now time.Time) 
 }
 
 func (b *requestBudget) observeFor(id int64, host string, res *http.Response, now time.Time) {
+	b.observeResource(id, host, coreResource, res, now)
+}
+
+func (b *requestBudget) observeResource(id int64, host string, expected apiResource, res *http.Response, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	until := limitUntil(res, now)
+	until := resourceLimitUntil(res, now, expected)
 	if host == apiHost {
 		resource := res.Header.Get(headerXRateLimitResource)
-		if remaining, err := strconv.Atoi(res.Header.Get(headerXRateLimitRemaining)); err == nil && remaining >= exhaustedQuota && (resource == emptyString || resource == coreResource) {
-			reset := resetTime(res.Header, now)
+		if remaining, err := strconv.Atoi(res.Header.Get(headerXRateLimitRemaining)); err == nil && remaining >= exhaustedQuota && (resource == emptyString || resource == string(expected)) {
+			reset := resetTime(res.Header, now, expected)
 			limit, _ := strconv.Atoi(res.Header.Get(headerXRateLimitLimit))
 			used, _ := strconv.Atoi(res.Header.Get(headerXRateLimitUsed))
-			if b.primary == nil {
-				b.primary = make(map[int64]Quota)
+			quotas := b.quotas(expected)
+			if quotas == nil {
+				quotas = make(map[int64]Quota)
+				if expected == searchResource {
+					b.search = quotas
+				} else if expected == graphResource {
+					b.graph = quotas
+				} else {
+					b.primary = quotas
+				}
 			}
-			if old := b.primary[id]; (id >= unsetID || remaining == exhaustedQuota) && (!old.Reset.After(now) || reset.After(old.Reset) || reset.Equal(old.Reset) && remaining <= old.Remaining) {
-				b.primary[id] = Quota{limit, remaining, used, reset}
+			if old := quotas[id]; (id >= unsetID || remaining == exhaustedQuota) && (!old.Reset.After(now) || reset.After(old.Reset) || reset.Equal(old.Reset) && remaining <= old.Remaining) {
+				quotas[id] = Quota{limit, remaining, used, reset}
 				b.markChanged()
 			}
-			// A primary reset belongs only to this principal. Retry-After
-			// still applies to all users of the service.
+			// A known primary reset belongs only to this principal and resource.
+			// Retry-After still applies to all users of the service.
 			if remaining == exhaustedQuota && (res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests) {
 				service := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: res.Header}
 				until = limitUntil(service, now)
@@ -274,7 +331,7 @@ type budgetTransport struct {
 // A secondary limit may only be identified by the API error message.
 // Inspect a bounded prefix and preserve it for ordinary permission errors.
 func secondaryLimit(res *http.Response) bool {
-	if res.StatusCode != http.StatusForbidden || res.Body == nil || res.Header.Get(headerRetryAfter) != emptyString || res.Header.Get(headerXRateLimitRemaining) == zeroText {
+	if (res.StatusCode != http.StatusForbidden && res.StatusCode != http.StatusTooManyRequests) || res.Body == nil || res.Header.Get(headerRetryAfter) != emptyString {
 		return false
 	}
 	body := res.Body
@@ -303,16 +360,17 @@ func (t budgetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		release()
 		return nil, err
 	}
+	now := time.Now()
+	resource := requestResource(ctx)
+	t.budget.observeResource(principal(ctx), host, resource, res, now)
 	if host == apiHost && secondaryLimit(res) {
 		closeErr := res.Body.Close()
-		until := time.Now().Add(time.Minute)
 		t.budget.mu.Lock()
-		t.budget.deferHost(host, until)
+		t.budget.deferHost(host, now.Add(time.Minute))
 		t.budget.mu.Unlock()
 		release()
-		return nil, errors.Join(&StatusError{Status: res.StatusCode}, &budgetError{until}, closeErr)
+		return nil, errors.Join(&StatusError{Status: res.StatusCode}, t.budget.take(ctx, host, now), closeErr)
 	}
-	t.budget.observeFor(principal(ctx), host, res, time.Now())
 	if res.Body != nil {
 		res.Body = &cancelBody{ReadCloser: res.Body, cancel: sync.OnceFunc(release)}
 	} else {
@@ -324,7 +382,6 @@ func (t budgetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 const (
 	anonymousPrincipal   = 0
 	backgroundSlot       = 1
-	coreResource         = "core"
 	epochBits            = 64
 	errorBodyLimit       = 4096
 	exhaustedQuota       = 0

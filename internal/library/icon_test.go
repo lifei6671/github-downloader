@@ -23,9 +23,13 @@ import (
 )
 
 const (
-	iconBudgetRepo = "jimmgreen/pulse"
-	svgIconRepo    = "Koimsurai/Arke"
-	svgLogoPath    = "crates/app/assets/brand/arke.svg"
+	iconBudgetRepo     = "jimmgreen/pulse"
+	svgIconRepo        = "Koimsurai/Arke"
+	svgLogoPath        = "crates/app/assets/brand/arke.svg"
+	kazumiRepo         = "Predidit/Kazumi"
+	kazumiLogo         = "assets/images/logo/logo_rounded.png"
+	kazumiHeader       = "<div align=center>\n\n<h1>Kazumi</h1>\n\n<img src=\"" + kazumiLogo + "\" width=200></img>"
+	wantIconRetryDelay = 3 * time.Second
 )
 
 func icoFixture(frame []byte, side byte) []byte {
@@ -69,7 +73,7 @@ func iconFixture(t *testing.T, w, h int) []byte {
 }
 
 func TestIconThumbnail(t *testing.T) {
-	for _, data := range [][]byte{[]byte(fixtureIconThumbnail), make([]byte, maxIconBytes+unitStep), iconFixture(t, sampleCount300, sampleCount87), iconFixture(t, sampleCount31, sampleCount31), iconFixture(t, sampleSize2049, sampleCount32), iconFixture(t, sampleCount64, sampleCount64)[:sampleCount36]} {
+	for _, data := range [][]byte{[]byte(fixtureIconThumbnail), make([]byte, MaxIconBytes+unitStep), iconFixture(t, sampleCount300, sampleCount87), iconFixture(t, sampleCount31, sampleCount31), iconFixture(t, sampleSize2049, sampleCount32), iconFixture(t, sampleCount64, sampleCount64)[:sampleCount36]} {
 		if _, err := Thumbnail(data); !errors.Is(err, ErrInvalidIcon) {
 			t.Fatalf(msgUnsupportedImageError, err)
 		}
@@ -256,6 +260,108 @@ func TestVisibleIconResumesAfterBudget(t *testing.T) {
 	})
 }
 
+func TestVisibleIconResumesAfterRequestFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var card Card
+		card.ID, card.Repo, card.Metadata.DefaultBranch = sampleCount1, testOwnerRepo, testDev
+		start := time.Now()
+		calls := emptyCount
+		i := iconsForTest(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			switch calls {
+			case sampleCount1:
+				return nil, io.ErrUnexpectedEOF
+			case sampleCount2:
+				if time.Since(start) != wantIconRetryDelay || r.URL.Path != testOwnerRepoDev+readmeFilename {
+					t.Fatal(msgUnexpectedReadmeRequest, r.URL, time.Since(start))
+				}
+				return iconResponse(http.StatusOK, testReadme, []byte(testLogoAppIconPng)), nil
+			case sampleCount3:
+				return iconResponse(http.StatusOK, testFirst, iconFixture(t, sampleCount64, sampleCount64)), nil
+			default:
+				t.Fatal(msgUnexpectedRequest, calls)
+				return nil, nil
+			}
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := i.RefreshVisible(ctx, card, nil); !errors.Is(err, context.DeadlineExceeded) || calls != wantCount1 {
+			t.Fatal(msgHiddenCardKeptWorking, calls, err)
+		}
+		data, err := i.RefreshVisible(t.Context(), card, nil)
+		if err != nil || len(data) == emptyCount || calls != wantCount3 {
+			t.Fatal(msgMissingLogo, calls, err)
+		}
+	})
+}
+
+func TestVisibleIconRetriesTimedOutImageWithoutRepeatingReadme(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var card Card
+		card.ID, card.Repo, card.Metadata.DefaultBranch = sampleCount1, kazumiRepo, testMain
+		calls := emptyCount
+		var failed time.Time
+		i := iconsForTest(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			switch calls {
+			case sampleCount1:
+				if r.URL.Path != slash+kazumiRepo+testMainReadmeMd {
+					t.Fatal(msgUnexpectedReadmeRequest, r.URL)
+				}
+				return iconResponse(http.StatusOK, testReadme, []byte(kazumiHeader)), nil
+			case sampleCount2, sampleCount3:
+				if r.URL.Path != slash+kazumiRepo+testMain2+kazumiLogo {
+					t.Fatal(msgUnexpectedRequest, r.URL)
+				}
+				if calls == sampleCount2 {
+					<-r.Context().Done()
+					failed = time.Now()
+					return nil, r.Context().Err()
+				}
+				if time.Since(failed) != wantIconRetryDelay {
+					t.Fatal(msgDidNotResumeDeferredImage, time.Since(failed))
+				}
+				return iconResponse(http.StatusOK, testFirst, iconFixture(t, sampleCount64, sampleCount64)), nil
+			default:
+				t.Fatal(msgUnexpectedRequest, calls)
+				return nil, nil
+			}
+		})
+		data, err := i.RefreshVisible(t.Context(), card, nil)
+		if err != nil || len(data) == emptyCount || calls != wantCount3 {
+			t.Fatal(msgMissingLogo, calls, err)
+		}
+	})
+}
+
+func TestVisibleIconBoundsRequestRetries(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusBadGateway} {
+		synctest.Test(t, func(t *testing.T) {
+			var card Card
+			card.ID, card.Repo, card.Metadata.DefaultBranch = sampleCount1, testOwnerRepo, testDev
+			calls := emptyCount
+			want := wantCount1
+			if status == http.StatusBadGateway {
+				want = wantCount2
+			}
+			i := iconsForTest(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				if calls > want {
+					t.Fatal(msgUnexpectedRequest, calls)
+				}
+				return iconResponse(status, emptyString, nil), nil
+			})
+			var failure *network.StatusError
+			if _, err := i.RefreshVisible(t.Context(), card, nil); !errors.As(err, &failure) || failure.Status != status || calls != want {
+				t.Fatal(status, calls, err)
+			}
+			if _, err := i.RefreshVisible(t.Context(), card, nil); err != nil || calls != want {
+				t.Fatal(msgNoBackoff, calls, err)
+			}
+		})
+	}
+}
+
 func TestVisibleIconResumesAfterServerLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var card Card
@@ -305,6 +411,127 @@ func TestIconsNegativeCacheAndLimits(t *testing.T) {
 	}
 }
 
+const (
+	largeAppIconPath = "public/branding/app-icon-windows.png"
+	largeAppReadme   = `<p align="center">
+  <img src="public/branding/app-icon-windows.png" alt="落叶画板 App 图标" width="128" height="128">
+</p>`
+	largeIconSide     = 640
+	legacyIconLimit   = 1 << 20
+	expectedIconLimit = 5 << 20
+	testTouchIcon     = "public/apple-touch-icon.png"
+	testTouchReadme   = "![Logo](" + testTouchIcon + ")"
+	testWebAppIcon    = "public/branding/web-app-icon-192.png"
+	testWebFavicon    = "public/favicon.ico"
+)
+
+func TestLargeReadmeIconRescansLegacyMiss(t *testing.T) {
+	var raw bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := enc.Encode(&raw, image.NewRGBA(image.Rect(imageOrigin, imageOrigin, largeIconSide, largeIconSide))); err != nil || raw.Len() <= legacyIconLimit {
+		t.Fatal(err, raw.Len())
+	}
+	ctx := t.Context()
+	var card Card
+	card.ID, card.Repo = sampleCount1, testOwnerApp
+	card.Metadata.DefaultBranch, card.Metadata.Language = testMain, textJavaScript
+	calls := emptyCount
+	icons := iconsForTest(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Header.Get(headerIfNoneMatch) != emptyString || r.Header.Get(headerIfModifiedSince) != emptyString {
+			t.Fatal(msgStaleReadmeValidatorWouldProduceA304)
+		}
+		switch r.URL.Path {
+		case testOwnerAppMain + readmeFilename:
+			return iconResponse(http.StatusOK, testReadme, []byte(largeAppReadme)), nil
+		case testOwnerAppMain + largeAppIconPath:
+			return iconResponse(http.StatusOK, testImage, raw.Bytes()), nil
+		default:
+			t.Fatal(msgWrongRequest, r.URL)
+			return nil, nil
+		}
+	})
+	rec := iconRecord{Repo: card.Repo, Ref: testMain, ScannedSVG: true, Probed: true, Reason: codeNoCandidate,
+		Next: time.Now().Add(time.Hour), Readme: iconValidators{ETag: testOld, LastModified: testOld}}
+	if err := icons.db.Put(ctx, testLibraryIcon1, rec); err != nil {
+		t.Fatal(err)
+	}
+	for range sampleCount2 {
+		got, err := icons.RefreshVisible(ctx, card, nil)
+		if err != nil || calls != wantCount2 {
+			t.Fatal(err, calls)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(got))
+		if err != nil || cfg.Width != thumbnailSize || cfg.Height != thumbnailSize {
+			t.Fatal(err, cfg)
+		}
+	}
+	if _, err := icons.SetLocal(ctx, card.ID, card.Repo, raw.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	// Even a complete, decodable PNG prefix must not bypass the input limit.
+	padded := make([]byte, expectedIconLimit+unitStep)
+	copy(padded, raw.Bytes())
+	if _, err := Thumbnail(padded[:expectedIconLimit]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Thumbnail(padded); !errors.Is(err, ErrInvalidIcon) {
+		t.Fatalf(msgUnsupportedImageError, err)
+	}
+}
+
+func TestWebIconFallbackAndNegativeCache(t *testing.T) {
+	for _, hit := range []string{testTouchIcon, testWebAppIcon, testWebFavicon, emptyString} {
+		t.Run(hit, func(t *testing.T) {
+			var card Card
+			card.ID, card.Repo = sampleCount1, testOwnerApp
+			card.Metadata.DefaultBranch, card.Metadata.Language = testMain, textTypeScript
+			paths := []string{readmeFilename, pathBuildIconIco, electronConfig, testTouchIcon, testWebAppIcon, testWebFavicon}
+			if hit == emptyString {
+				// README and package.json both name paths also present in the web list.
+				paths = []string{readmeFilename, testTouchIcon, pathBuildIconIco, electronConfig, testWebAppIcon, testWebFavicon}
+			}
+			frame := iconFixture(t, sampleCount64, sampleCount64)
+			calls := emptyCount
+			icons := iconsForTest(t, func(r *http.Request) (*http.Response, error) {
+				if calls >= len(paths) || r.URL.Path != testOwnerAppMain+paths[calls] {
+					t.Fatal(msgWrongRequest, r.URL)
+				}
+				name := paths[calls]
+				calls++
+				if hit == emptyString {
+					switch name {
+					case readmeFilename:
+						return iconResponse(http.StatusOK, testReadme, []byte(testTouchReadme)), nil
+					case electronConfig:
+						return iconResponse(http.StatusOK, testConfig, []byte(fixtureIconPathsAndConfigBoundaries+testWebAppIcon+jsonSuffix)), nil
+					}
+				}
+				if name != hit {
+					return iconResponse(http.StatusNotFound, emptyString, nil), nil
+				}
+				if name == testWebFavicon {
+					return iconResponse(http.StatusOK, testIco, icoFixture(frame, sampleCount64)), nil
+				}
+				return iconResponse(http.StatusOK, testPng, frame), nil
+			})
+			if hit == emptyString {
+				rec := iconRecord{Repo: card.Repo, Ref: testMain, Reason: codeUnsupportedImage, Next: time.Now().Add(time.Hour)}
+				if err := icons.db.Put(t.Context(), testLibraryIcon1, rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range sampleCount2 {
+				got, err := icons.RefreshVisible(t.Context(), card, nil)
+				if err != nil || hit == emptyString && (calls != len(paths) || got != nil) ||
+					hit != emptyString && !bytes.Equal(got, frame) {
+					t.Fatal(err, calls, len(got))
+				}
+			}
+		})
+	}
+}
+
 func TestIconFallbackResumesConfiguredImage(t *testing.T) {
 	ctx := t.Context()
 	var card Card
@@ -329,7 +556,7 @@ func TestIconFallbackResumesConfiguredImage(t *testing.T) {
 			return iconResponse(http.StatusOK, testImage, frame), nil
 		}
 	})
-	rec := iconRecord{Repo: card.Repo, Ref: testMain, Reason: codeNoCandidate, ScannedSVG: true, Next: time.Now().Add(time.Hour)}
+	rec := iconRecord{Repo: card.Repo, Ref: testMain, Reason: codeNoCandidate, ScanVersion: iconScanVersion, ScannedSVG: true, Next: time.Now().Add(time.Hour)}
 	if err := i.db.Put(ctx, testLibraryIcon1, rec); err != nil {
 		t.Fatal(err)
 	}

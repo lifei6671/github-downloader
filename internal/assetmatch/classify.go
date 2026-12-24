@@ -53,16 +53,60 @@ func (m Match) Program() bool {
 	return false
 }
 
-// ApplicationPackage includes mobile packages under Other without making
-// them eligible for the desktop download recommendation.
-func (m Match) ApplicationPackage() bool {
-	if m.Kind == Other {
-		switch strings.ToLower(path.Ext(m.Name)) {
-		case extApk, extAab, extIpa:
-			return true
+// DisplayTarget preserves the exact target even for systems grouped as "other"
+// by desktop ranking. These extra spellings do not change subscription rules.
+func DisplayTarget(a github.Asset, tag, repo string) (os, arch string, auxiliary bool) {
+	m := classify(a, strings.ToLower(repo))
+	switch m.Kind {
+	case Checksum, Signature, Metadata, Source, Script, Delta:
+		return emptyString, emptyString, true
+	case Debug:
+		return emptyString, emptyString, true
+	}
+	f := ParseFeatures(a.Name, tag)
+	if f.Format == formatZsync || f.Format == formatDigest || f.Format == formatDdeb ||
+		slices.Contains(f.Keywords, tokenDsyms) || slices.Contains(f.Keywords, tokenPdbs) {
+		return emptyString, emptyString, true
+	}
+	os, arch = f.OS, f.Arch
+	if f.Format == formatAPK {
+		os = m.System
+	}
+	if slices.Contains(f.Keywords, tokenAndroidEABI) {
+		os = systemAndroid
+	}
+	if os == emptyString && m.System != systemOther {
+		os = m.System
+	}
+	if arch == emptyString && m.Arch != systemOther {
+		arch = m.Arch
+	}
+	for _, word := range f.Keywords {
+		if os == emptyString {
+			switch word {
+			case systemNetbsd, systemSolaris, systemAIX, systemPlan9, systemIllumos, systemEmscripten:
+				os = word
+			case tokenSunos:
+				os = systemSolaris
+			}
+		}
+		if arch == emptyString {
+			switch word {
+			case tokenArmv5, tokenArmv6, archLoong64, archMips, archMipsle, archMips64, archMips64le,
+				archMipsel, archMips64el, archMipsr6, archMipsr6el, archMips64r6, archMips64r6el,
+				archPowerPC, archPPC64, archPPC64el, archWasm:
+				arch = word
+			case tokenRISCV64GC:
+				arch = archRiscv64
+			case tokenUniversal2:
+				arch = archUniversal
+			}
 		}
 	}
-	return m.Program()
+	if arch == emptyString && os == systemDarwin && partIndex(strings.ToLower(a.Name), tokenMacOSApple) >= firstIndex {
+		arch = archArm64
+	}
+	return os, arch, false
 }
 
 type platform struct{ os, cpu string }
@@ -82,7 +126,13 @@ func (p *platform) add(q platform) {
 	p.cpu = merge(p.cpu, q.cpu)
 }
 
-var normalize = strings.NewReplacer(tokenX86Underscore64, archAmd64, tokenX86Dash64, archAmd64, tokenAarch64, archArm64, tokenArm64V8a, archArm64, tokenMacOsX, tokenMacos, tokenAppleSilicon, archArm64, tokenX8632, tokenX86)
+// Normalize compound CPU names before splitting filenames at punctuation.
+var normalize = strings.NewReplacer(
+	tokenX86Underscore64, archAmd64, tokenX86Dash64, archAmd64, tokenX8632, tokenX86,
+	tokenAarch64, archArm64, tokenArm64V8a, archArm64, tokenArmDash64, archArm64,
+	tokenArmeabiV7a, tokenArmv7, tokenArmeabiV7aAlt, tokenArmv7,
+	tokenMacOsX, tokenMacos, tokenAppleSilicon, archArm64,
+)
 
 func tokens(s string) []string {
 	return strings.FieldsFunc(normalize.Replace(strings.ToLower(s)), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
@@ -103,13 +153,19 @@ func detect(words []string) platform {
 			q.os = systemDarwin
 		case systemLinux, tokenUbuntu, tokenDebian, tokenFedora, tokenAppimage:
 			q.os = systemLinux
-		case systemAndroid, systemIos, systemFreebsd, systemOpenbsd, systemNetbsd, tokenSunos, systemSolaris, tokenOpenwrt, archWasm:
+		case systemAndroid, systemIos:
+			q.os = word
+		case systemFreebsd, systemOpenbsd, systemNetbsd, tokenSunos, systemSolaris, tokenOpenwrt, archWasm:
 			q.os = systemOther
 		case archAmd64, tokenX64, tokenX8664:
 			q.cpu = archAmd64
-		case archArm64, tokenArm64e:
+		case archArm64, tokenArm64e, tokenArm64v8:
 			q.cpu = archArm64
-		case arch386, tokenI386, tokenI486, tokenI586, tokenI686, tokenX86, archArm, tokenArmv6, tokenArmv7, tokenArmhf, archRiscv64, archUniversal, tokenUniversal2, tokenNoarch:
+		case arch386, tokenI386, tokenI486, tokenI586, tokenI686, tokenX86, tokenIA32:
+			q.cpu = arch386
+		case tokenArmv7, tokenArmv7l, tokenArmhf, tokenArm32v7:
+			q.cpu = tokenArmv7
+		case archArm, tokenArmv6, archRiscv64, archUniversal, tokenUniversal2, tokenNoarch:
 			q.cpu = systemOther
 		}
 		p.add(q)
@@ -119,6 +175,9 @@ func detect(words []string) platform {
 
 func detectAsset(words []string, system string) platform {
 	p := detect(words)
+	if slices.Contains(words, tokenAndroidEABI) {
+		p.os = systemAndroid
+	}
 	if (system == systemDarwin || p.os == systemDarwin) && slices.Contains(words, tokenIntel) {
 		p.cpu = merge(p.cpu, archAmd64)
 	}
@@ -170,8 +229,12 @@ func fileType(name string) (Kind, string) {
 		return Installer, systemDarwin
 	case extDeb, extRpm, extAppimage:
 		return Installer, systemLinux
-	case extApk, extIpa, extAab:
-		return Other, systemOther
+	case extApk, formatDot + formatAPKs, formatDot + formatXAPK:
+		return Installer, systemAndroid
+	case extAab:
+		return Archive, systemAndroid
+	case extIpa:
+		return Installer, systemIos
 	case extZip, ext7z, extRar, extTar, extTgz, extGz, extXz, extBz2, extZst, extTxz:
 		return Archive, emptyString
 	case extPatch, extDiff, extDelta:
@@ -245,7 +308,21 @@ func classify(a github.Asset, repo string) Match {
 	}
 	words := tokens(stem)
 	p := detectAsset(words, os)
+	// Alpine and OpenWrt also distribute .apk packages. An explicit
+	// distribution target takes precedence over the Android default.
+	if path.Ext(name) == extApk {
+		switch {
+		case slices.Contains(words, tokenOpenwrt):
+			os = systemOther
+		case slices.Contains(words, tokenAlpine), p.os == systemLinux:
+			os = systemLinux
+		}
+	}
 	m := Match{Asset: a, Kind: kind, System: merge(p.os, os), Arch: p.cpu, Preview: preview(words), Locale: packageLocale(words)}
+	// A debug APK or IPA is still an application, not a symbol archive.
+	if os == systemAndroid || os == systemIos {
+		return m
+	}
 	if kind == Installer && m.System == systemLinux {
 		switch path.Ext(name) {
 		case extDeb:
@@ -326,6 +403,7 @@ const (
 	lastLowercase  = 'z'
 	rpmPrefix      = "rpm-"
 	tokenArchLinux = "archlinux"
+	tokenAlpine    = "alpine"
 
 	xmlGzipSuffix     = ".xml.gz"
 	xzPackageSuffix   = ".pkg.tar.xz"

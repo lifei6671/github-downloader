@@ -1,0 +1,873 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>应用商城 — GitHub Downloader</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#0F7B4D',
+        'on-success': '#FFFFFF',
+        'success-container': '#D8F5E5',
+        'on-success-container': '#074F30',
+        'warning': '#A15C07',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FDECC8',
+        'on-warning-container': '#693B02',
+        'verify': '#7C3AED',
+        'verify-text': '#6D28D9',
+        'verify-container': '#EDE9FE',
+        'on-verify-container': '#5B21B6',
+        'verify-dark': '#A78BFA',
+        'verify-dark-text': '#C4B5FD',
+        'verify-dark-container': '#3B2F5E',
+        'on-verify-dark-container': '#DDD6FE',
+        'light-primary': '#004BC3',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1D63ED',
+        'light-on-primary-container': '#EEEFFF',
+        'light-secondary': '#485C96',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#A8BCFD',
+        'light-on-secondary-container': '#364A83',
+        'light-tertiary': '#973500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BF4500',
+        'light-on-tertiary-container': '#FFEDE7',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8FF',
+        'light-on-background': '#191B23',
+        'light-surface': '#FAF8FF',
+        'light-surface-dim': '#D9D9E5',
+        'light-surface-bright': '#FAF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F2F3FF',
+        'light-surface-container': '#EDEDF9',
+        'light-surface-container-high': '#E7E7F3',
+        'light-surface-container-highest': '#E1E2ED',
+        'light-on-surface': '#191B23',
+        'light-surface-variant': '#DFE2F4',
+        'light-on-surface-variant': '#424655',
+        'light-outline': '#737686',
+        'light-outline-variant': '#C3C6D7',
+        'light-inverse-surface': '#2E3039',
+        'light-inverse-on-surface': '#EFF0FC',
+        'light-inverse-primary': '#B3C5FF',
+        'dark-primary': '#B3C5FF',
+        'dark-on-primary': '#002A76',
+        'dark-primary-container': '#1D63ED',
+        'dark-on-primary-container': '#EEEFFF',
+        'dark-secondary': '#B3C5FF',
+        'dark-on-secondary': '#162D65',
+        'dark-secondary-container': '#2F447D',
+        'dark-on-secondary-container': '#9FB3F3',
+        'dark-tertiary': '#FFB599',
+        'dark-on-tertiary': '#5A1C00',
+        'dark-tertiary-container': '#BF4500',
+        'dark-on-tertiary-container': '#FFEDE7',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#11131B',
+        'dark-on-background': '#E1E2ED',
+        'dark-surface': '#11131B',
+        'dark-surface-dim': '#11131B',
+        'dark-surface-bright': '#373942',
+        'dark-surface-container-lowest': '#0C0E16',
+        'dark-surface-container-low': '#191B23',
+        'dark-surface-container': '#1D1F28',
+        'dark-surface-container-high': '#272A32',
+        'dark-surface-container-highest': '#32343D',
+        'dark-on-surface': '#E1E2ED',
+        'dark-surface-variant': '#424655',
+        'dark-on-surface-variant': '#C3C6D7',
+        'dark-outline': '#8D90A1',
+        'dark-outline-variant': '#424655',
+        'dark-inverse-surface': '#E1E2ED',
+        'dark-inverse-on-surface': '#2E3039',
+        'dark-inverse-primary': '#0054D8',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '28px',
+      },
+      fontFamily: {
+        'display': ['"Alata"', 'sans-serif'],
+        'headline': ['"Alata"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.4, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Alata&amp;family=Instrument+Sans:wght@400;500;600;700&amp;family=Red+Hat+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .lagom-atmosphere {
+      background-color: #FAF8FF;
+      background-image:
+        radial-gradient(at 8% 10%, rgba(179, 197, 255, 0.22) 0px, transparent 45%),
+        radial-gradient(at 92% 12%, rgba(216, 245, 229, 0.18) 0px, transparent 45%),
+        radial-gradient(at 82% 88%, rgba(219, 225, 255, 0.24) 0px, transparent 48%);
+    }
+    .store-card {
+      box-shadow: 0 2px 10px -4px rgba(25, 27, 35, 0.05);
+    }
+    .store-card:hover {
+      box-shadow: 0 8px 22px -8px rgba(0, 75, 195, 0.10);
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="lagom-atmosphere text-light-on-surface font-body antialiased selection:bg-light-primary-container selection:text-light-on-primary-container">
+
+  <div class="min-h-[1024px] p-gutter-lg max-w-[1440px] mx-auto flex flex-col gap-gutter-md" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Global Navigation Bar + Window Controls -->
+    <header class="flex items-center justify-between gap-gutter-sm shrink-0">
+      <div class="flex items-center gap-gutter-sm shrink-0">
+        <div class="flex items-center justify-center w-9 h-9 rounded-full bg-light-primary text-light-on-primary shadow-sm">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="5" r="2.2"></circle>
+            <circle cx="5.5" cy="17.5" r="2.2"></circle>
+            <circle cx="18.5" cy="17.5" r="2.2"></circle>
+            <path d="M10.8 7l-4.1 8.5"></path>
+            <path d="M13.2 7l4.1 8.5"></path>
+            <path d="M7.7 17.5h8.6"></path>
+          </svg>
+        </div>
+        <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">GitHub Downloader</span>
+      </div>
+
+      <nav aria-label="主导航" class="flex items-center gap-1 p-1 rounded-full bg-light-surface-container-lowest/90 backdrop-blur-xl border border-light-outline-variant/45 shadow-sm overflow-x-auto no-scrollbar">
+        <a href="#overview" class="px-3 py-1.5 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors whitespace-nowrap">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">连接概览</span>
+        </a>
+        <a href="#release-query" class="px-3 py-1.5 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors whitespace-nowrap">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">版本查询</span>
+        </a>
+        <a href="#downloads" class="px-3 py-1.5 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors whitespace-nowrap">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">下载任务</span>
+        </a>
+        <a href="#my-apps" class="px-3 py-1.5 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors whitespace-nowrap">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">我的应用</span>
+        </a>
+        <a href="#app-store" aria-current="page" class="px-3 py-1.5 rounded-full bg-light-inverse-surface text-light-inverse-on-surface shadow-sm transition-colors whitespace-nowrap">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">应用商城</span>
+        </a>
+        <a href="#diagnostics" class="px-3 py-1.5 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors whitespace-nowrap">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">网络诊断</span>
+        </a>
+        <a href="#settings" class="px-3 py-1.5 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors whitespace-nowrap">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">应用设置</span>
+        </a>
+      </nav>
+
+      <!-- Native Window Controls -->
+      <div class="flex items-center gap-1 shrink-0" aria-label="窗口控制">
+        <button type="button" aria-label="最小化" class="w-8 h-8 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:bg-light-surface-container-high/70 transition-colors cursor-pointer">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        </button>
+        <button type="button" aria-label="最大化" class="w-8 h-8 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:bg-light-surface-container-high/70 transition-colors cursor-pointer">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="1.5"></rect></svg>
+        </button>
+        <button type="button" aria-label="关闭窗口" class="w-8 h-8 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:bg-light-error-container hover:text-light-on-error-container transition-colors cursor-pointer">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Page Title & Actions -->
+    <section class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs shrink-0">
+      <div class="flex items-baseline gap-3">
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">应用商城</h1>
+        <span id="store-total-count" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">
+          共 12 款精选开源软件
+        </span>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm">
+        <button id="btn-batch-mode" type="button" class="h-9 px-3.5 rounded-sm border border-light-outline-variant/70 bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container-low inline-flex items-center gap-1.5 font-label text-label-lg transition-colors cursor-pointer">
+          <svg class="w-4 h-4 text-light-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+          <span>批量收录</span>
+        </button>
+        <button id="btn-refresh-store" type="button" aria-label="刷新软件列表" title="刷新软件列表" class="w-9 h-9 rounded-sm border border-light-outline-variant/70 bg-light-surface-container-lowest text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low inline-flex items-center justify-center transition-colors cursor-pointer">
+          <svg id="refresh-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v6h-6"></path></svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- Compact Search & Filter Toolbar -->
+    <section class="flex flex-col gap-3 shrink-0">
+      <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+        <!-- Search Input with Clear Button -->
+        <div class="relative flex-1 min-w-[260px] max-w-[440px]">
+          <svg class="w-4 h-4 text-light-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="store-search" type="text" placeholder="搜索软件名称、GitHub 仓库或标签..." aria-label="搜索软件名称、GitHub 仓库或标签" class="w-full h-9 pl-9 pr-8 rounded-sm bg-light-surface-container-lowest border border-light-outline-variant/75 text-light-on-surface placeholder:text-light-outline font-body text-body-md focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+          <button id="store-search-clear" type="button" aria-label="清空搜索" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full text-light-on-surface-variant hover:bg-light-surface-container items-center justify-center cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+
+        <!-- Platform & Collection Status Filters -->
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <select id="filter-platform" aria-label="平台筛选" class="h-9 pl-3 pr-8 rounded-sm bg-light-surface-container-lowest border border-light-outline-variant/75 text-light-on-surface font-label text-label-lg focus:outline-none focus:border-light-primary cursor-pointer">
+            <option value="all">全部平台</option>
+            <option value="windows">Windows</option>
+            <option value="macos">macOS</option>
+            <option value="linux">Linux</option>
+          </select>
+
+          <div role="tablist" aria-label="收录状态筛选" class="inline-flex items-center p-0.5 rounded-sm bg-light-surface-container-lowest border border-light-outline-variant/75 h-9">
+            <button type="button" role="tab" aria-selected="true" data-status="all" class="status-tab px-3 h-full rounded-sm bg-light-primary/10 text-light-primary font-label text-label-sm cursor-pointer">全部</button>
+            <button type="button" role="tab" aria-selected="false" data-status="uncollected" class="status-tab px-3 h-full rounded-sm text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm cursor-pointer">未收录</button>
+            <button type="button" role="tab" aria-selected="false" data-status="collected" class="status-tab px-3 h-full rounded-sm text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm cursor-pointer">已收录</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Horizontal Scrollable Category Navigation -->
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="tablist" aria-label="软件分类">
+        <button type="button" role="tab" aria-selected="true" data-cat="all" class="cat-tab px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm whitespace-nowrap cursor-pointer">全部</button>
+        <button type="button" role="tab" aria-selected="false" data-cat="系统工具" class="cat-tab px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm whitespace-nowrap cursor-pointer">系统工具</button>
+        <button type="button" role="tab" aria-selected="false" data-cat="开发工具" class="cat-tab px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm whitespace-nowrap cursor-pointer">开发工具</button>
+        <button type="button" role="tab" aria-selected="false" data-cat="效率工具" class="cat-tab px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm whitespace-nowrap cursor-pointer">效率工具</button>
+        <button type="button" role="tab" aria-selected="false" data-cat="多媒体" class="cat-tab px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm whitespace-nowrap cursor-pointer">多媒体</button>
+        <button type="button" role="tab" aria-selected="false" data-cat="网络与传输" class="cat-tab px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm whitespace-nowrap cursor-pointer">网络与传输</button>
+        <button type="button" role="tab" aria-selected="false" data-cat="命令行工具" class="cat-tab px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm whitespace-nowrap cursor-pointer">命令行工具</button>
+      </div>
+    </section>
+
+    <!-- Refresh Error Banner (Hidden by default) -->
+    <div id="store-error-banner" class="hidden rounded-md border border-light-error/30 bg-light-error-container/50 px-gutter-md py-2.5 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2 text-light-on-error-container">
+        <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+        <span class="font-body text-body-sm">软件注册表刷新失败（连接超时），当前展示本地缓存数据。</span>
+      </div>
+      <button id="btn-retry-refresh" type="button" class="h-7 px-3 rounded-sm bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface font-label text-label-sm cursor-pointer">重试</button>
+    </div>
+
+    <!-- Skeleton Loading State (Hidden by default) -->
+    <div id="store-skeleton" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-gutter-md">
+      <div class="h-[164px] rounded-md border border-light-outline-variant/50 bg-light-surface-container-lowest p-gutter-md flex flex-col justify-between animate-pulse">
+        <div class="flex items-center gap-3"><div class="w-11 h-11 rounded-md bg-light-surface-container"></div><div class="flex-1 flex flex-col gap-1.5"><div class="h-4 w-28 rounded-sm bg-light-surface-container"></div><div class="h-3 w-36 rounded-sm bg-light-surface-container-low"></div></div></div>
+        <div class="h-3 w-full rounded-sm bg-light-surface-container-low"></div>
+        <div class="flex justify-between"><div class="h-4 w-16 rounded-sm bg-light-surface-container-low"></div><div class="h-4 w-20 rounded-sm bg-light-surface-container-low"></div></div>
+      </div>
+      <div class="h-[164px] rounded-md border border-light-outline-variant/50 bg-light-surface-container-lowest p-gutter-md flex flex-col justify-between animate-pulse">
+        <div class="flex items-center gap-3"><div class="w-11 h-11 rounded-md bg-light-surface-container"></div><div class="flex-1 flex flex-col gap-1.5"><div class="h-4 w-24 rounded-sm bg-light-surface-container"></div><div class="h-3 w-32 rounded-sm bg-light-surface-container-low"></div></div></div>
+        <div class="h-3 w-5/6 rounded-sm bg-light-surface-container-low"></div>
+        <div class="flex justify-between"><div class="h-4 w-16 rounded-sm bg-light-surface-container-low"></div><div class="h-4 w-20 rounded-sm bg-light-surface-container-low"></div></div>
+      </div>
+      <div class="h-[164px] rounded-md border border-light-outline-variant/50 bg-light-surface-container-lowest p-gutter-md flex flex-col justify-between animate-pulse">
+        <div class="flex items-center gap-3"><div class="w-11 h-11 rounded-md bg-light-surface-container"></div><div class="flex-1 flex flex-col gap-1.5"><div class="h-4 w-32 rounded-sm bg-light-surface-container"></div><div class="h-3 w-40 rounded-sm bg-light-surface-container-low"></div></div></div>
+        <div class="h-3 w-4/5 rounded-sm bg-light-surface-container-low"></div>
+        <div class="flex justify-between"><div class="h-4 w-16 rounded-sm bg-light-surface-container-low"></div><div class="h-4 w-20 rounded-sm bg-light-surface-container-low"></div></div>
+      </div>
+      <div class="h-[164px] rounded-md border border-light-outline-variant/50 bg-light-surface-container-lowest p-gutter-md flex flex-col justify-between animate-pulse">
+        <div class="flex items-center gap-3"><div class="w-11 h-11 rounded-md bg-light-surface-container"></div><div class="flex-1 flex flex-col gap-1.5"><div class="h-4 w-28 rounded-sm bg-light-surface-container"></div><div class="h-3 w-36 rounded-sm bg-light-surface-container-low"></div></div></div>
+        <div class="h-3 w-full rounded-sm bg-light-surface-container-low"></div>
+        <div class="flex justify-between"><div class="h-4 w-16 rounded-sm bg-light-surface-container-low"></div><div class="h-4 w-20 rounded-sm bg-light-surface-container-low"></div></div>
+      </div>
+    </div>
+
+    <!-- Responsive Software Card Grid (12 Real Apps) -->
+    <main id="store-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-gutter-md items-stretch">
+
+      <!-- 1. OBS Studio (已收录 + 最近下载) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="OBS Studio" data-repo="obsproject/obs-studio" data-cat="多媒体" data-platforms="windows,macos,linux" data-collected="true">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-light-inverse-surface text-light-inverse-on-surface flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7a5 5 0 0 1 4.33 2.5"></path><path d="M7.67 14.5A5 5 0 0 1 12 7"></path><path d="M16.33 14.5A5 5 0 0 1 7.67 14.5"></path></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">OBS Studio</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">obsproject/obs-studio</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-light-primary/25 bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="已收录至我的应用" title="已收录至我的应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">视频录制和直播工具，支持多场景混流与硬件编码。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">33.0.3</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-primary font-mono truncate">已下载 33.0.2</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 2. scrcpy (未收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="scrcpy" data-repo="Genymobile/scrcpy" data-cat="系统工具" data-platforms="windows,macos,linux" data-collected="false">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-success-container text-on-success-container flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">scrcpy</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">Genymobile/scrcpy</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-transparent text-light-on-surface-variant hover:text-light-primary hover:bg-light-surface-container-low flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="收录应用" title="收录应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">通过 USB 或 TCP/IP 投屏并控制 Android 设备，无需安装客户端。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v3.1</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Win / Mac / Linux</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 3. ShareX (已收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="ShareX" data-repo="ShareX/ShareX" data-cat="效率工具" data-platforms="windows" data-collected="true">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">ShareX</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">ShareX/ShareX</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-light-primary/25 bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="已收录至我的应用" title="已收录至我的应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">开源屏幕截图、录屏与文件自动上传效率工具。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v16.1.0</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Windows</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 4. PowerToys (未收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="PowerToys" data-repo="microsoft/PowerToys" data-cat="系统工具" data-platforms="windows" data-collected="false">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-light-secondary-container/40 text-light-on-secondary-container flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">PowerToys</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">microsoft/PowerToys</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-transparent text-light-on-surface-variant hover:text-light-primary hover:bg-light-surface-container-low flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="收录应用" title="收录应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">微软官方 Windows 系统增强工具集，含窗口分屏与快速启动器。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v0.87.1</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Windows</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 5. Neovim (已收录 + 最近下载) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="Neovim" data-repo="neovim/neovim" data-cat="开发工具" data-platforms="windows,macos,linux" data-collected="true">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-success-container text-on-success-container flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">Neovim</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">neovim/neovim</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-light-primary/25 bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="已收录至我的应用" title="已收录至我的应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">面向现代工作流的可扩展 Vim 编辑器，内置 LSP 与 Lua 生态。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v0.10.4</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-primary font-mono truncate">已下载 v0.10.3</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 6. Syncthing (未收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="Syncthing" data-repo="syncthing/syncthing" data-cat="网络与传输" data-platforms="windows,macos,linux" data-collected="false">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">Syncthing</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">syncthing/syncthing</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-transparent text-light-on-surface-variant hover:text-light-primary hover:bg-light-surface-container-low flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="收录应用" title="收录应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">去中心化点对点加密文件同步工具，多设备间安全实时同步。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v1.28.1</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Win / Mac / Linux</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 7. rclone (未收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="rclone" data-repo="rclone/rclone" data-cat="网络与传输" data-platforms="windows,macos,linux" data-collected="false">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-verify-container text-on-verify-container flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">rclone</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">rclone/rclone</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-transparent text-light-on-surface-variant hover:text-light-primary hover:bg-light-surface-container-low flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="收录应用" title="收录应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">云存储命令行同步与挂载工具，支持数十种主流对象存储。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v1.68.2</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Win / Mac / Linux</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 8. bat (已收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="bat" data-repo="sharkdp/bat" data-cat="命令行工具" data-platforms="windows,macos,linux" data-collected="true">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">bat</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">sharkdp/bat</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-light-primary/25 bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="已收录至我的应用" title="已收录至我的应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">支持语法高亮与 Git 变更提示的现代 cat 命令行替代工具。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v0.25.0</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Win / Mac / Linux</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 9. fzf (未收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="fzf" data-repo="junegunn/fzf" data-cat="命令行工具" data-platforms="windows,macos,linux" data-collected="false">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-light-surface-container text-light-on-surface flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">fzf</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">junegunn/fzf</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-transparent text-light-on-surface-variant hover:text-light-primary hover:bg-light-surface-container-low flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="收录应用" title="收录应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">通用命令行模糊查找器，快速过滤文件、命令历史与 Git 提交。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v0.57.0</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Win / Mac / Linux</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 10. Starship (未收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="Starship" data-repo="starship/starship" data-cat="命令行工具" data-platforms="windows,macos,linux" data-collected="false">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-light-tertiary-container/15 text-light-tertiary flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">Starship</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">starship/starship</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-transparent text-light-on-surface-variant hover:text-light-primary hover:bg-light-surface-container-low flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="收录应用" title="收录应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">极简、极速、支持任意 Shell 的跨平台终端提示符工具。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v1.21.1</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Win / Mac / Linux</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 11. GitHub CLI (已收录) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="GitHub CLI" data-repo="cli/cli" data-cat="开发工具" data-platforms="windows,macos,linux" data-collected="true">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-md bg-light-inverse-surface text-light-inverse-on-surface flex items-center justify-center shrink-0">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="6" r="3"></circle><path d="M18 9v1a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V9"></path><path d="M12 12v3"></path></svg>
+              </div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">GitHub CLI</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">cli/cli</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-light-primary/25 bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="已收录至我的应用" title="已收录至我的应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">GitHub 官方命令行工具，直接在终端管理 PR、Issue 与 Release。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v2.64.0</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Win / Mac / Linux</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- 12. Typst (未收录 · 字母占位图标规范示例) -->
+      <article class="app-card store-card rounded-md bg-light-surface-container-lowest border border-light-outline-variant/65 hover:border-light-primary/60 p-gutter-md flex flex-col justify-between gap-2.5 min-h-[172px] transition-colors cursor-pointer" data-name="Typst" data-repo="typst/typst" data-cat="效率工具" data-platforms="windows,macos,linux" data-collected="false">
+        <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <!-- Unified Letter Placeholder Icon when app icon is missing -->
+              <div class="w-11 h-11 rounded-md bg-light-surface-container text-light-primary border border-light-outline-variant/50 flex items-center justify-center shrink-0 font-headline text-headline-md">T</div>
+              <div class="min-w-0">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">Typst</h2>
+                <p class="font-mono text-label-sm text-light-on-surface-variant truncate">typst/typst</p>
+              </div>
+            </div>
+            <button type="button" class="bookmark-btn w-7 h-7 rounded-sm border border-transparent text-light-on-surface-variant hover:text-light-primary hover:bg-light-surface-container-low flex items-center justify-center shrink-0 cursor-pointer transition-colors" aria-label="收录应用" title="收录应用">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            </button>
+          </div>
+          <p class="font-body text-body-sm text-light-on-surface-variant line-clamp-2 min-h-[2.25rem]">基于标记语法的现代科研与文档排版引擎，编译速度极快。</p>
+        </div>
+        <div class="pt-2.5 border-t border-light-outline-variant/35 flex items-center justify-between gap-2 text-label-sm">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-light-on-surface tabular-nums">v0.12.0</span>
+            <span class="text-light-outline">·</span>
+            <span class="text-light-on-surface-variant truncate">Win / Mac / Linux</span>
+          </div>
+          <button type="button" class="quick-download-btn h-7 px-2.5 rounded-sm bg-light-primary text-light-on-primary hover:opacity-95 font-label text-label-sm inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>下载</span>
+          </button>
+        </div>
+      </article>
+    </main>
+
+    <!-- Empty Search State (Hidden by default) -->
+    <div id="store-empty-state" class="hidden rounded-md border border-light-outline-variant/60 bg-light-surface-container-lowest py-14 px-gutter-lg flex flex-col items-center justify-center text-center gap-3">
+      <div class="w-11 h-11 rounded-full bg-light-surface-container flex items-center justify-center text-light-on-surface-variant">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+      </div>
+      <div>
+        <p class="font-title text-title-md text-light-on-surface">未找到匹配的开源软件</p>
+        <p class="font-body text-body-sm text-light-on-surface-variant mt-1">尝试更换搜索关键词、切换平台或重置分类筛选条件</p>
+      </div>
+      <button id="btn-reset-filters" type="button" class="h-8 px-3.5 rounded-sm border border-light-outline-variant/70 bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm cursor-pointer">
+        重置全部筛选
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const searchInput = document.getElementById('store-search');
+      const clearBtn = document.getElementById('store-search-clear');
+      const platformSelect = document.getElementById('filter-platform');
+      const statusTabs = document.querySelectorAll('.status-tab');
+      const catTabs = document.querySelectorAll('.cat-tab');
+      const cards = Array.from(document.querySelectorAll('.app-card'));
+      const emptyState = document.getElementById('store-empty-state');
+      const storeGrid = document.getElementById('store-grid');
+      const totalCountEl = document.getElementById('store-total-count');
+      const resetBtn = document.getElementById('btn-reset-filters');
+      const refreshBtn = document.getElementById('btn-refresh-store');
+      const skeleton = document.getElementById('store-skeleton');
+
+      let activeStatus = 'all';
+      let activeCat = 'all';
+
+      function applyFilters() {
+        const q = (searchInput.value || '').trim().toLowerCase();
+        const plat = platformSelect.value;
+        if (clearBtn) {
+          clearBtn.classList.toggle('hidden', !q);
+          clearBtn.classList.toggle('flex', Boolean(q));
+        }
+
+        let visibleCount = 0;
+        cards.forEach(function (card) {
+          const name = (card.dataset.name || '').toLowerCase();
+          const repo = (card.dataset.repo || '').toLowerCase();
+          const cat = card.dataset.cat || '';
+          const platforms = (card.dataset.platforms || '').split(',');
+          const collected = card.dataset.collected === 'true';
+
+          const matchQ = !q || name.includes(q) || repo.includes(q) || cat.toLowerCase().includes(q);
+          const matchPlat = plat === 'all' || platforms.includes(plat);
+          const matchStatus = activeStatus === 'all' || (activeStatus === 'collected' && collected) || (activeStatus === 'uncollected' && !collected);
+          const matchCat = activeCat === 'all' || cat === activeCat;
+
+          const show = matchQ && matchPlat && matchStatus && matchCat;
+          card.hidden = !show;
+          if (show) visibleCount++;
+        });
+
+        storeGrid.hidden = visibleCount === 0;
+        emptyState.hidden = visibleCount > 0;
+        if (totalCountEl) totalCountEl.textContent = '共 ' + visibleCount + ' 款精选开源软件';
+      }
+
+      if (searchInput) searchInput.addEventListener('input', applyFilters);
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+          searchInput.value = '';
+          applyFilters();
+          searchInput.focus();
+        });
+      }
+      if (platformSelect) platformSelect.addEventListener('change', applyFilters);
+
+      statusTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          activeStatus = tab.dataset.status;
+          statusTabs.forEach(function (t) {
+            const on = t === tab;
+            t.setAttribute('aria-selected', String(on));
+            t.className = on
+              ? 'status-tab px-3 h-full rounded-sm bg-light-primary/10 text-light-primary font-label text-label-sm cursor-pointer'
+              : 'status-tab px-3 h-full rounded-sm text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm cursor-pointer';
+          });
+          applyFilters();
+        });
+      });
+
+      catTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          activeCat = tab.dataset.cat;
+          catTabs.forEach(function (t) {
+            const on = t === tab;
+            t.setAttribute('aria-selected', String(on));
+            t.className = on
+              ? 'cat-tab px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm whitespace-nowrap cursor-pointer'
+              : 'cat-tab px-3 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm whitespace-nowrap cursor-pointer';
+          });
+          applyFilters();
+        });
+      });
+
+      if (resetBtn) {
+        resetBtn.addEventListener('click', function () {
+          searchInput.value = '';
+          platformSelect.value = 'all';
+          statusTabs[0].click();
+          catTabs[0].click();
+        });
+      }
+
+      // Bookmark collect toggle
+      document.querySelectorAll('.bookmark-btn').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const card = btn.closest('.app-card');
+          const next = card.dataset.collected !== 'true';
+          card.dataset.collected = String(next);
+          if (next) {
+            btn.className = 'bookmark-btn w-7 h-7 rounded-sm border border-light-primary/25 bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0 cursor-pointer transition-colors';
+            btn.setAttribute('aria-label', '已收录至我的应用');
+            btn.setAttribute('title', '已收录至我的应用');
+            btn.innerHTML = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>';
+          } else {
+            btn.className = 'bookmark-btn w-7 h-7 rounded-sm border border-transparent text-light-on-surface-variant hover:text-light-primary hover:bg-light-surface-container-low flex items-center justify-center shrink-0 cursor-pointer transition-colors';
+            btn.setAttribute('aria-label', '收录应用');
+            btn.setAttribute('title', '收录应用');
+            btn.innerHTML = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>';
+          }
+          applyFilters();
+        });
+      });
+
+      // Prevent card navigation when clicking quick download
+      document.querySelectorAll('.quick-download-btn').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+        });
+      });
+
+      // Refresh skeleton preview
+      if (refreshBtn && skeleton) {
+        refreshBtn.addEventListener('click', function () {
+          storeGrid.hidden = true;
+          skeleton.hidden = false;
+          setTimeout(function () {
+            skeleton.hidden = true;
+            applyFilters();
+          }, 600);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

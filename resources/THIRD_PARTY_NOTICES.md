@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | [GitHub gemoji](https://github.com/github/gemoji/tree/v4.1.0) | v4.1.0 | MIT | Offline Unicode shortcode map in internal/ui/github_emoji.json, extracted from db/emoji.json (aliases → emoji). Copyright (c) 2019 GitHub, Inc. Full notice in licenses/gemoji-LICENSE |
 | [aqua pkg/asset](https://github.com/aquaproj/aqua/tree/a342c3132665eb1d44507cf493060d7aa90e7821/pkg/asset) | a342c313 | MIT | Adapted OS, architecture, version and template detection in internal/assetmatch/features.go. Copyright (c) 2021 Shunsuke Suzuki. Full notice in licenses/aqua-LICENSE |
-| [MyGo](https://github.com/egoist/mygo/tree/v1.0.0-beta.13) | v1.0.0-beta.13 | MIT | Native UI and packaging |
+| [MyGo](https://github.com/egoist/mygo/tree/v1.0.0-beta.15) | v1.0.0-beta.15 | MIT | Native UI and packaging |
 | [Raise Sans](https://github.com/21stware/bowel/tree/e2fd19b34ff5ab807b0ccceb0ba628f1127dbadb/resources/windows/fonts) | Bowel e2fd19b | SIL Open Font License 1.1 | Embedded Windows UI font, unmodified. Copyright 2026 上海念力向量科技有限公司. Full notices in resources/licenses/raise-sans-LICENSE |
 | [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite@v1.64.0) | v1.64.0 | BSD-3-Clause | SQLite driver; transitive notices remain in the module sources |
 | [Remix Icon](https://github.com/Remix-Design/RemixIcon/tree/v4.8.0) | v4.8.0 | Apache-2.0 | Embedded navigation, status and action SVGs; full license in internal/ui/icons/LICENSE |

@@ -21,7 +21,7 @@ const (
 
 // Formats
 const (
-	formatDiagnosticSummary = "GitHub Downloader %s\nOS=%s/%s\nMapping=%t\nRefreshMinutes=%d\nFallback=%t\nConcurrency=%d\nMaxBytesPerSecond=%d\nAutoCheck=%t\n"
+	formatDiagnosticSummary = ProductName + " %s\nOS=%s/%s\nMapping=%t\nRefreshMinutes=%d\nFallback=%t\nConcurrency=%d\nMaxBytesPerSecond=%d\nAutoCheck=%t\n"
 	httpCodeFormat          = "http_%d"
 	typeFormat              = "%T"
 )
@@ -40,6 +40,8 @@ const (
 
 // app.go
 const (
+	ProductName = "GitTrove"
+	// Keep the existing profile, including settings, history and cached data.
 	applicationDirName  = "GitHubDownloader"
 	databaseFilename    = "state.db"
 	fallbackSettingsKey = "attachment_fallback"

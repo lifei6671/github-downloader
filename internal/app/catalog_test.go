@@ -39,7 +39,7 @@ const (
 )
 
 type catalogHTTP struct {
-	data             []byte
+	data, icons      []byte
 	parent, sha      string
 	calls            atomic.Int64
 	entered, release chan struct{}
@@ -47,6 +47,7 @@ type catalogHTTP struct {
 
 func (c *catalogHTTP) Do(r *http.Request) (*http.Response, error) {
 	c.calls.Add(singleItem)
+	status := http.StatusOK
 	body := c.parent
 	if c.entered != nil {
 		select {
@@ -62,6 +63,16 @@ func (c *catalogHTTP) Do(r *http.Request) (*http.Response, error) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, sampleRefTail):
 		body = sampleRef + strings.Repeat(c.sha, shaLength) + sampleEnd
+	case strings.HasSuffix(r.URL.Path, sampleIconIndex):
+		status = http.StatusNotFound
+	case strings.HasSuffix(r.URL.Path, sampleIconsTail):
+		if r.URL.RawQuery != marketRefQuery+strings.Repeat(c.sha, shaLength) || r.Header.Get(marketAccept) != github.CatalogMedia {
+			return nil, github.ErrCatalog
+		}
+		if c.icons == nil {
+			status = http.StatusNotFound
+		}
+		body = string(c.icons)
 	case strings.HasSuffix(r.URL.Path, sampleFileTail):
 		body = string(c.data)
 	case !strings.HasSuffix(r.URL.Path, github.ProjectCatalog):
@@ -69,7 +80,7 @@ func (c *catalogHTTP) Do(r *http.Request) (*http.Response, error) {
 	}
 	h := make(http.Header)
 	h.Set(etagHeader, sampleETag)
-	return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader(body))}, nil
+	return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 func setupCatalog(t *testing.T) (*App, *catalogHTTP, string) {
 	t.Helper()

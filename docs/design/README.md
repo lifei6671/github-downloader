@@ -1,8 +1,8 @@
 # Stitch 界面索引
 
-**这里的 PNG 是桌面端视觉验收基准。** 按[设计基准](../../DESIGN.md)选择对应稿件，先看 PNG，再查同名 HTML。截图与 HTML 有出入时以 PNG 的可见结果为准。Windows 和 macOS 的标题栏分别看下方平台稿，主导航统一为顶部六项胶囊。
+**这里的 PNG 是桌面端视觉验收基准。** 按[设计基准](../../DESIGN.md)选择对应稿件，先看 PNG，再查同名 HTML。截图与 HTML 有出入时以 PNG 的可见结果为准。Windows 和 macOS 的标题栏分别看下方平台稿，导航顺序以[当前规范](../2026-12-13-ui-design.md)为准。顶部胶囊默认六项，「我的应用」在首位，「应用商城」在第二位，关闭软件推荐后隐藏商城。
 
-共 36 组 Stitch 稿，含 27 组原稿和 9 组[我的应用 / 自动下载](#auto-download)补充稿。每组 HTML 和 PNG 在同一目录下，只有扩展名不同。点击截图查看原图，点击 HTML 查看对应源码。表中「—」表示本次未提供该主题。GitHub 账号与收藏的 MyGo 离屏截图单独列出，不计入配对数。
+共 42 组 Stitch 稿，含 27 组原稿、9 组[我的应用 / 自动下载](#auto-download)和 6 组[应用商城](#app-store)补充稿。每组 HTML 和 PNG 在同一目录下，只有扩展名不同。点击截图查看原图，点击 HTML 查看对应源码。表中「—」表示本次未提供该主题。GitHub 账号与收藏的 MyGo 离屏截图单独列出，不计入配对数。
 
 浏览器预览可能依赖 Tailwind CDN 与 Google Fonts。MyGo 不加载这些在线资源。原生适配按 [UI 设计规范](../2026-12-13-ui-design.md) 执行，[Stitch 设计说明](github_accelerator_glassmorphism_design_system.md)用于查阅视觉变量。功能范围和实际取数见[产品需求](../2026-12-11-product-requirements.md)和[数据盘点](../2026-12-12-ui-data-inventory.md)。
 
@@ -10,7 +10,7 @@
 
 | 页面与状态 | 浅色 | 深色 |
 | --- | --- | --- |
-| 连接概览 | [![连接概览，浅色](overview/light.png)](overview/light.png)<br>[HTML](overview/light.html)　[原图](overview/light.png) | [![连接概览，深色](overview/dark.png)](overview/dark.png)<br>[HTML](overview/dark.html)　[原图](overview/dark.png) |
+| 连接概览（历史稿） | [![连接概览，浅色](overview/light.png)](overview/light.png)<br>[HTML](overview/light.html)　[原图](overview/light.png) | [![连接概览，深色](overview/dark.png)](overview/dark.png)<br>[HTML](overview/dark.html)　[原图](overview/dark.png) |
 | 版本查询 | [![版本查询，浅色](release-query/light.png)](release-query/light.png)<br>[HTML](release-query/light.html)　[原图](release-query/light.png) | [![版本查询，深色](release-query/dark.png)](release-query/dark.png)<br>[HTML](release-query/dark.html)　[原图](release-query/dark.png) |
 | 下载任务 | [![下载任务，浅色](downloads/light.png)](downloads/light.png)<br>[HTML](downloads/light.html)　[原图](downloads/light.png) | [![下载任务，深色](downloads/dark.png)](downloads/dark.png)<br>[HTML](downloads/dark.html)　[原图](downloads/dark.png) |
 | 我的应用 / 卡片网格 | [![我的应用 / 卡片网格，浅色](my-apps/grid-light.png)](my-apps/grid-light.png)<br>[HTML](my-apps/grid-light.html)　[原图](my-apps/grid-light.png) | [![我的应用 / 卡片网格，深色](my-apps/grid-dark.png)](my-apps/grid-dark.png)<br>[HTML](my-apps/grid-dark.html)　[原图](my-apps/grid-dark.png) |
@@ -35,6 +35,21 @@
 | 推导规则 | [<img src="my-apps/auto-download/rule-preview-b-light.png" alt="方案 B，仅正式版过滤，浅色" width="220">](my-apps/auto-download/rule-preview-b-light.png) | **方案 B，仅正式版过滤**<br>额外匹配 2 个文件，历史验证已完成 3/4，详情展开 | [HTML](my-apps/auto-download/rule-preview-b-light.html) |
 | 推导规则 | [<img src="my-apps/auto-download/rule-preview-custom-light.png" alt="自定义规则，浅色" width="220">](my-apps/auto-download/rule-preview-custom-light.png) | **自定义规则**<br>新增 `meta` 关键词后遗漏 1 个文件，显示调整建议 | [HTML](my-apps/auto-download/rule-preview-custom-light.html) |
 | 历史批量下载 | [<img src="my-apps/auto-download/history-batch-light.png" alt="选择历史版本，浅色" width="220">](my-apps/auto-download/history-batch-light.png) | **选择历史版本**<br>已选 3 个版本，共 6 个附件，预计 139.3 MB | [HTML](my-apps/auto-download/history-batch-light.html) |
+
+<a id="app-store"></a>
+
+## 应用商城
+
+2026-12-19 补充稿。商城卡片宽度、侧栏和版本对比以「我的应用」为准。系统、架构分段控件置于搜索框前。点击项目标题、应用图标或详情图标打开详情弹窗，快照、手动刷新和历史版本共用该弹窗。批量收录稿仅归档。
+
+| 页面与状态 | 浅色预览 | 源码 |
+| --- | --- | --- |
+| 商城列表 | [<img src="app-store/grid-light.png" alt="商城列表，浅色" width="240">](app-store/grid-light.png) | [HTML](app-store/grid-light.html) |
+| 批量收录（已停用） | [<img src="app-store/batch-light.png" alt="批量收录，浅色" width="240">](app-store/batch-light.png) | [HTML](app-store/batch-light.html) |
+| 详情 / 软件源快照 | [<img src="app-store/detail-snapshot-light.png" alt="详情 / 软件源快照，浅色" width="240">](app-store/detail-snapshot-light.png) | [HTML](app-store/detail-snapshot-light.html) |
+| 详情 / 实时版本 | [<img src="app-store/detail-live-light.png" alt="详情 / 实时版本，浅色" width="240">](app-store/detail-live-light.png) | [HTML](app-store/detail-live-light.html) |
+| 详情 / 历史版本与批量下载 | [<img src="app-store/detail-history-light.png" alt="详情 / 历史版本与批量下载，浅色" width="240">](app-store/detail-history-light.png) | [HTML](app-store/detail-history-light.html) |
+| 快捷下载 | [<img src="app-store/quick-download-light.png" alt="快捷下载，浅色" width="240">](app-store/quick-download-light.png) | [HTML](app-store/quick-download-light.html) |
 
 ## 应用设置
 

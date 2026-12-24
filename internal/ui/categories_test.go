@@ -564,8 +564,8 @@ func TestCategoryFlightAfterCommit(t *testing.T) {
 	if !ok || moving.W >= first.W || moving.Center().X >= first.Center().X {
 		t.Fatal(msgExpectedAShrinkingMovingCard, first, moving)
 	}
-	for _, n := range tt.Access().Nodes {
-		if n.Label == testMotrix || n.Label == testOwner0Motrix {
+	for _, n := range tt.AccessAll() {
+		if n.Name == testMotrix || n.Name == testOwner0Motrix {
 			t.Fatal(msgAnimationExposedADuplicateInteractiveCard)
 		}
 	}

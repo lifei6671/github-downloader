@@ -22,6 +22,8 @@ import (
 type App struct {
 	proxy       proxyState
 	catalog     catalogSync
+	search      projectSearchCache
+	recentMu    sync.Mutex
 	Account     *auth.Service
 	dataDir     string
 	scanSession string
@@ -110,6 +112,7 @@ func (a *App) EnableAccount(ctx context.Context) {
 	a.GitHub.Account = a.Account
 }
 func (a *App) Close() error {
+	a.ClearProjectSearch()
 	a.closeCatalog()
 	a.Account.Close()
 	a.Downloads.Shutdown()

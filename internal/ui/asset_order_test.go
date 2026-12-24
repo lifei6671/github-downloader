@@ -64,7 +64,8 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 		if v.page.Peek() != pageSettings || v.settingsTab.Peek() != pageChannels || !tt.HasText(wantRouteOrder) {
 			t.Fatal(msgMissingOrderSettings, label)
 		}
-		click(t, tt, wantOverview)
+		v.page.Set(pageOverview)
+		tt.Frame()
 	}
 	click(t, tt, wantRouteOrder)
 	drag(testDNS, testDragDownloadRoutesAndOpenSettings, false)

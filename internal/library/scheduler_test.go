@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	auth "github.com/lifei6671/github-downloader/internal/auth/github"
@@ -101,6 +102,22 @@ func TestCustomAppOrder(t *testing.T) {
 	}
 }
 
+func TestAddVerifiedRejectsChangedRepositoryBeforeWriting(t *testing.T) {
+	l, client := testLib(t)
+	client.id = sampleID101
+	ctx := t.Context()
+	q := github.Query{Owner: sampleOrg, Repo: sampleProject}
+	if _, err := l.AddVerified(ctx, q, unsetID, sampleID80); !errors.Is(err, github.ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+	if exists, err := l.db.HasRepository(ctx, sampleOrgProject, client.id); err != nil || exists {
+		t.Fatal(exists, err)
+	}
+	if _, err := l.AddVerified(ctx, q, unsetID, client.id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAddWithoutDownloadAndReuseHistory(t *testing.T) {
 	l, client := testLib(t)
 	client.id = sampleID101
@@ -160,7 +177,7 @@ func (f *testCatalog) BackgroundAPIRetryAt() (time.Time, bool) {
 	}
 	return *f.retryAt, true
 }
-func (f *testCatalog) CachedLatest(_ context.Context, _, _ string, include bool) (github.Release, bool) {
+func (f *testCatalog) CachedTrackedLatest(_ context.Context, _, _ string, _ int64, include bool) (github.Release, bool) {
 	if include {
 		return f.preview, f.preview.Tag != emptyString
 	}
@@ -222,11 +239,13 @@ const (
 	checkRepoBody    = `{"id":42,"full_name":"o/r","private":false,"language":"Rust","stargazers_count":42,"default_branch":"main"}`
 	checkReleaseBody = `{"id":1,"tag_name":"v1.0.0","published_at":"2026-12-15T11:00:00Z","assets":[]}`
 	checkMixedBody   = "[" + checkReleaseBody + "]"
+	checkAPIProvider = "official-api"
 )
 
 type checkAccount struct {
 	repos, releases int
 	err             error
+	repoBody        string
 }
 
 func (*checkAccount) Snapshot() auth.Snapshot {
@@ -246,6 +265,9 @@ func (a *checkAccount) Get(_ context.Context, _ uint64, endpoint string) (*http.
 			return nil, a.err
 		}
 		body = checkRepoBody
+		if a.repoBody != emptyString {
+			body = a.repoBody
+		}
 	case checkLatestURL:
 		a.releases++
 		body = checkReleaseBody
@@ -256,6 +278,162 @@ func (a *checkAccount) Get(_ context.Context, _ uint64, endpoint string) (*http.
 		return nil, errors.New(endpoint)
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func (a *checkAccount) Do(req *http.Request) (*http.Response, error) {
+	return a.Get(req.Context(), unsetID, req.URL.String())
+}
+
+const checkRecycledRepoBody = `{"id":80,"full_name":"o/r","private":false}`
+
+func TestLibraryRejectsRecycledPathOnLiveReleaseCheck(t *testing.T) {
+	checkRecycledPath(t, nil)
+}
+
+func TestLibraryRejectsRecycledPathInLongBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		checkRecycledPath(t, func(p Progress) {
+			if p.Current != unsetID {
+				// Earlier work used up the batch's original identity check.
+				time.Sleep(time.Minute + time.Second)
+			}
+		})
+	})
+}
+
+func checkRecycledPath(t *testing.T, progress func(Progress)) {
+	t.Helper()
+	ctx := t.Context()
+	l, _ := testLib(t)
+	account := &checkAccount{repoBody: checkRecycledRepoBody}
+	client := &github.Client{Account: account, Store: l.db}
+	l.client = client
+	meta := github.Repository{ID: sampleID42, FullName: testOR, FetchedAt: time.Now(), Stars: new(int64), Language: testGo}
+	if err := l.db.Put(ctx, store.RepositoryMetadataKey(sampleID1), meta); err != nil {
+		t.Fatal(err)
+	}
+	// A bulk check skips fresh metadata. The authenticated release read
+	// still verifies the public parent, which now has a different ID.
+	if err := l.Check(ctx, schedule, true, unsetID, progress); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := l.Cards(ctx, schedule)
+	if err != nil || account.repos != singleItem || account.releases != singleItem ||
+		len(cards) != singleItem || cards[firstIndex].Problem != keyIdentityChanged || cards[firstIndex].Latest.Tag != emptyString {
+		t.Fatal(err, cards)
+	}
+	owner, name, _ := strings.Cut(testOR, slash)
+	if r, ok := client.CachedRepositoryRelease(ctx, owner, name, meta.ID, emptyString, false); ok {
+		t.Fatal(r)
+	}
+}
+
+func TestLibraryDoesNotShareAnUnverifiedTrackingResult(t *testing.T) {
+	ctx := t.Context()
+	l, _ := testLib(t)
+	httpClient := &checkAccount{}
+	client := &github.Client{HTTP: httpClient, Store: l.db}
+	l.client = client
+	meta := github.Repository{ID: sampleID42, FullName: testOR, FetchedAt: time.Now(), Stars: new(int64), Language: testGo}
+	if err := l.db.Put(ctx, store.RepositoryMetadataKey(sampleID1), meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Check(ctx, schedule, false, unsetID, nil); err != nil || httpClient.repos != emptyCount || httpClient.releases != singleItem {
+		t.Fatal(err, httpClient)
+	}
+	owner, name, _ := strings.Cut(testOR, slash)
+	if shared, ok := client.CachedRepositoryRelease(ctx, owner, name, meta.ID, emptyString, false); ok {
+		t.Fatal(shared)
+	}
+	cards, err := l.Cards(ctx, schedule)
+	if err != nil || len(cards) != singleItem || cards[firstIndex].Latest.Tag != testV100 || cards[firstIndex].Latest.RepositoryID != unsetID {
+		t.Fatal(err, cards)
+	}
+}
+
+func TestVerifiedCardDoesNotInheritProvisionalConflict(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), testTestDb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	client := &github.Client{Store: db}
+	l := New(db, client, nil)
+	owner, name, _ := strings.Cut(testOR, slash)
+	r := github.Release{RepositoryID: sampleID42, ID: sampleID1, Owner: owner, Repo: name,
+		Provider: checkAPIProvider, Tag: testV200, FetchedAt: time.Now()}
+	if err := client.SaveRepositoryRelease(ctx, r.RepositoryID, r, emptyString, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordDownload(ctx, testOR, unsetID, store.History{TaskID: testV100, CompletedAt: time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordDownload(ctx, testOR, r.RepositoryID, store.History{TaskID: testV200, CompletedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := l.Cards(ctx, schedule)
+	if err != nil || len(cards) != wantCount2 {
+		t.Fatal(cards, err)
+	}
+	for _, c := range cards {
+		if c.RepositoryID == unsetID {
+			if c.Problem != IdentityChanged || c.Latest.Tag != emptyString || len(c.History) != singleItem || c.History[firstIndex].TaskID != testV100 {
+				t.Fatal(c)
+			}
+		} else if c.Problem != emptyString || c.Latest.RepositoryID != r.RepositoryID || c.Latest.Tag != r.Tag ||
+			len(c.History) != singleItem || c.History[firstIndex].TaskID != testV200 {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestLibraryPicksOnlyCompatibleSharedRelease(t *testing.T) {
+	ctx := t.Context()
+	l, _ := testLib(t)
+	client := &github.Client{Store: l.db}
+	l.client = client
+	owner, name, _ := strings.Cut(testOR, slash)
+	now := time.Now()
+	meta := github.Repository{ID: sampleID42, FullName: testOR, FetchedAt: now, Stars: new(int64), Language: testGo}
+	if err := l.db.Put(ctx, store.RepositoryMetadataKey(sampleID1), meta); err != nil {
+		t.Fatal(err)
+	}
+	save := func(id int64, tag string, at time.Time) {
+		t.Helper()
+		r := github.Release{RepositoryID: id, ID: sampleID1, Owner: owner, Repo: name, Provider: checkAPIProvider,
+			Tag: tag, FetchedAt: at, PublishedAt: at.Add(-time.Hour), Body: testGo}
+		if err := client.SaveRepositoryRelease(ctx, id, r, emptyString, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card := func(policy Schedule) Card {
+		t.Helper()
+		cards, err := l.Cards(ctx, policy)
+		if err != nil || len(cards) != singleItem {
+			t.Fatal(cards, err)
+		}
+		return cards[firstIndex]
+	}
+	save(sampleID80, testV300, now)
+	if c := card(schedule); c.Latest.Tag != emptyString {
+		t.Fatal(c)
+	}
+	expired := now.Add(-github.ReleaseCacheTTL - time.Minute)
+	save(meta.ID, testV100, expired)
+	if c := card(schedule); c.Latest.Tag != testV100 || !c.Checked.Equal(expired) || l.FreshAddedRelease(ctx, c.ID, schedule) {
+		t.Fatal(c)
+	}
+	save(meta.ID, testV200, now)
+	if c := card(schedule); c.Latest.Tag != testV200 || c.Latest.Body != testGo || !c.Checked.Equal(now) ||
+		c.State != keyUpdateAvailable || !l.FreshAddedRelease(ctx, c.ID, schedule) {
+		t.Fatal(c)
+	}
+	mixed := schedule
+	mixed.IncludePrereleases = true
+	if c := card(mixed); c.Latest.Tag != emptyString || l.FreshAddedRelease(ctx, c.ID, mixed) {
+		t.Fatal(c)
+	}
 }
 
 func TestFirstReleaseSharesAddedRepository(t *testing.T) {
@@ -297,7 +475,8 @@ func TestRecheckSharesRepositoryWithRelease(t *testing.T) {
 		ctx := t.Context()
 		l, _ := testLib(t)
 		a := &checkAccount{}
-		l.client = &github.Client{Account: a, Store: l.db}
+		client := &github.Client{Account: a, Store: l.db}
+		l.client = client
 		policy := schedule
 		policy.IncludePrereleases = previews
 		meta := github.Repository{ID: sampleID42, FullName: testOR, FetchedAt: time.Now(), Stars: new(int64), Language: testGo}
@@ -324,10 +503,19 @@ func TestRecheckSharesRepositoryWithRelease(t *testing.T) {
 			c.Metadata.Stars == nil || *c.Metadata.Stars != sampleCount42 || c.Metadata.Language != textRust {
 			t.Fatal(previews, result.Issue, a, c)
 		}
+		owner, name, _ := strings.Cut(c.Repo, slash)
+		shared, found := client.CachedRepositoryRelease(ctx, owner, name, sampleID42, emptyString, previews)
+		if !found || shared.Tag != c.Latest.Tag || !shared.FetchedAt.Equal(c.Latest.FetchedAt) || c.Latest.RepositoryID != sampleID42 {
+			t.Fatal(shared, c.Latest)
+		}
 		a.err = io.ErrUnexpectedEOF
 		failed := check()
 		if result.Failed != wantCount1 || failed.Metadata.Language != textRust || !failed.Metadata.FetchedAt.Equal(c.Metadata.FetchedAt) {
 			t.Fatal(result, failed)
+		}
+		if !failed.Latest.Cached || failed.Latest.RepositoryID != sampleID42 || failed.Latest.Tag != shared.Tag ||
+			!failed.Latest.FetchedAt.Equal(shared.FetchedAt) || failed.Problem != keyRefreshFailed {
+			t.Fatal(failed)
 		}
 		check()
 		if a.repos != wantCount2 || a.releases != wantCount1 {

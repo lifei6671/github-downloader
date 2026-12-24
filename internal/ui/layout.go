@@ -74,6 +74,15 @@ func readingWidth(size ui.Size) float32 {
 	return min(size.Width-dip48, max(dip680, size.Width*ratio0p74))
 }
 
+// Search and market inspectors reserve room for their header actions.
+func (v *desktopShell) wideInspector() s.Attr {
+	return s.Dynamic(func() s.Attr {
+		size := v.viewport.Get()
+		width := min(size.Width-dip48, max(dip840, readingWidth(size)))
+		return s.Of(s.Width(width), s.MaxWidth(width))
+	})
+}
+
 func (v *desktopShell) readingDialog(motion s.Attr) s.Attr {
 	return s.Of(motion, hairline, s.Background(s.Palette.Surface), s.Padding(dip20), s.Gap(dip12), s.Radius(dip20),
 		s.Dynamic(func() s.Attr {

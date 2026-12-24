@@ -1,0 +1,564 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/lifei6671/github-downloader/internal/app"
+	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/store"
+	"github.com/lifei6671/github-downloader/internal/ui/icons"
+)
+
+func (v *desktopShell) marketplace() {
+	d := v.market
+	// Keep only the public fields and icon reference when a card leaves
+	// the active list. The loaded catalog covers removals before startup.
+	d.known = make(map[int64]app.RepositoryCache)
+	ui.WatchFunc(v.cards.Get, func(cards, _ []library.Card) {
+		for _, c := range cards {
+			if c.RepositoryID != unsetID {
+				d.known[c.RepositoryID] = app.RepositoryCache{EntryID: c.ID, Repo: c.Repo, Metadata: c.Metadata}
+			}
+		}
+	}, nil)
+	d.quick = ui.NewSignal[*marketDownload](nil)
+	d.anchors = make(map[int64]ui.Element)
+	enabled := func() bool { return v.prefs.Get().Recommendations }
+	resume := !v.prefs.Peek().Recommendations
+	ui.Watch(enabled, func(on, _ bool) {
+		if on {
+			mode := app.MarketStart
+			if resume {
+				mode = app.MarketRefresh
+			}
+			d.loadMarket(mode, nil)
+			return
+		}
+		resume = true
+		if v.page.Peek() == pageMarket {
+			v.page.Set(pageLibrary)
+		}
+		if d.stop != nil {
+			d.stop()
+			d.stop = nil
+		}
+		d.serial++
+		d.busy.Set(false)
+		clear(d.live)
+		d.snapshots = nil
+		d.item.Set(nil)
+		d.quick.Set(nil)
+		d.view.Set(nil)
+	})
+	ui.Watch(v.clock.Get, func(_, _ time.Time) {
+		if v.app != nil && v.prefs.Peek().Recommendations && !d.busy.Peek() && d.item.Peek() == nil && d.quick.Peek() == nil && d.changes != v.app.CatalogChanges() {
+			d.loadMarket(app.MarketCached, nil)
+		}
+	})
+	ui.Show(enabled, d.reader)
+	ui.DynamicOn(d.flight.Get, func(m *marketFlight) {
+		if m != nil {
+			d.playFlight(*m)
+		}
+	})
+	ui.DialogFor(d.item, func(i *app.CatalogItem, panel ui.Element) {
+		v.appDialog(panel, func() ui.Element { return d.anchors[-i.Package.Repository.NumericID()] }, func() { d.item.Set(nil) })
+		panel.Style(v.wideInspector())
+		d.marketDetail(i)
+	})
+	ui.DialogFor(d.quick, func(q *marketDownload, panel ui.Element) { q.dialog(panel) })
+	ui.Watch(d.quick.Get, func(next, prev *marketDownload) {
+		if prev != nil && next == nil {
+			d.stopMarketWork()
+		}
+	})
+	ui.Watch(d.item.Get, func(next, prev *app.CatalogItem) {
+		if prev != nil && next == nil {
+			d.stopMarketWork()
+		}
+	})
+}
+
+func (d *catalogUI) loadMarket(mode app.MarketLoad, done func(error)) {
+	a := d.v.app
+	previous := d.view.Peek()
+	d.run(func(ctx context.Context) (func(), error) {
+		revision := a.CatalogChanges()
+		view, err := a.MarketView(ctx, mode)
+		// An unchanged check only updates bookkeeping. Keep the mounted grid,
+		// current scroll position, artwork and prepared releases intact.
+		if view.Binding.ID != unsetID {
+			revision = view.Changes
+		}
+		unchanged := sameMarketView(previous, &view)
+		var snapshots map[*app.CatalogItem]*marketRelease
+		if !unchanged {
+			snapshots = prepareMarketSnapshots(ctx, &view)
+		}
+		return func() {
+			d.changes = revision
+			if done != nil {
+				done(err)
+			}
+			if unchanged {
+				return
+			}
+			if view.Binding.ID == unsetID {
+				if err != nil && mode == app.MarketRefresh && d.view.Peek() != nil {
+					return
+				}
+				d.snapshots = nil
+				d.view.Set(nil)
+				d.item.Set(nil)
+				return
+			}
+			d.snapshots = snapshots
+			d.update(&view)
+		}, err
+	})
+}
+
+func sameMarketView(old, next *app.CatalogView) bool {
+	if old == nil || next.Binding.ID == unsetID {
+		return false
+	}
+	a, b := old.Binding, next.Binding
+	return a.ID == b.ID && a.Commit == b.Commit && a.Hash == b.Hash &&
+		a.Revision == b.Revision && a.Reason == b.Reason &&
+		reflect.DeepEqual(old.Items, next.Items) && reflect.DeepEqual(old.Icons, next.Icons) &&
+		reflect.DeepEqual(old.Repositories, next.Repositories) && reflect.DeepEqual(old.Listed, next.Listed)
+}
+
+const (
+	iconBookmark       = "bookmark"
+	marketSlate3Light  = "#F0F0F3"
+	marketSlate3Dark   = "#212225"
+	marketSlate11Light = "#60646C"
+	marketSlate11Dark  = "#B0B4BA"
+	marketBlue3Light   = "#E6F4FE"
+	marketBlue3Dark    = "#0D2847"
+	marketBlue11Dark   = "#70B8FF"
+	marketIndigo9      = "#3E63DD"
+	marketIndigo10     = "#3358D4"
+	marketIndigo11     = "#3A5BC7"
+)
+
+var (
+	marketInset        = pair(marketSlate3Light, marketSlate3Dark)
+	marketTagInk       = pair(marketSlate11Light, marketSlate11Dark)
+	marketActionInk    = pair(marketIndigo11, marketBlue11Dark)
+	marketActionFill   = pair(marketBlue3Light, marketBlue3Dark)
+	marketActionActive = s.Of(s.Background(s.Hex(marketIndigo9)), s.TextColor(white))
+)
+
+func (d *catalogUI) stopMarketWork() {
+	if d.stop != nil {
+		d.stop()
+		d.stop = nil
+	}
+	d.serial++
+	d.busy.Set(false)
+	d.problem.Set(emptyString)
+}
+
+func (d *catalogUI) marketHeader() {
+	v := d.v
+	ui.Text(v.tr(pageMarket)).Style(pageTitleStyle)
+	ui.Text(func() string {
+		view := d.view.Get()
+		if view == nil {
+			return emptyString
+		}
+		switch view.Binding.Reason {
+		case github.ErrCatalogIdentity.Error():
+			return v.tr(catIdentity)()
+		case catalog.ErrVersion.Error():
+			return v.tr(catUpgrade)()
+		case emptyString:
+		default:
+			return v.tr(catRetained)()
+		}
+		return fmt.Sprintf(v.tr(keyMarketCount)(), len(view.Items))
+	}).Style(captionStyle, flexible, s.SingleLine(true), s.Margin(dip6, dip0, dip0, dip4)).TooltipTruncated()
+	choiceSelect(v, d.order, []marketOrder{marketByStars, marketByRelease, marketByListing, marketByName}, keySortOrder, func(order marketOrder) string {
+		return v.tr(string(order))()
+	})
+	d.marketRefreshButton(func(done func(error)) { d.loadMarket(app.MarketRefresh, done) })
+}
+
+func (d *catalogUI) marketRefreshButton(refresh func(done func(error))) {
+	v := d.v
+	result, feedback := v.buttonResult()
+	state := func() string {
+		if d.busy.Get() && d.item.Get() == nil && d.quick.Get() == nil {
+			return keyMarketRefreshing
+		}
+		if key := result.Get(); key != emptyString {
+			return key
+		}
+		return keyRefreshPage
+	}
+	ui.Button(emptyString).Label(v.tr(keyRefreshPage)).Busy(d.busy).
+		Style(v.pageActionStyle(), controlStyle, hairline, s.Height(dip36), s.Radius(dip10)).
+		Disabled(d.busy).OnClick(func() {
+		feedback(emptyString)
+		refresh(func(err error) {
+			if err != nil {
+				feedback(keyMarketRefreshFailed)
+				return
+			}
+			feedback(keyMarketRefreshed)
+		})
+	}).Children(func() {
+		ui.DynamicOn(state, func(key string) {
+			ui.Row().Style(s.Attach(s.AnchorCenter, s.AnchorCenter), s.Align(s.Center), s.Gap(dip6),
+				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionMillis120 * time.Millisecond, Ease: ui.EaseOut}}),
+				s.Enter(s.Opacity(dip0)), s.Exit(s.Opacity(dip0))).Children(func() {
+				icon := s.Of(s.Width(dip16), s.Height(dip16))
+				switch key {
+				case keyMarketRefreshing:
+					ui.Spinner().Label(v.tr(key)).Style(icon)
+				case keyMarketRefreshed:
+					ui.Icon(icons.Must(iconCheckboxCircle)).Style(icon, s.TextColor(s.Palette.Success))
+				case keyMarketRefreshFailed:
+					ui.Icon(icons.Must(iconErrorWarning)).Style(icon, s.TextColor(s.Palette.Danger))
+				default:
+					ui.Icon(icons.Must(keyRefresh)).Style(icon)
+				}
+				ui.Text(v.tr(key)).Style(s.SingleLine(true))
+			})
+		})
+	})
+}
+
+func marketTab(text func() string, active func() bool, choose func()) {
+	ui.Button(text).Style(downloadTabStyle, s.Height(dip28), s.Padding(dip0, dip10), s.Radius(dip6), s.When(active, s.Background(insetColor), s.TextColor(accentText), s.FontWeight(s.Semibold))).OnClick(choose)
+}
+
+func (d *catalogUI) marketGrid(items func() []*app.CatalogItem, owned func() map[int64]*library.Card) {
+	v := d.v
+	pages := newAppGridPages()
+	type marketView struct {
+		query, category, platform, arch string
+		filter                          catalogFilter
+		order                           marketOrder
+	}
+	ui.Watch(func() marketView {
+		return marketView{d.query.Get(), d.category.Get(), d.platform.Get(), d.arch.Get(), d.filter.Get(), d.order.Get()}
+	}, func(now, before marketView) {
+		if now != before {
+			pages.restore(appGridBatchSize)
+			pages.scroll.ScrollTo(dip0, dip0)
+		}
+	})
+	visible := func() []*app.CatalogItem {
+		all := items()
+		return all[:min(len(all), pages.limit.Get())]
+	}
+	var grid *ui.GridElement[*app.CatalogItem, string]
+	grid = ui.GridView(visible, func(i *app.CatalogItem) string { return i.Package.ID }, func(i *app.CatalogItem, row ui.ListRow) {
+		p := i.Package
+		row.Element().Style(s.Padding(dip0), s.Background(s.Transparent), s.TextColor(s.Palette.Text))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(dip6)).Children(func() {
+			id := p.Repository.NumericID()
+			card := ui.NewMemo(func() *library.Card { return owned()[id] })
+			hover := ui.NewSignal(false)
+			panel := ui.Column().OnHover(hover.Set)
+			active := func() bool { return hover.Get() || panel.FocusWithin() || row.Selected() && grid.FocusVisible() }
+			panel.Style(panelStyle, s.Height(s.Fill), s.Radius(dip16), s.Padding(dip15, dip16), s.Gap(dip10), s.When(active, s.BorderColor(marketActionInk)))
+			panel.Children(func() { d.marketCard(i, card.Get, panel, active) })
+		})
+	}).CellSize(appCellWidth, appCellHeight).ItemLabel(func(i *app.CatalogItem) string { return marketRepo(i.Package) }).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr { return v.layout.Get().edgeScroll(v.appGridWidth(), dip0, dip0) }))
+	pages.track(grid.Element, v)
+	grid.Label(v.tr(pageMarket))
+}
+
+func marketRepo(p catalog.Package) string { return p.Repository.Owner + pathSlash + p.Repository.Name }
+func marketPlatforms(files []marketFile) []string {
+	available := make(map[catalog.Platform]bool)
+	for _, file := range files {
+		available[file.platform] = true
+	}
+	var names []string
+	for _, system := range marketSystems {
+		if available[system.platform] {
+			names = append(names, system.name)
+		}
+	}
+	if len(names) == emptyCount {
+		return []string{emDash}
+	}
+	return names
+}
+func (d *catalogUI) itemSymbol(id string) marketSymbol {
+	view := d.view.Get()
+	if view != nil {
+		for _, c := range view.Source.Categories {
+			if c.ID == id {
+				return d.v.marketSymbol(view, c)
+			}
+		}
+	}
+	return d.v.marketSymbol(view, catalog.Category{})
+}
+
+func (d *catalogUI) marketCategory(p catalog.Package) string {
+	return d.itemSymbol(p.Category).name()
+}
+
+func (d *catalogUI) owned(i *app.CatalogItem) *library.Card {
+	cards := d.v.cards.Get()
+	for n := range cards {
+		if cards[n].RepositoryID == i.Package.Repository.NumericID() {
+			return &cards[n]
+		}
+	}
+	return nil
+}
+func (d *catalogUI) choice(i *app.CatalogItem) app.CatalogChoice {
+	s := d.view.Peek().Binding
+	return app.CatalogChoice{SourceID: s.ID, Snapshot: s.Hash, Commit: s.Commit, PackageID: i.Package.ID, Hash: i.Package.Hash()}
+}
+func (d *catalogUI) openMarket(i *app.CatalogItem) {
+	if d.busy.Peek() {
+		return
+	}
+	d.problem.Set(emptyString)
+	d.item.Set(i)
+}
+func (d *catalogUI) marketArt(i *app.CatalogItem, owned *library.Card, side float32) {
+	v := d.v
+	c := library.Card{Entry: store.Entry{Repo: marketRepo(i.Package), RepositoryID: i.Package.Repository.NumericID()}}
+	if owned != nil {
+		c = *owned
+	}
+	art := v.watchArt(c, func() bool {
+		return v.page.Get() == pageMarket && v.prefs.Get().Recommendations
+	})
+	marketIcon(i.Package.Name, side, art)
+}
+
+func marketIcon(name string, side float32, art func() *ui.Bitmap) {
+	ui.Box().IgnoreInput(true).Style(s.Width(side), s.Height(side), s.Radius(side/dip4), s.Align(s.Center), s.Justify(s.Center), s.Shrink(dip0), s.Background(insetColor)).Children(func() {
+		ui.Show(func() bool { return art() != nil }, func() {
+			ui.Image(func() ui.ImageSource { return art() }).Style(s.Width(side-dip6), s.Height(side-dip6))
+		}, func() {
+			ui.Text(strings.ToUpper(string([]rune(name)[firstIndex]))).Style(s.FontSize(fontSize20), s.FontWeight(s.Semibold), s.TextColor(accentText))
+		})
+	})
+}
+func (d *catalogUI) repository(id int64) app.RepositoryCache {
+	if r, ok := d.known[id]; ok {
+		return r
+	}
+	if view := d.view.Peek(); view != nil {
+		return view.Repositories[id]
+	}
+	return app.RepositoryCache{}
+}
+
+func marketChecked(i *app.CatalogItem) time.Time {
+	stamp := i.Market.Checked
+	if stamp == emptyString {
+		stamp = i.Display.Observed
+	}
+	checked, _ := time.Parse(time.RFC3339, stamp)
+	return checked
+}
+
+func (d *catalogUI) marketCardData(i *app.CatalogItem, owned *library.Card) library.Card {
+	p := i.Package
+	c := library.Card{Entry: store.Entry{Repo: marketRepo(p), RepositoryID: p.Repository.NumericID()}, State: keyNotDownloaded}
+	if owned != nil {
+		c = *owned
+	} else {
+		c.Metadata = d.repository(c.RepositoryID).Metadata
+	}
+	c.Checked = marketChecked(i)
+	c.Metadata = app.MarketMetadata(c.Metadata, i.Market, c.Checked)
+	c.Metadata.Description = p.Description
+	c.Latest = github.Release{}
+	if r := i.Display.Release; r != nil {
+		c.Latest.Tag, c.Latest.Prerelease = r.Tag, r.Prerelease
+	}
+	return c
+}
+
+func (d *catalogUI) marketTitle(name, repo string, open func()) {
+	ui.Column().Style(flexible, s.Gap(dip1)).Children(func() {
+		title := func() { ui.Text(name).Style(headingStyle, s.SingleLine(true), s.Shrink(flexUnit)).TooltipTruncated() }
+		if open == nil {
+			title()
+		} else {
+			ui.Button(emptyString).Label(name).Style(titleButtonStyle, s.Padding(dip0), s.AlignSelf(s.Start), s.MaxWidth(s.Fill)).Disabled(d.busy).OnClick(open).Children(title)
+		}
+		ui.Text(repo).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+	})
+}
+
+func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, panel ui.Element, active func() bool) {
+	v, p := d.v, i.Package
+	id := p.Repository.NumericID()
+	// Library snapshots replace card pointers. Keep the panel and its hover
+	// state mounted, and only rebind membership controls when the ID changes.
+	entryID := func() int64 {
+		if card := owned(); card != nil {
+			return card.ID
+		}
+		return unsetID
+	}
+	anchor := func(k int64) {
+		d.anchors[k] = panel
+		ui.OnCleanup(func() {
+			if d.anchors[k] == panel {
+				delete(d.anchors, k)
+			}
+		})
+	}
+	anchor(-id)
+	ui.Watch(entryID, func(entry, _ int64) {
+		if entry != unsetID {
+			anchor(entry)
+		}
+	})
+	open := func() { d.openMarket(i) }
+	// The library or search may have published a newer release since the
+	// last visit. Only an open detail dialog owns an explicit selection.
+	download := func() { d.startQuick(i, nil, nil) }
+	pending := func() bool { return d.pending.Has(id) }
+	libraryMenu(ui.ContextMenuBase(panel, ui.NewSignal(false)), func(m *ui.MenuParts) {
+		if card := owned(); card != nil {
+			v.categories.cardMenu(m, *card)
+			return
+		}
+		menuAction(m, v.tr(keyAppDetails)(), iconInformation).Disabled(d.busy).OnClick(open)
+		menuAction(m, v.tr(keyMarketDownload)(), keyDownload).Disabled(d.busy).OnClick(download)
+		menuAction(m, v.tr(keyMarketSave)(), iconBookmark).Disabled(pending).OnClick(func() { d.addMarket(i) })
+	})
+	ui.Row().Style(rowStyle, s.Height(dip40), s.Align(s.Start), s.Shrink(dip0)).Children(func() {
+		ui.Row().Style(flexible, s.Height(dip40), s.Align(s.Center), s.Gap(dip7)).Children(func() {
+			ui.Box().Style(s.Shrink(dip0)).Disabled(d.busy).OnClick(open).Children(func() {
+				ui.DynamicOn(entryID, func(_ int64) { d.marketArt(i, owned(), dip40) })
+			})
+			d.marketTitle(p.Name, marketRepo(p), open)
+		})
+		ui.DynamicOn(entryID, func(_ int64) { d.marketBookmark(i, owned(), s.Of()) })
+	})
+	ui.Text(renderEmoji(p.Description)).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.LineHeight(dip16/bodyFontSize), s.Height(dip48), s.MaxLines(dip3)).TooltipTruncated()
+	ui.Dynamic(func() {
+		d.refreshed.Get()
+		version := d.currentCard(i, d.marketCardData(i, owned()))
+		d.marketMetadata(i, version, false)
+		v.cardVersions(version, marketInset, func() string {
+			if p.Policy.Mode == catalog.Pinned {
+				return v.tr(keyMarketLocked)()
+			}
+			return v.versionLabel(version)
+		})
+	})
+	ui.Row().Style(rowStyle, s.Height(dip36), s.Shrink(dip0)).Children(func() {
+		ui.Column().Style(flexible, s.Gap(dip1)).Children(func() {
+			ui.DynamicOn(d.refreshed.Get, func(_ int) {
+				d.marketTime(i)
+			})
+		})
+		v.inlineDownload(func() progressSample {
+			d.refreshed.Get()
+			return v.marketTransfer(i, d.releaseFor(i), nil)
+		}, inlineCard, open, func() {
+			v.ioAction(keyDownload, v.tr(keyMarketDownload), download).Style(
+				quietButtonStyle, labelStyle, s.Height(dip36), s.MinWidth(dip108), s.Padding(dip0, dip12), s.Gap(dip6), s.Radius(dip10), s.Shrink(dip0),
+				s.Background(marketActionFill), s.TextColor(marketActionInk),
+				s.When(active, marketActionActive), s.Hover(marketActionActive), s.FocusVisible(marketActionActive),
+				s.Pressed(s.Background(s.Hex(marketIndigo10)), s.TextColor(white)), s.Disabled(s.Opacity(dip1)),
+			).Disabled(d.busy)
+		})
+		v.cardInfo(open).Disabled(d.busy)
+	})
+}
+
+func (d *catalogUI) currentCard(i *app.CatalogItem, c library.Card) library.Card {
+	if r := d.live[i.Package.ID]; r != nil {
+		c.Latest.Tag, c.Latest.Prerelease = r.tag, r.plan.Prerelease
+		c.Checked = r.checkedAt
+		meta := r.plan.Repository()
+		if meta.Stars != nil {
+			c.Metadata.Stars = meta.Stars
+		}
+		if meta.Language != emptyString {
+			c.Metadata.Language = meta.Language
+		}
+	}
+	return c
+}
+
+func (d *catalogUI) marketBookmark(i *app.CatalogItem, owned *library.Card, style s.Attr) {
+	v := d.v
+	if owned == nil {
+		iconButton(iconBookmark, v.tr(keyMarketSave), func() { d.addMarket(i) }).Style(style, s.TextColor(s.Palette.TextMuted)).Disabled(func() bool { return d.pending.Has(i.Package.Repository.NumericID()) })
+		return
+	}
+	iconControl(v.tr(keyMarketUnsave), func() { v.removeApp(owned.ID) }).Style(style, hairline, s.Background(insetColor), s.TextColor(accentText)).Children(func() {
+		ui.Icon(icons.Filled(iconBookmark)).Style(s.Width(dip16), s.Height(dip16))
+	})
+}
+
+func (d *catalogUI) marketMetadata(i *app.CatalogItem, c library.Card, detail bool) {
+	ui.Row().Style(rowStyle, s.Margin(dip6, dip0, dip0, dip0)).Children(func() {
+		hasStars := c.Metadata.Stars != nil
+		hasLanguage := c.Metadata.Language != emptyString
+		if hasStars {
+			ui.Row().Style(s.Align(s.Center), s.Gap(dip4), s.Shrink(dip0)).Children(func() {
+				ui.Icon(icons.Must(iconStar)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(pair(hexA75A00, hexFFCA76)))
+				ui.Text(starCount(c.Metadata.Stars)).Style(captionStyle, s.Font(monospaceFont))
+			})
+		}
+		if hasLanguage {
+			ui.Row().Style(s.Align(s.Center), s.Gap(dip4), s.Shrink(flexUnit), s.MinWidth(dip0)).Children(func() {
+				ui.Box().Style(s.Width(dip7), s.Height(dip7), s.Radius(dip4), s.Background(accentText), s.Shrink(dip0))
+				ui.Text(c.Metadata.Language).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip80), s.Shrink(flexUnit)).TooltipTruncated()
+			})
+		}
+		tag := s.TextColor(marketTagInk)
+		if detail {
+			tag = badgeStyle(accentText, insetColor)
+		}
+		ui.Row().Style(tag, s.Align(s.Center), s.Gap(dip4), s.Shrink(flexUnit), s.MinWidth(dip0), s.MaxWidth(dip172)).Children(func() {
+			ui.DynamicOn(d.view.Get, func(_ *app.CatalogView) {
+				mark := d.itemSymbol(i.Package.Category)
+				ui.Icon(icons.Must(mark.icon)).Style(s.Width(dip13), s.Height(dip13), s.Shrink(dip0), s.TextColor(mark.ink))
+			})
+			ui.Text(func() string { return d.marketCategory(i.Package) }).Style(s.FontSize(fontSize12), s.FontWeight(s.Medium), s.SingleLine(true), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated()
+		})
+	})
+}
+
+func (d *catalogUI) marketPublished(i *app.CatalogItem) time.Time {
+	if live := d.live[i.Package.ID]; live != nil {
+		return live.publishedAt
+	}
+	return snapshotPublished(i)
+}
+
+func (d *catalogUI) marketTime(i *app.CatalogItem) {
+	at := d.marketPublished(i)
+	if at.IsZero() {
+		ui.Text(emDash).Style(captionStyle)
+		return
+	}
+	title := d.v.tr(keyMarketPublishedTime)
+	local := at.Local()
+	hint := func() string {
+		return fmt.Sprintf(d.v.tr(keyMarketPublished)(), local.Format(timestampLayout))
+	}
+	ui.Text(title).Style(captionStyle, s.SingleLine(true)).Tooltip(hint)
+	ui.Text(local.Format(monthTimeLayout)).Style(captionStyle, s.SingleLine(true), s.TextColor(s.Palette.Text)).Tooltip(hint)
+}

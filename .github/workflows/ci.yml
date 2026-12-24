@@ -34,7 +34,16 @@ jobs:
       - if: ${{ !inputs.registry_only }}
         run: go build -o build/github-downloader-cli.exe ./cmd/cli
       - if: ${{ !inputs.registry_only }}
-        run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -skip-installer
+        run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -skip-installer
+      - name: Check Windows in-place update entry point
+        if: ${{ !inputs.registry_only }}
+        shell: pwsh
+        run: |
+          $dir = 'build/windows-amd64'
+          $exe = 'GitHub Downloader.exe'
+          if (!(Test-Path -LiteralPath "$dir/$exe" -PathType Leaf) -or (Get-Content -LiteralPath "$dir/.mygo-files") -cnotcontains $exe) {
+            throw "Windows updates must replace $exe"
+          }
 
   macos:
     runs-on: macos-latest
@@ -50,11 +59,13 @@ jobs:
       - if: ${{ !inputs.registry_only }}
         run: go build -o build/github-downloader-cli ./cmd/cli
       - if: ${{ !inputs.registry_only }}
-        run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build -platform darwin/universal -skip-dmg
+        run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -platform darwin/universal -skip-dmg
       - name: Check universal bundle
         if: ${{ !inputs.registry_only }}
         run: |
-          app="build/darwin-universal/GitHub Downloader.app"
+          name=$(jq -r .name mygo.json)
+          app="build/darwin-universal/$name.app"
           codesign --verify --deep --strict "$app"
-          lipo "$app/Contents/MacOS/GitHub Downloader" -verify_arch arm64
-          lipo "$app/Contents/MacOS/GitHub Downloader" -verify_arch x86_64
+          lipo "$app/Contents/MacOS/$name" -verify_arch arm64
+          lipo "$app/Contents/MacOS/$name" -verify_arch x86_64
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" = GitTrove

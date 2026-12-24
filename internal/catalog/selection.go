@@ -59,12 +59,12 @@ func selectRelease(ctx context.Context, src releaseSource, p Policy) (github.Rel
 	var status *network.StatusError
 	if errors.As(err, &status) && status.Status == http.StatusNotFound {
 		if p.Mode == Pinned {
-			return github.Release{}, ErrChanged
+			return github.Release{}, errors.Join(ErrChanged, github.ErrReleaseWithdrawn)
 		}
 		return github.Release{}, nil
 	}
 	if errors.Is(err, github.ErrReleaseWithdrawn) {
-		return github.Release{}, ErrChanged
+		return github.Release{}, errors.Join(ErrChanged, err)
 	}
 	if err != nil {
 		return github.Release{}, err

@@ -37,6 +37,27 @@ func validRepo(owner, repo string) bool {
 		namePattern.MatchString(repo) && repo != dot && repo != parentDir
 }
 
+// CatalogRelease constructs public attachment URLs locally. A publisher
+// cannot choose the host, supply a redirect or assert an official digest.
+func CatalogRelease(r Release) (Release, error) {
+	if !validRepo(r.Owner, r.Repo) {
+		return Release{}, ErrCatalogIdentity
+	}
+	for _, part := range strings.Split(r.Tag, slash) {
+		if part == dot || part == parentDir || part == emptyString {
+			return Release{}, ErrCatalogIdentity
+		}
+	}
+	prefix := githubBaseURL + r.Owner + slash + r.Repo + releaseDownloadPath + url.PathEscape(r.Tag) + slash
+	for n, a := range r.Assets {
+		if a.Name == dot || a.Name == parentDir {
+			return Release{}, ErrCatalogIdentity
+		}
+		r.Assets[n].URL = prefix + url.PathEscape(a.Name)
+		r.Assets[n].Digest = emptyString
+	}
+	return r, validateReleaseContent(&r, Query{Owner: r.Owner, Repo: r.Repo, Tag: r.Tag}, false)
+}
 func validateRelease(r *Release, q Query) error {
 	if err := validateReleaseContent(r, q, false); err != nil {
 		return err
@@ -136,17 +157,30 @@ func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *rel
 		defer stop()
 		ctx = bound
 	}
+	ctx = ForRepositoryCheck(ctx)
 	call.result, call.err = c.fetchFor(ctx, q, a)
+	publicFallback := false
 	if q.Tag != emptyString && canReadPublicRelease(ctx, call.err) {
+		publicFallback = true
 		call.result, call.err = c.fetchFor(ctx, q, auth.Snapshot{})
 	}
 	if a.Active && c.account().Generation != a.Generation && call.err == nil {
 		call.result, call.err = Release{}, auth.ErrChanged
 	}
 	if call.err == nil {
-		call.result.FetchedAt = time.Now()
+		if !q.includePrereleases {
+			call.result.FetchedAt = time.Now()
+		}
 		if c.Store != nil {
-			call.err = c.Store.Put(ctx, releaseKey(q), call.result)
+			if q.includePrereleases {
+				call.err = c.saveMixed(ctx, q, call.result)
+			} else {
+				call.err = c.Store.Put(ctx, releaseKey(q), call.result)
+				if call.err == nil && !publicFallback {
+					id := c.ConfirmedRepositoryID(ctx, q.Owner, q.Repo)
+					c.observeReleases(ctx, q.Owner, q.Repo, id, []Release{call.result}, false, call.result.FetchedAt)
+				}
+			}
 		}
 	}
 }
@@ -183,7 +217,13 @@ func (c *Client) Latest(ctx context.Context, owner, repo string, includePrerelea
 }
 
 func (c *Client) CachedLatest(ctx context.Context, owner, repo string, includePrereleases bool) (Release, bool) {
-	return c.CachedRelease(ctx, Query{Owner: owner, Repo: repo, includePrereleases: includePrereleases})
+	return c.CachedTrackedLatest(ctx, owner, repo, unsetID, includePrereleases)
+}
+
+// CachedTrackedLatest applies the card's revocations even when a snapshot
+// predates repository binding. A path-only result still has no verified ID.
+func (c *Client) CachedTrackedLatest(ctx context.Context, owner, repo string, id int64, mixed bool) (Release, bool) {
+	return c.CachedRelease(ctx, Query{Owner: owner, Repo: repo, repositoryID: id, includePrereleases: mixed})
 }
 
 // CachedRelease reuses the newest matching API snapshot. An explicit tag
@@ -192,11 +232,11 @@ func (c *Client) CachedRelease(ctx context.Context, q Query) (Release, bool) {
 	if !validRepo(q.Owner, q.Repo) {
 		return Release{}, false
 	}
-	var err error
-	q.cachePrefix, err = c.releasePrefix(ctx, q.Owner, q.Repo)
-	if err != nil {
+	prefix, bound, err := c.releaseIdentity(ctx, q.Owner, q.Repo)
+	if err != nil || q.repositoryID > unsetID && bound != unsetID && bound != q.repositoryID {
 		return Release{}, false
 	}
+	q.cachePrefix = prefix
 	r, ok := c.readRelease(ctx, q, emptyString)
 	// The previous two formats both tracked five entries. Only reuse the
 	// selected release for display, never the page size or its validators.
@@ -210,12 +250,30 @@ func (c *Client) CachedRelease(ctx context.Context, q Query) (Release, bool) {
 		r.ETag, r.LastModified = emptyString, emptyString
 	}
 	ok = ok && r.Provider == sourceOfficialAPI
+	if q.includePrereleases && c.Store != nil && q.repositoryID == unsetID {
+		// Only path-only consumers may restore an unverified menu head.
+		menu := q
+		menu.repositoryID = bound
+		menu.cachePrefix += menuHeadPrefix
+		if head, found := c.readRelease(ctx, menu, emptyString); found && head.Provider == sourceOfficialAPI && head.FetchedAt.After(r.FetchedAt) {
+			r, ok = head, true
+		}
+		if restored, found := c.menuDetail(ctx, q, r.FetchedAt); found {
+			r, ok = restored, true
+		}
+	}
 	if q.Tag != emptyString {
-		latest := q
-		latest.Tag = emptyString
-		if other, found := c.readRelease(ctx, latest, emptyString); found && other.Provider == sourceOfficialAPI &&
-			other.Tag == q.Tag && other.ID > unsetID && (!ok || r.ID <= unsetID || other.FetchedAt.After(r.FetchedAt)) {
-			r, ok = other, true
+		if row, found := c.pickerRelease(q); found && (!ok || r.ID <= unsetID || row.FetchedAt.After(r.FetchedAt)) &&
+			c.checkRevocation(ctx, q, row) == nil {
+			r, ok = row, true
+		}
+		for _, mixed := range []bool{false, true} {
+			latest := q
+			latest.Tag, latest.includePrereleases = emptyString, mixed
+			if other, found := c.readRelease(ctx, latest, emptyString); found && other.Provider == sourceOfficialAPI &&
+				other.Tag == q.Tag && other.ID > unsetID && (!ok || r.ID <= unsetID || other.FetchedAt.After(r.FetchedAt)) {
+				r, ok = other, true
+			}
 		}
 	}
 	if !ok {
@@ -256,6 +314,7 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 	}()
 	if conditional && res.StatusCode == http.StatusNotModified {
 		previous.FetchedAt = time.Now()
+		c.verifiedParent(ctx, c.previewFor(owner, repo, previous.ID, a))
 		return previous, nil
 	}
 	var wire publicRepository
@@ -278,6 +337,9 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 	r.LastModified = res.Header.Get(headerLastModified)
 	r.FetchedAt = time.Now()
 	if wire.public() {
+		if err := c.confirmRepositoryIdentity(ctx, o, n, r.ID); err != nil {
+			return Repository{}, err
+		}
 		c.verifiedParent(ctx, c.previewFor(o, n, r.ID, a))
 	}
 	return r, nil

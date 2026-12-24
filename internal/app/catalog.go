@@ -60,30 +60,40 @@ func (p CatalogPreview) Identity() string {
 func (p CatalogPreview) Repository() string { return p.binding.Name }
 
 type CatalogItem struct {
-	Package  catalog.Package
-	Display  catalog.Display
-	Verified bool
+	assetConflict bool
+	Market        catalog.MarketApp
+	Package       catalog.Package
+	Display       catalog.Display
+	Verified      bool
 }
 type CatalogView struct {
-	Binding store.CatalogSource
-	Source  catalog.Source
-	Items   []CatalogItem
+	// Changes belongs to the same locked read as Binding and Items.
+	Changes      uint64
+	Listed       map[string]int32
+	Binding      store.CatalogSource
+	Source       catalog.Source
+	Items        []CatalogItem
+	Icons        map[int64]catalog.ProjectIcon
+	Repositories map[int64]RepositoryCache
 }
 
 type catalogSync struct {
-	export      sync.Mutex
-	maintenance sync.Mutex
-	changes     atomic.Uint64
-	epoch       uint64
-	mu          sync.Mutex
-	runs        map[int64]*catalogRun
-	closed      bool
-	wg          sync.WaitGroup
-	now         func() time.Time
-	reader      github.HTTPDoer
+	marketCommit string
+	market       map[string]marketRecord
+	export       sync.Mutex
+	maintenance  sync.Mutex
+	changes      atomic.Uint64
+	epoch        uint64
+	mu           sync.Mutex
+	runs         map[int64]*catalogRun
+	closed       bool
+	wg           sync.WaitGroup
+	now          func() time.Time
+	reader       github.HTTPDoer
 }
 type catalogRun struct {
 	id, generation int64
+	autoMarket     bool
 	cancel         context.CancelFunc
 	done           chan struct{}
 	waiters        int
@@ -379,7 +389,7 @@ func (a *App) CatalogView(ctx context.Context, ids ...int64) (CatalogView, error
 	if e != nil {
 		return CatalogView{}, e
 	}
-	view := CatalogView{Binding: s}
+	view := CatalogView{Binding: s, Changes: a.CatalogChanges()}
 	if catalog.Digest(s.Snapshot) != s.Hash {
 		return CatalogView{}, ErrCatalogRevision
 	}
@@ -408,6 +418,9 @@ func (a *App) CatalogView(ctx context.Context, ids ...int64) (CatalogView, error
 			return CatalogView{}, e
 		}
 		view.Items = append(view.Items, item)
+	}
+	if view.OfficialMarket() {
+		a.marketListings(ctx, &view)
 	}
 	return view, nil
 }
@@ -449,16 +462,21 @@ func (a *App) ChangeCatalog(ctx context.Context, source store.CatalogSource, rem
 	a.stopSource(s.ID)
 	if remove {
 		a.catalog.epoch++
-		return a.Store.RemoveCatalog(ctx, s)
+		e = a.Store.RemoveCatalog(ctx, s)
+	} else {
+		if s.Local {
+			return ErrCatalogPaused
+		}
+		s.Enabled = !s.Enabled
+		if s.Enabled && s.Reason == github.ErrCatalogIdentity.Error() {
+			return ErrCatalogPaused
+		}
+		e = a.Store.CheckCatalog(ctx, s)
 	}
-	if s.Local {
-		return ErrCatalogPaused
+	if e == nil {
+		a.catalog.changes.Add(singleItem)
 	}
-	s.Enabled = !s.Enabled
-	if s.Enabled && s.Reason == github.ErrCatalogIdentity.Error() {
-		return ErrCatalogPaused
-	}
-	return a.Store.CheckCatalog(ctx, s)
+	return e
 }
 func (a *App) closeCatalog() {
 	a.catalog.mu.Lock()
@@ -478,10 +496,14 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 	}
 	var s store.CatalogSource
 	var e error
-	if manual {
+	if manual || len(ids) != emptyCount {
 		s, e = a.Store.CatalogSource(ctx, ids...)
 	} else {
-		s, e = a.Store.NextCatalog(ctx, a.catalogNow())
+		var exclude int64
+		if !a.Preferences().Recommendations {
+			exclude = store.MarketRepository
+		}
+		s, e = a.Store.NextCatalog(ctx, a.catalogNow(), exclude)
 	}
 	if s.Local {
 		return ErrCatalogPaused
@@ -499,11 +521,12 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 	if now.Before(s.Retry) {
 		return ErrCatalogWait
 	}
-	if s.Reason == github.ErrCatalogIdentity.Error() {
+	if s.Reason == github.ErrCatalogIdentity.Error() && !(manual && s.IsMarket() && s.Name == github.ProjectCatalog && a.Preferences().Recommendations) {
 		return ErrCatalogPaused
 	}
 	a.catalog.mu.Lock()
-	if a.catalog.closed {
+	autoMarket := !manual && s.RepoID == store.MarketRepository
+	if a.catalog.closed || autoMarket && !a.Preferences().Recommendations {
 		a.catalog.mu.Unlock()
 		return context.Canceled
 	}
@@ -516,7 +539,7 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		if !manual {
 			work = network.Background(work)
 		}
-		r = &catalogRun{id: s.ID, generation: s.Generation, cancel: cancel, done: make(chan struct{})}
+		r = &catalogRun{autoMarket: autoMarket, id: s.ID, generation: s.Generation, cancel: cancel, done: make(chan struct{})}
 		a.catalog.runs[s.ID] = r
 		a.catalog.wg.Go(func() { a.syncCatalog(work, s, r, manual) })
 	}
@@ -538,7 +561,21 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 }
 func (a *App) CatalogChanges() uint64 { return a.catalog.changes.Load() }
 func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalogRun, manual bool) {
-	p, e := a.previewSource(ctx, s.Name, s)
+	marketRefresh := manual && s.IsMarket() && s.Name == github.ProjectCatalog
+	reverify := marketRefresh && s.Reason == github.ErrCatalogIdentity.Error()
+	prior := s
+	if reverify {
+		// Force a complete read and verify the pinned identity and revision again.
+		prior.Commit, prior.ETag, prior.Modified = emptyString, emptyString, emptyString
+	}
+	p, e := a.previewSource(ctx, s.Name, prior)
+	if e == nil && marketRefresh {
+		if !p.binding.IsMarket() || p.binding.Name != github.ProjectCatalog {
+			e = github.ErrCatalogIdentity
+		} else {
+			p.binding.Enabled = true
+		}
+	}
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
 	defer close(r.done)
@@ -548,7 +585,7 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 		return
 	}
 	delete(a.catalog.runs, s.ID)
-	if errors.Is(ctx.Err(), context.Canceled) || !manual && !a.Preferences().Library.Auto {
+	if errors.Is(ctx.Err(), context.Canceled) || !manual && !a.Preferences().Library.Auto || r.autoMarket && !a.Preferences().Recommendations {
 		r.err = context.Canceled
 		return
 	}
@@ -573,7 +610,7 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 			}
 			s.Retry = time.Time{}
 		}
-		if errors.Is(e, github.ErrCatalogIdentity) {
+		if reverify || errors.Is(e, github.ErrCatalogIdentity) {
 			s.Enabled = false
 			s.Reason = github.ErrCatalogIdentity.Error()
 		}

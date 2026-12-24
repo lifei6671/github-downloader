@@ -10,7 +10,15 @@
   },
   "main": "./cmd/desktop",
   "icon": "resources/icon.png",
+  "windows": {
+    "displayName": "GitTrove"
+  },
   "macos": {
+    "dmgTitle": "GitTrove",
+    "infoPlist": {
+      "CFBundleName": "GitTrove",
+      "CFBundleDisplayName": "GitTrove"
+    },
     "icon": "assets/brand/app.icns"
   },
   "out": "build",

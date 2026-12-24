@@ -84,6 +84,10 @@ func disclosure(open func() bool, style s.Attr, body func()) {
 
 type tabMetrics struct {
 	height, radius, gap, fontSize float32
+	inset                         func() float32
+	label                         func(string) string
+	tooltip                       func(string) string
+	wrapped                       func() bool
 }
 
 var (
@@ -95,7 +99,24 @@ var (
 // Interpolate the real tab widths as well as the left edge. A second click
 // retargets the in-flight animation, including on unequal English labels.
 func (v *desktopShell) slidingTabs() {
-	v.tabStrip([]string{pageOverview, pageRelease, pageDownloads, pageLibrary, pageDiagnostics, pageSettings}, v.page, navigationTabs)
+	type navigation struct{ show, compact bool }
+	ui.DynamicOn(func() navigation {
+		return navigation{v.prefs.Get().Recommendations, v.compactNavigation()}
+	}, func(nav navigation) {
+		size := navigationTabs
+		if nav.compact {
+			size.fontSize = dip12
+		}
+		keys := []string{pageLibrary}
+		if nav.show {
+			keys = append(keys, pageMarket)
+		}
+		v.tabStrip(append(keys, pageRelease, pageDownloads, pageDiagnostics, pageSettings), v.page, size)
+	})
+}
+
+func (v *desktopShell) compactNavigation() bool {
+	return v.prefs.Get().Recommendations && v.viewport.Get().Width < dip920
 }
 
 func (v *desktopShell) updateBadgeWidth() float32 {
@@ -107,11 +128,18 @@ func (v *desktopShell) updateBadgeWidth() float32 {
 
 // Share the badge's width across the inner gutters, keeping the full
 // navigation centered and the outer right inset unchanged.
-func (v *desktopShell) navPadding(key string, count int) (left, right float32) {
-	pad := float32(dip16)
-	if v.layout.Get().width < dip1024 {
-		pad = dip8
+func (v *desktopShell) navInset() float32 {
+	if v.compactNavigation() {
+		return dip6
 	}
+	if v.layout.Get().width < dip1024 {
+		return dip8
+	}
+	return dip16
+}
+
+func (v *desktopShell) navPadding(key string, count int) (left, right float32) {
+	pad := v.navInset()
 	if !v.updates.available() {
 		return pad, pad
 	}
@@ -132,10 +160,17 @@ func (v *desktopShell) updateBadge(position s.Attr) {
 
 // Keep the base text and the inverse copy on the same optical baseline.
 func tabLabelLift(keys []string) float32 {
-	if keys[firstIndex] == keyReleasePlatform || keys[firstIndex] == keyReleaseArch {
+	if keys[firstIndex] == keyReleasePlatform || keys[firstIndex] == keyReleaseArch || keys[firstIndex] == keyMarketMatches {
 		return fullProgress
 	}
 	return noProgress
+}
+
+func (v *desktopShell) tabLabel(key string, size tabMetrics) string {
+	if size.label != nil {
+		return size.label(key)
+	}
+	return v.tr(key)()
 }
 
 func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], size tabMetrics) {
@@ -143,22 +178,38 @@ func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], size
 	font := s.Of(s.FontSize(size.fontSize), s.FontWeight(s.Medium))
 	lift := tabLabelLift(keys)
 	for i, key := range keys {
-		tab := ui.Button(v.tr(key)).Role(ui.RoleTab).Checked(func() bool { return selected.Get() == key }).Style(downloadTabStyle, s.Height(size.height), s.Radius(size.radius), font, s.Dynamic(func() s.Attr {
+		tab := ui.Button(func() string { return v.tabLabel(key, size) }).Role(ui.RoleTab).Checked(func() bool { return selected.Get() == key }).Style(downloadTabStyle, s.Height(size.height), s.Radius(size.radius), font, s.Dynamic(func() s.Attr {
 			left, right := float32(dip8), float32(dip8)
 			if selected == v.page {
 				left, right = v.navPadding(key, len(keys))
+			} else if size.inset != nil {
+				left = size.inset()
+				right = left
 			}
 			return s.Of(s.Padding(dip0, right, dip2*lift, left), s.Hover(s.Background(s.Hex(hex80808013))))
 		})).OnClick(func() { selected.Set(key) })
+		if size.tooltip != nil {
+			tab.Tooltip(func() string { return size.tooltip(key) })
+		}
+		if size.wrapped != nil {
+			tab.Style(selectedPill(func() bool { return size.wrapped() && selected.Get() == key }))
+		}
+		if selected == v.page && key == pageLibrary {
+			v.libraryTab = tab
+		}
 		widths[i] = tab.Size()
 	}
-	v.movingPill(keys, selected, widths, size, font, nil)
+	// A horizontal mask cannot follow a tab onto a second line. Keep
+	// the same buttons mounted for keyboard focus when the window resizes.
+	pill := func() { v.movingPill(keys, selected, widths, size, font, nil) }
+	if size.wrapped == nil {
+		pill()
+	} else {
+		ui.Show(func() bool { return !size.wrapped() }, pill)
+	}
 	if selected == v.page {
 		v.updateBadge(s.Of(s.Position(s.Absolute), s.Top(dip12), s.Dynamic(func() s.Attr {
-			if v.layout.Get().width < dip1024 {
-				return s.Right(size.gap + dip8)
-			}
-			return s.Right(size.gap + dip16)
+			return s.Right(size.gap + v.navInset())
 		})))
 	}
 }
@@ -236,7 +287,7 @@ func (v *desktopShell) movingPill(keys []string, selected *ui.Signal[string], wi
 			for i, key := range keys {
 				w := widths[i].Get().Width
 				if left < r.X+r.W && left+w > r.X {
-					l := p.ShapeText(v.tr(key)(), font, unconstrainedWidth)
+					l := p.ShapeText(v.tabLabel(key, size), font, unconstrainedWidth)
 					start := left + (w-l.Width)/centerDivisor
 					if key == pageSettings {
 						before, after := v.navPadding(key, len(keys))
@@ -352,17 +403,17 @@ func (v *desktopShell) actionButton(icon string, label func() string, run func()
 	})
 }
 
+const buttonProgressDelay = motionMillis120 * time.Millisecond
+
 // Dialogs can start work after the trigger's click handler has returned.
 func (v *desktopShell) progressButton(icon string, label func() string, waiting func() bool, result *ui.Signal[string]) ui.Element {
-	return v.renderProgress(icon, label, waiting, result, motionMillis120*time.Millisecond)
+	return v.renderProgress(icon, label, waiting, result, buttonProgressDelay)
 }
 func (v *desktopShell) renderProgress(icon string, label func() string, waiting func() bool, result *ui.Signal[string], delay time.Duration) ui.Element {
 	return ui.Button(emptyString).Label(label).Busy(waiting).Children(func() {
-		// Busy and the accessibility label change immediately. Delay only
-		// the visual substitution, with the timer owned by this waiting scope.
-		slow := ui.NewSignal(false)
+		spinning := v.progressOverlay(waiting, delay)
 		content := s.Dynamic(func() s.Attr {
-			if slow.Get() || delay == noDelay && waiting() || result != nil && result.Get() != emptyString {
+			if spinning() || result != nil && result.Get() != emptyString {
 				return s.Opacity(dip0)
 			}
 			return s.Opacity(dip1)
@@ -380,22 +431,30 @@ func (v *desktopShell) renderProgress(icon string, label func() string, waiting 
 				ui.Text(v.tr(result.Peek())).Style(s.Attach(s.AnchorCenter, s.AnchorCenter), s.SingleLine(true), s.FontWeight(s.Medium), fade, s.Enter(s.Opacity(dip0)), s.Exit(s.Opacity(dip0)))
 			})
 		}
-		ui.Show(waiting, func() {
-			if delay > noDelay {
-				cancel := v.window.After(delay, func() { slow.Set(true) })
-				ui.OnCleanup(func() { cancel(); slow.Set(false) })
+	})
+}
+
+// Both buttons and the trailing action of a clickable row keep their
+// original contents for sizing. The spinner is centered over that space.
+func (v *desktopShell) progressOverlay(waiting func() bool, delay time.Duration) func() bool {
+	slow := ui.NewSignal(false)
+	spinning := func() bool { return slow.Get() || delay == noDelay && waiting() }
+	ui.Show(waiting, func() {
+		if delay > noDelay {
+			cancel := v.window.After(delay, func() { slow.Set(true) })
+			ui.OnCleanup(func() { cancel(); slow.Set(false) })
+		}
+		visible := s.Dynamic(func() s.Attr {
+			if spinning() {
+				return s.Opacity(dip1)
 			}
-			visible := s.Dynamic(func() s.Attr {
-				if delay == noDelay || slow.Get() {
-					return s.Opacity(dip1)
-				}
-				return s.Opacity(dip0)
-			})
-			ui.Box().Style(visible, s.Attach(s.AnchorCenter, s.AnchorCenter), s.Width(dip22), s.Height(dip22), s.Radius(dip11), s.Background(insetColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Spinner().Style(s.Width(dip16), s.Height(dip16), s.TextColor(accentText)).Label(v.tr(keyWaitingIo))
-			})
+			return s.Opacity(dip0)
+		})
+		ui.Box().Style(visible, s.Attach(s.AnchorCenter, s.AnchorCenter), s.Width(dip22), s.Height(dip22), s.Radius(dip11), s.Background(insetColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Spinner().Style(s.Width(dip16), s.Height(dip16), s.TextColor(accentText)).Label(v.tr(keyWaitingIo))
 		})
 	})
+	return spinning
 }
 
 func pillSwitch(value *ui.Signal[bool], track, off, thumb s.Color) ui.Element {

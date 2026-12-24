@@ -1,0 +1,626 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
+)
+
+func TestLibraryLegacyReleaseRevocation(t *testing.T) {
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, marketReader(t))
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	repo := p.Repository
+	id := repo.NumericID()
+	a.GitHub.HTTP = fakeAPI(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, marketCacheListPath) {
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(marketCacheList))}, nil
+		}
+		return (&marketTransport{}).Do(req)
+	})
+	check := func(mixed, visible bool) {
+		t.Helper()
+		policy := a.Preferences().Library
+		policy.IncludePrereleases = mixed
+		// Recreate the readers so only persisted snapshots and denials survive.
+		lib := library.New(a.Store, &github.Client{Store: a.Store}, nil)
+		cards, err := lib.Cards(ctx, policy)
+		mustCatalog(t, err)
+		if len(cards) != singleItem || (cards[firstIndex].Latest.Tag != emptyString) != visible ||
+			lib.FreshAddedRelease(ctx, cards[firstIndex].ID, policy) != visible {
+			t.Fatal(mixed, visible, cards)
+		}
+	}
+	fetch := func(mixed bool) github.Release {
+		t.Helper()
+		r, err := a.GitHub.Latest(ctx, repo.Owner, repo.Name, mixed)
+		mustCatalog(t, err)
+		check(mixed, true)
+		return r
+	}
+	stable := fetch(false)
+	fetch(true)
+	mustCatalog(t, a.GitHub.WithdrawRelease(ctx, repo.Owner, repo.Name, id, emptyString))
+	check(false, false)
+	check(true, true)
+	fetch(false)
+	mustCatalog(t, a.GitHub.WithdrawRelease(ctx, repo.Owner, repo.Name, id, stable.Tag))
+	check(false, false)
+	check(true, false)
+	fetch(true)
+	mustCatalog(t, a.GitHub.InvalidateRepositoryRelease(ctx, repo.Owner, repo.Name, id))
+	check(true, false)
+}
+
+func TestMarketReleaseSharedWithSearchAndLibrary(t *testing.T) {
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, marketReader(t))
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	live, err := a.PreviewCatalogDownload(ctx, choice)
+	mustCatalog(t, err)
+	api := a.GitHub.HTTP.(*marketTransport)
+	before := api.calls
+	repo := p.Repository
+	row := github.SearchResult{Owner: repo.Owner, Repo: repo.Name, ID: repo.NumericID()}
+	facts, err := a.ProjectReleases(ctx, a.Account.Snapshot(), []github.SearchResult{row}, true)
+	mustCatalog(t, err)
+	if facts[row.ID] != github.ReleaseWithAssets || api.calls != before {
+		t.Fatal(facts, before, api.calls)
+	}
+	selection, err := a.SelectRepository(ctx, repo.Owner, repo.Name, repo.NumericID())
+	mustCatalog(t, err)
+	detail, err := selection.Release(ctx, emptyString, false)
+	mustCatalog(t, err)
+	mustCatalog(t, a.AcceptSearchRelease(ctx, selection, detail))
+	policy := a.Preferences().Library
+	policy.IncludePrereleases = false
+	cards, err := a.Library.Cards(ctx, policy)
+	mustCatalog(t, err)
+	if len(cards) != singleItem {
+		t.Fatal(cards)
+	}
+	latest := cards[firstIndex].Latest
+	tagged, err := a.LookupRepositoryRelease(ctx, github.Query{Owner: repo.Owner, Repo: repo.Name, Tag: live.Tag}, repo.NumericID(), false)
+	mustCatalog(t, err)
+	for _, hit := range []github.Release{detail, latest, tagged} {
+		if !hit.Cached || hit.ID != live.ReleaseID || hit.RepositoryID != repo.NumericID() ||
+			!hit.FetchedAt.Equal(live.CheckedAt) || len(hit.Assets) != singleItem || api.calls != before {
+			t.Fatal(hit, live, before, api.calls)
+		}
+	}
+}
+
+func TestMarketReleaseSharing(t *testing.T) {
+	ctx := t.Context()
+	a, p, c := openMarketCase(t, marketReader(t))
+	api := a.GitHub.HTTP.(*marketTransport)
+	repo := p.Repository
+	id := repo.NumericID()
+	read := func() (github.Release, bool) {
+		return a.GitHub.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, id, emptyString, false)
+	}
+	plan, err := a.PreviewMarketDownload(ctx, c)
+	mustCatalog(t, err)
+	if _, ok := read(); ok || !plan.MarketSnapshot() || api.calls != emptyCount {
+		t.Fatal(plan, ok, api.calls)
+	}
+
+	live, err := a.PreviewCatalogDownload(ctx, c)
+	mustCatalog(t, err)
+	before := api.calls
+	saved, ok := read()
+	if !ok || saved.RepositoryID != id || !saved.FetchedAt.Equal(live.CheckedAt) || len(saved.Assets) != singleItem {
+		t.Fatal(saved, live)
+	}
+	hit, err := a.PreviewMarketDownload(ctx, c)
+	mustCatalog(t, err)
+	if !hit.Cached || live.Cached || hit.seal != live.seal || before != api.calls {
+		t.Fatal(hit, before, api.calls)
+	}
+	history := c
+	history.History, history.HistoryTag = saved.ID, saved.Tag
+	hit, err = a.PreviewMarketDownload(ctx, history)
+	mustCatalog(t, err)
+	if !hit.Cached || hit.ReleaseID != saved.ID || before != api.calls {
+		t.Fatal(hit, before, api.calls)
+	}
+	history.History++
+	if _, err = a.PreviewMarketDownload(ctx, history); !errors.Is(err, catalog.ErrChanged) {
+		t.Fatal(err)
+	}
+	refreshed, err := a.PreviewCatalogDownload(ctx, c)
+	mustCatalog(t, err)
+	if refreshed.Cached || before >= api.calls {
+		t.Fatal(refreshed, api.calls)
+	}
+
+	a.GitHub.HTTP = &interactiveHTTP{parent: strings.ReplaceAll(catalogParent, catalogParentKey, catalogReplacement)}
+	if _, err = a.PreviewCatalogDownload(ctx, c); !errors.Is(err, github.ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+	if r, ok := read(); ok {
+		t.Fatal(r)
+	}
+}
+
+func TestMarketEnqueueRejectsReplacedAsset(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	old, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	file := old.Files[firstIndex]
+	if !old.MarketSnapshot() || file.Expected != emptyString || file.Asset.SHA256() != emptyString {
+		t.Fatal(old)
+	}
+	// The same tag, URL, name and byte length now refer to another asset.
+	replacement := file.Asset
+	replacement.State = marketUploaded
+	replacement.ID++
+	data, err := json.Marshal([]github.Asset{replacement})
+	mustCatalog(t, err)
+	a.GitHub.HTTP = &interactiveHTTP{catalogParent, catalogRelease, string(data)}
+	live, err := a.PreviewCatalogDownload(ctx, choice)
+	mustCatalog(t, err)
+	if live.ReleaseID != old.ReleaseID || live.Files[firstIndex].Asset != replacement {
+		t.Fatal(live)
+	}
+	api := &marketTransport{}
+	a.GitHub.HTTP = api
+	dir := t.TempDir()
+	result, err := a.EnqueueCatalog(ctx, old, []int64{file.Asset.ID}, dir)
+	if !errors.Is(err, catalog.ErrChanged) || len(result.Added) != emptyCount || len(a.Downloads.Tasks()) != emptyCount {
+		t.Fatal(result, err)
+	}
+	result, err = a.EnqueueCatalog(ctx, live, []int64{replacement.ID}, dir)
+	mustCatalog(t, err)
+	if len(result.Added) != singleItem || result.Added[firstIndex].Resource.AssetID != replacement.ID || api.calls != emptyCount {
+		t.Fatal(result, api.calls)
+	}
+}
+
+func TestMarketEnqueueChecksSelectedFilesAgainstNewerTag(t *testing.T) {
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, marketReader(t))
+	api := a.GitHub.HTTP.(*marketTransport)
+	var r github.Release
+	mustCatalog(t, json.Unmarshal([]byte(catalogRelease), &r))
+	mustCatalog(t, json.Unmarshal([]byte(catalogAssets), &r.Assets))
+	r.Owner, r.Repo, r.Provider = p.Repository.Owner, p.Repository.Name, sourceOfficialAPI
+	r.FetchedAt = time.Now().Add(-time.Minute)
+	keep := r.Assets[firstIndex]
+	extra := keep
+	extra.ID++
+	extra.Name, extra.URL = testMarketExtra, testMarketEscaped
+	r.Assets = append(r.Assets, extra)
+	id := p.Repository.NumericID()
+	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, r, emptyString, false))
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	if !plan.Cached || len(plan.Files) != sampleCount2 {
+		t.Fatal(plan)
+	}
+	// A tag lookup observed a removal after the stable head was cached.
+	r.FetchedAt, r.Assets = time.Now(), []github.Asset{keep}
+	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, r, r.Tag, false))
+	dir := t.TempDir()
+	result, err := a.EnqueueCatalog(ctx, plan, []int64{keep.ID, extra.ID}, dir)
+	if !errors.Is(err, catalog.ErrChanged) || len(result.Added) != emptyCount || len(a.Downloads.Tasks()) != emptyCount {
+		t.Fatal(result, err)
+	}
+	result, err = a.EnqueueCatalog(ctx, plan, []int64{keep.ID}, dir)
+	mustCatalog(t, err)
+	if len(result.Added) != singleItem || result.Added[firstIndex].Resource.AssetID != keep.ID || api.calls != emptyCount {
+		t.Fatal(result, api.calls)
+	}
+}
+
+func TestMarketDownloadWithoutOfficialMetadata(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	api := a.GitHub.HTTP.(*marketTransport)
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	asset := plan.Files[firstIndex].Asset
+	// Only the selected file is reachable. No metadata lookup is needed.
+	body := strings.Repeat(sourceHashChar, int(asset.Size))
+	a.Downloads.Shutdown()
+	a.Downloads, err = downloader.New(ctx, a.Store, fakeAPI(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != asset.URL {
+			return nil, network.ErrBudget
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), ContentLength: asset.Size, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}))
+	mustCatalog(t, err)
+	result, err := a.EnqueueCatalog(ctx, plan, []int64{asset.ID}, t.TempDir())
+	mustCatalog(t, err)
+	if len(result.Added) != singleItem || !plan.MarketSnapshot() || api.calls != emptyCount {
+		t.Fatal(result, api.calls)
+	}
+	task := result.Added[firstIndex]
+	mustCatalog(t, a.Downloads.RunQueued(ctx, task.ID, nil))
+	data, err := os.ReadFile(task.Path)
+	mustCatalog(t, err)
+	if string(data) != body || a.Downloads.Tasks()[firstIndex].State != downloader.StateCompleted {
+		t.Fatal(task)
+	}
+}
+
+func marketListAPI(t *testing.T, list string) fakeAPI {
+	t.Helper()
+	return func(req *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(req.URL.Path, catalogTestRepo):
+			return (&marketTransport{}).Do(req)
+		case strings.HasSuffix(req.URL.Path, catalogLatestPath):
+			return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: http.NoBody}, nil
+		case strings.HasSuffix(req.URL.Path, marketCacheListPath):
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(list))}, nil
+		default:
+			t.Fatal(req.URL)
+			return nil, github.ErrSubscriptionPage
+		}
+	}
+}
+
+func searchMissingStable(t *testing.T, a *App, p catalog.Package, list string) *SearchSelection {
+	t.Helper()
+	ctx, repo := t.Context(), p.Repository
+	a.GitHub.HTTP = marketListAPI(t, list)
+	s, err := a.SelectRepository(ctx, repo.Owner, repo.Name, repo.NumericID())
+	mustCatalog(t, err)
+	var status *network.StatusError
+	if _, err = s.Release(ctx, emptyString, false); !errors.As(err, &status) || status.Status != http.StatusNotFound {
+		t.Fatal(s, err)
+	}
+	return s
+}
+
+const marketPreviewOnly = `[{"id":234568,"tag_name":"v2-beta","prerelease":true,"published_at":"2026-12-15T10:00:00Z"}]`
+
+func TestSearchMissingStableRevokesSnapshotOnlyPlan(t *testing.T) {
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, marketReader(t))
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	s := searchMissingStable(t, a, p, marketPreviewOnly)
+	list, err := s.Menu(ctx, sampleCount1, github.ReleasesPageSize)
+	if err != nil || len(list.Items) != singleItem || !list.Items[firstIndex].Prerelease {
+		t.Fatal(list, err)
+	}
+	if _, err := a.PreviewMarketDownload(ctx, choice); !errors.Is(err, github.ErrReleaseWithdrawn) {
+		t.Error(err)
+	}
+	result, err := a.EnqueueCatalog(ctx, plan, []int64{plan.Files[firstIndex].Asset.ID}, t.TempDir())
+	if !errors.Is(err, github.ErrReleaseWithdrawn) || len(result.Added) != emptyCount {
+		t.Fatal(result, err)
+	}
+}
+
+func TestSearchEmptyListRevokesMarketPlans(t *testing.T) {
+	checkEmptyListRevokesMarketPlans(t, false)
+}
+
+func TestRepositoryMenuEmptyListRevokesMarketPlans(t *testing.T) {
+	checkEmptyListRevokesMarketPlans(t, true)
+}
+
+func checkEmptyListRevokesMarketPlans(t *testing.T, libraryMenu bool) {
+	t.Helper()
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, marketReader(t))
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	repo := p.Repository
+	id := repo.NumericID()
+	var old github.Release
+	mustCatalog(t, json.Unmarshal([]byte(catalogRelease), &old))
+	old.Owner, old.Repo, old.Provider = repo.Owner, repo.Name, sourceOfficialAPI
+	old.FetchedAt = time.Now().Add(-time.Minute)
+	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, old, emptyString, true))
+	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, old, old.Tag, false))
+	if libraryMenu {
+		a.GitHub.HTTP = marketListAPI(t, previewTestEmpty)
+		_, err = a.MenuReleases(ctx, repo.Owner, repo.Name, id, sampleCount1, github.ReleasesPageSize)
+	} else {
+		s := searchMissingStable(t, a, p, previewTestEmpty)
+		if _, ok := a.GitHub.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, id, emptyString, true); !ok {
+			t.Fatal(old)
+		}
+		_, err = s.Menu(ctx, sampleCount1, github.ReleasesPageSize)
+	}
+	mustCatalog(t, err)
+	reopened := &github.Client{Store: a.Store, HTTP: a.GitHub.HTTP}
+	hit, err := reopened.SelectRepository(ctx, repo.Owner, repo.Name, id)
+	if err != nil || !hit.CachedEmpty {
+		t.Fatal(hit, err)
+	}
+	for _, tag := range []string{emptyString, old.Tag} {
+		if r, ok := reopened.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, id, tag, true); ok {
+			t.Error(r)
+		}
+	}
+	if _, err := a.PreviewMarketDownload(ctx, choice); !errors.Is(err, github.ErrReleaseWithdrawn) {
+		t.Error(err)
+	}
+	rejectOldPlan := func() {
+		t.Helper()
+		result, err := a.EnqueueCatalog(ctx, plan, []int64{plan.Files[firstIndex].Asset.ID}, t.TempDir())
+		if !errors.Is(err, github.ErrReleaseWithdrawn) || len(result.Added) != emptyCount {
+			t.Fatal(result, err)
+		}
+	}
+	rejectOldPlan()
+	// The parent is public. A new release ends the empty state without
+	// restoring anything observed before the complete empty list.
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	old.FetchedAt = time.Now()
+	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, old, old.Tag, false))
+	if _, ok := reopened.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, id, old.Tag, false); !ok {
+		t.Fatal(old)
+	}
+	rejectOldPlan()
+}
+
+func TestSearchIdentityConflictBlocksMarketBookmark(t *testing.T) {
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, marketReader(t))
+	repo := p.Repository
+	id := repo.NumericID()
+	a.GitHub.HTTP = &interactiveHTTP{parent: strings.ReplaceAll(catalogParent, catalogParentKey, catalogReplacement)}
+	if _, err := a.SelectRepository(ctx, repo.Owner, repo.Name, id); !errors.Is(err, github.ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+	// A successful lookup of the replacement must not rehabilitate the old ID.
+	_, err := a.SelectRepository(ctx, repo.Owner, repo.Name, unsetID)
+	mustCatalog(t, err)
+	a.GitHub = &github.Client{Store: a.Store, HTTP: &marketTransport{}}
+	if err := a.AddMarketApp(ctx, choice); !errors.Is(err, github.ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+	if entries, err := a.Store.Library(ctx); err != nil || len(entries) != emptyCount {
+		t.Fatal(entries, err)
+	}
+	_, err = a.SelectRepository(ctx, repo.Owner, repo.Name, id)
+	mustCatalog(t, err)
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+}
+
+func TestMarketRefreshResolvesSearchConflictWithoutRestoringOldPlans(t *testing.T) {
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, marketReader(t))
+	repo := p.Repository
+	old, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	a.GitHub.HTTP = fakeAPI(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: http.NoBody}, nil
+	})
+	if _, err := a.SelectRepository(ctx, strings.ToUpper(repo.Owner), repo.Name, repo.NumericID()); !errors.Is(err, github.ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+	if err := a.AddMarketApp(ctx, choice); !errors.Is(err, github.ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+	a.GitHub.HTTP = &marketTransport{}
+	_, err = a.PreviewCatalogDownload(ctx, choice)
+	mustCatalog(t, err)
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	result, err := a.EnqueueCatalog(ctx, old, []int64{old.Files[firstIndex].Asset.ID}, t.TempDir())
+	if !errors.Is(err, github.ErrSubscriptionIdentity) || len(result.Added) != emptyCount {
+		t.Fatal(result, err)
+	}
+}
+
+func TestMarketRefreshRevokesPlans(t *testing.T) {
+	for _, code := range []int{http.StatusMovedPermanently, http.StatusPermanentRedirect, http.StatusNotFound, http.StatusForbidden} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			ctx := t.Context()
+			a, p, choice := openMarketCase(t, marketReader(t))
+			snapshot, err := a.PreviewMarketDownload(ctx, choice)
+			mustCatalog(t, err)
+			live, err := a.PreviewCatalogDownload(ctx, choice)
+			mustCatalog(t, err)
+			moved := code == http.StatusMovedPermanently || code == http.StatusPermanentRedirect
+			a.GitHub.HTTP = fakeAPI(func(req *http.Request) (*http.Response, error) {
+				if !moved && strings.HasSuffix(req.URL.Path, catalogTestRepo) {
+					return (&marketTransport{}).Do(req)
+				}
+				return &http.Response{StatusCode: code, Header: make(http.Header), Body: http.NoBody}, nil
+			})
+			_, err = a.PreviewCatalogDownload(ctx, choice)
+			if err == nil || moved && !errors.Is(err, github.ErrSubscriptionIdentity) ||
+				code == http.StatusNotFound && !errors.Is(err, github.ErrReleaseWithdrawn) {
+				t.Error(code, err)
+			}
+			repo := p.Repository
+			reopened := &github.Client{Store: a.Store}
+			if r, ok := reopened.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, repo.NumericID(), emptyString, false); ok {
+				t.Fatal(code, r.Tag)
+			}
+			if plan, err := a.PreviewMarketDownload(ctx, choice); err == nil || plan.ReleaseID != unsetID {
+				t.Fatal(code, plan, err)
+			}
+			for _, plan := range []CatalogPlan{live, snapshot} {
+				result, err := a.EnqueueCatalog(ctx, plan, []int64{plan.Files[firstIndex].Asset.ID}, t.TempDir())
+				if err == nil || len(result.Added) != emptyCount {
+					t.Fatal(code, plan.Provider, result, err)
+				}
+			}
+			a.GitHub.HTTP = &marketTransport{}
+			_, err = a.PreviewCatalogDownload(ctx, choice)
+			mustCatalog(t, err)
+			if hit, err := a.PreviewMarketDownload(ctx, choice); err != nil || !hit.Cached || hit.ReleaseID != live.ReleaseID {
+				t.Fatal(code, hit, err)
+			}
+		})
+	}
+}
+
+func TestMarketForbiddenWithRetryKeepsRelease(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	live, err := a.PreviewCatalogDownload(ctx, choice)
+	mustCatalog(t, err)
+	a.GitHub.HTTP = fakeAPI(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, catalogTestRepo) {
+			return (&marketTransport{}).Do(req)
+		}
+		header := make(http.Header)
+		header.Set(previewTestRetry, previewTestWait)
+		return &http.Response{StatusCode: http.StatusForbidden, Header: header, Body: http.NoBody}, nil
+	})
+	plan, err := a.PreviewCatalogDownload(ctx, choice)
+	if !errors.Is(err, network.ErrBudget) || !plan.Cached || plan.seal != live.seal {
+		t.Fatal(plan, err)
+	}
+}
+
+func TestMarketExpiredRelease(t *testing.T) {
+	ctx := t.Context()
+	a, p, c := openMarketCase(t, marketReader(t))
+	var r github.Release
+	mustCatalog(t, json.Unmarshal([]byte(catalogRelease), &r))
+	mustCatalog(t, json.Unmarshal([]byte(catalogAssets), &r.Assets))
+	r.Owner, r.Repo, r.Provider = p.Repository.Owner, p.Repository.Name, sourceOfficialAPI
+	r.FetchedAt = time.Now().Add(-github.ReleaseCacheTTL - time.Minute)
+	id := p.Repository.NumericID()
+	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, r, emptyString, false))
+	calls := emptyCount
+	var failure error
+	a.GitHub.HTTP = fakeAPI(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, failure
+	})
+	for _, failure = range []error{context.DeadlineExceeded, network.ErrBudget} {
+		before := calls
+		hit, err := a.PreviewMarketDownload(ctx, c)
+		if !errors.Is(err, failure) || !hit.Cached || !hit.CheckedAt.Equal(r.FetchedAt) ||
+			len(hit.Files) != singleItem || hit.Files[firstIndex].Asset != r.Assets[firstIndex] || calls != before+singleItem {
+			t.Fatal(hit, err, calls)
+		}
+	}
+	failure = context.Canceled
+	if hit, err := a.PreviewMarketDownload(ctx, c); !errors.Is(err, failure) || hit.ReleaseID != unsetID {
+		t.Fatal(hit, err)
+	}
+	// A well-formed response without release metadata is not a transport error.
+	a.GitHub.HTTP = &interactiveHTTP{parent: catalogParent, release: catalogParent}
+	if hit, err := a.PreviewMarketDownload(ctx, c); !errors.Is(err, github.ErrSubscriptionPage) || hit.ReleaseID != unsetID {
+		t.Fatal(hit, err)
+	}
+	a.GitHub.HTTP = &marketTransport{}
+	fresh, err := a.PreviewMarketDownload(ctx, c)
+	mustCatalog(t, err)
+	if fresh.Cached || fresh.MarketSnapshot() || !fresh.CheckedAt.After(r.FetchedAt) {
+		t.Fatal(fresh)
+	}
+}
+
+func TestMarketRejectsUnusableCachedFiles(t *testing.T) {
+	var r github.Release
+	mustCatalog(t, json.Unmarshal([]byte(catalogRelease), &r))
+	mustCatalog(t, json.Unmarshal([]byte(catalogAssets), &r.Assets))
+	original := r.Assets[firstIndex]
+	invalid, renamed, pending := original, original, original
+	invalid.ID, renamed.Name, pending.State = unsetID, testReleaseZip, emptyString
+	for _, files := range [][]github.Asset{{invalid}, {renamed}, {pending}, {original, original}} {
+		r.Assets = files
+		if validatedMarketAssets(r) != nil {
+			t.Fatal(files)
+		}
+	}
+}
+
+const (
+	marketCacheRelease  = `{"id":234567,"tag_name":"v1.2.3","body":"Notes","published_at":"2026-12-14T10:00:00Z"}`
+	marketCacheList     = "[" + marketCacheRelease + "]"
+	marketCacheListPath = "/releases"
+	marketCacheNotes    = "Notes"
+)
+
+func TestMarketReleasePolicy(t *testing.T) {
+	for _, pinned := range []bool{false, true} {
+		ctx := t.Context()
+		reader := marketReader(t)
+		var cat catalog.Catalog
+		var assets []github.Asset
+		mustCatalog(t, json.Unmarshal(reader.data, &cat))
+		mustCatalog(t, json.Unmarshal([]byte(catalogAssets), &assets))
+		d, p := &cat.Display[firstIndex], &cat.Packages[firstIndex]
+		f := assets[firstIndex]
+		p.Policy.Channel = catalog.Mixed
+		tag := emptyString
+		if pinned {
+			sample := &d.Profiles[firstIndex].Assets[firstIndex]
+			sample.Name, sample.Size = f.Name, f.Size
+			tag = d.Release.Tag
+			lock := catalog.Asset{ID: sample.ID, Name: sample.Name, Size: sample.Size}
+			p.Policy = catalog.Policy{Mode: catalog.Pinned, ID: d.Release.ID, Tag: tag, Locked: []catalog.Asset{lock}}
+		}
+		var err error
+		reader.data, err = json.Marshal(cat)
+		mustCatalog(t, err)
+		a, _, c := openMarketCase(t, reader)
+		extra := f
+		extra.ID++
+		extra.Name, extra.URL = testMarketExtra, testMarketEscaped
+		files, err := json.Marshal(append(assets, extra))
+		mustCatalog(t, err)
+		a.GitHub.HTTP = fakeAPI(func(req *http.Request) (*http.Response, error) {
+			body := marketCacheRelease
+			switch {
+			case strings.HasSuffix(req.URL.Path, catalogTestRepo):
+				body = catalogParent
+			case strings.HasSuffix(req.URL.Path, marketCacheListPath):
+				body = marketCacheList
+			case strings.HasSuffix(req.URL.Path, catalogAssetTail):
+				body = string(files)
+			}
+			return &http.Response{Request: req, Header: make(http.Header), StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		plan, err := a.PreviewCatalogDownload(ctx, c)
+		mustCatalog(t, err)
+		repo := p.Repository
+		read := func(tag string, mixed bool) (github.Release, bool) {
+			return a.GitHub.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, repo.NumericID(), tag, mixed)
+		}
+		if r, ok := read(emptyString, false); ok {
+			t.Fatal(r)
+		}
+		r, ok := read(tag, !pinned)
+		if !ok || len(r.Assets) != sampleCount2 || r.Body != marketCacheNotes || pinned && len(plan.Files) != singleItem {
+			t.Fatal(r, plan)
+		}
+		hit, err := a.PreviewMarketDownload(ctx, c)
+		mustCatalog(t, err)
+		if !hit.Cached || hit.seal != plan.seal {
+			t.Fatal(hit)
+		}
+		a.GitHub.HTTP = fakeAPI(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, catalogTestRepo) {
+				return (&marketTransport{}).Do(req)
+			}
+			if pinned {
+				return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(previewTestEmpty))}, nil
+		})
+		if _, err := a.PreviewCatalogDownload(ctx, c); !errors.Is(err, github.ErrReleaseWithdrawn) {
+			t.Fatal(pinned, err)
+		}
+		if r, ok := read(tag, !pinned); ok {
+			t.Fatal(pinned, r)
+		}
+	}
+}

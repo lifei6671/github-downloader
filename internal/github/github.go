@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	auth "github.com/lifei6671/github-downloader/internal/auth/github"
@@ -142,16 +143,22 @@ type Release struct {
 	LastModified string `json:"last_modified,omitempty"`
 	// Local to a live response. Neither a saved cursor nor a 304 restores it.
 	confirmedAssetsAt time.Time
+	// RepositoryID is restored from a verified cache key, never from wire data.
+	RepositoryID int64 `json:"-"`
+	searchTag    string
 }
 
 type Client struct {
-	Account  Account
-	HTTP     HTTPDoer
-	Store    *store.Store
-	timeout  time.Duration
-	mu       sync.Mutex
-	pending  map[string]*releaseCall
-	previews map[string]*previewRepository
+	Account          Account
+	HTTP             HTTPDoer
+	Store            *store.Store
+	timeout          time.Duration
+	mu               sync.Mutex
+	mixedMu          sync.Mutex // Orders writes from the picker and background tracking.
+	presenceRevision atomic.Uint64
+	pending          map[string]*releaseCall
+	previews         map[string]*previewRepository
+	picker           pickerDetails
 }
 
 // Fetch tries official API, official HTML, then a source-labelled local cache.
@@ -222,7 +229,11 @@ func (c *Client) releaseIdentity(ctx context.Context, owner, repo string) (strin
 	if err != nil || id == unsetID {
 		return emptyString, previewUnknownID, err
 	}
-	return repositoryCachePrefix + strconv.FormatInt(id, decimalBase) + slash, id, nil
+	return repositoryPrefix(id), id, nil
+}
+
+func repositoryPrefix(id int64) string {
+	return repositoryCachePrefix + strconv.FormatInt(id, decimalBase) + slash
 }
 
 func releaseKey(q Query) string {
@@ -270,7 +281,7 @@ func (c *Client) readReleaseAt(ctx context.Context, q Query, suffix, prefix stri
 	if (r.Owner != emptyString && !strings.EqualFold(r.Owner, q.Owner)) || (r.Repo != emptyString && !strings.EqualFold(r.Repo, q.Repo)) {
 		return Release{}, false
 	}
-	if validateReleaseContent(&r, q, suffix == webCacheSuffix) != nil {
+	if validateReleaseContent(&r, q, suffix == webCacheSuffix) != nil || c.checkRevocation(ctx, q, r) != nil {
 		return Release{}, false
 	}
 	r.Owner, r.Repo = q.Owner, q.Repo

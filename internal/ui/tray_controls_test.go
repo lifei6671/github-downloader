@@ -94,7 +94,7 @@ func TestTrayControlScreens(t *testing.T) {
 		_, v := shellWithTheme(t, dark)
 		populateSamples(v)
 		tasks := slices.Clone(v.tasks.Peek())
-		tasks[firstIndex].Path = fileGitHubDownloaderLongFilenameWindowsAmd64Setup
+		tasks[firstIndex].Path = fileGitTroveLongFilenameWindowsAmd64Setup
 		tt := ui.NewTester(func() { v.trayControls(func() {}, func() {}) }, trayControlsWidth, testDIP520)
 		tt.SetReduceMotion(true)
 		for _, lang := range []string{languageChinese, languageEnglish} {
@@ -126,22 +126,22 @@ func TestTrayControlScreens(t *testing.T) {
 }
 
 const (
-	fileDoneZip                                       = "done.zip"
-	fileGitHubDownloaderLongFilenameWindowsAmd64Setup = "GitHub-Downloader-long-filename-windows-amd64-setup.exe"
-	filePanelSDarkTIdleTD                             = "panel-%s-dark%t-idle%t-%d.png"
-	fileQueuedZip                                     = "queued.zip"
-	format31                                          = "31%"
-	msgMissingQInV                                    = "missing %q in %v"
-	msgMissingTrayWindowAction                        = "missing tray window action"
-	msgPauseVResumeV                                  = "pause %v resume %v"
-	msgResumeVShowD                                   = "resume %v, show %d"
-	msgSettingsDidNotOpen                             = "settings did not open"
-	msgViewAllDidNotOpenDownloads                     = "view all did not open downloads"
-	sample125Ms                                       = "125 ms"
-	sampleDone                                        = "done"
-	sampleOne                                         = "one"
-	samplePaused                                      = "paused"
-	sampleQueued                                      = "queued"
-	sampleTrayOperationFailed                         = "tray operation failed"
-	sampleVerify                                      = "verify"
+	fileDoneZip                               = "done.zip"
+	fileGitTroveLongFilenameWindowsAmd64Setup = "GitTrove-application-long-filename-windows-amd64-setup.exe"
+	filePanelSDarkTIdleTD                     = "panel-%s-dark%t-idle%t-%d.png"
+	fileQueuedZip                             = "queued.zip"
+	format31                                  = "31%"
+	msgMissingQInV                            = "missing %q in %v"
+	msgMissingTrayWindowAction                = "missing tray window action"
+	msgPauseVResumeV                          = "pause %v resume %v"
+	msgResumeVShowD                           = "resume %v, show %d"
+	msgSettingsDidNotOpen                     = "settings did not open"
+	msgViewAllDidNotOpenDownloads             = "view all did not open downloads"
+	sample125Ms                               = "125 ms"
+	sampleDone                                = "done"
+	sampleOne                                 = "one"
+	samplePaused                              = "paused"
+	sampleQueued                              = "queued"
+	sampleTrayOperationFailed                 = "tray operation failed"
+	sampleVerify                              = "verify"
 )

@@ -277,7 +277,7 @@ func TestCardMenuAndDetailBackdrop(t *testing.T) {
 	tt.RightClickAt(categoryPoint(t, tt, testMotrix))
 	click(t, tt, v.tr(keySeeVersions)())
 	view := v.inspecting.Peek()
-	if view.tab != keyReleaseAssets || !tt.HasText(v.tr(keyMultiSelect)()) {
+	if view.tab != keyReleaseAssets || tt.HasText(v.tr(keyMultiSelect)()) || !tt.HasText(v.tr(keyReleaseAssets)()) {
 		t.Fatal(view, tt.Texts())
 	}
 	backdrop := ui.Point{X: testBackdropX, Y: testBackdropY}
@@ -306,13 +306,13 @@ func TestViewLatestOnLibraryPage(t *testing.T) {
 	v.page.Set(pageLibrary)
 	v.input.Set(testJqlangJq)
 	v.release.Set(github.Release{Owner: testJqlang, Repo: testJq, Tag: testV181, ID: sampleID123})
-	v.query = func() { t.Fatal(msgUnexpectedNavigationToQuery) }
+	v.query = func(string) { t.Fatal(msgUnexpectedNavigationToQuery) }
 	v.busy.Set(true)
 	tt.Frame()
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keySeeVersions)())
 	tt.Advance(time.Second)
-	if v.page.Peek() != pageLibrary || !tt.HasText(testWinX64Zip) || tt.HasText(testFeaturesAndFixes) || !tt.HasText(v.tr(keyStableRelease)()+doubleSpace+testV200) || tt.HasText(wantHistory) {
+	if v.page.Peek() != pageLibrary || !tt.HasText(testWinX64Zip) || tt.HasText(testFeaturesAndFixes) || !tt.HasText(fmt.Sprintf(appLatestTagFormat, testV200, v.tr(keyLatestTag)())) || tt.HasText(wantHistory) {
 		t.Fatal(tt.Texts())
 	}
 	var got downloader.Resource
@@ -360,9 +360,13 @@ func TestLibraryVersionFollowsConfirmedSnapshot(t *testing.T) {
 	cards = sampleCards(cardCount2)
 	cards[secondIndex].Problem = keyRefreshFailed
 	cards[secondIndex].Candidate = testV300
+	cards[secondIndex].Latest.Cached = true
+	cards[secondIndex].Latest.Provider = sourceOfficialAPI
+	cards[secondIndex].Latest.FetchedAt = v.clock.Peek().Add(-github.ReleaseCacheTTL)
 	v.cards.Set(cards)
 	tt.Frame()
-	if !tt.HasText(v.tr(keyLastKnown)()+doubleSpace+testV200) || tt.HasText(testV300) {
+	if !tt.HasText(testV200) || tt.HasText(v.tr(keyTaskVersion)()+doubleSpace+testV200) || tt.HasText(testV300) ||
+		!tt.HasText(v.releaseSource(cards[secondIndex].Latest)) {
 		t.Fatal(tt.Texts())
 	}
 	cards = sampleCards(cardCount2)
@@ -372,7 +376,7 @@ func TestLibraryVersionFollowsConfirmedSnapshot(t *testing.T) {
 	cards[secondIndex].Latest.Assets = []github.Asset{{Name: testWinX64Zip}}
 	v.cards.Set(cards)
 	tt.Frame()
-	if !tt.HasText(v.tr(keyStableRelease)()+doubleSpace+testV300) || !tt.HasText(testWinX64Zip) || v.page.Peek() != pageLibrary {
+	if !tt.HasText(fmt.Sprintf(appLatestTagFormat, testV300, v.tr(keyLatestTag)())) || !tt.HasText(testWinX64Zip) || v.page.Peek() != pageLibrary {
 		t.Fatal(tt.Texts())
 	}
 	cards = sampleCards(cardCount2)
@@ -601,7 +605,7 @@ func TestLibraryGridAndDialog(t *testing.T) {
 		t.Fatal(msgFilterLost)
 	}
 	click(t, tt, wantAvailable)
-	v.query = func() { t.Fatal(msgLibraryDownloadOpenedASeparateReleaseQuery) }
+	v.query = func(string) { t.Fatal(msgLibraryDownloadOpenedASeparateReleaseQuery) }
 	click(t, tt, wantDownloadUpdate)
 	if v.inspecting.Peek() != (appInspection{id: sampleID1, tab: keyReleaseAssets}) || v.page.Peek() != pageLibrary || tt.HasText(wantHistory) {
 		t.Fatal(v.inspecting.Peek())
@@ -622,6 +626,8 @@ func TestLibraryPreferences(t *testing.T) {
 	click(t, tt, wantDownloadPrefs)
 	click(t, tt, test3)
 	click(t, tt, test2LibraryPreferences)
+	tt.Scroll(ui.Point{X: testDIP520, Y: testDIP410}, testDIP0, testDIP200)
+	tt.Frame()
 	click(t, tt, test7)
 	click(t, tt, test14)
 	if p := v.prefs.Peek(); p.MaxActive != wantCount2 || p.Library.MetadataDays != wantCount14 {
@@ -668,9 +674,8 @@ func TestReadingDialogsResizeInPlace(t *testing.T) {
 		tt, v := shellFixture(t)
 		tt.Resize(testDIP820, testDIP600)
 		body := strings.Repeat(testNotesLongContent, testDIP55)
-		closeLabel := wantReleaseClose
+		closeLabel := wantDismiss
 		if details {
-			closeLabel = wantDismiss
 			cards := sampleCards(cardCount1)
 			cards[firstIndex].Latest.Body = body
 			v.cards.Set(cards)
@@ -678,7 +683,7 @@ func TestReadingDialogsResizeInPlace(t *testing.T) {
 			tt.Frame()
 			click(t, tt, wantAppDetails)
 		} else {
-			v.release.Set(github.Release{Owner: testCli, Repo: testCli, Tag: testV1, Body: body, Provider: sourceOfficialAPI})
+			v.showTestRelease(github.Release{Owner: testCli, Repo: testCli, Tag: testV1, Body: body, Provider: sourceOfficialAPI})
 			tt.Frame()
 			click(t, tt, wantReleaseNotes)
 		}

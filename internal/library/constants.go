@@ -1,12 +1,14 @@
 package library
 
-// Diagnostics
+type iconReason string
+
 const (
-	codeImageMissing     = "image_missing"
-	codeNoCandidate      = "no_candidate"
-	codeRateLimited      = "rate_limited"
-	codeRequestFailed    = "request_failed"
-	codeUnsupportedImage = "unsupported_image"
+	codeImageMissing     iconReason = "image_missing"
+	codeNoCandidate      iconReason = "no_candidate"
+	codeRateLimited      iconReason = "rate_limited"
+	codeRequestFailed    iconReason = "request_failed"
+	codeRequestRejected  iconReason = "request_rejected"
+	codeUnsupportedImage iconReason = "unsupported_image"
 )
 
 // Errors
@@ -76,6 +78,9 @@ const (
 const (
 	pathAssetsIconPng        = "assets/icon.png"
 	pathBuildIconIco         = "build/icon.ico"
+	pathTouchIcon            = "public/apple-touch-icon.png"
+	pathWebAppIcon           = "public/branding/web-app-icon-192.png"
+	pathWebFavicon           = "public/favicon.ico"
 	pathSrcTauriIconsIconPng = "src-tauri/icons/icon.png"
 	textJavaScript           = "JavaScript"
 	textRust                 = "Rust"
@@ -147,7 +152,8 @@ const (
 	keyCheckLimited     = "check_limited"
 	keyDifferentVersion = "different_version"
 	keyDownloadedLatest = "downloaded_latest"
-	keyIdentityChanged  = "identity_changed"
+	IdentityChanged     = "identity_changed"
+	keyIdentityChanged  = IdentityChanged
 	keyPinApp           = "pin_app"
 	keyRefreshFailed    = "refresh_failed"
 	keyRemoveApp        = "remove_app"

@@ -135,6 +135,18 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 			return err
 		}
 		state := states[card.ID]
+		// A store observation already supplied the release. Do not spend a
+		// first-check request on the maintenance wake following a download.
+		if !manual && card.Checked.IsZero() {
+			observed := state[store.MarketImport].LastSuccessAt
+			if h := card.Last(); h.CatalogOrigin != emptyString && h.CompletedAt.After(observed) {
+				observed = h.CompletedAt
+			}
+			if !observed.IsZero() && time.Since(observed) < time.Duration(policy.CheckHours)*time.Hour {
+				p.Done++
+				continue
+			}
+		}
 		fallback := state[initialReleaseKey].NextDueAt
 		if !manual && !fallback.IsZero() && card.Checked.IsZero() && card.Latest.Tag == emptyString && card.Problem != keyIdentityChanged {
 			release := state[kind]
@@ -246,6 +258,13 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		return CheckIssue{Repo: c.Repo, Kind: kind, Reason: state.LastError, RetryAt: state.CooldownUntil}
 	}
 	var writeErr error
+	cache, _ := l.client.(repositoryReleaseCache)
+	identityChanged := func() error {
+		if cache != nil && c.RepositoryID > unsetID {
+			writeErr = cache.InvalidateRepositoryRelease(ctx, owner, name, c.RepositoryID)
+		}
+		return errIdentity
+	}
 	run := func(kind string, interval time.Duration, fn func() error) error {
 		state := states[kind]
 		state.LastAttemptAt = time.Now()
@@ -258,6 +277,13 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		}
 		at := time.Now()
 		if err != nil {
+			// An authenticated latest lookup can also discover a recycled
+			// path. Block both tracking modes until the parent is rechecked.
+			if errors.Is(err, errIdentity) && kind != repositoryKind {
+				kind = repositoryKind
+				state = states[kind]
+				state.LastAttemptAt = at
+			}
 			// A local quota refusal sends no request. Stop the import batch
 			// without persisting a per-repository failure across principals.
 			var status *network.StatusError
@@ -321,9 +347,12 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 				}
 			}
 			if changed {
-				return errIdentity
+				return identityChanged()
 			}
 			id, err := l.db.Identify(ctx, c.ID, r.ID, r.FullName)
+			if errors.Is(err, store.ErrUnconfirmedHistory) {
+				return errIdentity
+			}
 			writeErr = err
 			if err != nil {
 				return err
@@ -331,7 +360,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 			if c.ID != id {
 				merged = true
 			}
-			c.ID = id
+			c.ID, c.RepositoryID = id, r.ID
 			owner, name, _ = strings.Cut(r.FullName, slash)
 			confirmed = true
 			writeErr = l.db.Put(ctx, store.RepositoryMetadataKey(id), r)
@@ -365,6 +394,29 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 	if signedIn && (result.Reason == keyRefreshFailed || now.Before(metaState.CooldownUntil)) {
 		return result, nil
 	}
+	// Latest must still make a live request for the tracker and subscriptions.
+	// A previous card ID alone is not proof of the response's owner.
+	latest := func() (github.Release, error) {
+		// Fresh metadata can skip the parent step in a long batch. Keep the
+		// authenticated lookup and its identity comparison in one live check.
+		ctx = github.ForRepositoryCheck(ctx)
+		r, err := l.client.Latest(ctx, owner, name, policy.IncludePrereleases)
+		if cache == nil || c.RepositoryID == unsetID {
+			return r, err
+		}
+		id := cache.ConfirmedRepositoryID(ctx, owner, name)
+		if id != unsetID && id != c.RepositoryID {
+			if writeErr = l.db.BindReleaseCache(ctx, owner+slash+name, id); writeErr != nil {
+				return github.Release{}, writeErr
+			}
+			return github.Release{}, identityChanged()
+		}
+		if err != nil || id == unsetID || r.ID <= unsetID {
+			return r, err
+		}
+		writeErr = cache.SaveRepositoryRelease(ctx, id, r, emptyString, policy.IncludePrereleases)
+		return r, writeErr
+	}
 	// A signed-in check confirms the release directly through REST. Only
 	// anonymous stable checks need the lightweight webpage probe below.
 	if policy.IncludePrereleases || signedIn {
@@ -372,7 +424,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		state := states[kind]
 		if due(now, state, c.Checked, period, manual) || (c.Latest.LegacyOrder || c.Latest.Tag == emptyString || c.Candidate != emptyString) && !now.Before(state.CooldownUntil) {
 			err := run(kind, period, func() error {
-				_, err := l.client.Latest(ctx, owner, name, policy.IncludePrereleases)
+				_, err := latest()
 				return err
 			})
 			return result, err
@@ -395,7 +447,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 				if !manual || ctx.Err() != nil || !tagTransportFailure(err) {
 					return err
 				}
-				release, fetchErr := l.client.Latest(ctx, owner, name, false)
+				release, fetchErr := latest()
 				if fetchErr != nil {
 					return fetchErr
 				}
@@ -412,7 +464,7 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 	}
 	if needFull || pending && !now.Before(states[releaseKind].CooldownUntil) {
 		if err := run(releaseKind, full, func() error {
-			_, err := l.client.Latest(ctx, owner, name, false)
+			_, err := latest()
 			return err
 		}); err != nil {
 			return result, err
