@@ -101,9 +101,6 @@ func (q *marketDownload) load(source *marketRelease, retry bool) {
 		assets, matches := r.quickAssets()
 		return func() {
 			q.loading.Set(false)
-			if retry {
-				q.filter = newMarketFilters()
-			}
 			q.assets, q.matches = assets, matches
 			q.dir.Set(dir)
 			if q.history == unsetID && (retry || source == nil) {
@@ -192,6 +189,17 @@ func (q *marketDownload) chooseDir() {
 			return nil, err
 		}
 		return func() { q.dir.Set(dirs[firstIndex]) }, nil
+	})
+}
+
+func (q *marketDownload) resume(assetID int64, st assetStatus) {
+	v := q.d.v
+	plan := *q.release.Peek().plan
+	q.d.run(func(ctx context.Context) (func(), error) {
+		if err := v.app.CheckMarketResume(ctx, plan, assetID, st.id); err != nil {
+			return nil, err
+		}
+		return func() { v.resumeAsset(st) }, nil
 	})
 }
 
@@ -414,7 +422,7 @@ func (q *marketDownload) filePicker(r *marketRelease) {
 					ui.Checkbox(checked, emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), f.Name) }).Style(s.Padding(dip8)).OnChange(func() { q.selected.Set(f.ID, checked.Peek()) })
 				}, func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(dip8), s.Shrink(dip0)).Disabled(func() bool { return state().available() && disabled() }).Children(func() {
-						v.assetAction(state, func() { q.enqueue([]int64{f.ID}) }, button)
+						v.assetAction(state, func() { q.enqueue([]int64{f.ID}) }, func(st assetStatus) { q.resume(f.ID, st) }, button)
 					})
 				})
 			})

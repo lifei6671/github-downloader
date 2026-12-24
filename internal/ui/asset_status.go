@@ -93,15 +93,15 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 		if !ok {
 			continue
 		}
-		digest := t.ExpectedSHA256
 		if t.State == downloader.StateCompleted {
-			if indexed[t.ID] || a.SHA256() != emptyString && a.SHA256() != t.FinalSHA256 {
+			if indexed[t.ID] || a.SHA256() != emptyString && a.SHA256() != t.FinalSHA256 || !match(a, t.Resource, t.FinalSHA256) {
 				continue
 			}
-			digest = t.FinalSHA256
-		}
-		if !match(a, t.Resource, digest) {
-			continue
+		} else {
+			item := downloader.Selection{Resource: app.ReleaseResource(repositoryID, r, a), ExpectedSHA256: expected[a.ID]}
+			if !item.MatchesPending(t) {
+				continue
+			}
 		}
 		out[a] = append(out[a], assetStatus{t.ID, t.State, t.Path, t.Resource.Size, t.CompletedAt, t.Error == network.ErrNoRange.Error()})
 	}
@@ -257,7 +257,15 @@ func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, che
 	})
 }
 
-func (v *desktopShell) assetAction(status func() assetStatus, download func(), button s.Attr) {
+func (v *desktopShell) resumeAsset(st assetStatus) {
+	if st.state == downloader.StateFailed && st.restart {
+		v.restartDownload(st.id)
+	} else {
+		v.resume(st.id)
+	}
+}
+
+func (v *desktopShell) assetAction(status func() assetStatus, download func(), resume func(assetStatus), button s.Attr) {
 	ui.DynamicOn(status, func(st assetStatus) {
 		if st.state == downloader.StateResolving {
 			ui.Text(func() string {
@@ -307,13 +315,7 @@ func (v *desktopShell) assetAction(status func() assetStatus, download func(), b
 					label = keyRestartDownload
 				}
 			}
-			v.ioButton(v.tr(label), func() {
-				if label == keyRestartDownload {
-					v.restartDownload(st.id)
-				} else {
-					v.resume(st.id)
-				}
-			}).Style(assetSecondary, assetActionStyle)
+			v.ioButton(v.tr(label), func() { resume(st) }).Style(assetSecondary, assetActionStyle)
 		case emptyString, keyAssetMissing:
 			v.ioAction(keyDownload, v.tr(keyDownload), download).Style(button, assetActionStyle)
 		default:

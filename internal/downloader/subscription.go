@@ -36,7 +36,10 @@ func (r Resource) matchesSubscriptionTask(t Task) bool {
 			return false
 		}
 	}
-	return t.State != StateCompleted || r.SHA256 == emptyString || strings.EqualFold(r.SHA256, t.FinalSHA256)
+	if t.State != StateCompleted {
+		return (Selection{Resource: r}).acceptsDigests(old, t.ExpectedSHA256)
+	}
+	return r.SHA256 == emptyString || strings.EqualFold(r.SHA256, t.FinalSHA256)
 }
 
 // MatchesHistory checks content after the store has matched all three official IDs.

@@ -55,11 +55,51 @@ func (a *App) marketItem(ctx context.Context, c CatalogChoice) (store.CatalogSou
 	if err != nil || item.Display.Hash() != row.DisplayHash {
 		return s, CatalogItem{}, ErrCatalogRevision
 	}
-	if a.catalog.marketCommit == s.Commit {
-		record := a.catalog.market[p.ID]
-		item.Market, item.assetConflict = record.info, record.assetConflict
-	}
+	record := a.marketRecord(s, p.ID)
+	item.Market, item.assetConflict = record.info, record.assetConflict
 	return s, item, nil
+}
+
+// Caller holds catalog.mu. Records are immutable and validated against the
+// catalog at this commit by marketArtwork.
+func (a *App) marketRecord(s store.CatalogSource, id string) marketRecord {
+	if s.IsMarket() && s.Name == github.ProjectCatalog && a.catalog.marketCommit == s.Commit {
+		return a.catalog.market[id]
+	}
+	return marketRecord{}
+}
+
+type marketAssetChecksums map[string]catalog.Asset
+
+func marketChecksums(info catalog.MarketApp, repo catalog.Repository, r github.Release) marketAssetChecksums {
+	h := info.Release
+	if h == nil || info.Repository != repo || h.ID != strconv.FormatInt(r.ID, catalogBase) ||
+		h.Tag != r.Tag || h.Prerelease != r.Prerelease {
+		return nil
+	}
+	files := make(marketAssetChecksums, len(info.Assets))
+	for _, f := range info.Assets {
+		if f.SHA != emptyString {
+			files[f.ID] = f
+		}
+	}
+	return files
+}
+
+// A matching snapshot can supply a missing expectation, never an official digest.
+func (files marketAssetChecksums) expected(id, name string, size int64, official, locked string) (string, error) {
+	f, ok := files[id]
+	if !ok || f.Name != name || f.Size != size {
+		return locked, nil
+	}
+	if official != emptyString && !strings.EqualFold(official, f.SHA) ||
+		locked != emptyString && !strings.EqualFold(locked, f.SHA) {
+		return emptyString, catalog.ErrChanged
+	}
+	if official == emptyString && locked == emptyString {
+		return f.SHA, nil
+	}
+	return locked, nil
 }
 
 func (a *App) AddMarketApp(ctx context.Context, c CatalogChoice) error {
@@ -176,7 +216,7 @@ func (a *App) localMarketDownload(ctx context.Context, c CatalogChoice, allowExp
 		if c.History != unsetID && r.ID != c.History || validatedMarketAssets(r) == nil {
 			return CatalogPlan{}, catalog.ErrChanged
 		}
-		return officialCatalogPlan(s, p, c, r)
+		return a.officialCatalogPlan(s, p, c, r)
 	}
 	if err := ctx.Err(); err != nil {
 		return CatalogPlan{}, err
@@ -200,6 +240,30 @@ func (a *App) checkMarketRelease(ctx context.Context, plan CatalogPlan, policy c
 	return a.GitHub.CheckRepositoryRelease(ctx, r, tag, mixed)
 }
 
+// CheckMarketResume rechecks the open dialog against local data without
+// changing the saved task or relying on an earlier UI snapshot.
+func (a *App) CheckMarketResume(ctx context.Context, plan CatalogPlan, assetID int64, taskID string) error {
+	if !plan.market || plan.fingerprint() != plan.seal {
+		return catalog.ErrChanged
+	}
+	items, err := plan.selections([]int64{assetID})
+	if err != nil {
+		return err
+	}
+	a.catalog.mu.Lock()
+	defer a.catalog.mu.Unlock()
+	if err := a.validateCatalogSelection(ctx, plan, items); err != nil {
+		return err
+	}
+	for _, task := range a.Downloads.Tasks() {
+		if task.ID == taskID && (task.State == downloader.StatePaused || task.State == downloader.StateFailed) &&
+			items[firstIndex].MatchesPending(task) {
+			return nil
+		}
+	}
+	return downloader.ErrAssetChanged
+}
+
 // An open plan can outlive a refresh in search, the library or the market.
 // Look up the selected tag across both heads without requiring a network read.
 func (a *App) checkMarketSelection(ctx context.Context, plan CatalogPlan, items []downloader.Selection) error {
@@ -211,7 +275,8 @@ func (a *App) checkMarketSelection(ctx context.Context, plan CatalogPlan, items 
 		return catalog.ErrChanged
 	}
 	byID := validatedMarketAssets(r)
-	for _, item := range items {
+	for i := range items {
+		item := &items[i]
 		asset := byID[item.Resource.AssetID]
 		if asset == nil || asset.Name != item.Name {
 			return catalog.ErrChanged
@@ -220,6 +285,10 @@ func (a *App) checkMarketSelection(ctx context.Context, plan CatalogPlan, items 
 		if !item.Resource.SameAsset(current) ||
 			item.ExpectedSHA256 != emptyString && current.SHA256 != emptyString && !strings.EqualFold(item.ExpectedSHA256, current.SHA256) {
 			return catalog.ErrChanged
+		}
+		// Only the locally verified GitHub response can supply official provenance.
+		if current.SHA256 != emptyString && item.Resource.SHA256 == emptyString {
+			item.Resource = current
 		}
 	}
 	return nil
@@ -281,14 +350,12 @@ func marketSnapshotPlan(s store.CatalogSource, item CatalogItem, c CatalogChoice
 			}
 		}
 	}
-	expected := map[int64]string{}
 	for _, asset := range entries {
 		n, e := strconv.ParseInt(asset.ID, catalogBase, catalogBits)
 		if e != nil {
 			return CatalogPlan{}, e
 		}
 		r.Assets = append(r.Assets, github.Asset{ID: n, Name: asset.Name, Size: asset.Size})
-		expected[n] = asset.SHA
 	}
 	r, err = github.CatalogRelease(r)
 	if err != nil {
@@ -298,18 +365,5 @@ func marketSnapshotPlan(s store.CatalogSource, item CatalogItem, c CatalogChoice
 	if err != nil {
 		return CatalogPlan{}, err
 	}
-	plan, err := catalogPlan(s, p, c, p.Repository.NumericID(), r)
-	if err != nil {
-		return CatalogPlan{}, err
-	}
-	for j, f := range plan.Files {
-		sum := expected[f.Asset.ID]
-		if f.Expected == emptyString {
-			plan.Files[j].Expected = sum
-		} else if sum != emptyString && !strings.EqualFold(sum, f.Expected) {
-			return CatalogPlan{}, catalog.ErrChanged
-		}
-	}
-	plan.seal = plan.fingerprint()
-	return plan, nil
+	return catalogPlan(s, p, c, r, item.Market)
 }

@@ -75,8 +75,10 @@ func TestMarketSharedReleaseDialogs(t *testing.T) {
 	checked := time.Now().Add(-time.Minute)
 	asset := github.Asset{ID: sampleID2, Name: testWinX64Zip, State: sampleUploaded, Size: sampleBytes20,
 		URL: githubBaseURL + marketRepo(p) + pathReleasesDownload + testV2 + pathSlash + testWinX64Zip}
+	linux := github.Asset{ID: sampleID3, Name: testSampleLinuxAarch64TarGz, State: sampleUploaded, Size: sampleBytes20,
+		URL: githubBaseURL + marketRepo(p) + pathReleasesDownload + testV2 + pathSlash + testSampleLinuxAarch64TarGz}
 	r := github.Release{Owner: repo.Owner, Repo: repo.Name, ID: sampleID1, Tag: testV2, Provider: sourceOfficialAPI,
-		PublishedAt: checked.Add(-time.Hour), FetchedAt: checked, Assets: []github.Asset{asset}}
+		PublishedAt: checked.Add(-time.Hour), FetchedAt: checked, Assets: []github.Asset{asset, linux}}
 	if err := a.GitHub.SaveRepositoryRelease(ctx, repo.NumericID(), r, emptyString, false); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +122,9 @@ func TestMarketSharedReleaseDialogs(t *testing.T) {
 		t.Fatal(requests, tt.Texts())
 	}
 	// Hold the refresh until the UI has rendered the pending state.
+	q.filter.os.Set(catalog.Windows)
+	q.filter.arch.Set(catalog.X64)
+	tt.Frame()
 	before := q.release.Peek()
 	label := v.tr(catLive)()
 	button, ok := tt.Find(label)
@@ -151,6 +156,9 @@ func TestMarketSharedReleaseDialogs(t *testing.T) {
 	tt.Frame()
 	if idle, found := tt.AccessNamed(label); !found || idle.Busy || idle.Disabled || !tt.HasExactText(asset.Name) {
 		t.Fatal(idle, tt.Texts())
+	}
+	if q.filter.os.Peek() != catalog.Windows || q.filter.arch.Peek() != catalog.X64 || tt.HasExactText(linux.Name) {
+		t.Fatal(q.filter.os.Peek(), q.filter.arch.Peek(), tt.Texts())
 	}
 	tt.SetReduceMotion(true)
 	// A permanent move while refreshing the quick dialog also invalidates

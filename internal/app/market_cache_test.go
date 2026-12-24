@@ -257,6 +257,183 @@ func TestMarketDownloadWithoutOfficialMetadata(t *testing.T) {
 	}
 }
 
+const marketDigestPrefix = "sha256:"
+
+func marketChecksumReader(t *testing.T) (*catalogHTTP, string, string) {
+	t.Helper()
+	reader := marketReader(t)
+	var c catalog.Catalog
+	mustCatalog(t, json.Unmarshal(reader.data, &c))
+	p, d := c.Packages[firstIndex], c.Display[firstIndex]
+	sample := d.Profiles[firstIndex].Assets[firstIndex]
+	body := strings.Repeat(sourceHashChar, int(sample.Size))
+	sum := catalog.Digest([]byte(body))
+	info := catalog.MarketApp{ID: p.ID, Repository: p.Repository, Checked: d.Observed, Release: d.Release,
+		Assets: []catalog.Asset{{ID: sample.ID, Name: sample.Name, Size: sample.Size, SHA: sum}}}
+	var err error
+	reader.icons, err = json.Marshal(catalog.IconPack{ID: c.ID, Snapshot: catalog.Digest(reader.data), Icons: []catalog.ProjectIcon{}, Apps: []catalog.MarketApp{info}})
+	mustCatalog(t, err)
+	return reader, body, sum
+}
+
+func TestMarketDigestAcrossRefresh(t *testing.T) {
+	for _, official := range []bool{true, false} {
+		for _, valid := range []bool{true, false} {
+			ctx := t.Context()
+			reader, body, sum := marketChecksumReader(t)
+			if official {
+				reader.icons = nil
+			}
+			a, _, choice := openMarketCase(t, reader)
+			old, err := a.PreviewMarketDownload(ctx, choice)
+			mustCatalog(t, err)
+			file := old.Files[firstIndex]
+			if !old.MarketSnapshot() || (file.Expected == emptyString) != official {
+				t.Fatal(file)
+			}
+			asset := file.Asset
+			asset.State = marketUploaded
+			if official {
+				asset.Digest = marketDigestPrefix + sum
+			}
+			raw, err := json.Marshal([]github.Asset{asset})
+			mustCatalog(t, err)
+			a.GitHub.HTTP = &interactiveHTTP{catalogParent, catalogRelease, string(raw)}
+			live, err := a.PreviewCatalogDownload(ctx, choice)
+			mustCatalog(t, err)
+			api := &marketTransport{}
+			a.GitHub.HTTP = api
+			cached, err := a.PreviewMarketDownload(ctx, choice)
+			mustCatalog(t, err)
+			if !cached.Cached || live.seal != cached.seal || !official && live.Files[firstIndex].Expected != sum {
+				t.Fatal(official, live.Files, cached.Files)
+			}
+			// The user may still have an old snapshot open when another
+			// entry point saves the official digest.
+			plan := live
+			if official {
+				plan = old
+			}
+			if !valid {
+				body = strings.Repeat(nextHashChar, len(body))
+			}
+			a.Downloads.Shutdown()
+			a.Downloads, err = downloader.New(ctx, a.Store, fakeAPI(func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() != asset.URL {
+					return nil, network.ErrBudget
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), ContentLength: asset.Size, Body: io.NopCloser(strings.NewReader(body))}, nil
+			}))
+			mustCatalog(t, err)
+			result, err := a.EnqueueCatalog(ctx, plan, []int64{asset.ID}, t.TempDir())
+			mustCatalog(t, err)
+			if len(result.Added) != singleItem || api.calls != emptyCount {
+				t.Fatal(result, api.calls)
+			}
+			task := result.Added[firstIndex]
+			if official && (task.Resource.SHA256 != sum || task.Resource.DigestSource != sourceOfficialAPI) ||
+				!official && (task.ExpectedSHA256 != sum || task.Resource.SHA256 != emptyString) {
+				t.Error(official, task)
+			}
+			err = a.Downloads.RunQueued(ctx, task.ID, nil)
+			end := a.Downloads.Tasks()[firstIndex]
+			data, readErr := os.ReadFile(task.Path)
+			if !valid {
+				if err == nil || end.State != downloader.StateFailed || !os.IsNotExist(readErr) {
+					t.Error(official, end, err, readErr)
+				}
+			} else if err != nil || readErr != nil || string(data) != body || end.Verified() != official || end.CatalogVerified() == official {
+				t.Error(official, end, err, readErr)
+			}
+		}
+	}
+}
+
+func TestMarketSnapshotDigestIdentity(t *testing.T) {
+	ctx := t.Context()
+	reader, _, sum := marketChecksumReader(t)
+	a, _, choice := openMarketCase(t, reader)
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	asset := plan.Files[firstIndex].Asset
+	asset.State = marketUploaded
+	refresh := func(file github.Asset) (CatalogPlan, error) {
+		raw, err := json.Marshal([]github.Asset{file})
+		mustCatalog(t, err)
+		a.GitHub.HTTP = &interactiveHTTP{catalogParent, catalogRelease, string(raw)}
+		return a.PreviewCatalogDownload(ctx, choice)
+	}
+	other := asset
+	other.Digest = replacementDigest
+	if _, err := refresh(other); !errors.Is(err, catalog.ErrChanged) {
+		t.Error(err)
+	}
+	if _, err := a.PreviewMarketDownload(ctx, choice); !errors.Is(err, catalog.ErrChanged) {
+		t.Error(err)
+	}
+	if _, err := a.EnqueueCatalog(ctx, plan, []int64{asset.ID}, t.TempDir()); !errors.Is(err, catalog.ErrChanged) || len(a.Downloads.Tasks()) != emptyCount {
+		t.Error(err)
+	}
+	for _, change := range []func(*github.Asset){
+		func(f *github.Asset) { f.ID++ },
+		func(f *github.Asset) { f.Size++ },
+		func(f *github.Asset) { f.Name, f.URL = testMarketExtra, testMarketEscaped },
+	} {
+		next := asset
+		change(&next)
+		got, err := refresh(next)
+		mustCatalog(t, err)
+		if got.Files[firstIndex].Expected != emptyString {
+			t.Error(sum, next, got.Files)
+		}
+	}
+}
+
+func TestMarketResumeAfterBackgroundCheck(t *testing.T) {
+	for _, hasDigest := range []bool{false, true} {
+		ctx := t.Context()
+		reader, _, sum := marketChecksumReader(t)
+		if !hasDigest {
+			reader.icons = nil
+		}
+		a, _, choice := openMarketCase(t, reader)
+		old, err := a.PreviewMarketDownload(ctx, choice)
+		mustCatalog(t, err)
+		file := old.Files[firstIndex].Asset
+		dir := t.TempDir()
+		result, err := a.EnqueueCatalog(ctx, old, []int64{file.ID}, dir)
+		mustCatalog(t, err)
+		task := result.Added[firstIndex]
+		// Reopen the queue to verify persisted constraints, not just the UI copy.
+		a.Downloads.Shutdown()
+		api := a.GitHub.HTTP.(*marketTransport)
+		a.Downloads, err = downloader.New(ctx, a.Store, api)
+		mustCatalog(t, err)
+		mustCatalog(t, a.CheckMarketResume(ctx, old, file.ID, task.ID))
+		r := old.release()
+		r.Provider, r.PublishedAt, r.FetchedAt = sourceOfficialAPI, old.PublishedAt, time.Now()
+		file.State, file.Digest = marketUploaded, marketDigestPrefix+sum
+		r.Assets = []github.Asset{file}
+		mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, old.RepoID, r, r.Tag, false))
+		err = a.CheckMarketResume(ctx, old, file.ID, task.ID)
+		if hasDigest {
+			mustCatalog(t, err)
+		} else if !errors.Is(err, downloader.ErrAssetChanged) {
+			t.Fatal(err)
+		}
+		r.FetchedAt, r.Assets[firstIndex].Digest = time.Now(), replacementDigest
+		mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, old.RepoID, r, r.Tag, false))
+		err = a.CheckMarketResume(ctx, old, file.ID, task.ID)
+		if hasDigest && !errors.Is(err, catalog.ErrChanged) || !hasDigest && !errors.Is(err, downloader.ErrAssetChanged) {
+			t.Fatal(hasDigest, err)
+		}
+		saved := a.Downloads.Tasks()[firstIndex]
+		if api.calls != emptyCount || saved.State != downloader.StatePaused || saved.Resource != task.Resource || saved.ExpectedSHA256 != task.ExpectedSHA256 {
+			t.Fatal(api.calls, saved)
+		}
+	}
+}
+
 func marketListAPI(t *testing.T, list string) fakeAPI {
 	t.Helper()
 	return func(req *http.Request) (*http.Response, error) {

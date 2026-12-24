@@ -168,7 +168,7 @@ func (t platformTargets) add(system, arch string) {
 	}
 }
 
-func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMetrics, targets func() platformTargets) {
+func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMetrics, targets func() platformTargets, keepArches bool) {
 	if size.inset == nil {
 		size.inset = func() float32 {
 			if v.appGridWidth() < dip880 {
@@ -188,8 +188,12 @@ func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMet
 				return nil // Ranking is still in flight. Keep the current selection.
 			}
 			var out []string
+			platform := keyReleasePlatform
+			if field == arch && !keepArches {
+				platform = system.Get()
+			}
 			for _, key := range options {
-				if field == system && available[key] != nil || field == arch && available[system.Get()][key] {
+				if field == system && available[key] != nil || field == arch && available[platform][key] {
 					out = append(out, key)
 				}
 			}
@@ -200,7 +204,7 @@ func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMet
 		}, slices.Equal[[]string])
 		ui.Watch(func() bool {
 			values := keys.Get()
-			return values != nil && !slices.Contains(values, field.Get())
+			return values != nil && (!slices.Contains(values, field.Get()) || metrics.disabled != nil && metrics.disabled(field.Get()))
 		}, func(invalid, _ bool) {
 			if invalid {
 				field.Set(all)
@@ -215,6 +219,9 @@ func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMet
 	ui.Row().Style(s.Gap(dip10), s.Shrink(dip0), s.MaxWidth(s.Fill), s.Wrap(true)).Children(func() {
 		group(system, size, keyReleasePlatform, keyReleaseWindows, keyReleaseDarwin, keyReleaseLinux, keyReleaseAndroid, keyReleaseIOS, keyReleaseOther)
 		size.label = func(key string) string { return v.tr(architectureLabelKey(system.Get(), key))() }
+		if keepArches {
+			size.disabled = func(key string) bool { return key != keyReleaseArch && !targets()[system.Get()][key] }
+		}
 		group(arch, size, keyReleaseArch, keyReleaseAmd64, keyReleaseArm64, keyReleaseX86, keyReleaseArmv7, keyReleaseOther)
 	})
 }
@@ -405,7 +412,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 				return index.targets
 			}
 			return nil
-		})
+		}, false)
 	})
 	ui.Show(searchOpen.Get, func() {
 		closeSearch := func() {
@@ -494,7 +501,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			ui.Show(func() bool { return multi.Get() && state().available() }, func() {
 				ui.Checkbox(checked.Get()[row.Asset], emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), row.Name) }).Style(s.Padding(dip8))
 			}, func() {
-				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, button)
+				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, v.resumeAsset, button)
 			})
 		})
 	}

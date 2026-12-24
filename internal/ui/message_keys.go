@@ -135,6 +135,7 @@ const (
 	keySelectAsset            = "select_asset"
 	keyAssetRetry             = "retry"
 	keyAlreadyQueued          = "already_queued"
+	keyPendingAssetChanged    = "pending_asset_changed"
 	keyAssetMissing           = "asset_missing"
 	keyAssetDownloaded        = "asset_downloaded"
 	keyViewTask               = "view_task"

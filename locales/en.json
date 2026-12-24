@@ -631,6 +631,7 @@
   "retry": "Retry",
   "select_asset": "Select %s",
   "already_queued": "Skipped files already queued or downloaded",
+  "pending_asset_changed": "An existing task does not match this file. Check Downloads before retrying.",
   "asset_missing": "Missing or changed",
   "asset_downloaded": "Downloaded",
   "view_task": "View tasks",
