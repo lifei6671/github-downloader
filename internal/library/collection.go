@@ -178,27 +178,38 @@ func ValidateIconSVG(data []byte) error {
 
 // CollectIcon runs in the registry tool. Paths never select a different host or ref.
 // Raster images are reduced to PNG here. SVG is rendered locally without fetching assets.
-func CollectIcon(ctx context.Context, transport iconTransport, repo, name string) (data []byte, svg bool, err error) {
+func CollectIcon(ctx context.Context, transport iconTransport, repo, name, language string) (data []byte, svg bool, err error) {
 	i := Icons{net: transport}
-	if name != emptyString {
-		if !validIconPath(name) {
-			return nil, false, ErrInvalidIcon
-		}
-		name = iconPath(repo, collectionRef, name)
-		if name != emptyString {
-			data, svg, err = i.collectImage(ctx, repo, collectionRef, name)
-			if err != nil || len(data) != emptyCount {
-				return data, svg, err
-			}
-		}
+	if name != emptyString && !validIconPath(name) {
+		return nil, false, ErrInvalidIcon
 	}
 	rec := iconRecord{Repo: repo, Ref: collectionRef}
+	seen := make(map[string]bool)
+	for _, candidate := range desktopIconPaths(name, language) {
+		if candidate == tauriConfig || candidate == electronConfig {
+			rec.Path = candidate
+			raw, _, e := i.fetch(ctx, &rec, candidate, &iconValidators{}, maxReadmeBytes)
+			if e != nil {
+				return nil, false, e
+			}
+			candidate = rec.configuredIcon(raw)
+		}
+		candidate = iconPath(repo, collectionRef, candidate)
+		if candidate == emptyString || seen[candidate] {
+			continue
+		}
+		seen[candidate] = true
+		data, svg, err = i.collectImage(ctx, repo, collectionRef, candidate)
+		if err != nil || len(data) != emptyCount {
+			return data, svg, err
+		}
+	}
 	readme, _, err := i.fetch(ctx, &rec, readmeFilename, &rec.Readme, maxReadmeBytes)
 	if err != nil {
 		return nil, false, err
 	}
 	candidate := discoverIcon(repo, collectionRef, readme)
-	if candidate == emptyString || candidate == name {
+	if candidate == emptyString || seen[candidate] {
 		return nil, false, nil
 	}
 	return i.collectImage(ctx, repo, collectionRef, candidate)

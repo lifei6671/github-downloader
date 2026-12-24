@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -110,7 +111,7 @@ func TestCollectIconConfiguredFallback(t *testing.T) {
 				return iconResponse(tc.status, emptyString, []byte(tc.body)), nil
 			}
 		})
-		raw, svg, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, tc.name)
+		raw, svg, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, tc.name, emptyString)
 		want := []string{prefix + tc.name, prefix + readmeFilename, prefix + collectionLogo}
 		if tc.name == collectionWebP {
 			want = want[unitStep:]
@@ -131,7 +132,7 @@ func TestCollectIconFallbackStops(t *testing.T) {
 			}
 			return iconResponse(status, emptyString, nil), nil
 		})
-		raw, _, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, collectionLogo)
+		raw, _, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, collectionLogo, emptyString)
 		if raw != nil || status == http.StatusTooManyRequests && (err == nil || calls != unitStep) ||
 			status == http.StatusNotFound && (err != nil || calls != sampleCount2) {
 			t.Fatal(status, calls, err)
@@ -150,7 +151,7 @@ func TestCollectIcon(t *testing.T) {
 		return iconResponse(http.StatusOK, emptyString, logo), nil
 	})
 	prefix := slash + testAgalwoodMotrix + slash + collectionRef + slash
-	raw, svg, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, emptyString)
+	raw, svg, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, emptyString, emptyString)
 	if err != nil || !svg || !bytes.Equal(raw, logo) || len(paths) != sampleCount2 || paths[firstIndex] != prefix+readmeFilename || paths[secondIndex] != prefix+collectionLogo {
 		t.Fatal(paths, err)
 	}
@@ -166,14 +167,52 @@ func TestCollectIcon(t *testing.T) {
 		if !errors.Is(ValidateIconSVG(logo), ErrInvalidIcon) {
 			t.Fatal(bad)
 		}
-		if raw, _, err = CollectIcon(t.Context(), request, testAgalwoodMotrix, collectionLogo); err != nil || raw != nil {
+		if raw, _, err = CollectIcon(t.Context(), request, testAgalwoodMotrix, collectionLogo, emptyString); err != nil || raw != nil {
 			t.Fatal(err, bad)
 		}
 	}
 	logo = iconFixture(t, sampleCount320, sampleCount256)
-	raw, svg, err = CollectIcon(t.Context(), request, testAgalwoodMotrix, testPublicAppIconPng)
+	raw, svg, err = CollectIcon(t.Context(), request, testAgalwoodMotrix, testPublicAppIconPng, emptyString)
 	want, e := Thumbnail(logo)
 	if err != nil || e != nil || svg || !bytes.Equal(raw, want) {
 		t.Fatal(err, e)
+	}
+}
+
+func TestPublisherDesktopArtwork(t *testing.T) {
+	const (
+		tauriImage       = "src-tauri/brand/product.svg"
+		electronImage    = "brand/product.svg"
+		tauriManifest    = `{"bundle":{"icon":["brand/product.svg"]}}`
+		electronManifest = `{"build":{"win":{"icon":"brand/product.svg"}}}`
+	)
+	for _, tc := range []struct{ lang, manifest, config, image string }{
+		{textRust, tauriConfig, tauriManifest, tauriImage},
+		{textTypeScript, electronConfig, electronManifest, electronImage},
+		{languageDart, emptyString, emptyString, pathFlutterPNG},
+		{languageGo, emptyString, emptyString, pathWailsPNG},
+	} {
+		var paths []string
+		req := iconDoer(func(r *http.Request) (*http.Response, error) {
+			name := strings.TrimPrefix(r.URL.Path, slash+iconTestRepo+slash+collectionRef+slash)
+			paths = append(paths, name)
+			if name == readmeFilename {
+				t.Fatal(paths)
+			}
+			if name == tc.manifest {
+				return iconResponse(http.StatusOK, emptyString, []byte(tc.config)), nil
+			}
+			if name == tc.image {
+				if tc.lang == languageGo || tc.lang == languageDart {
+					return iconResponse(http.StatusOK, emptyString, iconFixture(t, sampleCount64, sampleCount64)), nil
+				}
+				return iconResponse(http.StatusOK, emptyString, []byte(collectionSquare)), nil
+			}
+			return iconResponse(http.StatusNotFound, emptyString, nil), nil
+		})
+		data, _, e := CollectIcon(t.Context(), req, iconTestRepo, emptyString, tc.lang)
+		if e != nil || len(data) == emptyCount || paths[len(paths)-unitStep] != tc.image {
+			t.Fatal(tc.lang, e, paths)
+		}
 	}
 }
