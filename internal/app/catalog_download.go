@@ -380,6 +380,9 @@ func (a *App) EnqueueCatalog(ctx context.Context, p CatalogPlan, ids []int64, di
 		if p.Provider == marketProvider && a.catalog.marketCommit == s.Commit && a.catalog.market[pkg.ID].assetConflict {
 			return result, catalog.ErrChanged
 		}
+		if err := a.checkMarketSelection(ctx, p, items); err != nil {
+			return result, err
+		}
 	}
 	return a.Downloads.EnqueueBatch(ctx, dir, items)
 }

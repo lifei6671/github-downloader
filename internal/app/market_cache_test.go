@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
@@ -150,6 +152,108 @@ func TestMarketReleaseSharing(t *testing.T) {
 	}
 	if r, ok := read(); ok {
 		t.Fatal(r)
+	}
+}
+
+func TestMarketEnqueueRejectsReplacedAsset(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	old, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	file := old.Files[firstIndex]
+	if !old.MarketSnapshot() || file.Expected != emptyString || file.Asset.SHA256() != emptyString {
+		t.Fatal(old)
+	}
+	// The same tag, URL, name and byte length now refer to another asset.
+	replacement := file.Asset
+	replacement.State = marketUploaded
+	replacement.ID++
+	data, err := json.Marshal([]github.Asset{replacement})
+	mustCatalog(t, err)
+	a.GitHub.HTTP = &interactiveHTTP{catalogParent, catalogRelease, string(data)}
+	live, err := a.PreviewCatalogDownload(ctx, choice)
+	mustCatalog(t, err)
+	if live.ReleaseID != old.ReleaseID || live.Files[firstIndex].Asset != replacement {
+		t.Fatal(live)
+	}
+	api := &marketTransport{}
+	a.GitHub.HTTP = api
+	dir := t.TempDir()
+	result, err := a.EnqueueCatalog(ctx, old, []int64{file.Asset.ID}, dir)
+	if !errors.Is(err, catalog.ErrChanged) || len(result.Added) != emptyCount || len(a.Downloads.Tasks()) != emptyCount {
+		t.Fatal(result, err)
+	}
+	result, err = a.EnqueueCatalog(ctx, live, []int64{replacement.ID}, dir)
+	mustCatalog(t, err)
+	if len(result.Added) != singleItem || result.Added[firstIndex].Resource.AssetID != replacement.ID || api.calls != emptyCount {
+		t.Fatal(result, api.calls)
+	}
+}
+
+func TestMarketEnqueueChecksSelectedFilesAgainstNewerTag(t *testing.T) {
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, marketReader(t))
+	api := a.GitHub.HTTP.(*marketTransport)
+	var r github.Release
+	mustCatalog(t, json.Unmarshal([]byte(catalogRelease), &r))
+	mustCatalog(t, json.Unmarshal([]byte(catalogAssets), &r.Assets))
+	r.Owner, r.Repo, r.Provider = p.Repository.Owner, p.Repository.Name, sourceOfficialAPI
+	r.FetchedAt = time.Now().Add(-time.Minute)
+	keep := r.Assets[firstIndex]
+	extra := keep
+	extra.ID++
+	extra.Name, extra.URL = testMarketExtra, testMarketEscaped
+	r.Assets = append(r.Assets, extra)
+	id := p.Repository.NumericID()
+	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, r, emptyString, false))
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	if !plan.Cached || len(plan.Files) != sampleCount2 {
+		t.Fatal(plan)
+	}
+	// A tag lookup observed a removal after the stable head was cached.
+	r.FetchedAt, r.Assets = time.Now(), []github.Asset{keep}
+	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, r, r.Tag, false))
+	dir := t.TempDir()
+	result, err := a.EnqueueCatalog(ctx, plan, []int64{keep.ID, extra.ID}, dir)
+	if !errors.Is(err, catalog.ErrChanged) || len(result.Added) != emptyCount || len(a.Downloads.Tasks()) != emptyCount {
+		t.Fatal(result, err)
+	}
+	result, err = a.EnqueueCatalog(ctx, plan, []int64{keep.ID}, dir)
+	mustCatalog(t, err)
+	if len(result.Added) != singleItem || result.Added[firstIndex].Resource.AssetID != keep.ID || api.calls != emptyCount {
+		t.Fatal(result, api.calls)
+	}
+}
+
+func TestMarketDownloadWithoutOfficialMetadata(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	api := a.GitHub.HTTP.(*marketTransport)
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	asset := plan.Files[firstIndex].Asset
+	// Only the selected file is reachable. No metadata lookup is needed.
+	body := strings.Repeat(sourceHashChar, int(asset.Size))
+	a.Downloads.Shutdown()
+	a.Downloads, err = downloader.New(ctx, a.Store, fakeAPI(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != asset.URL {
+			return nil, network.ErrBudget
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), ContentLength: asset.Size, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}))
+	mustCatalog(t, err)
+	result, err := a.EnqueueCatalog(ctx, plan, []int64{asset.ID}, t.TempDir())
+	mustCatalog(t, err)
+	if len(result.Added) != singleItem || !plan.MarketSnapshot() || api.calls != emptyCount {
+		t.Fatal(result, api.calls)
+	}
+	task := result.Added[firstIndex]
+	mustCatalog(t, a.Downloads.RunQueued(ctx, task.ID, nil))
+	data, err := os.ReadFile(task.Path)
+	mustCatalog(t, err)
+	if string(data) != body || a.Downloads.Tasks()[firstIndex].State != downloader.StateCompleted {
+		t.Fatal(task)
 	}
 }
 
@@ -432,7 +536,7 @@ func TestMarketRejectsUnusableCachedFiles(t *testing.T) {
 	invalid.ID, renamed.Name, pending.State = unsetID, testReleaseZip, emptyString
 	for _, files := range [][]github.Asset{{invalid}, {renamed}, {pending}, {original, original}} {
 		r.Assets = files
-		if marketReleaseValid(r) {
+		if validatedMarketAssets(r) != nil {
 			t.Fatal(files)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/store"
@@ -172,7 +173,7 @@ func (a *App) localMarketDownload(ctx context.Context, c CatalogChoice, allowExp
 		if !allowExpired && !a.GitHub.PreviewFresh(ctx, repo.Owner, repo.Name, r.FetchedAt) {
 			return CatalogPlan{}, nil
 		}
-		if c.History != unsetID && r.ID != c.History || !marketReleaseValid(r) {
+		if c.History != unsetID && r.ID != c.History || validatedMarketAssets(r) == nil {
 			return CatalogPlan{}, catalog.ErrChanged
 		}
 		return officialCatalogPlan(s, p, c, r)
@@ -199,25 +200,51 @@ func (a *App) checkMarketRelease(ctx context.Context, plan CatalogPlan, policy c
 	return a.GitHub.CheckRepositoryRelease(ctx, r, tag, mixed)
 }
 
+// An open plan can outlive a refresh in search, the library or the market.
+// Look up the selected tag across both heads without requiring a network read.
+func (a *App) checkMarketSelection(ctx context.Context, plan CatalogPlan, items []downloader.Selection) error {
+	r, ok := a.GitHub.CachedRepositoryRelease(ctx, plan.Owner, plan.Repo, plan.RepoID, plan.Tag, false)
+	if !ok || r.FetchedAt.Before(plan.observed) {
+		return ctx.Err()
+	}
+	if r.ID != plan.ReleaseID || r.Prerelease != plan.Prerelease {
+		return catalog.ErrChanged
+	}
+	byID := validatedMarketAssets(r)
+	for _, item := range items {
+		asset := byID[item.Resource.AssetID]
+		if asset == nil || asset.Name != item.Name {
+			return catalog.ErrChanged
+		}
+		current := ReleaseResource(plan.RepoID, r, *asset)
+		if !item.Resource.SameAsset(current) ||
+			item.ExpectedSHA256 != emptyString && current.SHA256 != emptyString && !strings.EqualFold(item.ExpectedSHA256, current.SHA256) {
+			return catalog.ErrChanged
+		}
+	}
+	return nil
+}
+
 // Other entry points may have cached an embedded Release response. Apply
 // the same file identity checks as the market's paginated asset scan.
-func marketReleaseValid(r github.Release) bool {
+func validatedMarketAssets(r github.Release) map[int64]*github.Asset {
 	if r.PublishedAt.IsZero() {
-		return false
+		return nil
 	}
-	seen := make(map[int64]bool, len(r.Assets))
-	for _, file := range r.Assets {
-		if file.ID <= unsetID || seen[file.ID] || file.State != marketUploaded ||
+	byID := make(map[int64]*github.Asset, len(r.Assets))
+	for i := range r.Assets {
+		file := &r.Assets[i]
+		if file.ID <= unsetID || byID[file.ID] != nil || file.State != marketUploaded ||
 			strings.TrimSpace(file.Name) == emptyString || strings.ContainsAny(file.Name, marketPathSeparators) {
-			return false
+			return nil
 		}
 		u, err := url.Parse(file.URL)
 		if err != nil || !strings.HasSuffix(u.Path, slash+file.Name) {
-			return false
+			return nil
 		}
-		seen[file.ID] = true
+		byID[file.ID] = file
 	}
-	return true
+	return byID
 }
 
 func marketSnapshotPlan(s store.CatalogSource, item CatalogItem, c CatalogChoice) (CatalogPlan, error) {
