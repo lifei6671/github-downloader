@@ -28,6 +28,7 @@ type marketDownload struct {
 	d          *catalogUI
 	item       *app.CatalogItem
 	release    *ui.Signal[*marketRelease]
+	loading    *ui.Signal[bool]
 	assets     github.Release
 	matches    map[int64]assetmatch.Match
 	dir        *ui.Signal[string]
@@ -47,7 +48,11 @@ func (d *catalogUI) startQuick(i *app.CatalogItem, source *marketRelease, files 
 	if d.busy.Peek() {
 		return nil
 	}
-	q := &marketDownload{d: d, item: i, release: ui.NewSignal[*marketRelease](nil), dir: ui.NewSignal(d.v.prefs.Peek().Directory), selected: ui.NewSet[int64](), multi: ui.NewSignal(len(files) > singleItem), requested: files, also: ui.NewSignal(false), filter: newMarketFilters()}
+	q := &marketDownload{
+		d: d, item: i, release: ui.NewSignal[*marketRelease](nil), loading: ui.NewSignal(false),
+		dir: ui.NewSignal(d.v.prefs.Peek().Directory), selected: ui.NewSet[int64](),
+		multi: ui.NewSignal(len(files) > singleItem), requested: files, also: ui.NewSignal(false), filter: newMarketFilters(),
+	}
 	if source != nil && source.plan != nil {
 		q.history = source.plan.Choice.History
 		q.historyTag = source.plan.Choice.HistoryTag
@@ -60,14 +65,16 @@ func (d *catalogUI) startQuick(i *app.CatalogItem, source *marketRelease, files 
 
 func (q *marketDownload) load(source *marketRelease, retry bool) {
 	d := q.d
+	if d.busy.Peek() || d.v.app == nil {
+		return
+	}
+	q.loading.Set(true)
 	choice := d.choice(q.item)
 	if retry {
 		choice.History, choice.HistoryTag = q.history, q.historyTag
 		if source != nil {
 			q.previous = source.plan
 		}
-		q.filter = newMarketFilters()
-		q.release.Set(nil)
 	}
 	dir := q.dir.Peek()
 	d.run(func(ctx context.Context) (func(), error) {
@@ -79,19 +86,24 @@ func (q *marketDownload) load(source *marketRelease, retry bool) {
 			var err error
 			r, err = d.marketRelease(ctx, q.item, choice, retry)
 			if err != nil {
-				if marketReleaseRevoked(err) {
-					return func() {
+				return func() {
+					q.loading.Set(false)
+					q.release.Set(nil)
+					if marketReleaseRevoked(err) {
 						d.rememberRelease(q.item, nil)
 						if q.onRefresh != nil {
 							q.onRefresh(nil)
 						}
-					}, err
-				}
-				return nil, err
+					}
+				}, err
 			}
 		}
 		assets, matches := r.quickAssets()
 		return func() {
+			q.loading.Set(false)
+			if retry {
+				q.filter = newMarketFilters()
+			}
 			q.assets, q.matches = assets, matches
 			q.dir.Set(dir)
 			if q.history == unsetID && (retry || source == nil) {
@@ -262,8 +274,9 @@ func (q *marketDownload) dialog(panel ui.Element) {
 			})
 			ui.Text(marketRepo(i.Package)).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true)).TooltipTruncated()
 		})
-		ui.Show(d.busy, func() { ui.Spinner().Label(v.tr(catLoading)) })
-		iconButton(keyRefresh, v.tr(catLive), func() { q.load(q.release.Peek(), true) }).Disabled(d.busy)
+		iconControl(v.tr(catLive), func() { q.load(q.release.Peek(), true) }).Disabled(d.busy).Busy(q.loading).Children(func() {
+			ui.DynamicOn(q.loading.Get, v.marketRefreshIcon)
+		})
 		iconButton(iconClose, v.tr(keyDismiss), closeDialog)
 	})
 	preferenceDivider()
@@ -273,6 +286,11 @@ func (q *marketDownload) dialog(panel ui.Element) {
 		})
 		ui.DynamicOn(q.release.Get, func(r *marketRelease) {
 			if r == nil {
+				ui.Show(q.loading.Get, func() {
+					ui.Box().Style(pageFill, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text(v.tr(catLoading)).Style(captionStyle)
+					})
+				})
 				return
 			}
 			v.marketCacheStatus(i, r, false)
@@ -389,7 +407,7 @@ func (q *marketDownload) filePicker(r *marketRelease) {
 					q.selected.Set(f.ID, !q.selected.PeekHas(f.ID))
 				}
 			}
-			v.assetRow(row, false, toggle, func(button s.Attr) {
+			v.assetRow(row, false, expected[f.ID], toggle, func(button s.Attr) {
 				ui.Show(selectable, func() {
 					checked := ui.NewSignal(q.selected.PeekHas(f.ID))
 					ui.Watch(func() bool { return q.selected.Has(f.ID) }, func(on, _ bool) { checked.Set(on) })

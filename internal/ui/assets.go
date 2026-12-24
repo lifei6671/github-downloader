@@ -485,7 +485,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	keys := []string{keyReleaseSuggested, keyReleasePackages, keyReleaseAliases, keyReleaseComponents, keyReleaseChecks, keyReleaseExtras, keyReleaseSourceGroup, keyReleaseSources}
 	drawAsset := func(key string, row assetmatch.Match) {
 		state := func() assetStatus { return status(row.Asset) }
-		v.assetRow(row, key == keyReleaseSources, func() {
+		v.assetRow(row, key == keyReleaseSources, emptyString, func() {
 			if multi.Peek() && state().available() {
 				pick := checked.Get()[row.Asset]
 				pick.Set(!pick.Peek())
@@ -577,7 +577,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	})
 }
 
-func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func(), action func(s.Attr)) {
+func (v *desktopShell) assetRow(row assetmatch.Match, source bool, catalogDigest string, toggle func(), action func(s.Attr)) {
 	fill, border := pair(hexF6F7FF, hex202635), separatorColor
 	button := assetSecondary
 	icon, ink, bg := iconFolder, s.Palette.TextMuted, panelColor
@@ -652,15 +652,22 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func()
 					return strings.Join(parts, paddedSlash)
 				}).Style(captionStyle, s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 				status, mark, color := keyReleaseUnverified, iconErrorWarning, pair(hex955300, hexFFBD77)
-				if row.Companion != emptyString {
+				digest, origin := row.SHA256(), keyReleaseDigestSource
+				if digest == emptyString {
+					digest, origin = catalogDigest, keyMarketDigestSource
+				}
+				if digest != emptyString {
+					status, mark, color = keyTaskSha, iconShieldCheck, s.Palette.TextMuted
+				} else if row.Companion != emptyString {
 					status, mark, color = keyReleaseCompanion, iconShieldCheck, s.Palette.TextMuted
 				}
-				if row.SHA256() != emptyString {
-					status, mark, color = keyReleaseDigest, iconShieldCheck, s.Palette.TextMuted
-				}
-				ui.Icon(icons.Must(mark)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(color))
+				shield := ui.Icon(icons.Must(mark)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(color))
 				label := ui.Text(v.tr(status)).Style(captionStyle, s.TextColor(color), s.SingleLine(true))
-				if row.Companion != emptyString {
+				if digest != emptyString {
+					hint := func() string { return v.tr(origin)() + lineBreak + digest }
+					shield.Tooltip(hint)
+					label.Tooltip(hint)
+				} else if row.Companion != emptyString {
 					label.Tooltip(row.Companion)
 				}
 			})

@@ -117,6 +117,23 @@ func TestInlineReleaseDownload(t *testing.T) {
 	}
 }
 
+func checkDigestHover(t *testing.T, tt *ui.Tester, v *desktopShell, source, digest string) {
+	t.Helper()
+	label := v.tr(keyTaskSha)()
+	hint := v.tr(source)() + lineBreak + digest
+	if !tt.HasExactText(label) || tt.HasText(v.tr(keyMarketDigestSource)()) || tt.HasText(v.tr(keyReleaseDigestSource)()) {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Hover(label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if !tt.HasExactText(hint) {
+		t.Fatal(hint, tt.Texts())
+	}
+	menuPreview(t, tt, source+v.language.Peek())
+}
+
 func TestMarketQuickInlineProgress(t *testing.T) {
 	raw, err := os.ReadFile(catalogSample)
 	if err != nil {
@@ -151,9 +168,10 @@ func TestMarketQuickInlineProgress(t *testing.T) {
 		task := downloader.Task{ID: testA, State: downloader.StateDownloading, Transferred: testDIP42 << mibShift, Resource: app.ReleaseResource(q.assets.RepositoryID, q.assets, first)}
 		v.tasks.Set([]downloader.Task{task})
 		checkInline(t, tt, v, testDIP42, keyMarketDownload)
-		if q != v.market.quick.Peek() || v.page.Peek() != pageMarket || !tt.HasExactText(v.tr(keyReleaseDigest)()) || !tt.HasExactText(v.tr(keyDownload)()) {
+		if q != v.market.quick.Peek() || v.page.Peek() != pageMarket || !tt.HasExactText(v.tr(keyDownload)()) {
 			t.Fatal(tt.Texts())
 		}
+		checkDigestHover(t, tt, v, keyReleaseDigestSource, first.SHA256())
 		firstRow, ok := tt.Find(first.Name)
 		secondRow, found := tt.Find(second.Name)
 		action, shown := tt.Find(v.tr(keyDownload)())
@@ -202,10 +220,11 @@ func TestMarketQuickRequiresExpectedDigest(t *testing.T) {
 	check := func(key string) {
 		t.Helper()
 		tt.Frame()
-		if !tt.HasExactText(v.tr(key)()) || tt.HasExactText(v.tr(keyReleaseDigest)()) {
+		if !tt.HasExactText(v.tr(key)()) || !tt.HasExactText(v.tr(keyTaskSha)()) || tt.HasExactText(v.tr(keyReleaseUnverified)()) {
 			t.Error(key, tt.Texts())
 		}
 	}
+	checkDigestHover(t, tt, v, keyMarketDigestSource, expected)
 	for _, digest := range []string{emptyString, other, strings.ToUpper(expected)} {
 		task.ExpectedSHA256 = digest
 		v.tasks.Set([]downloader.Task{task})

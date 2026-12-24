@@ -169,6 +169,23 @@ func (d *catalogUI) stopMarketWork() {
 	d.problem.Set(emptyString)
 }
 
+const marketRefreshTurnDegrees = 360
+
+func (v *desktopShell) marketRefreshIcon(loading bool) {
+	icon := ui.Icon(icons.Must(keyRefresh)).Style(s.Width(dip16), s.Height(dip16))
+	if !loading || v.window.Preferences().ReduceMotion {
+		return
+	}
+	pose := ui.NewSignal(s.Transform{})
+	icon.Style(ui.LivePose(pose))
+	var elapsed time.Duration
+	ui.OnFrame(func(frame ui.Frame) bool {
+		elapsed = (elapsed + frame.Delta) % time.Second
+		pose.Set(s.Transform{Rotate: marketRefreshTurnDegrees * float32(elapsed) / float32(time.Second)})
+		return true
+	})
+}
+
 func (d *catalogUI) marketHeader() {
 	v := d.v
 	ui.Text(v.tr(pageMarket)).Style(pageTitleStyle)
@@ -225,13 +242,13 @@ func (d *catalogUI) marketRefreshButton(refresh func(done func(error))) {
 				icon := s.Of(s.Width(dip16), s.Height(dip16))
 				switch key {
 				case keyMarketRefreshing:
-					ui.Spinner().Label(v.tr(key)).Style(icon)
+					v.marketRefreshIcon(true)
 				case keyMarketRefreshed:
 					ui.Icon(icons.Must(iconCheckboxCircle)).Style(icon, s.TextColor(s.Palette.Success))
 				case keyMarketRefreshFailed:
 					ui.Icon(icons.Must(iconErrorWarning)).Style(icon, s.TextColor(s.Palette.Danger))
 				default:
-					ui.Icon(icons.Must(keyRefresh)).Style(icon)
+					v.marketRefreshIcon(false)
 				}
 				ui.Text(v.tr(key)).Style(s.SingleLine(true))
 			})
