@@ -32,7 +32,13 @@ type stagedMetadata struct {
 	Stars    *int64 `json:"stars,omitempty"`
 	Language string `json:"language"`
 }
+type IconAttempt struct {
+	Source  string `json:"source"`
+	Checked int64  `json:"checked"`
+}
+
 type Progress struct {
+	Icon       *IconAttempt    `json:"icon,omitempty"`
 	Staged     *stagedMetadata `json:"staged,omitempty"`
 	Poll       int64           `json:"poll_at,omitempty"`
 	Fact       *Observation    `json:"observation,omitempty"`
@@ -54,7 +60,7 @@ func ReadRotation(r io.Reader) (Rotation, error) {
 }
 func (s Rotation) restore(source string, old Catalog, now time.Time) (map[string]Progress, int64) {
 	entries := map[string]Progress{}
-	if s.SourceID != source || s.CatalogID != old.ID || s.Snapshot != hash(old) || s.Schema != old.Schema || s.Match != old.Match || s.Checked > now.Unix() || s.Checked < now.Add(-maxStateAge).Unix() || len(s.Entries) > MaxPackages {
+	if s.SourceID != source || !s.MatchesSnapshot(old) || s.Schema != old.Schema || s.Match != old.Match || s.Checked > now.Unix() || s.Checked < now.Add(-maxStateAge).Unix() || len(s.Entries) > MaxPackages {
 		return entries, zero
 	}
 	for _, p := range s.Entries {
@@ -70,6 +76,11 @@ func (s Rotation) restore(source string, old Catalog, now time.Time) (map[string
 }
 
 const maxFailures = 8
+
+// MatchesSnapshot checks the same canonical digest that Bind records.
+func (s Rotation) MatchesSnapshot(c Catalog) bool {
+	return s.CatalogID == c.ID && s.Snapshot == hash(c)
+}
 
 func (s *Rotation) Bind(c Catalog) error {
 	s.Snapshot = hash(c)
