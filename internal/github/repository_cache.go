@@ -69,7 +69,11 @@ func (c *Client) RecordEmptyReleases(ctx context.Context, owner, repo string, id
 	if c.Store == nil {
 		return nil
 	}
-	return c.Store.Put(ctx, emptyReleaseKey(owner, repo, id), at.UTC())
+	if err := c.Store.Put(ctx, emptyReleaseKey(owner, repo, id), at.UTC()); err != nil {
+		return err
+	}
+	c.savePresence(ctx, SearchResult{ID: id, Owner: owner, Repo: repo}, verifiedPresence, presenceRecord{NoReleases, at.UTC()})
+	return nil
 }
 
 // Only a complete public list can prove absence. Reuse the normal freshness
@@ -82,6 +86,13 @@ func (c *Client) cachedEmptyReleases(ctx context.Context, owner, repo string, id
 	var at, published time.Time
 	if !c.loadCache(ctx, key, &at) || !c.PreviewFresh(ctx, owner, repo, at) ||
 		c.loadCache(ctx, key+publicReleaseSuffix, &published) && !published.Before(at) {
+		return false
+	}
+	// Verified lists can prove publication without caching a release detail.
+	// Keep the empty-list cutoff for plans issued before that observation.
+	item := SearchResult{ID: id, Owner: owner, Repo: repo}
+	public := c.readPresence(ctx, presenceKey(item, verifiedPresence))
+	if public.CheckedAt.After(at) && public.State.Known(false) && public.State != NoReleases {
 		return false
 	}
 	bound, err := c.Store.ReleaseCacheID(ctx, previewPath(owner, repo))
@@ -149,6 +160,7 @@ func (c *Client) SaveRepositoryRelease(ctx context.Context, id int64, r Release,
 	if err := c.saveMixed(ctx, q, r); err != nil {
 		return err
 	}
+	c.observeReleases(ctx, r.Owner, r.Repo, id, []Release{r}, false, r.FetchedAt)
 	// A single verified tag disproves absence. Keep the empty-list timestamp
 	// so that this tag cannot restore other releases or older download plans.
 	key := emptyReleaseKey(r.Owner, r.Repo, id)
@@ -170,6 +182,9 @@ func (c *Client) InvalidateRepositoryRelease(ctx context.Context, owner, repo st
 	}
 	key := repositoryPrefix(id) + releaseRevocationPrefix + previewPath(owner, repo)
 	err := c.Store.Put(ctx, key, time.Now().UTC())
+	if err == nil {
+		c.presenceRevision.Add(presenceRevisionStep)
+	}
 	return errors.Join(err, c.InvalidateReleasePreview(ctx, owner, repo))
 }
 

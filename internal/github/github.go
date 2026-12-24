@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	auth "github.com/lifei6671/github-downloader/internal/auth/github"
@@ -148,15 +149,16 @@ type Release struct {
 }
 
 type Client struct {
-	Account  Account
-	HTTP     HTTPDoer
-	Store    *store.Store
-	timeout  time.Duration
-	mu       sync.Mutex
-	mixedMu  sync.Mutex // Orders writes from the picker and background tracking.
-	pending  map[string]*releaseCall
-	previews map[string]*previewRepository
-	picker   pickerDetails
+	Account          Account
+	HTTP             HTTPDoer
+	Store            *store.Store
+	timeout          time.Duration
+	mu               sync.Mutex
+	mixedMu          sync.Mutex // Orders writes from the picker and background tracking.
+	presenceRevision atomic.Uint64
+	pending          map[string]*releaseCall
+	previews         map[string]*previewRepository
+	picker           pickerDetails
 }
 
 // Fetch tries official API, official HTML, then a source-labelled local cache.

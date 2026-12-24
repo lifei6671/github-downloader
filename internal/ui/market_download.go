@@ -12,8 +12,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
+	"github.com/lifei6671/github-downloader/internal/assetmatch"
+	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
-	"github.com/lifei6671/github-downloader/internal/ui/icons"
 )
 
 const (
@@ -27,8 +28,11 @@ type marketDownload struct {
 	d          *catalogUI
 	item       *app.CatalogItem
 	release    *ui.Signal[*marketRelease]
+	assets     github.Release
+	matches    map[int64]assetmatch.Match
 	dir        *ui.Signal[string]
 	selected   *ui.Set[int64]
+	multi      *ui.Signal[bool]
 	also       *ui.Signal[bool]
 	requested  []marketFile
 	previous   *app.CatalogPlan
@@ -43,7 +47,7 @@ func (d *catalogUI) startQuick(i *app.CatalogItem, source *marketRelease, files 
 	if d.busy.Peek() {
 		return nil
 	}
-	q := &marketDownload{d: d, item: i, release: ui.NewSignal[*marketRelease](nil), dir: ui.NewSignal(d.v.prefs.Peek().Directory), selected: ui.NewSet[int64](), requested: files, also: ui.NewSignal(false), filter: newMarketFilters()}
+	q := &marketDownload{d: d, item: i, release: ui.NewSignal[*marketRelease](nil), dir: ui.NewSignal(d.v.prefs.Peek().Directory), selected: ui.NewSet[int64](), multi: ui.NewSignal(len(files) > singleItem), requested: files, also: ui.NewSignal(false), filter: newMarketFilters()}
 	if source != nil && source.plan != nil {
 		q.history = source.plan.Choice.History
 		q.historyTag = source.plan.Choice.HistoryTag
@@ -86,7 +90,9 @@ func (q *marketDownload) load(source *marketRelease, retry bool) {
 				return nil, err
 			}
 		}
+		assets, matches := r.quickAssets()
 		return func() {
+			q.assets, q.matches = assets, matches
 			q.dir.Set(dir)
 			if q.history == unsetID && (retry || source == nil) {
 				d.rememberRelease(q.item, r)
@@ -155,7 +161,6 @@ func (q *marketDownload) prepare(r *marketRelease, refresh bool) {
 	}
 	if len(r.files) > emptyCount && r.files[firstIndex].recommended && !q.changed {
 		f := r.files[firstIndex]
-		q.selected.Set(f.ID, true)
 		if string(f.platform) == runtime.GOOS {
 			q.filter.os.Set(f.platform)
 		}
@@ -178,11 +183,10 @@ func (q *marketDownload) chooseDir() {
 	})
 }
 
-func (q *marketDownload) enqueue() {
+func (q *marketDownload) enqueue(ids []int64) {
 	d, v := q.d, q.d.v
-	ids, dir, plan := q.selected.PeekKeys(), q.dir.Peek(), *q.release.Peek().plan
+	dir, plan := q.dir.Peek(), *q.release.Peek().plan
 	also := q.also.Peek() && d.owned(q.item) == nil
-	origin := v.navigation
 	d.run(func(ctx context.Context) (func(), error) {
 		result, err := v.app.EnqueueCatalog(ctx, plan, ids, dir)
 		// Admitted tasks must be dispatched even if the dialog has just closed.
@@ -213,10 +217,11 @@ func (q *marketDownload) enqueue() {
 			if addErr != nil && !errors.Is(addErr, library.ErrAlreadyAdded) {
 				v.notice(keyMarketAddFailed)
 			}
-			d.quick.Set(nil)
-			if len(result.Added) > emptyCount && origin == v.navigation {
-				d.item.Set(nil)
-				v.showDownloads()
+			if also && addErr == nil && len(result.Added) > emptyCount {
+				q.also.Set(false)
+			}
+			if q.selected.PeekLen() == emptyCount {
+				q.multi.Set(false)
 			}
 		}, err
 	})
@@ -262,148 +267,146 @@ func (q *marketDownload) dialog(panel ui.Element) {
 		iconButton(iconClose, v.tr(keyDismiss), closeDialog)
 	})
 	preferenceDivider()
-	body := scrollView().Style(pageFill)
-	bodySize := body.Size()
-	body.Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.MinHeight(func() float32 { return bodySize.Get().Height }), s.Padding(dip16, dip20), s.Gap(dip12)).Children(func() {
-			ui.Show(func() bool { return d.problem.Get() != emptyString }, func() {
-				line(func() {
-					ui.Text(func() string { return v.tr(d.problem.Get())() }).Style(labelStyle, flexible, s.TextColor(s.Palette.Danger))
-				})
-			})
-			ui.DynamicOn(q.release.Get, func(r *marketRelease) {
-				if r == nil {
-					return
-				}
-				v.marketCacheStatus(i, r, false)
-				q.filePicker(r)
-				ui.Text(v.tr(keyMarketPath)).Style(labelStyle)
-				line(func() {
-					ui.Text(func() string {
-						if q.dir.Get() == emptyString {
-							return v.tr(keyDirectoryMissing)()
-						}
-						return q.dir.Get()
-					}).Style(captionStyle, flexible, s.Font(monospaceFont), hairline, s.Radius(dip7), s.Background(insetColor), s.Padding(dip10), s.SingleLine(true)).TooltipTruncated()
-					ui.Button(v.tr(keyTaskChangeDir)).Style(controlStyle, hairline, s.Height(dip36)).Disabled(d.busy).OnClick(q.chooseDir)
-				})
-				ui.Show(func() bool { return d.owned(i) == nil }, func() {
-					ui.Checkbox(q.also, emptyString).Label(v.tr(keyMarketAlso)).Children(func() { ui.Text(v.tr(keyMarketAlso)).Style(labelStyle) }).Tooltip(v.tr(keyMarketAlsoHint))
-				})
-			})
+	ui.Column().Style(pageFill, s.Padding(dip16, dip20), s.Gap(dip12)).Children(func() {
+		ui.Show(func() bool { return d.problem.Get() != emptyString }, func() {
+			ui.Text(func() string { return v.tr(d.problem.Get())() }).Style(labelStyle, s.TextColor(s.Palette.Danger))
+		})
+		ui.DynamicOn(q.release.Get, func(r *marketRelease) {
+			if r == nil {
+				return
+			}
+			v.marketCacheStatus(i, r, false)
+			q.filePicker(r)
 		})
 	})
 	preferenceDivider()
-	ui.Row().Style(rowStyle, s.Background(insetColor), s.Radius(dip0, dip0, dip16, dip16), s.Padding(dip14, dip20), s.Shrink(dip0)).Children(func() {
-		space()
-		ui.Button(v.tr(keyCancel)).Style(controlStyle, hairline, s.Height(dip36)).OnClick(closeDialog)
-		v.ioAction(keyDownload, v.tr(keyMarketStart), q.enqueue).Style(primaryStyle, s.Height(dip36)).Disabled(func() bool {
-			return d.busy.Get() || q.release.Get() == nil || q.dir.Get() == emptyString || q.selected.Len() == emptyCount
+	ui.Column().Style(s.Padding(dip14, dip20), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
+		line(func() {
+			ui.Text(v.tr(keyMarketPath)).Style(labelStyle)
+			ui.Text(func() string {
+				if q.dir.Get() == emptyString {
+					return v.tr(keyDirectoryMissing)()
+				}
+				return q.dir.Get()
+			}).Style(captionStyle, flexible, s.Font(monospaceFont), hairline, s.Radius(dip7), s.Background(insetColor), s.Padding(dip10), s.SingleLine(true)).TooltipTruncated()
+			ui.Button(v.tr(keyTaskChangeDir)).Style(controlStyle, hairline, s.Height(dip36)).Disabled(d.busy).OnClick(q.chooseDir)
+		})
+		ui.Show(func() bool { return d.owned(i) == nil }, func() {
+			ui.Checkbox(q.also, emptyString).Label(v.tr(keyMarketAlso)).Children(func() { ui.Text(v.tr(keyMarketAlso)).Style(labelStyle) }).Tooltip(v.tr(keyMarketAlsoHint))
 		})
 	})
 }
 
+// Keep the catalog's extra digest separate from the official asset metadata.
+// Ranking supplies display metadata only. The catalog owns recommendations,
+// ordering, and the set of files that can be enqueued.
+func (r *marketRelease) quickAssets() (github.Release, map[int64]assetmatch.Match) {
+	p := r.plan
+	release := github.Release{RepositoryID: p.RepoID, ID: p.ReleaseID, Provider: p.Provider, Owner: p.Owner, Repo: p.Repo, Tag: p.Tag, Prerelease: p.Prerelease}
+	for _, file := range p.Files {
+		release.Assets = append(release.Assets, file.Asset)
+	}
+	rows := make(map[int64]assetmatch.Match, len(release.Assets))
+	for _, row := range assetmatch.Rank(release, runtime.GOOS, runtime.GOARCH) {
+		rows[row.ID] = row
+	}
+	return release, rows
+}
+
 func (q *marketDownload) filePicker(r *marketRelease) {
 	v := q.d.v
-	multi := len(q.requested) > singleItem
-	if !multi {
-		q.filter.controls(v, r.files)
+	release, matches := q.assets, q.matches
+	expected := make(map[int64]string)
+	for _, file := range r.plan.Files {
+		if file.Expected != emptyString {
+			expected[file.Asset.ID] = file.Expected
+		}
+	}
+	status := v.observeAssets(pageMarket, func() github.Release { return release }, func() []github.Asset { return release.Assets }, expected)
+	disabled := func() bool { return q.d.busy.Get() || q.dir.Get() == emptyString }
+	multi := q.multi
+	canSelect := multipleMarketFiles(r.files)
+	if !canSelect {
+		multi.Set(false)
+	}
+	q.filter.controls(v, r.files)
+	if q.changed {
+		ui.Text(v.tr(keyMarketChanged)).Style(labelStyle, s.TextColor(accentText))
 	}
 	rows := ui.NewMemoFunc(func() []marketFile {
 		var files []marketFile
-		for _, a := range r.files {
-			if q.filter.matches(a) {
-				files = append(files, a)
+		for _, f := range r.files {
+			if _, ok := matches[f.ID]; ok && q.filter.matches(f) {
+				files = append(files, f)
 			}
 		}
 		return files
 	}, nil)
-	ui.WatchFunc(rows.Get, func(files, previous []marketFile) {
-		if previous == nil {
-			return
-		}
-		for _, id := range q.selected.PeekKeys() {
-			if !slices.ContainsFunc(files, func(a marketFile) bool { return a.ID == id }) {
-				q.selected.Set(id, false)
+	ui.WatchFunc(func() []int64 {
+		var remove []int64
+		for _, id := range q.selected.Keys() {
+			row, ok := matches[id]
+			if !ok || !status(row.Asset).available() || !slices.ContainsFunc(rows.Get(), func(f marketFile) bool { return f.ID == id }) {
+				remove = append(remove, id)
 			}
+		}
+		return remove
+	}, func(ids, _ []int64) {
+		for _, id := range ids {
+			q.selected.Delete(id)
 		}
 	}, nil)
-	if q.changed {
-		ui.Text(v.tr(keyMarketChanged)).Style(labelStyle, s.TextColor(accentText))
-	}
-	if !multi && !q.changed && len(r.files) != emptyCount {
-		f := r.files[firstIndex]
-		if f.recommended {
-			ui.Show(func() bool { return q.filter.matches(f) }, func() {
-				ui.Text(v.tr(keyMarketRecommended)).Style(labelStyle)
-				q.fileRow(f, true, false)
-			})
-		} else {
-			ui.Text(v.tr(keyMarketManual)).Style(captionStyle)
-		}
-	}
-	ui.Text(func() string {
-		if multi {
-			var total int64
-			for _, f := range r.files {
-				if q.selected.Has(f.ID) {
-					total += f.Size
-				}
-			}
-			return fmt.Sprintf(v.tr(keyMarketSelected)(), q.selected.Len(), size(total))
-		}
-		return fmt.Sprintf(v.tr(keyMarketAvailable)(), len(rows.Get()))
-	}).Style(labelStyle)
-	ui.Show(func() bool { return len(rows.Get()) > emptyCount }, func() {
-		list := ui.List(rows.Get, func(f marketFile) int64 { return f.ID }, func(f marketFile, _ ui.ListRow) { q.fileRow(f, false, multi) }).
-			EstimatedRowHeight(dip36).RowStyle(s.Of(s.Padding(dip0), s.Background(s.Transparent), s.TextColor(s.Palette.Text))).
-			Style(hairline, s.Radius(dip9), s.Padding(dip0), s.Width(s.Fill), s.Grow(flexUnit), s.Height(dip80),
-				s.MaxHeight(func() float32 { return float32(len(rows.Get()))*dip36 + dip4 }))
-		verticalScroll(list.Element)
-	}, func() { ui.Text(v.tr(catNoFiles)).Style(captionStyle) })
-}
-func (q *marketDownload) fileRow(f marketFile, featured, multi bool) {
-	v := q.d.v
-	selected := func() bool { return q.selected.Has(f.ID) }
-	role, radius := ui.RoleRadio, float32(dip8)
-	if multi {
-		role, radius = ui.RoleCheckBox, dip4
-	}
-	// Keep the size column aligned and outside the overlay scrollbar's hit area.
-	button := ui.Button(emptyString).Label(f.Name).Role(role).Checked(selected).Style(
-		quietButtonStyle, rowStyle, listRowStyle, s.Height(dip36), s.Radius(dip0),
-		s.Padding(dip0, dip10+scrollTrack, dip0, dip10), s.When(selected, s.Background(insetColor)),
-	).OnClick(func() {
-		if multi {
-			q.selected.Set(f.ID, !selected())
+	line(func() {
+		ui.Text(func() string { return fmt.Sprintf(v.tr(keyMarketAvailable)(), len(rows.Get())) }).Style(labelStyle)
+		if !canSelect {
 			return
 		}
-		q.selected.Clear()
-		q.selected.Set(f.ID, true)
-	})
-	if featured {
-		button.Style(hairline, s.When(selected, s.BorderColor(accentText)), s.Height(dip60), s.Radius(dip10))
-	}
-	button.Children(func() {
-		target := f.label()
-		ui.Box().Style(s.Width(dip16), s.Height(dip16), s.Shrink(dip0), s.Radius(radius),
-			s.Align(s.Center), s.Justify(s.Center), hairline, s.BorderColor(s.Palette.TextMuted),
-			s.When(selected, s.Background(accentFill), s.BorderColor(accentFill))).Children(func() {
-			ui.Show(selected, func() {
-				ui.Icon(icons.Must(iconCheck)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(white))
-			})
+		space()
+		ui.Show(multi.Get, func() {
+			ui.Text(func() string {
+				var total int64
+				for _, f := range rows.Get() {
+					if q.selected.Has(f.ID) {
+						total += f.Size
+					}
+				}
+				return fmt.Sprintf(v.tr(keyMarketSelected)(), q.selected.Len(), size(total))
+			}).Style(captionStyle, s.MinWidth(dip0), s.Shrink(flexUnit), s.SingleLine(true)).TooltipTruncated()
+			ui.Button(v.tr(keyCancel)).Style(assetSecondary, assetActionStyle).OnClick(func() { q.selected.Clear(); multi.Set(false) })
+			v.ioAction(keyDownload, v.tr(keyDownloadSelected), func() { q.enqueue(q.selected.PeekKeys()) }).Style(primaryStyle, assetActionStyle).Disabled(func() bool { return disabled() || q.selected.Len() == emptyCount })
+		}, func() {
+			ui.Button(v.tr(keyMultiSelect)).Style(assetSecondary, assetActionStyle).Disabled(func() bool { return len(rows.Get()) == emptyCount }).OnClick(func() { q.selected.Clear(); multi.Set(true) })
 		})
-		ui.Column().Style(flexible, s.Gap(dip3)).Children(func() {
-			ui.Text(f.Name).Style(versionStyle, s.FontSize(fontSize12)).TooltipTruncated()
-			if featured && target != emptyString {
-				ui.Text(target).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+	})
+	ui.Show(func() bool { return len(rows.Get()) > emptyCount }, func() {
+		list := ui.List(rows.Get, func(f marketFile) int64 { return f.ID }, func(f marketFile, _ ui.ListRow) {
+			row := matches[f.ID]
+			row.Recommended, row.Candidate = f.recommended, false
+			state := func() assetStatus { return status(row.Asset) }
+			selectable := func() bool { return multi.Get() && state().available() }
+			toggle := func() {
+				if selectable() {
+					q.selected.Set(f.ID, !q.selected.PeekHas(f.ID))
+				}
 			}
-		})
-		if featured {
-			ui.Text(v.tr(keyMarketRuleMatch)).Style(badgeStyle(accentText, insetColor))
-		} else if target != emptyString {
-			ui.Text(target).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip164)).TooltipTruncated()
+			v.assetRow(row, false, toggle, func(button s.Attr) {
+				ui.Show(selectable, func() {
+					checked := ui.NewSignal(q.selected.PeekHas(f.ID))
+					ui.Watch(func() bool { return q.selected.Has(f.ID) }, func(on, _ bool) { checked.Set(on) })
+					ui.Checkbox(checked, emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), f.Name) }).Style(s.Padding(dip8)).OnChange(func() { q.selected.Set(f.ID, checked.Peek()) })
+				}, func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(dip8), s.Shrink(dip0)).Disabled(func() bool { return state().available() && disabled() }).Children(func() {
+						v.assetAction(state, func() { q.enqueue([]int64{f.ID}) }, button)
+					})
+				})
+			})
+		}).EstimatedRowHeight(dip68).RowStyle(s.Of(s.Padding(dip0, scrollTrack, dip6, dip0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(pageFill, s.Padding(dip0))
+		verticalScroll(list.Element)
+		if !q.changed && len(q.requested) == singleItem {
+			id := q.requested[firstIndex].ID
+			if n := slices.IndexFunc(rows.Get(), func(f marketFile) bool { return f.ID == id }); n >= firstIndex {
+				list.ScrollTo(n, s.Start)
+			}
 		}
-		ui.Text(size(f.Size)).Style(versionStyle, s.FontSize(fontSize12), s.Shrink(dip0))
-	})
+	}, func() { ui.Text(v.tr(catNoFiles)).Style(captionStyle) })
 }

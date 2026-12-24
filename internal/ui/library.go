@@ -966,13 +966,13 @@ func (v *desktopShell) applicationGrid() {
 		})
 		ui.Column().Style(flexible, s.Height(s.Fill), s.Gap(dip10)).Children(func() {
 			stackTabs := func() bool {
-				minWidth := float32(dip880)
+				minWidth := float32(dip1024)
 				if v.language.Get() == languageEnglish {
-					minWidth = dip960
+					minWidth = dip1100
 				}
 				return a.narrow() || v.layout.Get().width-categoryRailWidth-categoryRailGap < minWidth
 			}
-			tabs := func() { v.platformTabs(a.system, a.arch, toolbarTabs) }
+			tabs := func() { v.platformTabs(a.system, a.arch, toolbarTabs, nil) }
 			ui.Row().Style(rowStyle, s.Shrink(dip0), s.Padding(dip0, dip4)).Children(func() {
 				ui.Show(a.narrow, a.compactNavigation)
 				ui.Row().Style(searchStyle, flexible, s.Height(dip36), s.Shrink(flexUnit), s.MinWidth(percentScale), s.Align(s.Center), s.Gap(dip4), s.Background(panelColor),
@@ -1386,15 +1386,23 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 					label, style = keyDownloadUpdate, primaryStyle
 				}
 				version := appInspection{id: c.ID, tab: keyReleaseAssets}
-				trigger := ui.Button(v.tr(label)).Style(style, action).Disabled(c.Problem == keyIdentityChanged).OnClick(func() { v.inspecting.Set(version) })
-				// A refresh can replace the original focus target mid-dialog.
-				if current := v.inspecting.Peek(); current.id == c.ID && current.tab != emptyString {
-					ui.Watch(v.inspecting.Get, func(now, prev appInspection) {
-						if prev == current && now.id == unsetID && v.page.Peek() == pageLibrary {
-							trigger.Focus()
-						}
-					})
-				}
+				inspect := func() { v.inspecting.Set(version) }
+				v.inlineDownload(func() progressSample {
+					if c.Problem == keyIdentityChanged {
+						return progressSample{}
+					}
+					return v.releaseTransfer(c.RepositoryID, c.Repo, c.Latest.Tag, c.Latest.ID, nil)
+				}, action, inspect, func() {
+					trigger := ui.Button(v.tr(label)).Style(style, action).Disabled(c.Problem == keyIdentityChanged).OnClick(inspect)
+					// A refresh can replace the original focus target mid-dialog.
+					if current := v.inspecting.Peek(); current.id == c.ID && current.tab != emptyString {
+						ui.Watch(v.inspecting.Get, func(now, prev appInspection) {
+							if prev == current && now.id == unsetID && v.page.Peek() == pageLibrary {
+								trigger.Focus()
+							}
+						})
+					}
+				})
 				v.cardInfo(open)
 			})
 		})
@@ -1427,7 +1435,7 @@ func (v *desktopShell) versionLabel(c library.Card) string {
 		return v.tr(keyReleasePreview)()
 	}
 	if c.Latest.Tag != emptyString && v.versionStale(c) {
-		return v.tr(keyLastKnown)()
+		return v.tr(keyTaskVersion)()
 	}
 	if c.Latest.Tag == emptyString && v.prefs.Get().Library.IncludePrereleases {
 		return v.tr(keyTaskVersion)()
@@ -1549,17 +1557,29 @@ func (v *desktopShell) details(anchors map[int64]ui.Element) {
 }
 
 func (v *desktopShell) repoLink(repo string, disabled bool) {
-	ui.Button(repo).Label(v.tr(keyOpenRepo)).Style(quietButtonStyle, captionStyle, s.Background(insetColor), s.MinWidth(dip0), s.Shrink(flexUnit), s.Height(dip24), s.Padding(dip0, dip6)).Tooltip(repo).Disabled(disabled).OnClick(func() { v.openPolicy(githubBaseURL + repo) })
+	ui.Button(emptyString).Label(v.tr(keyOpenRepo)).Style(quietButtonStyle, s.Background(insetColor), s.MinWidth(dip0), s.Shrink(flexUnit), s.Height(dip24), s.Padding(dip0, dip6)).
+		Tooltip(repo).Disabled(disabled).OnClick(func() { v.openPolicy(githubBaseURL + repo) }).Children(func() {
+		ui.Text(repo).Style(captionStyle, s.MinWidth(dip0), s.Shrink(flexUnit), s.SingleLine(true))
+	})
 }
 
 func (v *desktopShell) inspectorTabs(keys []string, tab *ui.Signal[string]) {
 	horizontalScroll(ui.Row()).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(downloadTabsStyle, s.Padding(dip2), s.Height(dip28), s.Radius(dip9), s.Shrink(dip0), s.AlignSelf(s.Start)).Children(func() { v.tabStrip(keys, tab, compactTabs) })
 }
 
+func (v *desktopShell) releaseAssetCount(r github.Release) string {
+	if len(r.Assets) == singleItem {
+		return v.tr(keyReleaseSingleAsset)()
+	}
+	return fmt.Sprintf(v.tr(keyReleaseAssetCount)(), len(r.Assets))
+}
+
 func (v *desktopShell) inspectorHeading(name, repo string, disabled bool, release func() github.Release, badge func() string) {
 	ui.Column().Style(flexible, s.Gap(dip5)).Children(func() {
 		ui.Row().Style(rowStyle).Children(func() {
-			ui.Text(name).Style(dialogTitleStyle, s.MinWidth(dip0), s.Shrink(flexUnit), s.SingleLine(true)).TooltipTruncated()
+			ui.Text(name).Hidden(func() bool {
+				return v.page.Get() == pageRelease && readingWidth(v.viewport.Get()) < dip800 && strings.HasSuffix(repo, pathSlash+name)
+			}).Style(dialogTitleStyle, s.MinWidth(dip0), s.Shrink(flexUnit), s.SingleLine(true)).TooltipTruncated()
 			v.repoLink(repo, disabled)
 			ui.Text(badge).Hidden(func() bool { return release().Tag == emptyString }).Style(badgeStyle(s.Palette.Success, pair(hexD8F5E5, hex123C31)), s.MaxWidth(dip125)).TooltipTruncated()
 		})
@@ -1568,7 +1588,7 @@ func (v *desktopShell) inspectorHeading(name, repo string, disabled bool, releas
 			if r.Tag == emptyString {
 				return v.tr(keyUnknownVersion)()
 			}
-			parts := []string{fmt.Sprintf(v.tr(keyReleaseAssetCount)(), len(r.Assets))}
+			parts := []string{v.releaseAssetCount(r)}
 			if !r.PublishedAt.IsZero() {
 				parts = append([]string{v.tr(keyReleaseDate)() + singleSpace + date(r.PublishedAt)}, parts...)
 			}
@@ -1577,9 +1597,12 @@ func (v *desktopShell) inspectorHeading(name, repo string, disabled bool, releas
 	})
 }
 
-func (v *desktopShell) inspectorLink(release func() github.Release) {
+func (v *desktopShell) inspectorLink(release func() github.Release, icon string) {
 	ui.Show(func() bool { return releaseURL(release()) != emptyString }, func() {
-		v.ioButton(v.tr(keyReleaseGithub), func() { v.openPolicy(releaseURL(release())) }).Style(controlStyle)
+		button := v.ioAction(icon, v.tr(keyReleaseGithub), func() { v.openPolicy(releaseURL(release())) }).Style(controlStyle)
+		if icon != emptyString {
+			button.Style(projectActionStyle)
+		}
 	})
 }
 
@@ -1603,7 +1626,7 @@ func (v *desktopShell) appInspector(id, repositoryID int64, repo string, current
 		})
 		if repo != emptyString {
 			v.appReleasePicker(repo, repositoryID, current, release, selected, tab)
-			v.inspectorLink(release)
+			v.inspectorLink(release, emptyString)
 		}
 		ui.Show(func() bool { return current() != nil }, func() {
 			checking := func() bool { return v.progress.Get().Current == id }
@@ -1697,22 +1720,22 @@ func (v *desktopShell) appReleaseStatus(c library.Card, selected *github.Release
 		r = *selected
 	}
 	available := r.Tag != emptyString && c.Problem != keyIdentityChanged
-	if !available && c.Problem == emptyString && c.Candidate == emptyString {
-		return
-	}
-	ui.Column().Style(s.Width(s.Fill), s.Shrink(dip0), s.Gap(dip4)).Children(func() {
-		if available {
+	showHeading := available && (selected != nil || r.Prerelease)
+	showSource := func() bool { return available && (selected != nil || r.Cached && v.versionStale(c)) }
+	showProblem := selected == nil && (c.Problem != emptyString || c.Candidate != emptyString)
+	ui.Column().Hidden(func() bool { return !showHeading && !showProblem && !showSource() }).Style(s.Width(s.Fill), s.Shrink(dip0), s.Gap(dip4)).Children(func() {
+		if showHeading {
 			ui.Text(func() string {
 				if selected != nil {
 					return v.releaseKind(r) + doubleSpace + r.Tag
 				}
 				return v.versionLabel(c) + doubleSpace + r.Tag
 			}).Selectable().Style(headingStyle, s.SingleLine(true)).TooltipTruncated()
-			ui.Show(func() bool { return selected != nil || r.Cached && v.versionStale(c) }, func() {
-				ui.Text(func() string { return v.releaseSource(r) }).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
-			})
 		}
-		if selected == nil && (c.Problem != emptyString || c.Candidate != emptyString) {
+		ui.Show(showSource, func() {
+			ui.Text(func() string { return v.releaseSource(r) }).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+		})
+		if showProblem {
 			key := c.Problem
 			if key == emptyString {
 				key = keyPendingVersion
@@ -1728,7 +1751,6 @@ func (v *desktopShell) appTabs(current func() *library.Card, tab *ui.Signal[stri
 		c := current()
 		return subscriptionReady(c) && v.app != nil && v.app.Store != nil
 	}
-	suggest := ui.NewSignal[*github.Asset](nil)
 	body := ui.NewMemo(func() string { return release().Body }).Get
 	hasNotes := func() bool { return strings.TrimSpace(body()) != emptyString }
 	ui.Show(func() bool { return available() || configurable() }, func() {
@@ -1765,17 +1787,14 @@ func (v *desktopShell) appTabs(current func() *library.Card, tab *ui.Signal[stri
 			}
 		})
 	})
-	v.inspectorPanels(tab, release, body, assetSuggestion{available: configurable, open: func(a github.Asset) {
-		suggest.Set(&a)
-		tab.Set(subTab)
-	}})
+	v.inspectorPanels(tab, release, body)
 	ui.Show(configurable, func() {
 		c := ui.Untrack(current)
-		v.subscriptionTab(c.ID, c.RepositoryID, tab, release, suggest, ui.NewSignal(false))
+		v.subscriptionTab(c.ID, c.RepositoryID, tab, release)
 	})
 }
 
-func (v *desktopShell) inspectorPanels(tab *ui.Signal[string], release func() github.Release, body func() string, suggest assetSuggestion) {
+func (v *desktopShell) inspectorPanels(tab *ui.Signal[string], release func() github.Release, body func() string) {
 	available := func() bool { return release().Tag != emptyString }
 	ui.Show(func() bool { return available() && strings.TrimSpace(body()) != emptyString }, func() {
 		// Put the overlay track in the dialog padding without narrowing the Markdown.
@@ -1788,7 +1807,7 @@ func (v *desktopShell) inspectorPanels(tab *ui.Signal[string], release func() gi
 	})
 	ui.Show(available, func() {
 		ui.Column().Hidden(func() bool { return tab.Get() != keyReleaseAssets }).Style(pageFill, s.Gap(dip8)).Children(func() {
-			v.releaseAssets(release, tab, suggest)
+			v.releaseAssets(release, tab)
 		})
 	})
 }

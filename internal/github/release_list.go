@@ -198,6 +198,9 @@ func (c *Client) trackedRelease(ctx context.Context, q Query, a auth.Snapshot) (
 			previous.FetchedAt = list.FetchedAt
 			return previous, nil
 		}
+		if id := c.ConfirmedRepositoryID(ctx, q.Owner, q.Repo); id > unsetID {
+			c.observeReleases(ctx, q.Owner, q.Repo, id, list.Items, page == firstPage && !list.More, list.FetchedAt)
+		}
 		selected := list.trackedHead()
 		list.summarize()
 		list.reduced = size < ReleasesPageSize
@@ -350,6 +353,9 @@ func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, siz
 				}
 			}
 		} else {
+			if verified := c.ConfirmedRepositoryID(ctx, owner, repo); !publicFallback && verified > unsetID {
+				c.observeReleases(ctx, owner, repo, verified, list.Items, page == firstPage && !list.More, list.FetchedAt)
+			}
 			if page == previewFirstPage {
 				head = list.trackedHead()
 			}

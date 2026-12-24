@@ -227,6 +227,9 @@ func allowedAccountURL(u *url.URL) bool {
 // API accepts no caller headers. Neither credentials nor the original
 // request are reachable from the returned response.
 func (p *AccountTransport) API(ctx context.Context, id int64, endpoint, token string) (*http.Response, error) {
+	if endpoint == releaseFilterEndpoint && !p.registryOnly && id > unsetID && token != emptyString && ctx.Value(filterDocument{}) != nil {
+		return p.readAPI(context.WithValue(ctx, graphRequest{}, true), id, endpoint, token, jsonMediaType, MetadataResponseLimit)
+	}
 	u, err := url.Parse(endpoint)
 	if err != nil || id <= unsetID || token == emptyString || (!allowedAccountURL(u) && !allowedSubscriptionURL(ctx, u)) || strings.Contains(endpoint, fragmentMarker) {
 		return nil, ErrAccountEndpoint

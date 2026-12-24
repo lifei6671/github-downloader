@@ -192,6 +192,9 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 		body = strings.NewReader(form.Encode())
 	} else if token == emptyString {
 		return nil, noHTTPStatus, ErrOAuthTransport
+	} else if endpoint == releaseFilterEndpoint && ctx.Value(graphRequest{}) != nil {
+		method = http.MethodPost
+		body = strings.NewReader(ctx.Value(filterDocument{}).(string))
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
@@ -200,8 +203,11 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	req.GetBody = nil
 	req.Header.Set(headerAccept, string(accept))
 	req.Header.Set(headerUserAgent, userAgent)
-	if method == http.MethodPost {
+	if form != nil {
 		req.Header.Set(headerContentType, formMediaType)
+	} else if method == http.MethodPost {
+		req.Header.Set(headerContentType, string(jsonMediaType))
+		req.Header.Set(headerAuthorization, bearerPrefix+token)
 	} else {
 		req.Header.Set(headerAuthorization, bearerPrefix+token)
 		req.Header.Set(headerAPIVersion, githubAPIVersion)

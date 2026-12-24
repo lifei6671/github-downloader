@@ -40,7 +40,7 @@ var platforms = []alias{
 }
 var architectures = []alias{
 	{tokenArm64V8a, archArm64}, {tokenArm64v8, archArm64}, {tokenArmDash64, archArm64}, {tokenArmeabiV7a, tokenArmv7},
-	{tokenArm32v7, tokenArmv7}, {archAmd64, archAmd64}, {archArm64, archArm64}, {tokenX86Underscore64, archAmd64},
+	{tokenArmeabiV7aAlt, tokenArmv7}, {tokenArm32v7, tokenArmv7}, {archAmd64, archAmd64}, {archArm64, archArm64}, {tokenX86Underscore64, archAmd64},
 	{tokenX86Dash64, archAmd64}, {tokenX64, archAmd64}, {tokenAarch64, archArm64}, {tokenArmv7, tokenArmv7},
 	{tokenArmv7l, tokenArmv7}, {tokenArmhf, tokenArmv7}, {archArm, archArm}, {tokenArmel, tokenArmel},
 	{tokenI386, arch386}, {tokenI686, arch386}, {arch386, arch386}, {tokenX86, arch386}, {tokenIA32, arch386},
@@ -215,6 +215,7 @@ const (
 	tokenArm64v8          = "arm64v8"
 	tokenArmDash64        = "arm-64"
 	tokenArmeabiV7a       = "armeabi-v7a"
+	tokenArmeabiV7aAlt    = "armeabi_v7a"
 	tokenArmel            = "armel"
 	tokenArmv7l           = "armv7l"
 	tokenBeta             = "beta"

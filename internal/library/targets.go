@@ -36,7 +36,7 @@ func programTargets(r github.Release) []Target {
 	}
 	targets := []Target{}
 	for _, m := range assetmatch.Rank(r, emptyString, emptyString) {
-		if !m.ApplicationPackage() {
+		if !m.Program() {
 			continue
 		}
 		t := Target{System: m.System, Arch: m.Arch}

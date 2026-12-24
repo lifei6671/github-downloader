@@ -157,8 +157,11 @@ func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *rel
 		defer stop()
 		ctx = bound
 	}
+	ctx = ForRepositoryCheck(ctx)
 	call.result, call.err = c.fetchFor(ctx, q, a)
+	publicFallback := false
 	if q.Tag != emptyString && canReadPublicRelease(ctx, call.err) {
+		publicFallback = true
 		call.result, call.err = c.fetchFor(ctx, q, auth.Snapshot{})
 	}
 	if a.Active && c.account().Generation != a.Generation && call.err == nil {
@@ -173,6 +176,10 @@ func (c *Client) fetchShared(ctx context.Context, q Query, key string, call *rel
 				call.err = c.saveMixed(ctx, q, call.result)
 			} else {
 				call.err = c.Store.Put(ctx, releaseKey(q), call.result)
+				if call.err == nil && !publicFallback {
+					id := c.ConfirmedRepositoryID(ctx, q.Owner, q.Repo)
+					c.observeReleases(ctx, q.Owner, q.Repo, id, []Release{call.result}, false, call.result.FetchedAt)
+				}
 			}
 		}
 	}

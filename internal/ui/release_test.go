@@ -26,13 +26,13 @@ func TestReleaseProgressStaysOnTrigger(t *testing.T) {
 		var finish func()
 		v.background = func(f func()) { finish = f }
 		v.post = func(f func()) { f() }
-		v.query = func() {
+		v.query = func(string) {
 			if !v.beginQuery() {
 				t.Fatal(msgQueryUnexpectedlyBlocked)
 			}
 			v.work(func() { v.querying.Set(false) })
 		}
-		v.requery = v.query
+		v.requery = func() { v.query(v.input.Peek()) }
 		for _, name := range []string{wantQuery, wantRefreshPage} {
 			click(t, tt, name)
 			tt.Advance(testMilliseconds300 * time.Millisecond)
@@ -72,7 +72,7 @@ func TestReleaseRefreshNeverSubmitsAssetURL(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)
 		queries, refreshes := sampleCount0, sampleCount0
-		v.query = func() { queries++ }
+		v.query = func(string) { queries++ }
 		v.requery = func() { refreshes++ }
 		v.input.Set(urlGithubComORReleasesDownloadV1AppZip)
 		tt.Frame()
@@ -116,7 +116,7 @@ func TestReleaseRecommendations(t *testing.T) {
 		{testSampleWinX64Msi, systemWindows, archAmd64, true},
 		{testSampleWinX64MsiSig, systemWindows, archAmd64, false},
 		{testSampleWinX64DebugZip, systemWindows, archAmd64, false},
-		{testSampleWin32X86Exe, systemWindows, systemOther, false},
+		{testSampleWin32X86Exe, systemWindows, arch386, false},
 	} {
 		row := assetmatch.Rank(github.Release{Assets: []github.Asset{{Name: tc.name}}}, tc.system, tc.arch)[firstIndex]
 		if row.System != tc.system || row.Arch != tc.arch || row.Recommended != tc.recommend {
@@ -179,11 +179,11 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, URL: urlExampleOrg, Body: fixtureReleaseActionsWithFilters, Provider: sourceOfficialAPI, Assets: []github.Asset{
 		{ID: sampleID1, Name: testLinuxX64Zip}, {ID: sampleID2, Name: testWinArm64Zip}, {ID: sampleID3, Name: testWinX64Zip},
 	}}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	v.cards.Set([]library.Card{{Entry: store.Entry{Repo: testORReleaseActionsWithFilters, RepositoryID: sampleID9}}})
 	v.recent.Set([]string{testOtherRepo})
 	var link, query string
-	v.query = func() { query = v.input.Peek() }
+	v.query = func(input string) { query = input }
 	v.openPolicy = func(url string) { link = url }
 	var got downloader.Resource
 	v.download = func(res downloader.Resource, _ string) { got = res }
@@ -207,13 +207,17 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 	if strings.TrimSpace(tt.Clipboard()) != testGhReleaseList || !tt.HasText(wantCopied) {
 		t.Fatalf(msgCopyFeedback, tt.Clipboard(), tt.Texts())
 	}
-	click(t, tt, wantReleaseClose)
+	click(t, tt, wantReleaseAssets)
 	click(t, tt, wantReleaseGithub)
 	if link != urlGithubComORReleasesTagV2 {
 		t.Fatalf(msgUnsafeReleaseLink, link)
 	}
 	click(t, tt, wantReleaseLinux)
-	click(t, tt, wantReleaseArm64)
+	if tt.HasExactText(wantReleaseArch) || tt.HasExactText(wantReleaseArm64) || !tt.HasText(testLinuxX64Zip) {
+		t.Fatalf(msgUnexpectedFilteredRows, tt.Texts())
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type(testWinArm64Zip)
 	tt.Frame()
 	if !tt.HasText(wantReleaseNoMatches) {
 		t.Fatal(msgUnmatchedFileRemained)
@@ -222,6 +226,7 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 	if !tt.HasText(testLinuxX64Zip) || !tt.HasText(testWinArm64Zip) || !tt.HasText(testWinX64Zip) || tt.HasText(testOtherRepo) {
 		t.Fatalf(msgShowAllShouldClearBothFiltersAnd, tt.Texts())
 	}
+	click(t, tt, wantDismiss)
 	tt.SetClipboard(testExampleTool)
 	click(t, tt, wantPaste)
 	if v.input.Peek() != testExampleTool2 {
@@ -235,7 +240,7 @@ func TestReleaseActionsWithFilters(t *testing.T) {
 	}
 	r.Repo = systemOther
 	r.Assets = []github.Asset{{Name: testLinuxX64Zip}, {Name: testReadmeTxt}}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	if !tt.HasText(testLinuxX64Zip) {
 		t.Fatal(msgNewRepositoryInheritedStaleFilters)
@@ -435,7 +440,7 @@ func TestReleasePickerFetchesOnlyOnDemand(t *testing.T) {
 	v.background = func(fn func()) { jobs = append(jobs, fn) }
 	v.post = func(fn func()) { fn() }
 	v.report = func(err error) { t.Error(err) }
-	v.query = func() { query = v.input.Peek() }
+	v.query = func(input string) { query = input }
 	v.app = &app.App{GitHub: &github.Client{HTTP: releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path != testReposORReleases || r.URL.Query().Get(testPage) != oneText {
 			t.Fatalf(msgUnexpectedRequest, r.URL)
@@ -443,7 +448,7 @@ func TestReleasePickerFetchesOnlyOnDemand(t *testing.T) {
 		body := fixtureReleasePickerFetchesOnlyOnDemand
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}}
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV1})
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV1})
 	tt.Frame()
 	if len(jobs) != emptyCount {
 		t.Fatal(msgRenderingStartedANetworkCall)
@@ -735,7 +740,7 @@ func TestNativeReleaseSelection(t *testing.T) {
 
 func TestSourceOnlyRelease(t *testing.T) {
 	tt, v := shellFixture(t)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV1SourceOnlyRelease})
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV1SourceOnlyRelease})
 	var got downloader.Resource
 	var name string
 	v.download = func(r downloader.Resource, n string) { got, name = r, n }
@@ -775,7 +780,7 @@ func TestAuxiliaryGroupsAndLibraryMatch(t *testing.T) {
 	name := testMotrix2 + runtime.GOOS + hyphen + runtime.GOARCH + extZip
 	patch := testMotrix2 + runtime.GOOS + hyphen + runtime.GOARCH + testDeltaZip
 	r := github.Release{Owner: testOwner0, Repo: testMotrix, Tag: testV200, Assets: []github.Asset{{ID: sampleID11, Name: patch}, {ID: sampleID12, Name: name}, {ID: sampleID13, Name: name + extSha256}, {ID: sampleID14, Name: testSha256SumsTxt}}}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	if !tt.HasText(name) || tt.HasText(patch) || tt.HasText(name+extSha256) || !tt.HasText(wantReleaseCompanion) {
 		t.Fatal(tt.Texts())
@@ -785,9 +790,7 @@ func TestAuxiliaryGroupsAndLibraryMatch(t *testing.T) {
 	if !tt.HasText(patch) || !tt.HasText(name+extSha256) {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, wantReleasePlatform)
-	click(t, tt, wantReleaseArch)
-	if !tt.HasText(testSha256SumsTxt) || strings.Contains(strings.Join(tt.Texts(), singleSpace), prefixRelease) {
+	if tt.HasExactText(wantReleasePlatform) || tt.HasExactText(wantReleaseArch) || !tt.HasText(testSha256SumsTxt) || strings.Contains(strings.Join(tt.Texts(), singleSpace), prefixRelease) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, wantReleaseComponents)
@@ -798,12 +801,13 @@ func TestAuxiliaryGroupsAndLibraryMatch(t *testing.T) {
 	cards := sampleCards(cardCount1)
 	cards[firstIndex].Latest = r
 	v.cards.Set(cards)
+	click(t, tt, wantDismiss)
 	click(t, tt, wantMyApps)
 	click(t, tt, testOwner0Motrix)
 	if !tt.HasText(wantHistory) || tt.HasText(patch) {
 		t.Fatal(tt.Texts())
 	}
-	v.query = func() { t.Fatal(msgUnexpectedReleaseQuery) }
+	v.query = func(string) { t.Fatal(msgUnexpectedReleaseQuery) }
 	click(t, tt, wantReleaseAssets)
 	if v.page.Peek() != pageLibrary || !tt.HasText(name) || tt.HasText(patch) || tt.HasText(wantHistory) {
 		t.Fatal(tt.Texts())
@@ -825,7 +829,7 @@ func TestInstallerAliasesExpand(t *testing.T) {
 	if os, cpu := nativeFilters(assetmatch.Rank(r, systemWindows, ruleValueAMD64)); os != keyReleaseWindows || cpu != keyReleaseArch {
 		t.Fatal(os, cpu)
 	}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText(r.Assets[firstIndex].Name) || !tt.HasText(r.Assets[secondIndex].Name) {

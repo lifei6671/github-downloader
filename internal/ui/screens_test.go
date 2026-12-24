@@ -221,7 +221,7 @@ func populateSamples(v *desktopShell) {
 		v.tasks.Set(tasks)
 		v.clock.Set(now.Add(-time.Second * time.Duration(i)))
 	}
-	v.release.Set(r)
+	v.publishRelease(testJqlangJq, r)
 }
 
 func savePreview(t *testing.T, path string, img image.Image) {

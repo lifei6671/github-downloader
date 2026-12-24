@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -89,9 +90,11 @@ type desktopShell struct {
 	release                       *ui.Signal[github.Release]
 	resultInput                   *ui.Signal[string]
 	tasks                         *ui.Signal[[]downloader.Task]
+	transfers                     func() []downloader.Task
 	rates                         map[string]transferRate
 	light, dark                   *ui.Theme
-	query, requery                func()
+	query                         func(string)
+	requery                       func()
 	refresh                       func(func(string))
 	download                      func(downloader.Resource, string)
 	downloadBatch                 func([]downloader.Selection)
@@ -154,6 +157,11 @@ func (v *desktopShell) render() {
 		v.prefs = ui.NewSignalFunc(app.Defaults(), nil)
 	}
 	v.cards = ui.NewSignalFunc([]library.Card{}, nil)
+	var transfers []downloader.Task
+	v.transfers = ui.NewMemoFunc(func() []downloader.Task {
+		transfers = inlineTasks(v.tasks.Get(), transfers)
+		return transfers
+	}, slices.Equal[[]downloader.Task]).Get
 	ui.Watch(v.page.Get, func(_, _ string) { v.navigation++ })
 	v.resultInput = ui.NewSignal(emptyString)
 	v.launching, v.stopping = ui.NewSet[string](), ui.NewSet[string]()
@@ -239,18 +247,18 @@ func (v *desktopShell) render() {
 				v.initProjectSearch()
 				v.pageHeader(pageRelease, v.tr(keyReleaseHint), func() {
 					ui.Show(func() bool {
-						return !v.projects.resultsVisible() && v.release.Get().Tag != emptyString && !v.querying.Get() && v.layout.Get().width >= dip960
+						return v.projects.hasExactResult() && !v.querying.Get() && v.layout.Get().width >= dip960
 					}, func() {
 						ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleasePolicy)(), v.downloadPath()) }).Style(captionStyle, s.SingleLine(true))
 					})
-					v.ioAction(keyRefresh, v.tr(keyRefreshPage), func() { v.requery() }).Hidden(v.projects.resultsVisible).Style(v.pageActionStyle(), controlStyle, s.Height(dip36), s.Radius(dip10)).Disabled(func() bool {
+					v.ioAction(keyRefresh, v.tr(keyRefreshPage), func() { v.requery() }).Hidden(func() bool { return !v.projects.exactInput() }).Style(v.pageActionStyle(), controlStyle, s.Height(dip36), s.Radius(dip10)).Disabled(func() bool {
 						q, err := github.Parse(v.input.Get())
 						return v.querying.Get() || v.projects.choosing.Get() != unsetID || err != nil || q.AssetURL != emptyString
 					})
 				})
 				v.composer()
+				v.projects.filterControls()
 				v.projects.results()
-				ui.Show(func() bool { return !v.projects.resultsVisible() }, v.releaseContent)
 			})
 			page(pageDownloads, func() { v.taskContent(filter) })
 			v.market = v.newCatalogUI()
@@ -353,7 +361,7 @@ func (v *desktopShell) pageHeader(key string, subtitle func() string, actions fu
 		title.Children(func() {
 			ui.Text(v.tr(key)).Style(flexible, pageTitleStyle, s.SingleLine(true))
 			if key == pageRelease {
-				ui.Show(func() bool { return v.querying.Get() && v.queryNotice.Get() }, func() { ui.Text(v.tr(keyWorking)).Style(captionStyle) })
+				ui.Show(func() bool { return v.querying.Get() && v.queryNotice.Get() && !v.projects.exactOpen.Get() }, func() { ui.Text(v.tr(keyWorking)).Style(captionStyle) })
 			} else if key == pageSettings || key == pageDiagnostics || key == pageOverview {
 				ui.Show(func() bool { return v.busy.Get() && v.status.Get() != emptyString }, func() {
 					ui.Spinner().Label(v.tr(keyWaitingIo))
@@ -365,7 +373,7 @@ func (v *desktopShell) pageHeader(key string, subtitle func() string, actions fu
 		if key == pageRelease {
 			ui.Row().Style(rowStyle, s.MinHeight(dip22)).Children(func() {
 				ui.Text(subtitle).Style(captionStyle, s.FontSize(fontSize13), flexible, s.SingleLine(true)).TooltipTruncated()
-				ui.Show(v.projects.resultsVisible, func() {
+				ui.Show(func() bool { return !v.projects.exactInput() }, func() {
 					ui.Text(v.tr(keyProjectShortcut)).Style(captionStyle)
 					ui.Text(ui.ShortcutText(ui.Cmd, ui.KeyK)).Style(versionStyle, s.Background(insetColor), hairline, s.Padding(dip2, dip6))
 					ui.Text(v.tr(keyProjectFocus)).Style(captionStyle)

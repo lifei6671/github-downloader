@@ -143,7 +143,8 @@ func (e *subEditor) add(rules ...assetmatch.Rule) bool {
 	return true
 }
 
-func (v *desktopShell) subscriptionTab(entry, repo int64, tab *ui.Signal[string], release func() github.Release, suggest *ui.Signal[*github.Asset], advanced *ui.Signal[bool]) {
+func (v *desktopShell) subscriptionTab(entry, repo int64, tab *ui.Signal[string], release func() github.Release) {
+	advanced := ui.NewSignal(false)
 	ctx, cancel := context.WithCancel(v.ctx)
 	ui.OnCleanup(cancel)
 	editor := ui.NewSignal[*subEditor](nil)
@@ -190,16 +191,6 @@ func (v *desktopShell) subscriptionTab(entry, repo int64, tab *ui.Signal[string]
 	ui.Watch(tab.Get, func(key, _ string) {
 		if key == subTab {
 			load()
-		}
-	})
-	type suggestion struct {
-		editor *subEditor
-		asset  *github.Asset
-	}
-	ui.Watch(func() suggestion { return suggestion{editor.Get(), suggest.Get()} }, func(s, _ suggestion) {
-		if s.editor != nil && s.asset != nil {
-			suggest.Set(nil)
-			v.prepareRules(ctx, s.editor, release, s.asset)
 		}
 	})
 	ui.Show(func() bool { return tab.Get() == subTab }, func() {
@@ -486,109 +477,8 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 	ui.Dialog(e.generate, func(panel ui.Element) { v.ruleGenerator(ctx, panel, e, ui.Untrack(release)) })
 }
 
-func (v *desktopShell) subscriptionFromAssetSize(advanced func() bool) s.Attr {
-	return s.Dynamic(func() s.Attr {
-		size := v.viewport.Get()
-		height := float32(dip778)
-		if advanced() {
-			height = dip916
-		}
-		w, h := min(float32(dip1220), size.Width-dip36), min(height, size.Height-dip40)
-		return s.Of(s.Width(w), s.MaxWidth(w), s.Height(h), s.MaxHeight(h), s.Gap(dip10), s.Padding(dip19, dip22, dip14, dip22))
-	})
-}
-
 func subscriptionReady(c *library.Card) bool {
 	return c != nil && c.RepositoryID > unsetID && c.Problem != keyIdentityChanged
-}
-
-// A nil card permits adding a new repository only when the match is unambiguous.
-func subscriptionCardForRelease(r github.Release, cards []library.Card) (*library.Card, bool) {
-	path := r.Owner + pathSlash + r.Repo
-	var match *library.Card
-	found := false
-	for i := range cards {
-		c := &cards[i]
-		if !strings.EqualFold(c.Repo, path) || r.RepositoryID != unsetID && c.RepositoryID != r.RepositoryID {
-			continue
-		}
-		found = true
-		if !subscriptionReady(c) {
-			continue
-		}
-		if match != nil && match.RepositoryID != c.RepositoryID {
-			return nil, false
-		}
-		match = c
-	}
-	return match, !found || match != nil
-}
-
-func (v *desktopShell) subscriptionFromAsset() assetSuggestion {
-	existing := func() (*library.Card, bool) {
-		return subscriptionCardForRelease(v.release.Get(), v.cards.Get())
-	}
-	open := ui.NewSignal(false)
-	selected := ui.NewSignal[*library.Card](nil)
-	asset := ui.NewSignal[*github.Asset](nil)
-	ui.Dialog(open, func(panel ui.Element) {
-		r := v.release.Peek()
-		ctx, cancel := context.WithCancel(v.ctx)
-		ui.OnCleanup(cancel)
-		advanced := ui.NewSignal(false)
-		panel.Style(v.readingDialog(detailMotion), v.subscriptionFromAssetSize(advanced.Get))
-		line(func() {
-			ui.Text(r.Owner+pathSlash+r.Repo).Style(flexible, dialogTitleStyle, s.SingleLine(true)).TooltipTruncated()
-			iconButton(iconClose, v.tr(keyDismiss), func() { open.Set(false) })
-		})
-		busy := ui.NewSignal(false)
-		ui.DynamicOn(selected.Get, func(c *library.Card) {
-			if c != nil {
-				v.subscriptionTab(c.ID, c.RepositoryID, ui.NewSignal(subTab), func() github.Release { return r }, asset, advanced)
-				return
-			}
-			ui.Text(v.tr(keySubConfirmAdd)).Style(bodyStyle)
-			ui.Button(v.tr(keyAddApp)).Style(primaryStyle).Disabled(busy.Get).OnClick(func() {
-				busy.Set(true)
-				v.work(func() {
-					id, err := v.app.Library.AddVerified(ctx, github.Query{Owner: r.Owner, Repo: r.Repo}, uncategorizedID, r.RepositoryID)
-					var added *library.Card
-					if err == nil {
-						var cards []library.Card
-						cards, err = v.app.Library.Cards(ctx, v.app.Preferences().Library)
-						added, _ = subscriptionCardForRelease(r, cards)
-						if err == nil && (added == nil || added.ID != id) {
-							err = github.ErrSubscriptionIdentity
-						}
-					}
-					v.post(func() {
-						if ctx.Err() != nil {
-							return
-						}
-						busy.Set(false)
-						if err != nil {
-							v.report(err)
-							return
-						}
-						selected.Set(added)
-					})
-				})
-			})
-		})
-	})
-	return assetSuggestion{
-		available: func() bool {
-			_, ok := existing()
-			return ok
-		},
-		open: func(a github.Asset) {
-			if c, ok := existing(); ok && v.app != nil && v.app.Library != nil {
-				selected.Set(c)
-				asset.Set(&a)
-				open.Set(true)
-			}
-		},
-	}
 }
 
 const (

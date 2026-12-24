@@ -86,6 +86,7 @@ type tabMetrics struct {
 	height, radius, gap, fontSize float32
 	inset                         func() float32
 	label                         func(string) string
+	tooltip                       func(string) string
 	wrapped                       func() bool
 }
 
@@ -187,6 +188,9 @@ func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], size
 			}
 			return s.Of(s.Padding(dip0, right, dip2*lift, left), s.Hover(s.Background(s.Hex(hex80808013))))
 		})).OnClick(func() { selected.Set(key) })
+		if size.tooltip != nil {
+			tab.Tooltip(func() string { return size.tooltip(key) })
+		}
 		if size.wrapped != nil {
 			tab.Style(selectedPill(func() bool { return size.wrapped() && selected.Get() == key }))
 		}

@@ -43,7 +43,7 @@ func (matches assetMatches) best(missing map[string]bool) assetStatus {
 	return best
 }
 
-func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader.Task, cards []library.Card) map[github.Asset]assetMatches {
+func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader.Task, cards []library.Card, expected map[int64]string) map[github.Asset]assetMatches {
 	byID := make(map[int64]github.Asset)
 	byURL := make(map[string]github.Asset)
 	for _, a := range assets {
@@ -56,8 +56,12 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 	}
 	out := make(map[github.Asset]assetMatches)
 	indexed := make(map[string]bool)
-	match := func(a github.Asset, res downloader.Resource) bool {
-		return app.ReleaseResource(r.RepositoryID, r, a).SameAsset(res)
+	repositoryID := releaseRepositoryID(r, cards)
+	match := func(a github.Asset, res downloader.Resource, digest string) bool {
+		if want := expected[a.ID]; want != emptyString && !strings.EqualFold(want, digest) {
+			return false
+		}
+		return app.ReleaseResource(repositoryID, r, a).SameAsset(res)
 	}
 	for _, c := range cards {
 		if c.Problem == keyIdentityChanged || !strings.EqualFold(c.Repo, r.Owner+pathSlash+r.Repo) {
@@ -68,7 +72,11 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 			if !ok {
 				continue
 			}
-			if match(a, downloader.Resource{RepositoryID: c.RepositoryID, Tag: h.Tag, AssetID: h.AssetID, ReleaseID: h.ReleaseID, UpdatedAt: h.UpdatedAt, SHA256: h.FinalSHA256, DigestSource: h.DigestSource, Size: h.Size}) {
+			res := downloader.Resource{
+				RepositoryID: c.RepositoryID, Tag: h.Tag, AssetID: h.AssetID, ReleaseID: h.ReleaseID,
+				UpdatedAt: h.UpdatedAt, SHA256: h.FinalSHA256, DigestSource: h.DigestSource, Size: h.Size,
+			}
+			if match(a, res, h.FinalSHA256) {
 				out[a] = append(out[a], assetStatus{h.TaskID, downloader.StateCompleted, h.Path, h.Size, h.CompletedAt, false})
 				indexed[h.TaskID] = true
 			}
@@ -82,25 +90,30 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 		if !ok {
 			a, ok = byURL[t.Resource.URL]
 		}
-		if !ok || !match(a, t.Resource) {
+		if !ok {
 			continue
 		}
+		digest := t.ExpectedSHA256
 		if t.State == downloader.StateCompleted {
 			if indexed[t.ID] || a.SHA256() != emptyString && a.SHA256() != t.FinalSHA256 {
 				continue
 			}
+			digest = t.FinalSHA256
+		}
+		if !match(a, t.Resource, digest) {
+			continue
 		}
 		out[a] = append(out[a], assetStatus{t.ID, t.State, t.Path, t.Resource.Size, t.CompletedAt, t.Error == network.ErrNoRange.Error()})
 	}
 	return out
 }
 
-func (v *desktopShell) observeAssets(page string, release func() github.Release, assets func() []github.Asset) func(github.Asset) assetStatus {
+func (v *desktopShell) observeAssets(page string, release func() github.Release, assets func() []github.Asset, expected map[int64]string) func(github.Asset) assetStatus {
 	states := ui.NewMemoFunc(func() map[github.Asset]assetMatches {
 		if v.page.Get() != page {
 			return nil
 		}
-		return releaseStatuses(release(), assets(), v.tasks.Get(), v.cards.Get())
+		return releaseStatuses(release(), assets(), v.tasks.Get(), v.cards.Get(), expected)
 	}, func(a, b map[github.Asset]assetMatches) bool {
 		return maps.EqualFunc(a, b, slices.Equal[assetMatches])
 	})
@@ -161,8 +174,31 @@ func (v *desktopShell) observeAssets(page string, release func() github.Release,
 
 func (st assetStatus) available() bool { return st.state == emptyString || st.state == keyAssetMissing }
 
-func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, checks func() map[github.Asset]*ui.Signal[bool], submit func([]github.Asset)) {
+func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, checks func() map[github.Asset]*ui.Signal[bool], status func(github.Asset) assetStatus, submit func([]github.Asset)) {
 	picked := ui.NewMemoFunc(selected, nil)
+	// Queued files lose their checkmarks. Keep the submitted selection until
+	// the user selects more files or this batch has no unfinished work.
+	last := ui.NewSignalFunc([]github.Asset(nil), nil)
+	batch := ui.NewMemoFunc(func() map[string]bool {
+		if len(picked.Get()) != emptyCount || len(last.Get()) == emptyCount {
+			return nil
+		}
+		ids := make(map[string]bool)
+		active := false
+		for _, a := range last.Get() {
+			st := status(a)
+			if st.state == downloader.StateQueued || taskMatches(st.state, keyActive) {
+				active = true
+			} else if st.state != downloader.StateCompleted {
+				continue
+			}
+			ids[st.id] = true
+		}
+		if !active {
+			return nil
+		}
+		return ids
+	}, maps.Equal[map[string]bool, map[string]bool])
 	allChecked := func() bool {
 		rows := visible()
 		return len(rows) > emptyCount && !slices.ContainsFunc(rows, func(a github.Asset) bool { return !checks()[a].Get() })
@@ -180,6 +216,9 @@ func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, che
 			}
 		})
 		ui.Text(func() string {
+			if n := len(batch.Get()); n > emptyCount {
+				return fmt.Sprintf(v.tr(keyTotalTasks)(), n)
+			}
 			var total int64
 			key := keySelectionSize
 			for _, a := range picked.Get() {
@@ -203,12 +242,39 @@ func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, che
 		ui.Text(func() string { return fmt.Sprintf(v.tr(keyHiddenPicked)(), hidden()) }).Hidden(func() bool { return hidden() <= emptyCount }).Style(captionStyle, s.TextColor(accentText), s.SingleLine(true), s.Shrink(flexUnit)).TooltipTruncated()
 		space()
 		ui.Text(func() string { return fmt.Sprintf(v.tr(keyTaskFree)(), size(int64(v.volume.Get().Available))) }).Hidden(func() bool { return v.volume.Get().Total == emptyBytes }).Style(captionStyle, s.SingleLine(true), s.Shrink(dip0))
-		v.ioAction(keyDownload, v.tr(keyDownloadSelected), func() { submit(picked.Get()) }).Disabled(func() bool { return len(picked.Get()) == emptyCount }).Style(primaryStyle, assetActionStyle)
+		v.inlineDownload(func() progressSample {
+			ids := batch.Get()
+			if len(ids) == emptyCount {
+				return progressSample{}
+			}
+			return transferSample(v.tasks.Get(), func(t downloader.Task) bool { return ids[t.ID] })
+		}, inlineAsset, nil, func() {
+			v.ioAction(keyDownload, v.tr(keyDownloadSelected), func() {
+				last.Set(picked.Get())
+				submit(picked.Get())
+			}).Disabled(func() bool { return len(picked.Get()) == emptyCount }).Style(primaryStyle, assetActionStyle)
+		})
 	})
 }
 
 func (v *desktopShell) assetAction(status func() assetStatus, download func(), button s.Attr) {
 	ui.DynamicOn(status, func(st assetStatus) {
+		if st.state == downloader.StateResolving {
+			ui.Text(func() string {
+				for _, t := range v.transfers() {
+					if t.ID == st.id {
+						return v.resolvingStep(t)
+					}
+				}
+				return emptyString
+			}).Style(captionStyle, s.MaxWidth(dip164), s.SingleLine(true)).TooltipTruncated()
+		}
+		if taskMatches(st.state, keyActive) {
+			v.inlineDownload(func() progressSample {
+				return transferSample(v.transfers(), func(t downloader.Task) bool { return t.ID == st.id })
+			}, inlineAsset, nil, nil)
+			return
+		}
 		if st.state != emptyString {
 			label := st.state
 			if label == downloader.StateCompleted {
@@ -217,7 +283,7 @@ func (v *desktopShell) assetAction(status func() assetStatus, download func(), b
 			_, ink, fill := taskAppearance(st.state)
 			ui.Text(func() string {
 				text := v.tr(label)()
-				if st.state == downloader.StateDownloading || st.state == downloader.StatePaused || st.state == downloader.StateVerifying {
+				if st.state == downloader.StatePaused {
 					for _, t := range v.tasks.Get() {
 						if t.ID == st.id {
 							if percent, ok := taskProgress(t); ok {
@@ -242,7 +308,6 @@ func (v *desktopShell) assetAction(status func() assetStatus, download func(), b
 				}
 			}
 			v.ioButton(v.tr(label), func() {
-				v.showDownloads()
 				if label == keyRestartDownload {
 					v.restartDownload(st.id)
 				} else {

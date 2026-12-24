@@ -71,11 +71,7 @@ func (v *desktopShell) marketplace() {
 	})
 	ui.DialogFor(d.item, func(i *app.CatalogItem, panel ui.Element) {
 		v.appDialog(panel, func() ui.Element { return d.anchors[-i.Package.Repository.NumericID()] }, func() { d.item.Set(nil) })
-		panel.Style(s.Dynamic(func() s.Attr {
-			size := v.viewport.Get()
-			width := min(size.Width-dip48, max(dip840, readingWidth(size)))
-			return s.Of(s.Width(width), s.MaxWidth(width))
-		}))
+		panel.Style(v.wideInspector())
 		d.marketDetail(i)
 	})
 	ui.DialogFor(d.quick, func(q *marketDownload, panel ui.Element) { q.dialog(panel) })
@@ -474,12 +470,17 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 				d.marketTime(i)
 			})
 		})
-		v.ioAction(keyDownload, v.tr(keyMarketDownload), download).Style(
-			quietButtonStyle, labelStyle, s.Height(dip36), s.MinWidth(dip108), s.Padding(dip0, dip12), s.Gap(dip6), s.Radius(dip10), s.Shrink(dip0),
-			s.Background(marketActionFill), s.TextColor(marketActionInk),
-			s.When(active, marketActionActive), s.Hover(marketActionActive), s.FocusVisible(marketActionActive),
-			s.Pressed(s.Background(s.Hex(marketIndigo10)), s.TextColor(white)), s.Disabled(s.Opacity(dip1)),
-		).Disabled(d.busy)
+		v.inlineDownload(func() progressSample {
+			d.refreshed.Get()
+			return v.marketTransfer(i, d.releaseFor(i), nil)
+		}, inlineCard, open, func() {
+			v.ioAction(keyDownload, v.tr(keyMarketDownload), download).Style(
+				quietButtonStyle, labelStyle, s.Height(dip36), s.MinWidth(dip108), s.Padding(dip0, dip12), s.Gap(dip6), s.Radius(dip10), s.Shrink(dip0),
+				s.Background(marketActionFill), s.TextColor(marketActionInk),
+				s.When(active, marketActionActive), s.Hover(marketActionActive), s.FocusVisible(marketActionActive),
+				s.Pressed(s.Background(s.Hex(marketIndigo10)), s.TextColor(white)), s.Disabled(s.Opacity(dip1)),
+			).Disabled(d.busy)
+		})
 		v.cardInfo(open).Disabled(d.busy)
 	})
 }

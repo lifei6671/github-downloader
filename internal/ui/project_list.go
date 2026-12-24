@@ -79,7 +79,7 @@ func (v *desktopShell) projectList(items func() []app.Project, busy func() int64
 	}, nil)
 	ids := ui.NewMemoFunc(func() []int64 {
 		keys := rows.Get().keys
-		if len(keys) != emptyCount && v.projects != nil && v.projects.nextPage() != emptyCount {
+		if len(keys) != emptyCount && v.projects != nil && v.projects.hasMoreProjects() {
 			return append(keys, projectPagerKey)
 		}
 		return keys
@@ -91,7 +91,7 @@ func (v *desktopShell) projectList(items func() []app.Project, busy func() int64
 			return
 		}
 		current := func() app.Project { return rows.Get().item(id) }
-		button := v.projectRow(current, func() bool { return busy() == id }, func() {
+		button := v.projectRow(current, func() { v.projectMetadata(current) }, func() bool { return busy() == id }, func() {
 			if p := current(); projectKey(p) == id && busy() != id {
 				choose(p)
 			}
@@ -224,7 +224,7 @@ func (v *desktopShell) projectIcon(current func() app.Project) {
 	})
 }
 
-func (v *desktopShell) projectRow(current func() app.Project, waiting func() bool, choose func()) ui.Element {
+func (v *desktopShell) projectRow(current func() app.Project, metadata func(), waiting func() bool, choose func()) ui.Element {
 	path := func() string { p := current(); return p.Owner + pathSlash + p.Repo }
 	// The title opens GitHub independently of the row's release action.
 	row := ui.Button(emptyString).Label(func() string { return v.tr(keyProjectView)() + fourSpaces + path() }).
@@ -258,7 +258,7 @@ func (v *desktopShell) projectRow(current func() app.Project, waiting func() boo
 			ui.Show(func() bool { return current().Description != emptyString }, func() {
 				ui.Text(func() string { return current().Description }).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
 			})
-			v.projectMetadata(current)
+			metadata()
 		})
 		ui.Row().Style(s.Dynamic(func() s.Attr { return s.Width(projectActionWidth(v.language.Get())) }), s.Height(dip33), s.Radius(dip6), hairline, s.Background(s.Palette.Surface),
 			s.Shrink(dip0), s.Align(s.Center), s.Justify(s.Center), s.Gap(dip6)).Children(func() {
@@ -274,6 +274,16 @@ func (v *desktopShell) projectRow(current func() app.Project, waiting func() boo
 func (v *desktopShell) projectMetadata(current func() app.Project) {
 	meta := s.Of(captionStyle, s.SingleLine(true), s.Shrink(dip0))
 	ui.Row().Style(rowStyle, s.Gap(dip14)).Children(func() {
+		ui.Show(func() bool {
+			item := current()
+			if v.projects == nil {
+				return false
+			}
+			f := &v.projects.filter
+			return f.unknown.Get() && !f.busy.Get() && !f.presence(item).Known(f.scope() == scopeAssets)
+		}, func() {
+			ui.Text(v.tr(keyFilterUnverified)).Style(meta)
+		})
 		ui.Show(func() bool { return current().Stars != github.SearchStarsUnknown }, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(dip5), s.Shrink(dip0)).Children(func() {
 				ui.Icon(icons.Filled(iconStar)).Style(s.Width(dip12), s.Height(dip12), s.TextColor(s.Hex(projectGold)))

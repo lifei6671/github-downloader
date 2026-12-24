@@ -714,6 +714,20 @@ func (v *desktopShell) taskSourceBadge(item *ui.Store[downloader.Task], showUnkn
 	})
 }
 
+func (v *desktopShell) resolvingStep(t downloader.Task) string {
+	switch t.Step {
+	case downloader.CheckingPrefix:
+		return v.tr(keyCheckingPrefix)()
+	case downloader.Resuming:
+		return fmt.Sprintf(v.tr(keyResumingAt)(), size(t.Committed))
+	case downloader.Reconnecting:
+		return v.tr(keyReconnecting)()
+	case downloader.SwitchingRoute:
+		return v.tr(keySwitchRoute)()
+	}
+	return emptyString
+}
+
 func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 	t := item.Peek()
 	ui.Row().Style(rowStyle).Children(func() {
@@ -737,16 +751,7 @@ func (v *desktopShell) taskMetadata(item *ui.Store[downloader.Task]) {
 		ui.Text(func() string {
 			switch t.State {
 			case downloader.StateResolving:
-				switch item.Get().Step {
-				case downloader.CheckingPrefix:
-					return v.tr(keyCheckingPrefix)()
-				case downloader.Resuming:
-					return fmt.Sprintf(v.tr(keyResumingAt)(), size(item.Get().Committed))
-				case downloader.Reconnecting:
-					return v.tr(keyReconnecting)()
-				case downloader.SwitchingRoute:
-					return v.tr(keySwitchRoute)()
-				}
+				return v.resolvingStep(item.Get())
 			case downloader.StateQueued:
 				return v.tr(keyTaskQueued)()
 			case downloader.StatePaused:
@@ -812,21 +817,28 @@ func taskProgress(t downloader.Task) (float64, bool) {
 // Only interpolate between observed values within one phase. A pause,
 // restart, rollback or switch to verification must be accurate immediately.
 func displayedProgress(current func() downloader.Task) *ui.Animated {
-	type sample struct {
-		generation int
-		state      string
-		percent    float32
-	}
+	return animateProgress(func() progressSample { return taskSample(current()) })
+}
+
+type progressSample struct {
+	id, state  string
+	generation int
+	percent    float64
+	known      bool
+}
+
+func taskSample(t downloader.Task) progressSample {
+	p, known := taskProgress(t)
+	return progressSample{t.ID, t.State, t.Generation, p, known}
+}
+
+func animateProgress(current func() progressSample) *ui.Animated {
 	progress := ui.NewAnimated(noProgress, ui.Animation{Duration: motionMillis190 * time.Millisecond, Ease: ui.EaseOut})
-	ui.Watch(func() sample {
-		t := current()
-		p, _ := taskProgress(t)
-		return sample{t.Generation, t.State, float32(p)}
-	}, func(next, prev sample) {
-		if next.generation != prev.generation || next.state != prev.state || next.state == downloader.StatePaused || next.percent < prev.percent {
-			progress.Jump(next.percent)
+	ui.Watch(current, func(next, prev progressSample) {
+		if next.id != prev.id || next.known != prev.known || next.generation != prev.generation || next.state != prev.state || next.state == downloader.StatePaused || next.percent < prev.percent {
+			progress.Jump(float32(next.percent))
 		} else {
-			progress.Set(next.percent)
+			progress.Set(float32(next.percent))
 		}
 	})
 	return progress

@@ -35,18 +35,18 @@ const (
 )
 
 // The request owns both timers, including when Escape or a new input cancels it.
-func (p *projectSearch) startWait(page int, cancel context.CancelFunc) context.CancelFunc {
+func (p *projectSearch) startWait(centered bool, phase *ui.Signal[searchPhase], cancel context.CancelFunc) context.CancelFunc {
 	var reveal func()
 	var focused int64
-	if page == firstMenuPage {
+	if centered {
 		reveal = p.v.window.After(searchDelay, func() {
 			// Hiding the list for the loading panel releases keyboard focus.
 			focused = p.list.focused
-			p.phase.Set(searchVisible)
+			phase.Set(searchVisible)
 		})
 	}
 	slow := p.v.window.After(searchSlowAfter, func() {
-		p.phase.Set(searchSlow)
+		phase.Set(searchSlow)
 		p.v.window.Announce(p.v.tr(keyProjectWaiting)())
 	})
 	return func() {
@@ -65,6 +65,36 @@ func (p *projectSearch) waitingLong() bool { return p.phase.Get() == searchSlow 
 
 func (p *projectSearch) showSearchMotion() bool {
 	return p.loading.Get() == firstMenuPage && p.phase.Get() != searchQuiet
+}
+
+func (p *projectSearch) showResultsMotion() bool {
+	if p.loading.Get() != emptyCount {
+		return p.showSearchMotion()
+	}
+	return !p.filter.appending() && p.filter.phase.Get() != searchQuiet
+}
+
+// Keep the orbit mounted when the first search page needs a second
+// request for release information. Only fade in the final result set.
+func (p *projectSearch) revealResults() {
+	if p.filter.busy.Peek() {
+		if p.filter.phase.Peek() == searchQuiet {
+			p.filter.phase.Set(searchVisible)
+		}
+	} else if !p.v.window.Preferences().ReduceMotion {
+		p.arrival.Jump(dip0)
+		p.arrival.Set(fullProgress)
+	}
+}
+
+func (p *projectSearch) cancelWait() {
+	if p.loading.Peek() != emptyCount {
+		p.cancelPage()
+		return
+	}
+	if p.filter.busy.Peek() {
+		p.filter.tab.Set(keyLibraryAll)
+	}
 }
 
 // Old rows remain a visual fallback only. They never enter the new query's
@@ -106,12 +136,30 @@ func (p *projectSearch) searchOrbit() {
 				})
 			}
 		})
-		ui.Text(v.tr(keyProjectWorking)).Style(s.FontSize(fontSize16Project), s.Margin(dip10, dip0, dip6))
-		ui.Text(func() string { return fmt.Sprintf(v.tr(keyProjectMatching)(), p.input.Term) }).
+		ui.Text(func() string {
+			if p.loading.Get() == emptyCount {
+				return p.filterLabel()
+			}
+			return v.tr(keyProjectWorking)()
+		}).Style(s.FontSize(fontSize16Project), s.Margin(dip10, dip0, dip6))
+		ui.Text(func() string {
+			if p.loading.Get() == emptyCount {
+				if p.filter.scope() == scopeAssets {
+					return v.tr(keyFilterAssetHint)()
+				}
+				return v.tr(keyFilterReleaseHint)()
+			}
+			return fmt.Sprintf(v.tr(keyProjectMatching)(), p.input.Term)
+		}).
 			Style(captionStyle, s.Width(s.Fill), s.TextAlign(s.Center), s.SingleLine(true)).TooltipTruncated()
 		// Reserve the slow response row so the orbit does not move at five seconds.
 		ui.Column().Style(s.Height(dip50), s.Margin(dip22, dip0, dip0)).Children(func() {
-			ui.Show(p.waitingLong, p.slowSearchStrip)
+			ui.Show(func() bool {
+				if p.loading.Get() == emptyCount {
+					return p.filter.phase.Get() == searchSlow
+				}
+				return p.waitingLong()
+			}, p.slowSearchStrip)
 		})
 	})
 }
@@ -140,7 +188,12 @@ func (p *projectSearch) slowSearchStrip() {
 		s.Shrink(dip0), s.Background(insetColor), hairline, s.Radius(dip12)).Children(func() {
 		ui.Box().Style(s.Width(dip8), s.Height(dip8), s.Radius(dip4), s.Background(accentText))
 		ui.Text(v.tr(keyProjectWaiting)).Style(captionStyle)
-		ui.Button(v.tr(keyProjectCancel)).Style(quietButtonStyle, hairline, s.Background(s.Palette.Surface),
-			s.Radius(dip6), s.Height(dip30), s.Padding(dip0, dip12), s.FontSize(fontSize12)).OnClick(p.cancelPage)
+		ui.Button(func() string {
+			if p.loading.Get() == emptyCount {
+				return v.tr(keyFilterCancel)()
+			}
+			return v.tr(keyProjectCancel)()
+		}).Style(quietButtonStyle, hairline, s.Background(s.Palette.Surface),
+			s.Radius(dip6), s.Height(dip30), s.Padding(dip0, dip12), s.FontSize(fontSize12)).OnClick(p.cancelWait)
 	})
 }

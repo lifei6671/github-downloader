@@ -22,6 +22,7 @@ type SubscriptionSource struct {
 	Topics          []string
 	parent          Repository
 	client          *Client
+	presenceCache   *Client
 	account         auth.Snapshot
 	owner, repo     string
 	id              int64
@@ -48,7 +49,7 @@ func (c *Client) subscriptionSource(ctx context.Context, owner, repo string, id 
 	if !validRepo(owner, repo) || id <= unsetID {
 		return nil, ErrSubscriptionIdentity
 	}
-	s := &SubscriptionSource{client: c, account: c.account(), owner: owner, repo: repo, id: id, foreground: foreground}
+	s := &SubscriptionSource{client: c, presenceCache: c, account: c.account(), owner: owner, repo: repo, id: id, foreground: foreground}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -95,6 +96,7 @@ func (c *Client) CatalogSource(ctx context.Context, owner, repo string, id int64
 		return nil, Repository{}, err
 	}
 	src.keepReleaseBody = true
+	src.presenceCache = c
 	return src, src.parent, nil
 }
 
@@ -257,6 +259,9 @@ func (s *SubscriptionSource) FreshReleasePage(ctx context.Context, size, page in
 	if s.preview != nil {
 		s.client.savePreviewPage(s.preview, page, previewPage{size: size, rows: result, more: next, at: time.Now()})
 	}
+	if s.presenceCache != nil && s.Valid() {
+		s.presenceCache.observeReleases(ctx, s.owner, s.repo, s.id, rows, page == firstPage && !next, time.Now())
+	}
 	return result, next, nil
 }
 
@@ -289,8 +294,12 @@ func (s *SubscriptionSource) Release(ctx context.Context, id int64) (Release, er
 	if id != unsetID && r.Draft {
 		return Release{}, ErrReleaseWithdrawn
 	}
+	original := r
 	if err := s.summary(&r); err != nil {
 		return Release{}, err
+	}
+	if s.presenceCache != nil && s.Valid() {
+		s.presenceCache.observeReleases(ctx, s.owner, s.repo, s.id, []Release{original}, false, r.FetchedAt)
 	}
 	return r, nil
 }

@@ -16,6 +16,33 @@ const (
 	projectLiveLog    = "repository=%d tag=%s file=%s bytes=%d verified=%t"
 )
 
+func TestProjectReleaseFilterPublic(t *testing.T) {
+	if os.Getenv(projectLiveEnv) == emptyString {
+		t.Skip(projectLiveEnv)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), liveFileTimeout)
+	defer cancel()
+	a, err := Open(ctx, t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	page, err := a.SearchProjects(ctx, projectLiveTerm, singleItem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range page.Items {
+		if item.ID == projectLiveRepoID {
+			result, err := a.ProjectReleases(ctx, a.Account.Snapshot(), []github.SearchResult{item}, true)
+			if err != nil || result[item.ID] != github.ReleaseWithAssets {
+				t.Fatal(item.ID, result, err)
+			}
+			return
+		}
+	}
+	t.Fatal(len(page.Items), page.Partial)
+}
+
 // Exercise the public service separately from deterministic test fixtures.
 // Only the known project and asset are eligible, regardless of search ranking.
 func TestProjectSearchPublicDownload(t *testing.T) {

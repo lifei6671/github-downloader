@@ -280,15 +280,6 @@ func (s *SearchSelection) readMenu(ctx context.Context, page, size int) (Release
 	for i := range list.Items {
 		list.Items[i].RepositoryID = s.ID
 	}
-	return list, nil
-}
-
-// Menu returns only visible releases. A draft-only page may still have a next page.
-func (s *SearchSelection) Menu(ctx context.Context, page, size int) (ReleaseListPage, error) {
-	list, err := s.readMenu(ctx, page, size)
-	if err != nil {
-		return ReleaseListPage{}, err
-	}
 	page, size = list.Number, list.Size
 	// Follow consecutive empty pages only. A draft-only page can have a
 	// successor, and a later page by itself says nothing about earlier ones.
@@ -302,6 +293,17 @@ func (s *SearchSelection) Menu(ctx context.Context, page, size int) (ReleaseList
 			}
 			list.ConfirmedEmpty = true
 		}
+	} else if len(list.Items) != previewNoRows {
+		s.shared.observeReleases(ctx, s.Owner, s.Repo, s.ID, list.Items, page == firstPage && !list.More, list.FetchedAt)
+	}
+	return list, nil
+}
+
+// Menu returns only visible releases. A draft-only page may still have a next page.
+func (s *SearchSelection) Menu(ctx context.Context, page, size int) (ReleaseListPage, error) {
+	list, err := s.readMenu(ctx, page, size)
+	if err != nil {
+		return ReleaseListPage{}, err
 	}
 	list.summarize()
 	return list, nil

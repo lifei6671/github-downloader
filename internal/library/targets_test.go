@@ -12,8 +12,15 @@ const (
 	targetWindows      = "windows"
 	targetMac          = "darwin"
 	targetLinux        = "linux"
+	targetAndroid      = "android"
+	targetIOS          = "ios"
+	targetIPA          = "app.ipa"
 	targetX64          = "amd64"
 	targetARM          = "arm64"
+	targetARMv7        = "armv7"
+	targetX86          = "386"
+	targetAPKArmv7     = "app-armeabi-v7a.apk"
+	targetAPKX86       = "app-x86.apk"
 	targetOther        = "other"
 	targetWinSetup     = "app-windows-x64.exe"
 	targetMacPackage   = "app-macos-arm64.dmg"
@@ -31,7 +38,7 @@ func TestFilterReleaseTargets(t *testing.T) {
 			{Name: targetWinSetup}, {Name: targetMacPackage}, {Name: targetLinuxPackage},
 			{Name: targetSymbols}, {Name: targetSource}, {Name: targetChecksum}, {Name: targetSignature},
 		}}},
-		{Entry: store.Entry{ID: sampleID2, Repo: sampleOPin, Pinned: true}, Latest: github.Release{Assets: []github.Asset{{Name: targetAPK}}}},
+		{Entry: store.Entry{ID: sampleID2, Repo: sampleOPin, Pinned: true}, Latest: github.Release{Assets: []github.Asset{{Name: targetAPK}, {Name: targetIPA}, {Name: targetAPKArmv7}, {Name: targetAPKX86}}}},
 		{Entry: store.Entry{ID: sampleID3, History: []store.History{{Path: targetWinSetup}}}},
 	}
 	IndexTargets(cards, nil)
@@ -47,7 +54,13 @@ func TestFilterReleaseTargets(t *testing.T) {
 		{Filter{Target: Target{targetMac, targetARM}}, singleItem, sampleID1},
 		{Filter{Target: Target{targetLinux, targetARM}}, emptyCount, unsetID},
 		{Filter{Target: Target{targetLinux, targetX64}}, singleItem, sampleID1},
-		{Filter{Target: Target{targetOther, targetARM}}, singleItem, sampleID2},
+		{Filter{Target: Target{targetAndroid, targetARM}}, singleItem, sampleID2},
+		{Filter{Target: Target{targetAndroid, targetARMv7}}, singleItem, sampleID2},
+		{Filter{Target: Target{targetAndroid, targetX86}}, singleItem, sampleID2},
+		{Filter{Target: Target{targetAndroid, targetX64}}, emptyCount, unsetID},
+		{Filter{Target: Target{targetIOS, targetOther}}, singleItem, sampleID2},
+		{Filter{Target: Target{targetIOS, targetARM}}, emptyCount, unsetID},
+		{Filter{Target: Target{targetOther, targetARM}}, emptyCount, unsetID},
 		{Filter{Target: Target{targetOther, targetOther}}, emptyCount, unsetID},
 		{Filter{Target: Target{Arch: targetARM}, Pinned: true}, singleItem, sampleID2},
 		{Filter{Target: Target{Arch: targetARM}, Search: sampleOOld}, singleItem, sampleID1},

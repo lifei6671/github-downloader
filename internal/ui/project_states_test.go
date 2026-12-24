@@ -40,7 +40,7 @@ func TestProjectStartAndRecovery(t *testing.T) {
 			}
 			menuPreview(t, tt, projectStartPreview+lang)
 			var queried string
-			v.query = func() { queried = v.input.Peek() }
+			v.query = func(input string) { queried = input }
 			click(t, tt, projectExamplePowerToys)
 			if queried != projectExamplePowerToys {
 				t.Fatal(queried, tt.Texts())

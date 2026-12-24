@@ -107,7 +107,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	v.win = new(*mygo.Window)
 	v.background = func(f func()) { f() }
 	v.post = v.background
-	v.showDownloads = func() {}
+	v.showDownloads = func() { t.Fatal(pageDownloads) }
 	v.resume = func(id string) {
 		if e := a.Downloads.RunQueued(ctx, id, nil); e != nil {
 			t.Fatal(e)
@@ -187,19 +187,27 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if q := v.market.quick.Peek(); q == nil || q.release.Peek() == nil || queries != emptyCount {
 		t.Fatal(tt.Texts(), queries)
 	}
-	click(t, tt, fixtureBinary)
 	target := t.TempDir()
 	apptest.AnswerOpen([]string{target})
 	hit(keyTaskChangeDir)
-	hit(keyMarketStart)
+	hit(keyDownload)
 	tasks := a.Downloads.Tasks()
+	if v.page.Peek() != pageMarket || v.market.quick.Peek() == nil || len(v.tasks.Peek()) != singleItem {
+		t.Fatal(v.page.Peek(), v.tasks.Peek())
+	}
 	if queries != emptyCount || len(tasks) != singleItem || tasks[firstIndex].State != downloader.StateCompleted || tasks[firstIndex].Path != filepath.Join(target, fixtureBinary) {
 		t.Fatal(queries, tasks, v.market.problem.Peek())
 	}
+	v.refreshTasks(false)
+	tt.Frame()
+	if !tt.HasText(v.tr(keyOpenDir)()) || !tt.HasText(v.tr(keyAssetDownloaded)()) {
+		t.Fatal(tt.Texts())
+	}
+	hit(keyDismiss)
 	if err = a.Downloads.ClearCompleted(ctx); err != nil {
 		t.Fatal(err)
 	}
-	v.page.Set(pageMarket)
+	v.refreshTasks(false)
 	tt.Frame()
 	click(t, tt, p.Name)
 	published := func(at time.Time) string { return fmt.Sprintf(v.tr(keyMarketPublished)(), date(at)) }
@@ -219,7 +227,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if q := v.market.quick.Peek(); q == nil || !q.changed || q.selected.Len() != emptyCount || !q.release.Peek().publishedAt.Equal(latest) {
 		t.Fatal(tt.Texts())
 	}
-	hit(keyCancel)
+	hit(keyDismiss)
 	if !tt.HasExactText(v.tr(keyMarketLive)()) || !tt.HasExactText(published(latest)) {
 		t.Fatal(tt.Texts())
 	}
@@ -227,7 +235,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if q := v.market.quick.Peek(); q == nil || !q.release.Peek().publishedAt.Equal(latest) {
 		t.Fatal(tt.Texts())
 	}
-	hit(keyCancel)
+	hit(keyDismiss)
 	hit(keyMarketQuery)
 	if !tt.HasExactText(v.tr(keyMarketLive)()) || !tt.HasExactText(fixtureBinary) || !tt.HasExactText(published(latest)) {
 		t.Fatal(tt.Texts())
@@ -239,8 +247,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if !tt.HasExactText(v.tr(keyMarketLatest)()) || !tt.HasExactText(published(original)) {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, fixtureBinary)
-	click(t, tt, fmt.Sprintf(v.tr(keyMarketBulk)(), singleItem))
+	hit(keyDownload)
 	tt.Frame()
 	if q := v.market.quick.Peek(); q == nil || q.selected.Len() != singleItem || q.release.Peek().plan.Choice.History == unsetID {
 		t.Fatal(tt.Texts())
@@ -249,8 +256,21 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if q := v.market.quick.Peek(); q == nil || q.selected.Len() != singleItem || !q.release.Peek().publishedAt.Equal(original) {
 		t.Fatal(tt.Texts())
 	}
-	hit(keyCancel)
-	if v.market.item.Peek() == nil || v.market.quick.Peek() != nil || !tt.HasExactText(published(original)) {
+	apptest.AnswerOpen([]string{t.TempDir()})
+	hit(keyTaskChangeDir)
+	hit(keyDownload)
+	if v.page.Peek() != pageMarket || v.market.item.Peek() == nil || v.market.quick.Peek() == nil || v.market.quick.Peek().release.Peek().tag != fixtureTagName {
+		t.Fatal(tt.Texts())
+	}
+	if tasks = a.Downloads.Tasks(); len(tasks) != singleItem || tasks[firstIndex].Resource.Tag != fixtureTagName || tasks[firstIndex].State != downloader.StateCompleted {
+		t.Fatal(tasks)
+	}
+	if err = a.Downloads.ClearCompleted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v.refreshTasks(false)
+	hit(keyDismiss)
+	if !tt.HasExactText(published(original)) {
 		t.Fatal(tt.Texts())
 	}
 	if queries == emptyCount {
@@ -262,14 +282,11 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	hit(keyMarketDownload)
-	if !tt.HasExactText(v.tr(keyCancel)()) || v.market.problem.Peek() != emptyString {
+	if !tt.HasExactText(v.tr(keyDownload)()) || v.market.problem.Peek() != emptyString {
 		t.Fatal(tt.Texts(), v.market.problem.Peek())
 	}
 	if q := v.market.quick.Peek(); q == nil || q.release.Peek() == nil || v.market.item.Peek() != nil {
 		t.Fatal(tt.Texts())
-	}
-	if v.market.quick.Peek().selected.Len() == emptyCount {
-		click(t, tt, fixtureBinary)
 	}
 	apptest.AnswerOpen(nil)
 	hit(keyTaskChangeDir)
@@ -279,12 +296,15 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	target = t.TempDir()
 	apptest.AnswerOpen([]string{target})
 	hit(keyTaskChangeDir)
-	hit(keyMarketStart)
+	hit(keyDownload)
+	if v.page.Peek() != pageMarket {
+		t.Fatal(v.page.Peek())
+	}
 	tasks = a.Downloads.Tasks()
 	if before != queries {
 		t.Fatal(queries, before)
 	}
-	if len(tasks) != singleItem || tasks[firstIndex].Path != filepath.Join(target, fixtureBinary) || tasks[firstIndex].State != downloader.StateCompleted || v.market.item.Peek() != nil || v.market.quick.Peek() != nil {
+	if len(tasks) != singleItem || tasks[firstIndex].Path != filepath.Join(target, fixtureBinary) || tasks[firstIndex].State != downloader.StateCompleted || v.market.item.Peek() != nil || v.market.quick.Peek() == nil {
 		t.Fatal(tasks, v.market.problem.Peek())
 	}
 }

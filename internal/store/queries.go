@@ -31,7 +31,7 @@ const (
 		SELECT 1 FROM active_library_entries WHERE repository_id=? AND repository_id>0 AND repo=?
 	)`
 	sqlKnownPath = `SELECT EXISTS(
-		SELECT 1 FROM active_library_entries e WHERE e.repo=?
+		SELECT 1 FROM active_library_entries e WHERE e.repo=? AND e.repository_id>0
 		AND NOT EXISTS(SELECT 1 FROM library_entries other
 		               WHERE other.repo=e.repo AND other.repository_id>0 AND other.id<>e.id)
 		AND NOT EXISTS(SELECT 1 FROM refresh_state f

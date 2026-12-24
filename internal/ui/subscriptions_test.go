@@ -625,6 +625,8 @@ const (
 	historyTestAfterReset   = 2 * time.Minute
 )
 
+const removedAssetMenu = "附件操作"
+
 func TestSubscriptionUnboundEntry(t *testing.T) {
 	tt, v := shellWithTheme(t, false)
 	v.ctx = t.Context()
@@ -646,16 +648,22 @@ func TestSubscriptionUnboundEntry(t *testing.T) {
 	v.app = &app.App{Store: db}
 	click(t, tt, v.tr(keyAppDetails)())
 	click(t, tt, v.tr(keyReleaseAssets)())
-	click(t, tt, v.tr(keyReleaseExtras)())
-	if _, ok := tt.Find(v.tr(keySubMore)()); ok || !tt.HasText(fileApp251Arm64V8A) {
+	hasSubscriptionTab := func() bool {
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleTab && node.Name == v.tr(subTab)() {
+				return true
+			}
+		}
+		return false
+	}
+	if _, menu := tt.Find(removedAssetMenu); hasSubscriptionTab() || menu || !tt.HasText(fileApp251Arm64V8A) {
 		t.Fatal(tt.Texts())
 	}
 	bound := slices.Clone(cards)
 	bound[firstIndex].RepositoryID = sampleID42
 	v.cards.Set(bound)
 	tt.Frame()
-	click(t, tt, v.tr(keyReleaseExtras)())
-	if _, ok := tt.Find(v.tr(keySubMore)()); !ok {
+	if _, menu := tt.Find(removedAssetMenu); !hasSubscriptionTab() || menu || !tt.HasText(fileApp251Arm64V8A) {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -802,34 +810,34 @@ func TestHistoryPreviewKeepsSelection(t *testing.T) {
 	check(next, emptyCount)
 }
 
-func TestSearchSubscriptionDoesNotReusePathOnlyCard(t *testing.T) {
+func TestSearchResultDoesNotReusePathOnlyCard(t *testing.T) {
 	r := github.Release{RepositoryID: sampleID42, Owner: testO, Repo: testR}
 	cards := []library.Card{
 		{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID1}},
 		{Entry: store.Entry{Repo: testOR}},
 	}
-	if c, ok := subscriptionCardForRelease(r, cards); !ok || c != nil {
+	if c := releaseCard(r, cards); c != nil {
 		t.Fatal(c)
 	}
 	cards = append(cards, library.Card{Entry: store.Entry{Repo: testOR, RepositoryID: r.RepositoryID}})
-	if c, ok := subscriptionCardForRelease(r, cards); !ok || c == nil || c.RepositoryID != r.RepositoryID {
+	if c := releaseCard(r, cards); c == nil || c.RepositoryID != r.RepositoryID {
 		t.Fatal(c)
 	}
 }
 
-func TestPathOnlySubscriptionSelectsUniqueVerifiedCard(t *testing.T) {
+func TestPathOnlySearchSelectsUniqueVerifiedCard(t *testing.T) {
 	r := github.Release{Owner: testO, Repo: testR}
 	old := library.Card{Entry: store.Entry{Repo: testOR}, Problem: keyIdentityChanged}
 	verified := library.Card{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID42}}
 	for _, cards := range [][]library.Card{{old, verified}, {verified, old}} {
-		if c, ok := subscriptionCardForRelease(r, cards); !ok || c == nil || c.RepositoryID != verified.RepositoryID {
-			t.Fatal(c, ok)
+		if c := releaseCard(r, cards); c == nil || c.RepositoryID != verified.RepositoryID {
+			t.Fatal(c)
 		}
 	}
 	other := library.Card{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID1}}
 	for _, cards := range [][]library.Card{{old}, {verified, other}} {
-		if c, ok := subscriptionCardForRelease(r, cards); ok || c != nil {
-			t.Fatal(c, ok)
+		if c := releaseCard(r, cards); c != nil {
+			t.Fatal(c)
 		}
 	}
 }
@@ -912,10 +920,10 @@ func TestSubscriptionSaveRechecksCachedRepository(t *testing.T) {
 		return officialRuleFixture(r, req), nil
 	})
 	v.cards.Set([]library.Card{{Entry: store.Entry{ID: id, Repo: testOR, RepositoryID: r.RepositoryID}, Latest: r}})
-	v.page.Set(pageRelease)
-	v.release.Set(r)
+	v.page.Set(pageLibrary)
+	tt.Resize(testDIP1440, testDIP960)
 	tt.Frame()
-	for _, key := range []string{keyReleaseExtras, keySubMore, keySubSuggest} {
+	for _, key := range []string{keyAppDetails, subTab, keySubFromAssets, keySubSelectVisible, keySubGenerate, keyAddRuleGroup} {
 		click(t, tt, v.tr(key)())
 		tt.Frame()
 	}
@@ -980,7 +988,7 @@ func TestSubscriptionSaveRechecksCachedRepository(t *testing.T) {
 	}
 }
 
-func TestSubscriptionSuggestion(t *testing.T) {
+func TestSubscriptionFromSelectedAsset(t *testing.T) {
 	tt, v := shellWithTheme(t, false)
 	tt.SetReduceMotion(true)
 	ctx := t.Context()
@@ -1013,49 +1021,37 @@ func TestSubscriptionSuggestion(t *testing.T) {
 	}
 	defer downloads.Shutdown()
 	v.app = &app.App{Store: db, GitHub: client, Library: library.New(db, client, nil), Downloads: downloads}
+	v.app.Library.Icons = library.NewIcons(db, nil, t.TempDir())
 	r := github.Release{ID: sampleID1, Owner: testO, Repo: testR, Tag: sampleV251, Provider: sourceOfficialAPI, Assets: []github.Asset{{ID: sampleID8, Name: fileApp251Arm64V8A, Size: sampleBytes100, URL: urlGithubComORReleasesDownloadSubscriptions}}}
 	v.page.Set(pageRelease)
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	hit := func(k string) { t.Helper(); click(t, tt, v.tr(k)()) }
-	hit(keyReleaseExtras)
-	provisional := sampleCards(cardCount1)
-	provisional[firstIndex].Repo, provisional[firstIndex].Latest = testOR, r
-	v.cards.Set(provisional)
-	tt.Frame()
-	if _, ok := tt.Find(v.tr(keySubMore)()); ok {
-		t.Fatal(v.tr(keySubMore)())
-	}
-	provisional[firstIndex].Problem = keyIdentityChanged
-	verified := library.Card{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID42}}
-	v.cards.Set(append(provisional, verified))
-	tt.Frame()
-	if _, ok := tt.Find(v.tr(keySubMore)()); !ok {
+	if _, menu := tt.Find(removedAssetMenu); menu || tt.HasExactText(v.tr(keyReleasePlatform)()) || !tt.HasText(fileApp251Arm64V8A) || !tt.HasExactText(v.tr(keyDownload)()) {
 		t.Fatal(tt.Texts())
 	}
-	other := verified
-	other.RepositoryID = sampleID1
-	v.cards.Set([]library.Card{verified, other})
-	tt.Frame()
-	if _, ok := tt.Find(v.tr(keySubMore)()); ok {
-		t.Fatal(v.tr(keySubMore)())
-	}
-	v.cards.Set(nil)
-	tt.Frame()
-	suggest := func() { t.Helper(); hit(keySubMore); hit(keySubSuggest); tt.Frame() }
-	suggest()
 	hit(keyDismiss)
 	rows, err := db.Library(ctx)
 	if err != nil || len(rows) != emptyCount || calls != wantCount0 {
 		t.Fatal(err, rows, calls)
 	}
-	suggest()
-	hit(keyAddApp)
-	tt.Frame()
-	rows, err = db.Library(ctx)
-	if err != nil || len(rows) != singleItem || rows[firstIndex].RepositoryID != sampleID42 || !tt.HasText(v.tr(keySubSave)()) {
-		t.Fatal(err, rows, tt.Texts())
+	if _, err := v.app.Library.Add(ctx, github.Query{Owner: r.Owner, Repo: r.Repo}, uncategorizedID); err != nil {
+		t.Fatal(err)
 	}
+	rows, err = db.Library(ctx)
+	if err != nil || len(rows) != singleItem || rows[firstIndex].RepositoryID != sampleID42 {
+		t.Fatal(err, rows)
+	}
+	tt.Resize(testDIP1440, testDIP960)
+	v.cards.Set([]library.Card{{Entry: rows[firstIndex], Latest: r}})
+	v.page.Set(pageLibrary)
+	tt.Frame()
+	hit(keyAppDetails)
+	hit(subTab)
+	hit(keySubFromAssets)
+	hit(keySubSelectVisible)
+	hit(keySubGenerate)
+	hit(keyAddRuleGroup)
 	cfg, err := v.app.Subscription(ctx, rows[firstIndex].ID, testDIP42)
 	if err != nil || cfg.Enabled || len(cfg.Rules()) != emptyCount {
 		t.Fatal(cfg, err)
@@ -1160,7 +1156,7 @@ func TestSubscriptionSuggestion(t *testing.T) {
 	if stored, err := v.app.Subscription(ctx, rows[firstIndex].ID, testDIP42); err != nil || stored.Enabled || stored.Revision != cfg.Revision {
 		t.Fatal(stored, err)
 	}
-	// The asset shortcut stays open while the library refreshes tracking.
+	// The subscription tab stays open while the library refreshes tracking.
 	tt.Key(noModifiers, ui.KeyEscape)
 	tt.Frame()
 	cards := []library.Card{{Entry: rows[firstIndex], Latest: r}}

@@ -23,6 +23,7 @@ const (
 	keyProjectLocal         = "project_local"
 	keyProjectLocalError    = "project_local_error"
 	keyProjectOnline        = "project_online"
+	keyProjectSingle        = "project_single"
 	keyProjectLocalOnly     = "project_local_only"
 	keyProjectMore          = "project_more"
 	keyProjectLoading       = "project_loading"
@@ -46,17 +47,15 @@ const (
 	keyProjectWorking       = "project_working"
 )
 
-func (p *projectSearch) resultsVisible() bool {
-	kind := app.ClassifySearch(p.v.input.Get()).Kind
-	return kind != app.SearchExact
-}
-
 // GitHub's total covers all result pages. Local previews only know the
 // number of visible matches; they can overlap with later online pages.
 func (p *projectSearch) resultCount() string {
 	n := len(p.displayedItems())
-	if len(p.pages) > emptyCount && p.pages[firstIndex].Total > emptyCount {
+	if p.filter.scope() == scopeAll && len(p.pages) > emptyCount && p.pages[firstIndex].Total > emptyCount {
 		n = p.pages[firstIndex].Total
+	}
+	if p.hasExactResult() || n == singleItem {
+		return p.v.tr(keyProjectSingle)()
 	}
 	if n == emptyCount && len(p.pages) == emptyCount {
 		return emptyString
@@ -67,6 +66,9 @@ func (p *projectSearch) resultCount() string {
 func (p *projectSearch) status() string {
 	v := p.v
 	in := app.ClassifySearch(v.input.Get())
+	if in.Kind == app.SearchExact {
+		return v.tr(keyProjectOpenHint)()
+	}
 	if in.Kind == app.SearchInvalid {
 		switch in.Issue {
 		case app.SearchMalformed:
@@ -86,7 +88,7 @@ func (p *projectSearch) status() string {
 		last := p.pages[len(p.pages)-lastIndexOffset]
 		if last.Partial {
 			parts = append(parts, v.tr(keyProjectPartial)())
-		} else if last.More && len(p.pages) >= github.SearchMaxPage {
+		} else if last.More && len(p.pages) >= github.SearchMaxPage && (p.filter.scope() != scopeAssets || p.filter.available <= p.filter.limit) {
 			parts = append(parts, v.tr(keyProjectLimit)())
 		}
 	} else if len(m.Items) > emptyCount {
@@ -132,15 +134,21 @@ func (p *projectSearch) results() {
 			app.ClassifySearch(v.input.Get()).Kind == app.SearchKeyword
 	}
 	panel := func() bool {
+		if p.exactInput() {
+			return !p.hasExactResult()
+		}
+		if p.filter.empty.Get() {
+			return false
+		}
 		return empty() && (p.notice.Get().title != emptyString || noMatches() ||
 			(len(p.pages) == emptyCount && !p.localFailed.Get() && p.matches.Get().Suggestion == emptyString &&
 				app.ClassifySearch(v.input.Get()).Kind != app.SearchInvalid))
 	}
-	ui.Column().Hidden(func() bool { return !p.resultsVisible() }).Style(projectPanel, pageFill, s.Overflow(s.Clip)).Children(func() {
-		ui.Show(func() bool { return p.loading.Get() != emptyCount }, func() {
-			ui.Shortcut(noModifiers, ui.KeyEscape, p.cancelPage)
+	ui.Column().Style(projectPanel, pageFill, s.Overflow(s.Clip)).Children(func() {
+		ui.Show(func() bool { return p.loading.Get() != emptyCount || p.filter.busy.Get() }, func() {
+			ui.Shortcut(noModifiers, ui.KeyEscape, p.cancelWait)
 		})
-		ui.Row().Hidden(func() bool { return p.showSearchMotion() || panel() }).Style(rowStyle, projectDivider, s.Height(dip46), s.Shrink(dip0), s.Background(projectHeaderFill), s.Padding(dip0, projectInset)).Children(func() {
+		ui.Row().Hidden(func() bool { return p.showResultsMotion() || panel() }).Style(rowStyle, projectDivider, s.Height(dip46), s.Shrink(dip0), s.Background(projectHeaderFill), s.Padding(dip0, projectInset)).Children(func() {
 			ui.Text(v.tr(keyProjectHeading)).Style(labelStyle, s.FontSize(fontSize14), s.FontWeight(s.Semibold), s.Shrink(dip0))
 			ui.Show(func() bool { return p.resultCount() != emptyString }, func() {
 				ui.Text(p.resultCount).Style(captionStyle, s.Font(monospaceFont), s.TextColor(accentText), s.Background(projectBadgeFill), s.Padding(dip3, dip9), s.Radius(dip12), s.SingleLine(true), s.Shrink(dip0))
@@ -155,32 +163,42 @@ func (p *projectSearch) results() {
 				ui.Button(v.tr(keyAssetRetry)).Style(controlStyle).OnClick(func() { p.fetch(firstMenuPage) })
 			})
 		})
-		ui.Show(p.showSearchMotion, p.searchOrbit)
-		ui.Show(func() bool { return panel() && !p.showSearchMotion() }, func() {
+		ui.Show(p.showResultsMotion, p.searchOrbit)
+		ui.Show(p.hasExactResult, p.exactRow)
+		ui.Show(func() bool { return p.filter.empty.Get() && empty() && !p.showResultsMotion() }, func() {
+			ui.Column().Style(pageFill, ui.LiveOpacity(p.arrival), s.Justify(s.Center), s.Align(s.Center), s.Gap(dip10)).Children(func() {
+				ui.Text(v.tr(keyFilterEmpty)).Hidden(p.filter.busy.Get).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
+				ui.Show(func() bool { return p.hasMoreProjects() }, p.pageFooter)
+			})
+		})
+		ui.Show(func() bool { return panel() && !p.showResultsMotion() }, func() {
 			ui.Show(func() bool { return p.notice.Get().title != emptyString }, p.failurePanel, func() {
 				ui.Show(noMatches, p.noMatchesPanel, p.startPanel)
 			})
 		})
-		ui.Column().Hidden(func() bool { return p.showSearchMotion() || empty() }).
+		ui.Column().Hidden(func() bool { return p.showResultsMotion() || empty() }).
 			Disabled(func() bool { return len(p.matches.Get().Items) == emptyCount }).DimDisabled(false).
 			Style(pageFill, ui.LiveOpacity(p.arrival)).Children(func() {
 			p.list = v.projectList(p.displayedItems, p.choosing.Get, p.choose)
 		})
 		ui.Show(func() bool {
-			return empty() && !p.showSearchMotion() && !panel() && !p.localBusy.Get() &&
+			return empty() && !p.showResultsMotion() && !panel() && !p.localBusy.Get() &&
 				len(p.pages) == emptyCount && app.ClassifySearch(v.input.Get()).Kind == app.SearchKeyword
 		}, func() {
 			ui.Column().Style(pageFill, ui.LiveOpacity(p.arrival), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 				ui.Text(v.tr(keyProjectPrompt)).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
 			})
 		})
-		ui.Show(func() bool { return p.loading.Get() > firstMenuPage && p.waitingLong() }, p.slowSearchStrip)
-		ui.Show(func() bool { return !p.showSearchMotion() && p.matches.Get().MoreLocal }, func() {
+		ui.Show(func() bool {
+			return p.loading.Get() > firstMenuPage && p.waitingLong() || p.filter.appending() && p.filter.phase.Get() == searchSlow
+		}, p.slowSearchStrip)
+		ui.Show(func() bool { return !p.showResultsMotion() && p.matches.Get().MoreLocal }, func() {
 			ui.Button(v.tr(keyProjectExpand)).Style(controlStyle, s.AlignSelf(s.Center), s.Margin(dip8)).OnClick(func() { p.expanded = true; p.merge() })
 		})
 	})
 	ui.DialogFor(p.picker, p.pickVersion)
 	ui.DialogFor(p.detail, p.inspector)
+	ui.Dialog(p.exactOpen, func(panel ui.Element) { p.inspector(nil, panel) })
 }
 
 // Keep the footer mounted while its request is running, even on a partial
@@ -190,19 +208,51 @@ func (p *projectSearch) nextPage() int {
 	if page := p.retry.Get(); page > firstMenuPage {
 		return page
 	}
-	n := len(p.pages)
+	return nextSearchPage(p.pages)
+}
+
+func nextSearchPage(pages []github.SearchPage) int {
+	n := len(pages)
 	if n == emptyCount || n >= github.SearchMaxPage {
 		return emptyCount
 	}
-	if last := p.pages[n-lastIndexOffset]; last.More && !last.Partial {
+	if last := pages[n-lastIndexOffset]; last.More && !last.Partial {
 		return n + menuPageStep
 	}
 	return emptyCount
 }
 
+func (p *projectSearch) hasMoreProjects() bool {
+	next := p.nextPage()
+	if p.filter.scope() != scopeAssets {
+		return next != emptyCount
+	}
+	if p.filter.busy.Get() {
+		return p.filter.appending()
+	}
+	if p.filter.available > p.filter.limit || p.retry.Get() > firstMenuPage {
+		return true
+	}
+	return next != emptyCount && !p.filter.unknown.Get() && p.filter.interrupted.Get() == nil && len(p.matches.Get().Items) >= p.filter.limit
+}
+
+func (p *projectSearch) moreProjects() {
+	if p.filter.busy.Peek() || p.loading.Peek() != emptyCount {
+		return
+	}
+	if projectScope(p.filter.tab.Peek()) == scopeAssets && p.retry.Peek() == emptyCount {
+		p.filter.limit += github.SearchPageSize
+		p.refreshFilter()
+		return
+	}
+	if next := p.nextPage(); next != emptyCount {
+		p.fetch(next)
+	}
+}
+
 func (p *projectSearch) pageFooter() {
 	v := p.v
-	loading := func() bool { return p.loading.Get() > firstMenuPage }
+	loading := func() bool { return p.loading.Get() > firstMenuPage || p.filter.appending() }
 	label := func() string {
 		if loading() {
 			return v.tr(keyProjectLoading)()
@@ -214,14 +264,10 @@ func (p *projectSearch) pageFooter() {
 	}
 	ui.Row().Style(rowStyle, s.Justify(s.Center), s.Padding(dip4, dip0)).Children(func() {
 		ui.Button(emptyString).Label(label).Busy(loading).Disabled(func() bool {
-			return p.choosing.Get() != unsetID || p.loading.Get() != emptyCount
+			return p.choosing.Get() != unsetID || p.loading.Get() != emptyCount || p.filter.busy.Get()
 		}).DimDisabled(false).Style(titleButtonStyle, s.Width(dip116), s.Height(dip36), s.Padding(dip0),
 			s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(dip4),
-			s.Cursor(s.CursorPointer), s.TextColor(accentText.Alpha(ratio0p88))).OnClick(func() {
-			if next := p.nextPage(); next != emptyCount {
-				p.fetch(next)
-			}
-		}).Children(func() {
+			s.Cursor(s.CursorPointer), s.TextColor(accentText.Alpha(ratio0p88))).OnClick(p.moreProjects).Children(func() {
 			ui.Show(func() bool { return loading() && !v.window.Preferences().ReduceMotion }, projectLoadingWave, func() {
 				ui.Text(label).Style(s.FontSize(fontSize13), s.FontWeight(s.Medium), s.SingleLine(true))
 				ui.Show(func() bool { return !loading() && p.retry.Get() <= firstMenuPage }, func() {

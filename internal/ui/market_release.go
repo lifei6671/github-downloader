@@ -15,6 +15,7 @@ import (
 	"github.com/lifei6671/github-downloader/internal/assetmatch"
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/locales"
 )
 
 type marketFile struct {
@@ -35,11 +36,7 @@ type marketRelease struct {
 	results                []catalog.Result
 }
 
-const (
-	marketX64       = "x64"
-	marketX86       = "x86"
-	marketUniversal = "Universal"
-)
+const marketUniversal = "Universal"
 
 func newMarketFile(a github.Asset, tag, repo string) marketFile {
 	os, arch, auxiliary := assetmatch.DisplayTarget(a, tag, repo)
@@ -51,13 +48,25 @@ func (f marketFile) recognized() bool {
 	return !f.auxiliary && (f.matched || f.platform != emptyString)
 }
 
-func marketArch(a catalog.Architecture) string {
+func multipleMarketFiles(files []marketFile) bool {
+	count := emptyCount
+	for _, file := range files {
+		if !file.auxiliary {
+			count++
+			if count > singleItem {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func marketArch(language string, platform catalog.Platform, a catalog.Architecture) string {
+	if key := marketArchKey(a); key != keyReleaseOther {
+		return locales.T(language, architectureLabelKey(prefixRelease+string(platform), key))
+	}
 	switch a {
-	case catalog.X64:
-		return marketX64
-	case catalog.X86:
-		return marketX86
-	case catalog.ARM, catalog.ARM64:
+	case catalog.ARM:
 		return strings.ToUpper(string(a))
 	case catalog.Universal:
 		return marketUniversal
@@ -66,12 +75,12 @@ func marketArch(a catalog.Architecture) string {
 	}
 	return string(a)
 }
-func (f marketFile) label() string {
+func (f marketFile) label(language string) string {
 	var labels []string
 	if f.platform != emptyString && f.platform != catalog.AnyOS {
 		labels = append(labels, platformLabel(f.platform))
 	}
-	if arch := marketArch(f.arch); arch != emptyString {
+	if arch := marketArch(language, f.platform, f.arch); arch != emptyString {
 		labels = append(labels, arch)
 	}
 	return strings.Join(labels, singleSpace)
@@ -348,11 +357,14 @@ func marketFilterTabs[T ~string](v *desktopShell, field *ui.Signal[T], title, al
 	for _, value := range values {
 		keys = append(keys, string(value))
 	}
-	initial := allKey
-	if value := field.Peek(); value != all {
-		initial = string(value)
-	}
-	selected := ui.NewSignal(initial)
+	selected := ui.NewSignal(allKey)
+	ui.Watch(field.Get, func(value, _ T) {
+		if value == all {
+			selected.Set(allKey)
+		} else {
+			selected.Set(string(value))
+		}
+	})
 	ui.Watch(selected.Get, func(key, _ string) {
 		if key == allKey {
 			field.Set(all)
@@ -381,17 +393,47 @@ func marketFilterTabs[T ~string](v *desktopShell, field *ui.Signal[T], title, al
 
 func (f marketFilters) controls(v *desktopShell, files []marketFile) {
 	var systems []catalog.Platform
-	var arches []catalog.Architecture
 	for _, file := range files {
-		if file.platform != emptyString && file.platform != catalog.AnyOS && !slices.Contains(systems, file.platform) {
+		if !file.auxiliary && file.platform != emptyString && file.platform != catalog.AnyOS && !slices.Contains(systems, file.platform) {
 			systems = append(systems, file.platform)
 		}
-		if file.arch != emptyString && file.arch != catalog.AnyArch && !slices.Contains(arches, file.arch) {
-			arches = append(arches, file.arch)
-		}
 	}
+	if len(systems) <= singleItem {
+		f.os.Set(catalog.AnyOS)
+	}
+	arches := ui.NewMemoFunc(func() []catalog.Architecture {
+		os := f.os.Get()
+		var values []catalog.Architecture
+		for _, file := range files {
+			if file.auxiliary || os != catalog.AnyOS && file.platform != os && file.platform != catalog.AnyOS {
+				continue
+			}
+			if file.arch != emptyString && file.arch != catalog.AnyArch && !slices.Contains(values, file.arch) {
+				values = append(values, file.arch)
+			}
+		}
+		if len(values) <= singleItem {
+			return nil
+		}
+		return values
+	}, slices.Equal[[]catalog.Architecture])
+	ui.Watch(f.os.Get, func(os, previous catalog.Platform) {
+		current := f.arch.Peek()
+		if os == catalog.Android && previous == catalog.Platform(runtime.GOOS) && current == catalog.Architecture(runtime.GOARCH) ||
+			!slices.Contains(arches.Get(), current) {
+			f.arch.Set(catalog.AnyArch)
+		}
+	})
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Start), s.Gap(dip10), s.Shrink(dip0)).Children(func() {
-		marketFilterTabs(v, f.os, keyMarketOS, keyReleasePlatform, catalog.AnyOS, catalog.Platform(runtime.GOOS), platformLabel, systems)
-		marketFilterTabs(v, f.arch, keyMarketCPU, keyReleaseArch, catalog.AnyArch, catalog.Architecture(runtime.GOARCH), marketArch, arches)
+		if len(systems) > singleItem {
+			marketFilterTabs(v, f.os, keyMarketOS, keyReleasePlatform, catalog.AnyOS, catalog.Platform(runtime.GOOS), platformLabel, systems)
+		}
+		ui.Dynamic(func() {
+			if values := arches.Get(); len(values) > emptyCount {
+				marketFilterTabs(v, f.arch, keyMarketCPU, keyReleaseArch, catalog.AnyArch, catalog.Architecture(runtime.GOARCH), func(a catalog.Architecture) string {
+					return marketArch(v.language.Get(), f.os.Get(), a)
+				}, values)
+			}
+		})
 	})
 }

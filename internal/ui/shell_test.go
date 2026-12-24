@@ -196,7 +196,7 @@ func renderFixtureAt(night bool, page string) *desktopShell {
 		language: ui.NewSignal(languageChinese), page: ui.NewSignal(page), input: ui.NewSignal(testJqlangJq),
 		status: ui.NewSignal(keyReady), busy: ui.NewSignal(false),
 		release: ui.NewSignalFunc(github.Release{}, nil), tasks: ui.NewSignalFunc([]downloader.Task{}, nil),
-		light: light, dark: dark, query: func() {}, requery: func() {}, refresh: func(func(string)) {}, download: func(downloader.Resource, string) {},
+		light: light, dark: dark, query: func(string) {}, requery: func() {}, refresh: func(func(string)) {}, download: func(downloader.Resource, string) {},
 		resume: func(string) {}, pause: func(string) {}, cancel: func(string) {},
 	}
 	v.clock = ui.NewSignal(time.Now())
@@ -270,13 +270,21 @@ func TestNavigationKeepsInputAndFiltersLiveTasks(t *testing.T) {
 	}
 }
 
-func TestReleaseActionsAndNavigationPreserveScroll(t *testing.T) {
+func (v *desktopShell) showTestRelease(r github.Release) {
+	input := r.Owner + pathSlash + r.Repo
+	v.input.Set(input)
+	v.publishRelease(input, r)
+	v.projects.exactOpen.Set(true)
+}
+
+func TestReleaseActionsAndTabsPreserveScroll(t *testing.T) {
 	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
 	assets := make([]github.Asset, testDIP40)
 	for i := range assets {
 		assets[i] = github.Asset{ID: int64(i + indexStep), Name: fmt.Sprintf(testAssetZip, i), URL: fmt.Sprintf(urlGithubComORReleasesDownloadV1AssetZip, i), Size: sampleBytes1234}
 	}
-	v.release.Set(github.Release{Tag: testV1, Assets: assets})
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV1, Body: testFixes2, Assets: assets})
 	var got downloader.Resource
 	var name string
 	v.download = func(r downloader.Resource, n string) { got = r; name = n }
@@ -299,8 +307,8 @@ func TestReleaseActionsAndNavigationPreserveScroll(t *testing.T) {
 	}
 	tt.Resize(testDIP1180, testDIP840)
 	tt.Frame()
-	click(t, tt, wantSettings)
-	click(t, tt, wantIpApi)
+	click(t, tt, wantReleaseNotes)
+	click(t, tt, wantReleaseAssets)
 	after, ok := tt.Find(testAsset10Zip)
 	if !ok || before.Y != after.Y {
 		t.Fatalf(msgNavigationResetReleaseScrollPosition, before, after)
@@ -309,7 +317,7 @@ func TestReleaseActionsAndNavigationPreserveScroll(t *testing.T) {
 
 func TestWebAssetsWithUnknownIDsStaySeparate(t *testing.T) {
 	tt, v := shellFixture(t)
-	v.release.Set(github.Release{Tag: testV1, Provider: sourceOfficialWeb, Assets: []github.Asset{
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV1, Provider: sourceOfficialWeb, Assets: []github.Asset{
 		{Name: testAZip, URL: urlGithubComABReleasesDownloadV1AZip, Size: -unitStep, Digest: fixtureWebAssetsWithUnknownIDsStaySeparate},
 		{Name: testBZip, URL: urlGithubComABReleasesDownloadV1BZip, Size: -unitStep},
 	}})

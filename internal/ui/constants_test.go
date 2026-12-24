@@ -416,6 +416,7 @@ const (
 // release_test.go
 const (
 	archAmd64                               = "amd64"
+	arch386                                 = "386"
 	archArm64                               = "arm64"
 	extSha256                               = ".sha256"
 	fixtureReleaseActionsWithFilters        = "<!-- lang:en -->\n\n## Fixes\n\n```sh\ngh release list\n```"

@@ -88,9 +88,13 @@ type apiResource string
 const (
 	coreResource   apiResource = "core"
 	searchResource apiResource = "search"
+	graphResource  apiResource = "graphql"
 )
 
 func requestResource(ctx context.Context) apiResource {
+	if ctx.Value(graphRequest{}) != nil {
+		return graphResource
+	}
 	if ctx.Value(searchRequest{}) != nil {
 		return searchResource
 	}
@@ -101,6 +105,7 @@ type requestBudget struct {
 	mu           sync.Mutex
 	primary      map[int64]Quota
 	search       map[int64]Quota
+	graph        map[int64]Quota
 	reserveUntil time.Time
 	cooldown     map[string]time.Time
 	slots        [requestPriorityCount]chan struct{}
@@ -115,6 +120,9 @@ type requestBudget struct {
 func (b *requestBudget) quotas(resource apiResource) map[int64]Quota {
 	if resource == searchResource {
 		return b.search
+	}
+	if resource == graphResource {
+		return b.graph
 	}
 	return b.primary
 }
@@ -279,6 +287,8 @@ func (b *requestBudget) observeResource(id int64, host string, expected apiResou
 				quotas = make(map[int64]Quota)
 				if expected == searchResource {
 					b.search = quotas
+				} else if expected == graphResource {
+					b.graph = quotas
 				} else {
 					b.primary = quotas
 				}

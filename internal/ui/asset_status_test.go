@@ -8,12 +8,179 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
+
+const (
+	mobileNetAPK   = "net-sample.apk"
+	mobileNetIPA   = "net-sample.ipa"
+	mobilePreview  = "mobile-release-"
+	androidPreview = "android-abi-"
+	androidV7File  = "net-armeabi-v7a.apk"
+	androidV8File  = "net-arm64-v8a.apk"
+	androidX86File = "net-x86.apk"
+	androidX64File = "net-x86_64.apk"
+	singleMacRepo  = "0xCUB3/wBlock"
+	singleMacName  = "wBlock"
+	singleMacOwner = "0xCUB3"
+	singleMacTag   = "4.0.2"
+	singleMacFile  = "wBlock-4.0.2.dmg"
+)
+
+func TestSingleCachedMacRelease(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	tt.SetReduceMotion(true)
+	cards := sampleCards(cardCount1)
+	c := &cards[firstIndex]
+	c.Repo = singleMacRepo
+	c.Checked = v.clock.Peek().Add(-github.ReleaseCacheTTL)
+	c.Latest = github.Release{
+		Owner: singleMacOwner, Repo: singleMacName, Tag: singleMacTag, ID: sampleID8,
+		Provider: sourceOfficialAPI, Cached: true, FetchedAt: c.Checked,
+		Assets: []github.Asset{{ID: sampleID1, Name: singleMacFile, Size: sampleBytes20 << mibShift}},
+	}
+	v.cards.Set(cards)
+	v.inspecting.Set(appInspection{id: c.ID, tab: keyReleaseAssets})
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !tt.HasExactText(singleMacFile) || !tt.HasExactText(v.releaseSource(c.Latest)) ||
+		!tt.HasExactText(v.tr(keyReleaseSources)()) || !tt.HasExactText(v.tr(keyDownload)()) ||
+		tt.HasText(v.tr(keyTaskVersion)()+doubleSpace+singleMacTag) || tt.HasText(v.tr(keyMultiSelect)()) {
+		t.Fatal(tt.Texts())
+	}
+	menuPreview(t, tt, singleMacName)
+}
+
+func TestAndroidArchitectureTabs(t *testing.T) {
+	variants := []struct{ name, key, generic string }{
+		{androidV7File, keyAndroidArmv7, keyReleaseArmv7},
+		{androidV8File, keyAndroidArm64, keyReleaseArm64},
+		{androidX86File, keyReleaseX86, keyReleaseX86},
+		{androidX64File, keyAndroidX64, keyReleaseAmd64},
+	}
+	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI}
+	for i, file := range variants {
+		r.Assets = append(r.Assets, github.Asset{ID: int64(i + singleItem), Name: file.name, Size: sampleBytes3 << mibShift})
+	}
+	r.Assets = append(r.Assets, github.Asset{ID: sampleID5, Name: testWinX64Zip})
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		tt, v := shellFixture(t)
+		v.language.Set(lang)
+		tt.SetReduceMotion(true)
+		tt.Resize(testDIP820, testDIP600)
+		v.showTestRelease(r)
+		tt.Frame()
+		click(t, tt, v.tr(keyReleaseAndroid)())
+		if !tt.Checked(v.tr(keyReleaseArch)()) || tt.HasExactText(testWinX64Zip) {
+			t.Fatal(lang, tt.Texts())
+		}
+		menuPreview(t, tt, androidPreview+lang)
+		for _, variant := range variants {
+			click(t, tt, v.tr(variant.key)())
+			for _, file := range variants {
+				if tt.HasExactText(file.name) != (variant == file) {
+					t.Fatal(lang, variant, tt.Texts())
+				}
+			}
+			click(t, tt, v.tr(keyReleasePlatform)())
+			if !tt.Checked(v.tr(variant.generic)()) || !tt.HasExactText(variant.name) {
+				t.Fatal(lang, variant, tt.Texts())
+			}
+			click(t, tt, v.tr(keyReleaseAndroid)())
+		}
+	}
+}
+
+func TestMobilePlatformTabs(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		tt, v := shellFixture(t)
+		v.language.Set(lang)
+		tt.SetReduceMotion(true)
+		tt.Resize(testDIP820, testDIP600)
+		v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI,
+			Assets: []github.Asset{
+				{ID: sampleID1, Name: mobileNetAPK, Size: sampleBytes3 << mibShift},
+				{ID: sampleID2, Name: mobileNetIPA, Size: sampleBytes2 << mibShift},
+				{ID: sampleID3, Name: testWinX64Zip},
+			}})
+		tt.Frame()
+		click(t, tt, v.tr(keyReleaseAndroid)())
+		if !tt.HasExactText(mobileNetAPK) || tt.HasExactText(mobileNetIPA) || tt.HasExactText(testWinX64Zip) || tt.HasExactText(v.tr(keyReleaseExtras)()) {
+			t.Fatal(lang, tt.Texts())
+		}
+		menuPreview(t, tt, mobilePreview+lang)
+		click(t, tt, v.tr(keyReleaseIOS)())
+		if !tt.HasExactText(mobileNetIPA) || tt.HasExactText(mobileNetAPK) {
+			t.Fatal(lang, tt.Texts())
+		}
+		if tt.HasExactText(v.tr(keyReleaseOther)()) || tt.HasExactText(v.tr(keyReleaseArch)()) {
+			t.Fatal(lang, tt.Texts())
+		}
+	}
+}
+
+func TestReleaseAvailableTabs(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{
+		{ID: sampleID1, Name: testWinX64Zip}, {ID: sampleID2, Name: testWinX64Zip + extSha256},
+	}}
+	v.showTestRelease(r)
+	tt.Frame()
+	for _, key := range []string{keyReleasePlatform, keyReleaseArch, keyMultiSelect, keyFindAsset, keyReleaseOther} {
+		if tt.HasExactText(v.tr(key)()) {
+			t.Fatal(key, tt.Texts())
+		}
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if tt.HasText(v.tr(keyCloseSearch)()) || !tt.HasExactText(v.tr(keyReleaseSources)()) || !tt.HasExactText(testWinX64Zip) {
+		t.Fatal(tt.Texts())
+	}
+	tt.Advance(testMilliseconds250 * time.Millisecond)
+	menuPreview(t, tt, keyReleaseWindows)
+	r.Assets = append(r.Assets, github.Asset{ID: sampleID4, Name: testWinArm64Zip})
+	v.showTestRelease(r)
+	tt.Frame()
+	if tt.HasExactText(v.tr(keyReleasePlatform)()) || !tt.HasExactText(v.tr(keyReleaseArch)()) || !tt.HasExactText(v.tr(keyMultiSelect)()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyReleaseArm64)())
+	if !tt.HasExactText(testWinArm64Zip) || tt.HasExactText(testWinX64Zip) {
+		t.Fatal(tt.Texts())
+	}
+	r.Assets = append(r.Assets, github.Asset{ID: sampleID3, Name: testLinuxArm64})
+	v.showTestRelease(r)
+	tt.Frame()
+	click(t, tt, v.tr(keyReleaseWindows)())
+	click(t, tt, v.tr(keyReleaseAmd64)())
+	click(t, tt, v.tr(keyReleaseLinux)())
+	if tt.HasExactText(v.tr(keyReleaseArch)()) || !tt.HasExactText(testLinuxArm64) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyMultiSelect)())
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	tt.Type(sampleNothingHere)
+	r.Assets = r.Assets[:secondIndex]
+	v.showTestRelease(r)
+	tt.Frame()
+	if tt.HasExactText(v.tr(keyReleasePlatform)()) || tt.HasExactText(v.tr(keyReleaseArch)()) || !tt.HasExactText(testWinX64Zip) ||
+		tt.HasText(v.tr(keyDownloadSelected)()) || tt.HasText(v.tr(keyCloseSearch)()) || !tt.HasExactText(v.tr(keyDownload)()) {
+		t.Fatal(tt.Texts())
+	}
+	r.Tag, r.Assets = testV1, nil
+	v.showTestRelease(r)
+	tt.Frame()
+	if tt.HasExactText(v.tr(keyReleasePlatform)()) || tt.HasExactText(v.tr(keyReleaseArch)()) || !tt.HasExactText(v.tr(keyReleaseSources)()) {
+		t.Fatal(tt.Texts())
+	}
+}
 
 func TestBatchAssetsAcrossFilters(t *testing.T) {
 	tt, v := shellFixture(t)
@@ -22,7 +189,7 @@ func TestBatchAssetsAcrossFilters(t *testing.T) {
 		{ID: sampleID1, Name: testLinuxX64Zip, Size: sampleBytes3 << mibShift, URL: urlGithubComORReleasesDownload},
 		{ID: sampleID2, Name: testWinX64Zip, Size: sampleBytes2 << mibShift, URL: urlGithubComORReleasesDownloadAssetStatus},
 	}}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	var submitted []downloader.Selection
 	v.downloadBatch = func(items []downloader.Selection) { submitted = items }
 	tt.Frame()
@@ -57,12 +224,12 @@ func TestBatchAssetsAcrossFilters(t *testing.T) {
 	}
 	v.tasks.Set([]downloader.Task{{ID: testA, Resource: submitted[secondIndex].Resource, State: downloader.StateQueued}})
 	tt.Frame()
-	if !tt.HasText(v.tr(keyViewTask)()) || !tt.HasText(fmt.Sprintf(v.tr(keySelectionSize)(), sampleCount0, size(sampleCount0))) {
+	if !tt.HasText(v.tr(keyViewTask)()) || !tt.HasText(fmt.Sprintf(v.tr(keyTotalTasks)(), singleItem)) || tt.Checked(check) {
 		t.Fatal(tt.Texts())
 	}
 	r.ID++
 	r.Tag = sampleV3
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	if tt.HasText(v.tr(keyDownloadSelected)()) || !tt.HasText(v.tr(keyMultiSelect)()) {
 		t.Fatal(tt.Texts())
@@ -72,8 +239,15 @@ func TestBatchAssetsAcrossFilters(t *testing.T) {
 func TestBatchSourceArchiveUnknownSize(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
-	v.release.Set(github.Release{Owner: testO, Repo: testR, Tag: testV2})
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV2, Assets: []github.Asset{
+		{ID: sampleID1, Name: testWinX64Zip}, {ID: sampleID2, Name: testWindowsX64Exe},
+	}})
 	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	tt.Type(testR + hyphen + testV2)
+	tt.Frame()
+	click(t, tt, v.tr(keyReleaseSources)())
 	click(t, tt, v.tr(keyMultiSelect)())
 	click(t, tt, v.tr(keySelectVisible)())
 	if !tt.HasText(fmt.Sprintf(v.tr(keySelectionUnknown)(), testDIP2, size(sampleCount0))) {
@@ -95,12 +269,42 @@ func TestSearchAssetStatusRequiresIdentity(t *testing.T) {
 		{ID: testB, State: downloader.StateQueued, Resource: downloader.Resource{RepositoryID: sampleID1, AssetID: a.ID, URL: a.URL, Size: a.Size}},
 		{ID: testC, State: downloader.StateQueued, Resource: downloader.Resource{URL: a.URL, Size: a.Size}},
 	}
-	if got := releaseStatuses(r, r.Assets, tasks, cards)[a]; len(got) != emptyCount {
+	if got := releaseStatuses(r, r.Assets, tasks, cards, nil)[a]; len(got) != emptyCount {
 		t.Fatal(got)
 	}
 	tasks[secondIndex].Resource.AssetID = a.ID
-	if got := releaseStatuses(r, r.Assets, tasks, cards)[a]; len(got) != singleItem || got[firstIndex].id != testC {
+	if got := releaseStatuses(r, r.Assets, tasks, cards, nil)[a]; len(got) != singleItem || got[firstIndex].id != testC {
 		t.Fatal(got)
+	}
+}
+
+func TestPathOnlyReleaseStatusUsesEnqueuedRepository(t *testing.T) {
+	_, v := shellFixture(t)
+	r := github.Release{Owner: testO, Repo: testR, Tag: testV2}
+	cards := []library.Card{{Entry: store.Entry{Repo: testOR, RepositoryID: sampleID8}}}
+	v.cards.Set(cards)
+	assets := []github.Asset{
+		sourceArchives(r)[firstIndex].Asset,
+		{Name: testWinX64Zip, URL: urlGithubComORReleasesDownloadAssetStatus, Size: sampleBytes2},
+	}
+	for _, a := range assets {
+		resource := v.releaseResource(r, a)
+		if resource.RepositoryID != sampleID8 {
+			t.Fatal(resource)
+		}
+		previous := resource
+		previous.RepositoryID = sampleID1
+		unverified := resource
+		unverified.RepositoryID = unsetID
+		tasks := []downloader.Task{
+			{ID: testA, State: downloader.StateQueued, Resource: previous},
+			{ID: testC, State: downloader.StateQueued, Resource: unverified},
+			{ID: testB, State: downloader.StatePaused, Resource: resource},
+		}
+		got := releaseStatuses(r, assets, tasks, cards, nil)[a]
+		if status := got.best(nil); len(got) != singleItem || status.id != testB || status.state != downloader.StatePaused {
+			t.Error(a, got)
+		}
 	}
 }
 
@@ -111,7 +315,7 @@ func TestAssetStatusAfterMetadataEdit(t *testing.T) {
 	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{a}}
 	old := v.releaseResource(r, a)
 	old.UpdatedAt = testB
-	v.release.Set(r)
+	v.showTestRelease(r)
 	v.tasks.Set([]downloader.Task{{ID: testA, Resource: old, State: downloader.StateQueued}})
 	tt.Frame()
 	if !tt.HasText(v.tr(keyViewTask)()) {
@@ -119,7 +323,7 @@ func TestAssetStatusAfterMetadataEdit(t *testing.T) {
 	}
 	h := store.History{TaskID: testA, ReleaseID: r.ID, AssetID: a.ID, UpdatedAt: old.UpdatedAt, Size: a.Size, FinalSHA256: old.SHA256, DigestSource: old.DigestSource}
 	cards := []library.Card{{Entry: store.Entry{Repo: testOR, History: []store.History{h}}}}
-	if got := releaseStatuses(r, r.Assets, nil, cards)[a]; len(got) != singleItem || got[firstIndex].id != h.TaskID {
+	if got := releaseStatuses(r, r.Assets, nil, cards, nil)[a]; len(got) != singleItem || got[firstIndex].id != h.TaskID {
 		t.Fatal(got)
 	}
 }
@@ -136,7 +340,7 @@ func TestAssetHistoryAndRecoveryActions(t *testing.T) {
 	v.post = func(f func()) { f() }
 	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Assets: []github.Asset{{ID: sampleID2, Name: testWinX64Zip, Size: sampleBytes2}}}
 	card := library.Card{Entry: store.Entry{Repo: testOR, History: []store.History{{TaskID: testA, ReleaseID: sampleID8, AssetID: sampleID2, Size: sampleBytes2, Path: path}}}}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	v.cards.Set([]library.Card{card})
 	tt.Frame()
 	if !tt.HasText(v.tr(keyAssetDownloaded)()) || !tt.HasText(v.tr(keyOpenDir)()) {
@@ -148,6 +352,7 @@ func TestAssetHistoryAndRecoveryActions(t *testing.T) {
 	v.page.Set(pageDownloads)
 	tt.Frame()
 	v.page.Set(pageRelease)
+	v.projects.exactOpen.Set(true)
 	tt.Frame()
 	if !tt.HasText(v.tr(keyAssetMissing)()) {
 		t.Fatal(tt.Texts())
@@ -159,7 +364,7 @@ func TestAssetHistoryAndRecoveryActions(t *testing.T) {
 	v.restartDownload = func(id string) { restart = id }
 	tt.Frame()
 	click(t, tt, v.tr(keyResume)())
-	if resume != testB || v.page.Peek() != pageDownloads {
+	if resume != testB || v.page.Peek() != pageRelease {
 		t.Fatal(resume)
 	}
 	task.State = downloader.StateResolving
@@ -176,7 +381,7 @@ func TestAssetHistoryAndRecoveryActions(t *testing.T) {
 	v.tasks.Set([]downloader.Task{task})
 	tt.Frame()
 	click(t, tt, v.tr(keyRestartDownload)())
-	if restart != testB {
+	if restart != testB || v.page.Peek() != pageRelease {
 		t.Fatal(restart)
 	}
 }
@@ -197,7 +402,7 @@ func TestAssetReloadRechecksFilesWithoutPollingOnProgress(t *testing.T) {
 	}}
 	done := downloader.Task{ID: testA, State: downloader.StateCompleted, Path: path, Resource: downloader.Resource{AssetID: sampleID2, Size: sampleBytes2}}
 	active := downloader.Task{ID: testB, State: downloader.StateDownloading, Resource: downloader.Resource{AssetID: sampleID3, Size: sampleBytes100}}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	v.tasks.Set([]downloader.Task{done, active})
 	tt.Frame()
 	if !tt.HasText(v.tr(keyAssetDownloaded)()) {
@@ -213,7 +418,7 @@ func TestAssetReloadRechecksFilesWithoutPollingOnProgress(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	if !tt.HasText(v.tr(keyAssetMissing)()) || !tt.HasText(v.tr(keyDownload)()) {
 		t.Fatal(tt.Texts())
@@ -221,7 +426,7 @@ func TestAssetReloadRechecksFilesWithoutPollingOnProgress(t *testing.T) {
 	if err := os.WriteFile(path, []byte(sampleOk), privateFileMode); err != nil {
 		t.Fatal(err)
 	}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	if !tt.HasText(v.tr(keyAssetDownloaded)()) {
 		t.Fatal(tt.Texts())
@@ -243,7 +448,7 @@ func TestAssetRedownloadUsesValidCopy(t *testing.T) {
 	if err := os.WriteFile(recent.Path, []byte(sampleOk), privateFileMode); err != nil {
 		t.Fatal(err)
 	}
-	v.release.Set(r)
+	v.showTestRelease(r)
 	v.tasks.Set([]downloader.Task{old, recent})
 	tt.Frame()
 	if !tt.HasText(v.tr(keyOpenDir)()) || tt.HasText(v.tr(keyAssetMissing)()) {
@@ -253,7 +458,7 @@ func TestAssetRedownloadUsesValidCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tasks := range [][]downloader.Task{{old, recent}, {recent, old}} {
-		got := releaseStatuses(r, r.Assets, tasks, nil)[a].best(nil)
+		got := releaseStatuses(r, r.Assets, tasks, nil, nil)[a].best(nil)
 		if got.path != recent.Path {
 			t.Fatal(got)
 		}
@@ -262,7 +467,7 @@ func TestAssetRedownloadUsesValidCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.tasks.Set([]downloader.Task{recent, old})
-	v.release.Set(r)
+	v.showTestRelease(r)
 	tt.Frame()
 	if !tt.HasText(v.tr(keyOpenDir)()) || tt.HasText(v.tr(keyAssetMissing)()) {
 		t.Fatal(tt.Texts())
@@ -282,10 +487,11 @@ func TestReleaseControlScreens(t *testing.T) {
 		for i, name := range []string{filePulseNativePreview1062WindowsX64, filePulseNativeSDK1062WindowsX64} {
 			r.Assets = append(r.Assets, github.Asset{ID: int64(i + indexStep), Name: name, Size: int64(testDIP12900000 + i*testDIP4300000), Digest: sampleSha256 + strings.Repeat(fmt.Sprint(i), testDIP64)}, github.Asset{ID: int64(i + testDIP3), Name: name + extSha256, Size: sampleBytes96})
 		}
-		v.release.Set(r)
+		v.showTestRelease(r)
 		tt.Frame()
-		click(t, tt, v.tr(keyReleaseWindows)())
-		click(t, tt, v.tr(keyReleaseAmd64)())
+		if tt.HasExactText(v.tr(keyReleasePlatform)()) || tt.HasExactText(v.tr(keyReleaseArch)()) {
+			t.Fatal(tt.Texts())
+		}
 		for _, scale := range []int{testDIP100, testDIP125, testDIP150} {
 			tt.SetScale(float32(scale) / testDIP100)
 			tt.Frame()
@@ -304,6 +510,7 @@ func TestSelectionScreens(t *testing.T) {
 		tt, v := shellWithTheme(t, dark)
 		tt.SetReduceMotion(true)
 		populateSamples(v)
+		v.projects.exactOpen.Set(true)
 		tt.Frame()
 		click(t, tt, v.tr(keyReleasePlatform)())
 		click(t, tt, v.tr(keyReleaseArch)())

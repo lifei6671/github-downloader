@@ -71,6 +71,12 @@ func TestMarketReleaseSharedWithSearchAndLibrary(t *testing.T) {
 	api := a.GitHub.HTTP.(*marketTransport)
 	before := api.calls
 	repo := p.Repository
+	row := github.SearchResult{Owner: repo.Owner, Repo: repo.Name, ID: repo.NumericID()}
+	facts, err := a.ProjectReleases(ctx, a.Account.Snapshot(), []github.SearchResult{row}, true)
+	mustCatalog(t, err)
+	if facts[row.ID] != github.ReleaseWithAssets || api.calls != before {
+		t.Fatal(facts, before, api.calls)
+	}
 	selection, err := a.SelectRepository(ctx, repo.Owner, repo.Name, repo.NumericID())
 	mustCatalog(t, err)
 	detail, err := selection.Release(ctx, emptyString, false)
@@ -147,10 +153,9 @@ func TestMarketReleaseSharing(t *testing.T) {
 	}
 }
 
-func searchMissingStable(t *testing.T, a *App, p catalog.Package, list string) *SearchSelection {
+func marketListAPI(t *testing.T, list string) fakeAPI {
 	t.Helper()
-	ctx, repo := t.Context(), p.Repository
-	a.GitHub.HTTP = fakeAPI(func(req *http.Request) (*http.Response, error) {
+	return func(req *http.Request) (*http.Response, error) {
 		switch {
 		case strings.HasSuffix(req.URL.Path, catalogTestRepo):
 			return (&marketTransport{}).Do(req)
@@ -162,7 +167,13 @@ func searchMissingStable(t *testing.T, a *App, p catalog.Package, list string) *
 			t.Fatal(req.URL)
 			return nil, github.ErrSubscriptionPage
 		}
-	})
+	}
+}
+
+func searchMissingStable(t *testing.T, a *App, p catalog.Package, list string) *SearchSelection {
+	t.Helper()
+	ctx, repo := t.Context(), p.Repository
+	a.GitHub.HTTP = marketListAPI(t, list)
 	s, err := a.SelectRepository(ctx, repo.Owner, repo.Name, repo.NumericID())
 	mustCatalog(t, err)
 	var status *network.StatusError
@@ -194,6 +205,15 @@ func TestSearchMissingStableRevokesSnapshotOnlyPlan(t *testing.T) {
 }
 
 func TestSearchEmptyListRevokesMarketPlans(t *testing.T) {
+	checkEmptyListRevokesMarketPlans(t, false)
+}
+
+func TestRepositoryMenuEmptyListRevokesMarketPlans(t *testing.T) {
+	checkEmptyListRevokesMarketPlans(t, true)
+}
+
+func checkEmptyListRevokesMarketPlans(t *testing.T, libraryMenu bool) {
+	t.Helper()
 	ctx := t.Context()
 	a, p, choice := openMarketCase(t, marketReader(t))
 	plan, err := a.PreviewMarketDownload(ctx, choice)
@@ -206,11 +226,16 @@ func TestSearchEmptyListRevokesMarketPlans(t *testing.T) {
 	old.FetchedAt = time.Now().Add(-time.Minute)
 	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, old, emptyString, true))
 	mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, old, old.Tag, false))
-	s := searchMissingStable(t, a, p, previewTestEmpty)
-	if _, ok := a.GitHub.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, id, emptyString, true); !ok {
-		t.Fatal(old)
+	if libraryMenu {
+		a.GitHub.HTTP = marketListAPI(t, previewTestEmpty)
+		_, err = a.MenuReleases(ctx, repo.Owner, repo.Name, id, sampleCount1, github.ReleasesPageSize)
+	} else {
+		s := searchMissingStable(t, a, p, previewTestEmpty)
+		if _, ok := a.GitHub.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, id, emptyString, true); !ok {
+			t.Fatal(old)
+		}
+		_, err = s.Menu(ctx, sampleCount1, github.ReleasesPageSize)
 	}
-	_, err = s.Menu(ctx, sampleCount1, github.ReleasesPageSize)
 	mustCatalog(t, err)
 	reopened := &github.Client{Store: a.Store, HTTP: a.GitHub.HTTP}
 	hit, err := reopened.SelectRepository(ctx, repo.Owner, repo.Name, id)

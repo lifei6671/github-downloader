@@ -15,6 +15,7 @@ import (
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/store"
 )
 
 const (
@@ -51,6 +52,75 @@ const (
 	fixtureLinkStart            = "<"
 	fixtureLastResults          = `{"total_count":3,"incomplete_results":false,"items":[{"id":44,"owner":{"login":"Third"},"name":"tool","full_name":"Third/tool","private":false}]}`
 )
+
+const exactResultPreview = "project-exact-"
+
+func TestExactProjectResult(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		t.Run(lang, func(t *testing.T) {
+			tt, v := shellWithTheme(t, lang == languageEnglish)
+			tt.SetReduceMotion(true)
+			v.language.Set(lang)
+			if lang == languageEnglish {
+				tt.Resize(testDIP820, testDIP600)
+			}
+			q, err := github.Parse(projectExamplePowerToys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := github.Release{Owner: q.Owner, Repo: q.Repo, Tag: testV2, PublishedAt: time.Now(), Provider: sourceOfficialAPI, Body: testFixes2,
+				Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes100}}}
+			var queries int
+			v.query = func(input string) {
+				queries++
+				v.acceptQuery(v.input.Peek(), input, r)
+			}
+			v.queryRelease(projectExamplePowerToys)
+			tt.Frame()
+			tt.Frame()
+			if !tt.HasExactText(v.tr(keyProjectHeading)()) || !tt.HasExactText(v.tr(keyProjectSingle)()) ||
+				!tt.HasExactText(v.tr(keyProjectView)()) || tt.HasText(testWinX64Zip) || tt.HasText(v.tr(keyReleaseVersions)()) {
+				t.Fatal(tt.Texts())
+			}
+			menuPreview(t, tt, exactResultPreview+lang)
+			var opened string
+			v.openPolicy = func(url string) { opened = url }
+			click(t, tt, projectExamplePowerToys)
+			if opened != githubBaseURL+projectExamplePowerToys || v.projects.exactOpen.Peek() {
+				t.Fatal(opened, tt.Texts())
+			}
+			click(t, tt, v.tr(keyProjectView)())
+			if queries != singleItem || !tt.HasExactText(testWinX64Zip) || !tt.HasExactText(v.tr(keyReleaseNotes)()) || v.page.Peek() != pageRelease {
+				t.Fatal(queries, tt.Texts())
+			}
+			menuPreview(t, tt, exactResultPreview+keyReleaseAssets+hyphen+lang)
+			r.Tag = testOlderRelease
+			r.Assets = []github.Asset{{ID: sampleID2, Name: testLinuxX64Zip, Size: sampleBytes100}}
+			tagURL := releaseURL(r)
+			v.acceptQuery(v.input.Peek(), tagURL, r)
+			tt.Frame()
+			if !v.projects.exactOpen.Peek() || v.input.Peek() != tagURL || !tt.HasExactText(testLinuxX64Zip) || tt.HasExactText(testWinX64Zip) {
+				t.Fatal(v.input.Peek(), tt.Texts())
+			}
+			tt.KeyPress(noModifiers, ui.KeyEscape)
+			tt.Frame()
+			if v.projects.exactOpen.Peek() || !tt.HasExactText(v.tr(keyProjectView)()) || !tt.HasText(testOlderRelease) || tt.HasText(testLinuxX64Zip) {
+				t.Fatal(tt.Texts())
+			}
+			v.input.Set(projectExamplePowerToys)
+			tt.Frame()
+			if tt.HasExactText(v.tr(keyProjectView)()) {
+				t.Fatal(tt.Texts())
+			}
+			v.input.Set(tagURL)
+			tt.Frame()
+			click(t, tt, v.tr(keyProjectView)())
+			if queries != singleItem || !tt.HasExactText(testLinuxX64Zip) {
+				t.Fatal(queries, tt.Texts())
+			}
+		})
+	}
+}
 
 func TestProjectSearchResultHeader(t *testing.T) {
 	for _, lang := range []string{languageChinese, languageEnglish} {
@@ -245,7 +315,17 @@ func TestProjectSearchPageRetryAndStaleSelection(t *testing.T) {
 	}
 }
 
+// Search-only fixtures isolate repository queries from the additional
+// release checks enabled by default. Filter tests cover the normal startup.
 func projectFixture(t *testing.T, lang string) (*ui.Tester, *desktopShell) {
+	t.Helper()
+	tt, v := projectDefaultFixture(t, lang)
+	v.projects.filter.tab.Set(keyLibraryAll)
+	tt.Frame()
+	return tt, v
+}
+
+func projectDefaultFixture(t *testing.T, lang string) (*ui.Tester, *desktopShell) {
 	t.Helper()
 	tt, v := shellWithTheme(t, lang == languageEnglish)
 	v.language.Set(lang)
@@ -351,6 +431,125 @@ func TestProjectSearchFlow(t *testing.T) {
 				t.Fatal(calls, before, tt.Texts())
 			}
 		})
+	}
+}
+
+func TestProjectInspectorSave(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		t.Run(lang, func(t *testing.T) {
+			tt, v := projectFixture(t, lang)
+			if lang == languageEnglish {
+				tt.Resize(testDIP820, testDIP600)
+			}
+			var parentCalls int
+			v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+				switch req.URL.Path {
+				case fixtureSearchEndpoint:
+					return projectResponse(http.StatusOK, fixtureProjectResults), nil
+				case fixtureProjectParent:
+					parentCalls++
+					return projectResponse(http.StatusOK, fixtureProjectIdentity), nil
+				case fixtureProjectLatest:
+					return projectResponse(http.StatusOK, fixtureProjectStable), nil
+				default:
+					t.Fatal(req.URL)
+					return nil, github.ErrSearchResponse
+				}
+			})
+			v.queryRelease(testTool)
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.ClickAt(v.projects.list.buttons[sampleID42].LayoutBounds().Center())
+			tt.Advance(time.Second)
+			tt.Frame()
+			link, linked := tt.Find(v.tr(keyReleaseGithub)())
+			save, ok := tt.Find(v.tr(keyMarketSave)())
+			refresh, found := tt.Find(v.tr(keyRefreshPage)())
+			if !linked || !ok || !found || link.X+link.W > save.X || save.X+save.W > refresh.X ||
+				link.Y != save.Y || save.Y != refresh.Y || link.H != save.H || refresh.H != save.H || save.W <= refresh.W {
+				t.Fatal(link, save, refresh, tt.Texts())
+			}
+			before := parentCalls
+			menuPreview(t, tt, keyMarketSave+hyphen+lang)
+			click(t, tt, v.tr(keyMarketSave)())
+			tt.Frame()
+			rows, err := v.app.Store.Library(t.Context())
+			if err != nil || len(rows) != singleItem || rows[firstIndex].RepositoryID != sampleID42 || rows[firstIndex].Repo != fixtureProjectPath ||
+				len(rows[firstIndex].History) != emptyCount || len(v.tasks.Peek()) != emptyCount || parentCalls != before+singleItem {
+				t.Fatal(err, rows, parentCalls, tt.Texts())
+			}
+			saved, ok := tt.AccessNamed(v.tr(keyStarsExisting)())
+			if !ok || !saved.Disabled || saved.Bounds != save || v.projects.detail.Peek() == nil || !tt.HasExactText(fixtureProjectFile) || v.input.Peek() != testTool {
+				t.Fatal(saved, save, tt.Texts())
+			}
+			tt.ClickAt(save.Center())
+			tt.Frame()
+			if parentCalls != before+singleItem {
+				t.Fatal(parentCalls)
+			}
+			menuPreview(t, tt, keyStarsExisting+hyphen+lang)
+		})
+	}
+}
+
+func TestExactInspectorSaveVerifiesProvisionalHistory(t *testing.T) {
+	tt, v := projectFixture(t, languageChinese)
+	ctx := t.Context()
+	history := store.History{TaskID: testA, CompletedAt: time.Now(), Path: fixtureProjectFile, Tag: testV2}
+	if err := v.app.Store.RecordDownload(ctx, fixtureProjectPath, unsetID, history); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := v.app.Library.Cards(ctx, v.app.Preferences().Library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.cards.Set(cards)
+	v.showTestRelease(github.Release{Owner: testOrg, Repo: testTool, Tag: testV2})
+	tt.Frame()
+	var parents int
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case strings.EqualFold(req.URL.Path, fixtureProjectParent):
+			parents++
+			return projectResponse(http.StatusOK, fixtureProjectIdentity), nil
+		case strings.EqualFold(req.URL.Path, fixtureProjectLatest):
+			return projectResponse(http.StatusOK, fixtureProjectStable), nil
+		}
+		return nil, github.ErrSearchResponse
+	})
+	click(t, tt, v.tr(keyMarketSave)())
+	tt.Advance(time.Second)
+	tt.Frame()
+	rows, err := v.app.Store.Library(ctx)
+	if err != nil || parents != singleItem || len(rows) != wantCount2 || !tt.HasExactText(v.tr(keyStarsExisting)()) {
+		t.Fatal(err, parents, rows, tt.Texts())
+	}
+	if rows[firstIndex].RepositoryID != unsetID || len(rows[firstIndex].History) != singleItem ||
+		rows[secondIndex].RepositoryID != sampleID42 || len(rows[secondIndex].History) != emptyCount {
+		t.Fatal(rows)
+	}
+}
+
+func TestExactInspectorSaveChecksIdentity(t *testing.T) {
+	tt, v := projectFixture(t, languageChinese)
+	v.showTestRelease(github.Release{Owner: testO, Repo: testR, Tag: testV2, RepositoryID: sampleID42})
+	tt.Frame()
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != pathReposOR {
+			t.Fatal(req.URL)
+		}
+		return projectResponse(http.StatusOK, jsonAddAppAndReadReleaseAfterRestartId101Full), nil
+	})
+	click(t, tt, v.tr(keyMarketSave)())
+	tt.Advance(time.Second)
+	rows, err := v.app.Store.Library(t.Context())
+	if err != nil || len(rows) != emptyCount || !tt.HasText(v.tr(keyProjectChanged)()) || !v.projects.exactOpen.Peek() {
+		t.Fatal(err, rows, tt.Texts())
+	}
+	v.cards.Set([]library.Card{{ID: sampleID1, Repo: testOR, RepositoryID: sampleID42}})
+	tt.Frame()
+	if tt.HasExactText(v.tr(keyMarketSave)()) || !tt.HasExactText(v.tr(keyStarsExisting)()) {
+		t.Fatal(tt.Texts())
 	}
 }
 
@@ -755,7 +954,7 @@ func TestProjectVersionButtonProgress(t *testing.T) {
 				t.Fatal(ready, exact, tt.Texts())
 			}
 			menuPreview(t, tt, fixtureExactReady+lang)
-			v.query = func() {
+			v.query = func(string) {
 				if !v.beginQuery() {
 					t.Fatal(msgQueryUnexpectedlyBlocked)
 				}

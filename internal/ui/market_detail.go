@@ -20,8 +20,9 @@ var marketPanel = s.Of(panelStyle, s.Radius(dip13), s.Padding(dip20), s.Gap(dip1
 var marketSmall = s.Of(controlStyle, hairline, s.FontSize(fontSize12), s.Padding(dip0, dip10), s.Radius(dip7), s.Height(dip30))
 
 const (
-	marketTabsMediumWidth = 720
-	marketTabsFullWidth   = 760
+	marketTabsCompactWidth = 750
+	marketTabsMediumWidth  = 810
+	marketTabsFullWidth    = 860
 )
 
 func marketReleaseRevoked(err error) bool {
@@ -126,7 +127,9 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 						})
 						actions := s.Of(s.Width(dip36), s.Height(dip36), s.Radius(dip9), s.Padding(dip9), hairline, s.Background(panelColor))
 						ui.Row().Style(s.Align(s.Center), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
-							v.ioAction(keyDownload, v.tr(keyMarketDownload), func() { download(nil) }).Style(primaryStyle, s.Height(dip36)).Disabled(func() bool { return d.busy.Get() || blocked() })
+							v.inlineDownload(func() progressSample { return v.marketTransfer(i, current.Get(), nil) }, inlineCard, nil, func() {
+								v.ioAction(keyDownload, v.tr(keyMarketDownload), func() { download(nil) }).Style(primaryStyle, s.Height(dip36)).Disabled(func() bool { return d.busy.Get() || blocked() })
+							})
 							ui.DynamicOn(owned, func(card *library.Card) { d.marketBookmark(i, card, actions) })
 							iconButton(iconExternalLink, v.tr(keyMarketRepo), func() { v.openPolicy(githubBaseURL + repo) }).Style(actions, s.TextColor(s.Palette.TextMuted))
 						})
@@ -274,6 +277,7 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download func([]marketFile)) {
 	v := d.v
 	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
+	canSelect := multipleMarketFiles(r.files)
 	recognized := slices.DeleteFunc(slices.Clone(r.files), func(a marketFile) bool { return !a.recognized() })
 	initial := keyMarketMatches
 	if len(recognized) == emptyCount {
@@ -281,11 +285,24 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download f
 	}
 	scope := ui.NewSignal(initial)
 	selected := ui.NewSet[int64]()
-	rows := ui.NewMemoFunc(func() []marketFile {
-		source := recognized
+	scopedFiles := func() []marketFile {
 		if scope.Get() == keyMarketAllFiles {
-			source = r.files
+			return r.files
 		}
+		return recognized
+	}
+	targets := ui.NewMemoFunc(func() platformTargets {
+		options := make(platformTargets)
+		for _, file := range scopedFiles() {
+			if file.auxiliary {
+				continue
+			}
+			options.add(marketSystemKey(file.platform), marketArchKey(file.arch))
+		}
+		return options
+	}, nil)
+	rows := ui.NewMemoFunc(func() []marketFile {
+		source := scopedFiles()
 		osKey, archKey := system.Get(), arch.Get()
 		out := make([]marketFile, emptyCount, len(source))
 		for _, a := range source {
@@ -306,12 +323,25 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download f
 		return files
 	}
 	batch := func() { download(picked()) }
-	bar := horizontalScroll(ui.Row()).Style(s.Width(s.Fill), s.Gap(dip10), s.Shrink(dip0))
+	showScope := len(recognized) > emptyCount && len(recognized) < len(r.files)
+	bar := ui.Row().Hidden(func() bool {
+		options := targets.Get()
+		// The all-systems entry holds the union of available architectures.
+		return !showScope && len(options)-singleItem <= singleItem && len(options[keyReleasePlatform]) <= singleItem
+	}).Style(s.Width(s.Fill), s.Shrink(dip0), s.Wrap(true))
+	width := bar.Size()
+	bar.Style(s.Dynamic(func() s.Attr {
+		if width.Get().Width < marketTabsCompactWidth {
+			return s.Gap(dip4)
+		}
+		return s.Gap(dip10)
+	}))
 	bar.Children(func() {
 		size := compactTabs
-		width := bar.Size()
 		size.inset = func() float32 {
 			switch w := width.Get().Width; {
+			case w < marketTabsCompactWidth:
+				return dip3
 			case w < marketTabsMediumWidth:
 				return dip4
 			case w < marketTabsFullWidth:
@@ -327,8 +357,10 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download f
 			}
 			return fmt.Sprintf(v.tr(key)(), len(r.files))
 		}
-		v.filterTabs(scope, scopeSize, keyMarketMatches, keyMarketAllFiles)
-		v.platformTabs(system, arch, size)
+		if showScope {
+			v.filterTabs(scope, scopeSize, keyMarketMatches, keyMarketAllFiles)
+		}
+		v.platformTabs(system, arch, size, targets.Get)
 	})
 	ui.Show(func() bool { return len(rows.Get()) == emptyCount }, func() {
 		key := keyReleaseNoMatches
@@ -341,20 +373,27 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download f
 			checked := ui.NewSignal(selected.Has(a.ID))
 			ui.Watch(func() bool { return selected.Has(a.ID) }, func(on, _ bool) { checked.Set(on) })
 			ui.Row().Style(rowStyle, listRowStyle, s.Height(dip60), s.Padding(dip0, dip12), s.When(checked.Get, s.Background(insetColor))).Children(func() {
-				ui.Checkbox(checked, emptyString).Label(a.Name).Style(rowStyle, flexible, s.Padding(dip0)).OnChange(func() { selected.Set(a.ID, checked.Peek()) }).Children(func() {
+				content := func() {
 					ui.Icon(icons.Must(iconFileText)).Style(s.Width(dip18), s.Height(dip18), s.TextColor(accentText))
 					ui.Column().Style(flexible, s.Gap(dip3)).Children(func() {
-						if title := a.label(); title != emptyString {
+						if title := a.label(v.language.Get()); title != emptyString {
 							ui.Text(title).Style(labelStyle, s.SingleLine(true)).TooltipTruncated()
 						}
 						ui.Text(a.Name).Style(captionStyle, s.SingleLine(true), s.Font(monospaceFont)).TooltipTruncated()
 					})
-				})
+				}
+				if canSelect {
+					ui.Checkbox(checked, emptyString).Label(a.Name).Style(rowStyle, flexible, s.Padding(dip0)).OnChange(func() { selected.Set(a.ID, checked.Peek()) }).Children(content)
+				} else {
+					ui.Row().Style(rowStyle, flexible).Children(content)
+				}
 				if a.recommended {
 					ui.Text(v.tr(keyMarketRuleMatch)).Style(badgeStyle(accentText, insetColor))
 				}
 				ui.Text(size(a.Size)).Style(versionStyle, s.FontSize(fontSize12))
-				v.ioAction(keyDownload, v.tr(keyDownload), func() { download([]marketFile{a}) }).Style(marketSmall, assetActionStyle, s.When(func() bool { return a.recommended && r.plan != nil && r.plan.Choice.History == unsetID }, primaryStyle, assetActionStyle)).Disabled(d.busy)
+				v.inlineDownload(func() progressSample { return v.marketTransfer(i, r, []marketFile{a}) }, inlineAsset, nil, func() {
+					v.ioAction(keyDownload, v.tr(keyDownload), func() { download([]marketFile{a}) }).Style(marketSmall, assetActionStyle, s.When(func() bool { return a.recommended && r.plan != nil && r.plan.Choice.History == unsetID }, primaryStyle, assetActionStyle)).Disabled(d.busy)
+				})
 			})
 		}).EstimatedRowHeight(dip60).RowStyle(s.Of(s.Padding(dip0), s.Background(s.Transparent), s.TextColor(s.Palette.Text))).Style(s.Width(s.Fill), hairline, s.Radius(dip8), s.Padding(dip0), s.Dynamic(func() s.Attr { return s.Height(min(dip360, float32(len(rows.Get()))*dip60+dip4)) }))
 		verticalScroll(list.Element)
@@ -369,7 +408,15 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download f
 				return fmt.Sprintf(v.tr(keyMarketSelected)(), selected.Len(), size(total))
 			}).Style(labelStyle, flexible, s.SingleLine(true)).TooltipTruncated()
 			ui.Button(v.tr(catPickNone)).Style(marketSmall).OnClick(func() { selected.Clear() })
-			ui.Button(func() string { return fmt.Sprintf(v.tr(keyMarketBulk)(), selected.Len()) }).Style(primaryStyle).Disabled(d.busy).OnClick(batch)
+			v.inlineDownload(func() progressSample {
+				files := picked()
+				if len(files) == emptyCount {
+					return progressSample{}
+				}
+				return v.marketTransfer(i, r, files)
+			}, inlineCard, nil, func() {
+				ui.Button(func() string { return fmt.Sprintf(v.tr(keyMarketBulk)(), selected.Len()) }).Style(primaryStyle).Disabled(d.busy).OnClick(batch)
+			})
 		})
 	})
 	open := ui.NewSignal(false)

@@ -393,11 +393,9 @@ func TestMarketCards(t *testing.T) {
 		if len(c.Display[firstIndex].Profiles) > emptyCount {
 			file := c.Display[firstIndex].Profiles[firstIndex].Assets[firstIndex]
 			if !dark {
-				click(t, tt, file.Name)
-				if !tt.HasExactText(fmt.Sprintf(v.tr(keyMarketBulk)(), singleItem)) {
+				if !tt.HasExactText(file.Name) || tt.HasExactText(fmt.Sprintf(v.tr(keyMarketBulk)(), singleItem)) {
 					t.Fatal(tt.Texts())
 				}
-				click(t, tt, v.tr(catPickNone)())
 			}
 		}
 		click(t, tt, v.tr(keyMarketBack)())
@@ -464,6 +462,8 @@ const (
 	testTargetChecksum  = "app-ios-arm64.ipa.sha256"
 	testTargetPortable  = "ShareX-portable-x64.zip"
 	testTargetARM64     = "ARM64"
+	marketX64           = "x64"
+	marketX86           = "x86"
 	testTargetLoong     = "loong64"
 	testRustDeskDeb     = "rustdesk-1.5.5-aarch64.deb"
 	testRustDeskRPM     = "rustdesk-1.5.5-0.x86_64-suse.rpm"
@@ -580,7 +580,7 @@ func TestMarketAttachmentTargets(t *testing.T) {
 	}
 	titles := []string{catalogMac + singleSpace + marketX64, catalogMac + singleSpace + testTargetARM64, catalogFreeBSD + singleSpace + marketX86}
 	for n, title := range titles {
-		if !r.files[n].matched || r.files[n].label() != title {
+		if !r.files[n].matched || r.files[n].label(languageEnglish) != title {
 			t.Fatal(r.files[n], title)
 		}
 	}
@@ -588,8 +588,8 @@ func TestMarketAttachmentTargets(t *testing.T) {
 		if marketTabMatch(f.platform, f.arch, keyReleaseDarwin, keyReleaseArm64) != (f.Name == testYQMacARM) {
 			t.Fatal(f)
 		}
-		if f.Name == testYQLoong && f.label() != catalogLinux+singleSpace+testTargetLoong {
-			t.Fatal(f.label())
+		if f.Name == testYQLoong && f.label(languageEnglish) != catalogLinux+singleSpace+testTargetLoong {
+			t.Fatal(f.label(languageEnglish))
 		}
 	}
 }
@@ -606,7 +606,7 @@ func TestMarketTargetProfileFallback(t *testing.T) {
 	} {
 		item.Display.Profiles = []catalog.Result{{ID: profile.ID, Status: catalog.Matched, Count: singleItem, Assets: []catalog.Sample{{ID: fmt.Sprint(sampleID1), Name: name}}}}
 		r := snapshotRelease(&item)
-		if got := r.files[firstIndex].label(); got != title {
+		if got := r.files[firstIndex].label(languageEnglish); got != title {
 			t.Fatal(name, got, title)
 		}
 		if title == emptyString && !slices.Equal(marketPlatforms(r.files), []string{emDash}) {
@@ -677,24 +677,23 @@ func TestMarketDetailTabs(t *testing.T) {
 	if !tt.Checked(fmt.Sprintf(v.tr(keyMarketMatches)(), sampleCount2)) {
 		t.Fatal(tt.Texts())
 	}
+	click(t, tt, v.tr(keyReleaseAmd64)())
 	click(t, tt, v.tr(keyReleaseLinux)())
 	if !tt.HasExactText(testLinuxArm64) || tt.HasExactText(win) || !tt.HasExactText(catalogLinux+singleSpace+testTargetARM64) {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, v.tr(keyReleaseAmd64)())
-	if !tt.HasExactText(v.tr(keyReleaseNoMatches)()) {
+	click(t, tt, testLinuxArm64)
+	if !tt.HasExactText(fmt.Sprintf(v.tr(keyMarketBulk)(), singleItem)) {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, v.tr(keyReleaseArm64)())
-	if !tt.HasExactText(testLinuxArm64) || tt.HasExactText(win) {
-		t.Fatal(tt.Texts())
-	}
+	click(t, tt, v.tr(catPickNone)())
 	menuPreview(t, tt, catalogDetail+hyphen+testLinuxArm64)
 	click(t, tt, fmt.Sprintf(v.tr(keyMarketAllFiles)(), sampleCount3))
 	if !tt.HasExactText(testLinuxArm64) || tt.HasExactText(testRustDeskUpdate) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, v.tr(keyReleasePlatform)())
+	click(t, tt, v.tr(keyReleaseArm64)())
 	if tt.HasExactText(win) || !tt.HasExactText(testLinuxArm64) {
 		t.Fatal(tt.Texts())
 	}
@@ -732,6 +731,17 @@ func TestMarketDetailTabs(t *testing.T) {
 		file.ID = int64(n + singleItem)
 		release.files[n] = file
 	}
+	for n, target := range []marketFile{
+		{platform: catalog.Windows, arch: catalog.X64}, {platform: catalog.Mac, arch: catalog.ARM64},
+		{platform: catalog.Linux, arch: catalog.X86}, {platform: catalog.Android, arch: testARMv7Arch},
+		{platform: catalog.IOS, arch: catalog.ARM64}, {platform: catalog.OtherOS, arch: catalog.OtherArch},
+	} {
+		release.files[n].platform, release.files[n].arch = target.platform, target.arch
+		if target.arch == catalog.OtherArch {
+			release.files[n].Name = testWasm
+		}
+	}
+	release.files[len(release.files)-lastIndexOffset] = newMarketFile(github.Asset{ID: int64(catalogCopies), Name: testRustDeskUpdate}, release.tag, testR)
 	v.market.rememberRelease(&item, release)
 	v.language.Set(languageEnglish)
 	tt.Resize(testDIP820, testDIP600)
@@ -739,15 +749,15 @@ func TestMarketDetailTabs(t *testing.T) {
 	click(t, tt, item.Package.Name)
 	click(t, tt, fmt.Sprintf(v.tr(keyMarketAllFiles)(), catalogCopies))
 	menuPreview(t, tt, catalogDetail+hyphen+catalogSmall)
-	arm, ok := tt.Find(v.tr(keyReleaseArm64)())
+	arm, ok := tt.Find(v.tr(keyReleaseArmv7)())
 	if !ok {
-		t.Fatal(keyReleaseArm64)
+		t.Fatal(keyReleaseArmv7)
 	}
 	tt.ClickAt(ui.Point{X: arm.X + arm.W + testDIP12, Y: arm.Center().Y})
 	tt.Frame()
 	tt.Resize(testDIP1500, testDIP900)
 	tt.Frame()
-	if !tt.HasExactText(v.tr(keyReleaseNoMatches)()) {
+	if !tt.HasExactText(testWasm) || tt.HasExactText(win) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, v.tr(keyReleaseAmd64)())
@@ -782,7 +792,7 @@ func TestMarketRecommendationChecksActualTarget(t *testing.T) {
 		r.identify(profile, result, deviceProfile(item), []int64{sampleID1}, map[int64]int{sampleID1: firstIndex})
 		q := marketDownload{selected: ui.NewSet[int64](), filter: newMarketFilters()}
 		q.prepare(r, false)
-		if !r.files[firstIndex].matched || r.files[firstIndex].recommended != tc.want || q.selected.Has(sampleID1) != tc.want {
+		if !r.files[firstIndex].matched || r.files[firstIndex].recommended != tc.want || q.selected.Len() != emptyCount {
 			t.Fatal(tc, r.files, q.selected.Keys())
 		}
 	}
@@ -848,6 +858,16 @@ func TestMarketQuickRefreshFileIdentity(t *testing.T) {
 	}
 }
 
+func showQuickFixture(q *marketDownload, r *marketRelease) {
+	r.plan = &app.CatalogPlan{Tag: r.tag, RepoID: q.item.Package.Repository.NumericID(), Owner: q.item.Package.Repository.Owner, Repo: q.item.Package.Repository.Name}
+	for _, f := range r.files {
+		r.plan.Files = append(r.plan.Files, app.CatalogFile{Asset: f.Asset})
+	}
+	q.prepare(r, false)
+	q.assets, q.matches = r.quickAssets()
+	q.release.Set(r)
+}
+
 func TestMarketQuickTabs(t *testing.T) {
 	raw, err := os.ReadFile(catalogSample)
 	if err != nil {
@@ -876,7 +896,11 @@ func TestMarketQuickTabs(t *testing.T) {
 			tt.SetScale(testRatio1p5)
 			r.files = append(r.files,
 				marketFile{Asset: github.Asset{ID: sampleID3, Name: testDarwinArm64Zip}, platform: catalog.Mac, arch: catalog.Universal},
-				marketFile{Asset: github.Asset{ID: sampleID4, Name: testAppZip}, platform: catalog.Android, arch: catalog.X86})
+				newMarketFile(github.Asset{ID: sampleID4, Name: androidX86File}, r.tag, testR),
+				marketFile{Asset: github.Asset{ID: sampleID5, Name: mobileNetIPA}, platform: catalog.IOS},
+				newMarketFile(github.Asset{ID: sampleID6, Name: androidV7File}, r.tag, testR),
+				newMarketFile(github.Asset{ID: sampleID7, Name: androidX64File}, r.tag, testR),
+				newMarketFile(github.Asset{ID: sampleID8, Name: androidV8File}, r.tag, testR))
 		}
 		v.page.Set(pageMarket)
 		v.market.view.Set(&app.CatalogView{Source: c.Source, Items: []app.CatalogItem{item}})
@@ -884,30 +908,45 @@ func TestMarketQuickTabs(t *testing.T) {
 		v.market.startQuick(&item, r, nil)
 		q := v.market.quick.Peek()
 		q.dir.Set(testCDownloads)
-		q.prepare(r, false)
-		q.release.Set(r)
+		showQuickFixture(q, r)
 		tt.Frame()
 		tt.Frame()
 		device := func(s string) string { return fmt.Sprintf(v.tr(keyMarketDevice)(), s) }
-		system, arch := device(platformLabel(local.platform)), device(marketArch(local.arch))
-		if !tt.Checked(system) || !tt.Checked(arch) || !q.selected.Has(local.ID) || !tt.HasExactText(v.tr(keyMarketRecommended)()) {
+		system, arch := device(platformLabel(local.platform)), device(marketArch(v.language.Peek(), local.platform, local.arch))
+		if !tt.Checked(system) || tt.HasExactText(arch) || q.filter.arch.Peek() != catalog.AnyArch || q.selected.Len() != emptyCount || !tt.HasExactText(v.tr(keyReleaseRecommended)()) {
 			t.Fatal(tt.Texts())
 		}
 		menuPreview(t, tt, keyMarketDownload+hyphen+v.language.Peek())
 		click(t, tt, platformLabel(other.platform))
-		if q.selected.Len() != emptyCount || tt.HasExactText(v.tr(keyMarketRecommended)()) || !tt.HasExactText(v.tr(catNoFiles)()) {
+		if q.selected.Len() != emptyCount || tt.HasExactText(v.tr(keyReleaseRecommended)()) || !tt.HasExactText(other.Name) || q.filter.arch.Peek() != catalog.AnyArch {
 			t.Fatal(q.selected.Keys(), tt.Texts())
 		}
-		click(t, tt, marketArch(other.arch))
+		click(t, tt, v.tr(keyMultiSelect)())
 		click(t, tt, other.Name)
 		click(t, tt, v.tr(keyReleasePlatform)())
+		click(t, tt, marketArch(v.language.Peek(), other.platform, other.arch))
 		click(t, tt, v.tr(keyReleaseArch)())
 		if !q.selected.Has(other.ID) || !tt.HasExactText(fmt.Sprintf(v.tr(keyMarketAvailable)(), len(r.files))) {
 			t.Fatal(tt.Texts())
 		}
 		click(t, tt, system)
-		if q.selected.Len() != emptyCount || !tt.HasExactText(v.tr(keyMarketRecommended)()) {
+		if q.selected.Len() != emptyCount || !tt.HasExactText(v.tr(keyReleaseRecommended)()) {
 			t.Fatal(tt.Texts())
+		}
+		if dark {
+			click(t, tt, catalogAndroid)
+			if !tt.Checked(v.tr(keyReleaseArch)()) || !tt.HasExactText(androidX86File) || tt.HasExactText(mobileNetIPA) {
+				t.Fatal(tt.Texts())
+			}
+			click(t, tt, v.tr(keyAndroidArmv7)())
+			if !tt.HasExactText(androidV7File) || tt.HasExactText(androidX86File) || tt.HasExactText(androidV8File) {
+				t.Fatal(tt.Texts())
+			}
+			click(t, tt, v.tr(keyReleaseArch)())
+			click(t, tt, catalogIOS)
+			if !tt.HasExactText(mobileNetIPA) || tt.HasExactText(androidX86File) {
+				t.Fatal(tt.Texts())
+			}
 		}
 	}
 }
@@ -950,8 +989,10 @@ func TestMarketQuickResponsiveDialog(t *testing.T) {
 	tt.Frame()
 	q := v.market.startQuick(&item, r, nil)
 	q.dir.Set(testCDownloads)
-	q.prepare(r, false)
-	q.release.Set(r)
+	showQuickFixture(q, r)
+	tt.Frame()
+	click(t, tt, v.tr(keyReleasePlatform)())
+	click(t, tt, v.tr(keyReleaseArch)())
 	for _, window := range []ui.Size{
 		{Width: testDIP1180, Height: testDIP840},
 		{Width: testDIP820, Height: testDIP600},
@@ -979,7 +1020,7 @@ func TestMarketQuickResponsiveDialog(t *testing.T) {
 			window.Width == testDIP820 && last.Y <= first.Y || window.Width == testDIP1920 && last.Y != first.Y {
 			t.Fatal(window, first, last, dialog.Bounds)
 		}
-		if !q.selected.Has(sampleID1) {
+		if q.selected.Len() != emptyCount || !tt.HasExactText(v.tr(keyDownload)()) {
 			t.Fatal(q.selected.Keys())
 		}
 	}
@@ -987,32 +1028,42 @@ func TestMarketQuickResponsiveDialog(t *testing.T) {
 	click(t, tt, v.tr(keyReleaseArch)())
 	tt.Advance(testMilliseconds250 * time.Millisecond)
 	other := r.files[secondIndex]
-	row, ok := tt.AccessByRole(ui.RoleRadio, other.Name)
-	if !ok || row.Checked {
-		t.Fatal(row)
+	row, ok := tt.Find(other.Name)
+	if !ok {
+		t.Fatal(tt.Texts())
 	}
-	right := row.Bounds.X + row.Bounds.W
-	tt.MoveTo(ui.Point{X: right - dip2, Y: row.Bounds.Center().Y})
+	dialog, ok := tt.AccessByRole(ui.RoleDialog, emptyString)
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	right := dialog.Bounds.X + dialog.Bounds.W - dip20
+	tt.MoveTo(ui.Point{X: right - dip2, Y: row.Center().Y})
 	tt.Advance(testMilliseconds250 * time.Millisecond)
-	if label, found := tt.Find(size(other.Size)); !found || label.X+label.W > right-scrollTrack-dip8 {
-		t.Fatal(label, row.Bounds)
-	}
-	menuPreview(t, tt, keyMarketDownload+hyphen+keyMarketAllFiles)
-	click(t, tt, other.Name)
-	// The recommended asset is rendered both above and inside the list.
-	seen := emptyCount
+	seen, actions := emptyCount, emptyCount
 	for _, item := range tt.AccessAll() {
-		if item.Role == ui.RoleRadio && item.Name == r.files[firstIndex].Name {
+		if item.Name == r.files[firstIndex].Name {
 			seen++
-			if item.Checked {
-				t.Fatal(item)
+		}
+		if item.Role == ui.RoleButton && item.Name == v.tr(keyDownload)() {
+			actions++
+			if item.Bounds.X+item.Bounds.W > right-scrollTrack-dip8 {
+				t.Fatal(item.Bounds, right)
 			}
 		}
 	}
-	if seen != sampleCount2 || !tt.Checked(other.Name) || q.selected.Len() != singleItem || !q.selected.Has(other.ID) {
-		t.Fatal(seen, q.selected.Keys())
+	if seen != singleItem || actions < sampleCount2 {
+		t.Fatal(seen, actions, tt.Texts())
+	}
+	menuPreview(t, tt, keyMarketDownload+hyphen+keyMarketAllFiles)
+	click(t, tt, v.tr(keyMultiSelect)())
+	click(t, tt, other.Name)
+	if !tt.Checked(fmt.Sprintf(v.tr(keySelectAsset)(), other.Name)) || q.selected.Len() != singleItem || !q.selected.Has(other.ID) {
+		t.Fatal(q.selected.Keys())
 	}
 	click(t, tt, r.files[firstIndex].Name)
+	if q.selected.Len() != sampleCount2 {
+		t.Fatal(q.selected.Keys())
+	}
 	v.language.Set(languageEnglish)
 	tt.Resize(testDIP820, testDIP600)
 	tt.SetScale(testRatio1p5)
@@ -1046,19 +1097,19 @@ func TestMarketQuickMultipleSelection(t *testing.T) {
 	}}
 	q := v.market.startQuick(item, r, r.files)
 	q.dir.Set(testCDownloads)
-	q.prepare(r, false)
-	q.release.Set(r)
+	showQuickFixture(q, r)
 	tt.Frame()
 	tt.Frame()
 	click(t, tt, testWinX64Zip)
 	tt.Advance(testMilliseconds250 * time.Millisecond)
-	first, found := tt.AccessByRole(ui.RoleCheckBox, testWinX64Zip)
-	if !found || first.Checked || !tt.Checked(testDarwinArm64Zip) || q.selected.Len() != singleItem {
+	check := func(name string) string { return fmt.Sprintf(v.tr(keySelectAsset)(), name) }
+	first, found := tt.AccessByRole(ui.RoleCheckBox, check(testWinX64Zip))
+	if !found || first.Checked || !tt.Checked(check(testDarwinArm64Zip)) || q.selected.Len() != singleItem {
 		t.Fatal(first, q.selected.Keys())
 	}
 	menuPreview(t, tt, keyMarketDownload+hyphen+keyMarketSelected)
 	click(t, tt, testWinX64Zip)
-	if !tt.Checked(testWinX64Zip) || !tt.Checked(testDarwinArm64Zip) || q.selected.Len() != sampleCount2 {
+	if !tt.Checked(check(testWinX64Zip)) || !tt.Checked(check(testDarwinArm64Zip)) || q.selected.Len() != sampleCount2 {
 		t.Fatal(q.selected.Keys())
 	}
 }
@@ -1070,7 +1121,15 @@ func TestMarketTabMatch(t *testing.T) {
 		system, cpu string
 		want        bool
 	}{
-		{catalog.Android, catalog.ARM, keyReleaseOther, keyReleaseOther, true},
+		{catalog.Android, catalog.ARM, keyReleaseAndroid, keyReleaseOther, true},
+		{catalog.Android, testARMv7Arch, keyReleaseAndroid, keyReleaseArmv7, true},
+		{catalog.Android, testARMv7Arch, keyReleaseAndroid, keyReleaseOther, false},
+		{catalog.Android, catalog.X86, keyReleaseAndroid, keyReleaseX86, true},
+		{catalog.Android, catalog.X64, keyReleaseAndroid, keyReleaseX86, false},
+		{catalog.Android, catalog.ARM, keyReleaseOther, keyReleaseOther, false},
+		{catalog.IOS, catalog.ARM64, keyReleaseIOS, keyReleaseArm64, true},
+		{catalog.IOS, catalog.ARM64, keyReleaseOther, keyReleaseArm64, false},
+		{catalog.OtherOS, catalog.ARM, keyReleaseOther, keyReleaseOther, true},
 		{catalog.Android, catalog.ARM, keyReleaseLinux, keyReleaseOther, false},
 		{catalog.Android, catalog.ARM, keyReleaseOther, keyReleaseArm64, false},
 		{catalog.Mac, catalog.Universal, keyReleaseDarwin, keyReleaseAmd64, true},
@@ -1260,11 +1319,10 @@ func TestCatalogViews(t *testing.T) {
 		tt.Frame()
 		click(t, tt, first.Package.Name)
 		capture(catalogDetail)
-		scope := categoryPoint(t, tt, fmt.Sprintf(v.tr(keyMarketAllFiles)(), singleItem))
-		system := categoryPoint(t, tt, v.tr(keyReleasePlatform)())
-		arch := categoryPoint(t, tt, v.tr(keyReleaseArch)())
-		if scope.Y != system.Y || system.Y != arch.Y || scope.X >= system.X || system.X >= arch.X {
-			t.Fatal(scope, system, arch)
+		for _, key := range []string{keyMarketMatches, keyMarketAllFiles} {
+			if tt.HasExactText(fmt.Sprintf(v.tr(key)(), singleItem)) {
+				t.Fatal(key, tt.Texts())
+			}
 		}
 		if !tt.HasText(v.tr(catLive)()) {
 			t.Fatal(catLive)

@@ -340,7 +340,7 @@ func TestRightEdgeScrollbarDrag(t *testing.T) {
 						release.Assets[i].Name = fmt.Sprintf(testAssetZip, i)
 						release.Assets[i].URL = fmt.Sprintf(urlGithubComORReleasesDownloadV1AssetZip, i)
 					}
-					v.release.Set(release)
+					v.showTestRelease(release)
 					label = testAsset00Zip
 				case pageDownloads:
 					label = v.tasks.Peek()[firstIndex].Path
@@ -364,8 +364,13 @@ func TestRightEdgeScrollbarDrag(t *testing.T) {
 				if !ok {
 					t.Fatal(label, tt.Texts())
 				}
-				// Press at the last physical pixel, then drag without using the wheel.
-				from := ui.Point{X: w - testDIP1/scale, Y: r.Y + testDIP6}
+				// Drag the last physical pixel of the scroll area, now inside
+				// the version dialog for release assets.
+				right := w
+				if page == pageRelease {
+					right = (w+readingWidth(v.viewport.Peek()))/testDIP2 - dip20 - hairlineWidth
+				}
+				from := ui.Point{X: right - testDIP1/scale, Y: r.Y + testDIP6}
 				tt.MoveTo(from)
 				tt.Frame()
 				tt.Press(from, primaryPointerButton)

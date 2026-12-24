@@ -13,6 +13,8 @@ import (
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
 )
 
+const marketWideToolbar = 1240
+
 // Both filters must match the same file. Older sources may only have profiles.
 func marketTarget(p catalog.Package, r *marketRelease, system, cpu string) bool {
 	if len(r.files) != emptyCount {
@@ -31,17 +33,25 @@ func marketTarget(p catalog.Package, r *marketRelease, system, cpu string) bool 
 	return false
 }
 
-func marketTabMatch(platform catalog.Platform, arch catalog.Architecture, system, cpu string) bool {
-	osKey, archKey := keyReleaseOther, keyReleaseOther
+func marketArchKey(arch catalog.Architecture) string {
+	switch key := prefixRelease + string(arch); key {
+	case keyReleaseAmd64, keyReleaseArm64, keyReleaseX86, keyReleaseArmv7:
+		return key
+	}
+	return keyReleaseOther
+}
+
+func marketSystemKey(platform catalog.Platform) string {
 	switch platform {
-	case catalog.Windows, catalog.Mac, catalog.Linux:
-		osKey = prefixRelease + string(platform)
+	case catalog.Windows, catalog.Mac, catalog.Linux, catalog.Android, catalog.IOS:
+		return prefixRelease + string(platform)
 	}
-	if arch == catalog.X64 || arch == catalog.ARM64 {
-		archKey = prefixRelease + string(arch)
-	}
-	return (system == keyReleasePlatform || system == osKey || platform == catalog.AnyOS) &&
-		(cpu == keyReleaseArch || cpu == archKey || arch == catalog.AnyArch || arch == catalog.Universal)
+	return keyReleaseOther
+}
+
+func marketTabMatch(platform catalog.Platform, arch catalog.Architecture, system, cpu string) bool {
+	return (system == keyReleasePlatform || system == marketSystemKey(platform) || platform == catalog.AnyOS) &&
+		(cpu == keyReleaseArch || cpu == marketArchKey(arch) || arch == catalog.AnyArch || arch == catalog.Universal)
 }
 
 // GridView compares pointer items even when keys match. Give each cell its own
@@ -165,9 +175,9 @@ func (d *catalogUI) browse() {
 func (d *catalogUI) marketFilters(counts func() map[string]int) {
 	v := d.v
 	stack := func() bool {
-		return v.categories.narrow() || v.appGridWidth() < dip960 || v.language.Get() == languageEnglish && v.appGridWidth() < dip1100
+		return v.categories.narrow() || v.appGridWidth() < dip1100 || v.language.Get() == languageEnglish && v.appGridWidth() < marketWideToolbar
 	}
-	tabs := func() { v.platformTabs(d.platform, d.arch, toolbarTabs) }
+	tabs := func() { v.platformTabs(d.platform, d.arch, toolbarTabs, nil) }
 	ui.Show(stack, func() { ui.Row().Style(s.Padding(dip0, dip4), s.Shrink(dip0)).Children(tabs) })
 	ui.Row().Style(rowStyle, s.Shrink(dip0), s.Padding(dip0, dip4)).Children(func() {
 		ui.Show(func() bool { return !stack() }, tabs)
