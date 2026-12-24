@@ -112,7 +112,7 @@ func TestCollectIconConfiguredFallback(t *testing.T) {
 			}
 		})
 		raw, svg, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, tc.name, emptyString)
-		want := []string{prefix + tc.name, prefix + readmeFilename, prefix + collectionLogo}
+		want := []string{prefix + tc.name, prefix + pathSiteFavicon, prefix + readmeFilename, prefix + collectionLogo}
 		if tc.name == collectionWebP {
 			want = want[unitStep:]
 		}
@@ -127,14 +127,14 @@ func TestCollectIconFallbackStops(t *testing.T) {
 		var calls int
 		request := iconDoer(func(req *http.Request) (*http.Response, error) {
 			calls++
-			if calls == sampleCount2 {
+			if calls == sampleCount3 {
 				return iconResponse(http.StatusOK, emptyString, []byte(collectionREADME)), nil
 			}
 			return iconResponse(status, emptyString, nil), nil
 		})
 		raw, _, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, collectionLogo, emptyString)
 		if raw != nil || status == http.StatusTooManyRequests && (err == nil || calls != unitStep) ||
-			status == http.StatusNotFound && (err != nil || calls != sampleCount2) {
+			status == http.StatusNotFound && (err != nil || calls != sampleCount3) {
 			t.Fatal(status, calls, err)
 		}
 	}
@@ -145,14 +145,17 @@ func TestCollectIcon(t *testing.T) {
 	logo := []byte(collectionSquare)
 	request := iconDoer(func(req *http.Request) (*http.Response, error) {
 		paths = append(paths, req.URL.Path)
-		if len(paths) == unitStep {
+		if strings.HasSuffix(req.URL.Path, slash+pathSiteFavicon) {
+			return iconResponse(http.StatusNotFound, emptyString, nil), nil
+		}
+		if len(paths) == sampleCount2 {
 			return iconResponse(http.StatusOK, emptyString, []byte(collectionREADME)), nil
 		}
 		return iconResponse(http.StatusOK, emptyString, logo), nil
 	})
 	prefix := slash + testAgalwoodMotrix + slash + collectionRef + slash
 	raw, svg, err := CollectIcon(t.Context(), request, testAgalwoodMotrix, emptyString, emptyString)
-	if err != nil || !svg || !bytes.Equal(raw, logo) || len(paths) != sampleCount2 || paths[firstIndex] != prefix+readmeFilename || paths[secondIndex] != prefix+collectionLogo {
+	if err != nil || !svg || !bytes.Equal(raw, logo) || !slices.Equal(paths, []string{prefix + pathSiteFavicon, prefix + readmeFilename, prefix + collectionLogo}) {
 		t.Fatal(paths, err)
 	}
 	for _, good := range []string{iconTestGradient, iconTestSingleQuote, iconTestDoubleQuote, iconTestStyle, iconTestTitle, iconTestMetadata} {
@@ -191,6 +194,8 @@ func TestPublisherDesktopArtwork(t *testing.T) {
 		{textTypeScript, electronConfig, electronManifest, electronImage},
 		{languageDart, emptyString, emptyString, pathFlutterPNG},
 		{languageGo, emptyString, emptyString, pathWailsPNG},
+		{textTypeScript, emptyString, emptyString, pathSiteFavicon},
+		{emptyString, emptyString, emptyString, pathSiteFavicon},
 	} {
 		var paths []string
 		req := iconDoer(func(r *http.Request) (*http.Response, error) {
@@ -201,6 +206,9 @@ func TestPublisherDesktopArtwork(t *testing.T) {
 			}
 			if name == tc.manifest {
 				return iconResponse(http.StatusOK, emptyString, []byte(tc.config)), nil
+			}
+			if name == pathSiteFavicon && tc.image != pathSiteFavicon {
+				t.Fatal(paths)
 			}
 			if name == tc.image {
 				if tc.lang == languageGo || tc.lang == languageDart {

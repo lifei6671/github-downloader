@@ -20,6 +20,8 @@ import (
 const (
 	checkpointIdentityBase = 900000
 	checkpointInputFile    = "catalog.json"
+	checkpointSiteSuffix   = "/site/public/favicon.svg"
+	iconFixtureSiteURL     = iconFixtureBase + "example-owner/example-app/HEAD" + checkpointSiteSuffix
 	checkpointReadmeSuffix = "/README.md"
 	checkpointRepoPath     = "/app/main/"
 	checkpointInitialState = "initial-state.json"
@@ -138,7 +140,7 @@ func TestIconCheckpointPrioritizesMissingAcrossRuns(t *testing.T) {
 	transport := iconRequest(func(r *http.Request) (*http.Response, error) {
 		calls = append(calls, r.URL.String())
 		status, body := http.StatusOK, marketFixtureIcon
-		if strings.HasSuffix(r.URL.String(), checkpointReadmeSuffix) {
+		if strings.HasSuffix(r.URL.String(), checkpointReadmeSuffix) || strings.HasSuffix(r.URL.String(), checkpointSiteSuffix) {
 			status, body = http.StatusNotFound, empty
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -157,7 +159,8 @@ func TestIconCheckpointPrioritizesMissingAcrossRuns(t *testing.T) {
 	if _, e = collectWithTransport(t.Context(), input, next, output, transport); e != nil {
 		t.Fatal(e)
 	}
-	if len(calls) != three || calls[first] != tree.Packages[iconBatch+two].IconURL || !strings.HasSuffix(calls[one], checkpointReadmeSuffix) || calls[two] != tree.Packages[one].IconURL {
+	if len(calls) != four || calls[first] != tree.Packages[iconBatch+two].IconURL || !strings.HasSuffix(calls[one], checkpointSiteSuffix) ||
+		!strings.HasSuffix(calls[two], checkpointReadmeSuffix) || calls[three] != tree.Packages[one].IconURL {
 		t.Fatal(calls)
 	}
 	got, e := readFile(output, catalog.ReadIcons)
@@ -192,6 +195,9 @@ func TestRecollectInvalidCachedArtwork(t *testing.T) {
 	}
 	transport := iconRequest(func(r *http.Request) (*http.Response, error) {
 		body := marketFixtureIcon
+		if r.URL.String() == iconFixtureSiteURL {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
 		if r.URL.String() == iconFixtureReadURL {
 			body = iconFixtureREADME
 		} else if r.URL.String() != iconFixtureAutoURL {
@@ -231,8 +237,8 @@ func TestIconPublicationSources(t *testing.T) {
 		{iconFixtureMirror, true, http.StatusOK, first, marketFixtureIcon},
 		{iconFixtureURL, true, http.StatusOK, one, marketFixtureIcon},
 		{iconFixtureURL, true, http.StatusNotFound, one, iconFixtureOld},
-		{iconFixtureURL, false, http.StatusNotFound, three, marketFixtureIcon},
-		{empty, false, http.StatusOK, two, marketFixtureIcon},
+		{iconFixtureURL, false, http.StatusNotFound, four, marketFixtureIcon},
+		{empty, false, http.StatusOK, three, marketFixtureIcon},
 	} {
 		root := t.TempDir()
 		source := filepath.Join(root, iconFixtureTree)
@@ -276,6 +282,8 @@ func TestIconPublicationSources(t *testing.T) {
 			switch r.URL.String() {
 			case iconFixtureURL:
 				status = tc.status
+			case iconFixtureSiteURL:
+				status = http.StatusNotFound
 			case iconFixtureReadURL:
 				body = iconFixtureREADME
 			case iconFixtureAutoURL:

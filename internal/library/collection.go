@@ -185,7 +185,7 @@ func CollectIcon(ctx context.Context, transport iconTransport, repo, name, langu
 	}
 	rec := iconRecord{Repo: repo, Ref: collectionRef}
 	seen := make(map[string]bool)
-	for _, candidate := range desktopIconPaths(name, language) {
+	for _, candidate := range append(desktopIconPaths(name, language), pathSiteFavicon) {
 		if candidate == tauriConfig || candidate == electronConfig {
 			rec.Path = candidate
 			raw, _, e := i.fetch(ctx, &rec, candidate, &iconValidators{}, maxReadmeBytes)
