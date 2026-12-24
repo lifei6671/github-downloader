@@ -631,6 +631,7 @@
   "retry": "重试",
   "select_asset": "选择 %s",
   "already_queued": "已跳过队列中或已下载的文件",
+  "pending_asset_changed": "已有任务与当前附件不匹配，请先在「下载任务」中检查",
   "asset_missing": "文件已移走或变更",
   "asset_downloaded": "已下载",
   "view_task": "查看任务",

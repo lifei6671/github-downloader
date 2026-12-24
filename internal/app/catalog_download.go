@@ -238,7 +238,7 @@ func (a *App) PreviewCatalogDownload(ctx context.Context, c CatalogChoice) (Cata
 			a.Library.Notify()
 		}
 	}
-	plan, err := officialCatalogPlan(s, p, c, r)
+	plan, err := a.officialCatalogPlan(s, p, c, r)
 	plan.meta = meta
 	return plan, err
 }
@@ -266,16 +266,20 @@ func (a *App) marketReleaseFailure(ctx context.Context, p catalog.Package, c Cat
 	return errors.Join(cause, err)
 }
 
-func officialCatalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, r github.Release) (CatalogPlan, error) {
+func (a *App) officialCatalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, r github.Release) (CatalogPlan, error) {
 	r, err := p.Policy.Restrict(r)
 	if err != nil {
 		return CatalogPlan{}, err
 	}
-	plan, err := catalogPlan(s, p, c, p.Repository.NumericID(), r)
+	a.catalog.mu.Lock()
+	info := a.marketRecord(s, p.ID).info
+	a.catalog.mu.Unlock()
+	plan, err := catalogPlan(s, p, c, r, info)
 	plan.CheckedAt, plan.Cached = r.FetchedAt, r.Cached
 	return plan, err
 }
-func catalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, repoID int64, r github.Release) (CatalogPlan, error) {
+func catalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, r github.Release, info catalog.MarketApp) (CatalogPlan, error) {
+	repoID := p.Repository.NumericID()
 	origin := CatalogOrigin{Local: s.Local, SourceID: s.ID, Source: s.Name, UUID: s.UUID, Commit: s.Commit, Snapshot: s.Hash, Revision: s.Revision, Schema: s.Schema, Match: s.Match, PackageID: p.ID, Hash: c.Hash, Profile: c.Profile}
 	plan := CatalogPlan{market: s.IsMarket() && s.Name == github.ProjectCatalog, Origin: origin, Choice: c, RepoID: repoID, ReleaseID: r.ID, Owner: r.Owner, Repo: r.Repo, Tag: r.Tag, Provider: r.Provider, Prerelease: r.Prerelease, PublishedAt: r.PublishedAt, observed: r.FetchedAt}
 	locks := map[string]string{}
@@ -283,9 +287,15 @@ func catalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, repo
 		locks[lock.ID] = lock.SHA
 	}
 	indices := map[int64]int{}
+	checksums := marketChecksums(info, p.Repository, r)
 	for _, file := range r.Assets {
+		id := strconv.FormatInt(file.ID, catalogBase)
+		expected, err := checksums.expected(id, file.Name, file.Size, file.SHA256(), locks[id])
+		if err != nil {
+			return CatalogPlan{}, err
+		}
 		indices[file.ID] = len(plan.Files)
-		plan.Files = append(plan.Files, CatalogFile{Asset: file, Expected: locks[strconv.FormatInt(file.ID, catalogBase)]})
+		plan.Files = append(plan.Files, CatalogFile{Asset: file, Expected: expected})
 	}
 	if c.Profile != emptyString {
 		i := slices.IndexFunc(p.Profiles, func(v catalog.Profile) bool { return v.ID == c.Profile })
@@ -333,13 +343,30 @@ func (a *App) EnqueueCatalog(ctx context.Context, p CatalogPlan, ids []int64, di
 			return result, catalog.ErrChanged
 		}
 	}
+	items, err := current.selections(ids)
+	if err != nil {
+		return result, err
+	}
+	a.catalog.mu.Lock()
+	defer a.catalog.mu.Unlock()
+	if err := a.validateCatalogSelection(ctx, p, items); err != nil {
+		return result, err
+	}
+	return a.Downloads.EnqueueBatch(ctx, dir, items)
+}
+
+func (p CatalogPlan) release() github.Release {
+	return github.Release{ID: p.ReleaseID, Tag: p.Tag, Owner: p.Owner, Repo: p.Repo, Provider: p.Provider, Prerelease: p.Prerelease}
+}
+
+func (p CatalogPlan) selections(ids []int64) ([]downloader.Selection, error) {
 	chosen := map[int64]bool{}
 	for _, id := range ids {
 		chosen[id] = true
 	}
-	r := github.Release{ID: p.ReleaseID, Tag: p.Tag, Owner: p.Owner, Repo: p.Repo, Provider: p.Provider, Prerelease: p.Prerelease}
+	r := p.release()
 	var items []downloader.Selection
-	for _, file := range current.Files {
+	for _, file := range p.Files {
 		if !chosen[file.Asset.ID] {
 			continue
 		}
@@ -349,40 +376,52 @@ func (a *App) EnqueueCatalog(ctx context.Context, p CatalogPlan, ids []int64, di
 		origin.Manual = len(file.Rules) == emptyCount
 		data, err := json.Marshal(origin)
 		if err != nil {
-			return result, err
+			return nil, err
 		}
 		items = append(items, downloader.Selection{Resource: ReleaseResource(p.RepoID, r, file.Asset), Name: file.Asset.Name, ExpectedSHA256: file.Expected, CatalogOrigin: string(data)})
 	}
 	if len(chosen) != emptyCount {
-		return result, ErrSelectAsset
+		return nil, ErrSelectAsset
 	}
-	a.catalog.mu.Lock()
-	defer a.catalog.mu.Unlock()
+	return items, nil
+}
+
+// Called under catalog.mu before a new batch or a market dialog retry.
+func (a *App) validateCatalogSelection(ctx context.Context, p CatalogPlan, items []downloader.Selection) error {
 	if a.catalog.closed {
-		return result, store.ErrCatalogStale
+		return store.ErrCatalogStale
 	}
 	s, row, pkg, err := a.catalogTarget(ctx, p.Choice)
-	if err != nil {
-		return result, err
+	if err != nil || !p.market {
+		return err
 	}
-	if p.market &&
-		(!s.IsMarket() || s.Name != p.Origin.Source || s.Hash != p.Origin.Snapshot || s.Commit != p.Origin.Commit) {
-		return result, store.ErrCatalogStale
+	if !s.IsMarket() || s.Name != p.Origin.Source || s.Hash != p.Origin.Snapshot || s.Commit != p.Origin.Commit {
+		return store.ErrCatalogStale
 	}
-	if p.market {
-		if err := a.checkMarketIdentity(ctx, row, pkg); err != nil {
-			return result, err
-		}
-		if err := a.checkMarketRelease(ctx, p, pkg.Policy); err != nil {
-			return result, err
-		}
-		// The optional file list may have arrived since the preview opened.
-		if p.Provider == marketProvider && a.catalog.marketCommit == s.Commit && a.catalog.market[pkg.ID].assetConflict {
-			return result, catalog.ErrChanged
-		}
-		if err := a.checkMarketSelection(ctx, p, items); err != nil {
-			return result, err
-		}
+	if err := a.checkMarketIdentity(ctx, row, pkg); err != nil {
+		return err
 	}
-	return a.Downloads.EnqueueBatch(ctx, dir, items)
+	if err := a.checkMarketRelease(ctx, p, pkg.Policy); err != nil {
+		return err
+	}
+	// The optional file list may have arrived since the preview opened.
+	record := a.marketRecord(s, pkg.ID)
+	if p.Provider == marketProvider && record.assetConflict {
+		return catalog.ErrChanged
+	}
+	if err := a.checkMarketSelection(ctx, p, items); err != nil {
+		return err
+	}
+	checksums := marketChecksums(record.info, pkg.Repository, p.release())
+	for i := range items {
+		item := &items[i]
+		res := item.Resource
+		id := strconv.FormatInt(res.AssetID, catalogBase)
+		expected, err := checksums.expected(id, item.Name, res.Size, res.SHA256, item.ExpectedSHA256)
+		if err != nil {
+			return err
+		}
+		item.ExpectedSHA256 = expected
+	}
+	return nil
 }

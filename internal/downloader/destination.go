@@ -61,6 +61,26 @@ func (r Resource) SameAsset(other Resource) bool {
 	return r.URL != emptyString && r.URL == other.URL
 }
 
+// MatchesPending checks whether the original task already enforces this
+// selection's constraints. Never change a running task's trust or checkpoint.
+func (s Selection) MatchesPending(t Task) bool {
+	return s.Resource.SameAsset(t.Resource) && s.acceptsDigests(t.Resource, t.ExpectedSHA256)
+}
+
+func (s Selection) acceptsDigests(old Resource, expected string) bool {
+	if s.ExpectedSHA256 != emptyString && !strings.EqualFold(s.ExpectedSHA256, expected) {
+		return false
+	}
+	if s.Resource.SHA256 == emptyString {
+		return true
+	}
+	// An equal catalog expectation checks the same bytes without gaining official trust.
+	if expected != emptyString {
+		return strings.EqualFold(s.Resource.SHA256, expected)
+	}
+	return strings.EqualFold(s.Resource.SHA256, old.SHA256)
+}
+
 type BatchResult struct {
 	Added   []Task
 	Failed  []Selection
@@ -106,7 +126,7 @@ next:
 				continue
 			}
 			if t.State != StateCompleted {
-				if item.ExpectedSHA256 != emptyString && !strings.EqualFold(item.ExpectedSHA256, t.ExpectedSHA256) {
+				if !item.acceptsDigests(t.Resource, t.ExpectedSHA256) {
 					rejected = append(rejected, item)
 					failures = append(failures, ErrAssetChanged)
 				}
@@ -139,7 +159,8 @@ next:
 		}
 		for _, prev := range pending {
 			if prev.Resource.SameAsset(item.Resource) {
-				if !strings.EqualFold(prev.ExpectedSHA256, item.ExpectedSHA256) {
+				if !item.acceptsDigests(prev.Resource, prev.ExpectedSHA256) ||
+					prev.ExpectedSHA256 != emptyString && item.ExpectedSHA256 == emptyString {
 					rejected = append(rejected, item)
 					failures = append(failures, ErrAssetChanged)
 				}

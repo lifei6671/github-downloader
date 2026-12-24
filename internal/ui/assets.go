@@ -494,7 +494,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			ui.Show(func() bool { return multi.Get() && state().available() }, func() {
 				ui.Checkbox(checked.Get()[row.Asset], emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), row.Name) }).Style(s.Padding(dip8))
 			}, func() {
-				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, button)
+				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, v.resumeAsset, button)
 			})
 		})
 	}

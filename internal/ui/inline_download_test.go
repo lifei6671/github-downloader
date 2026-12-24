@@ -252,6 +252,40 @@ func TestMarketQuickRequiresExpectedDigest(t *testing.T) {
 	}
 }
 
+func TestMarketQuickResumeRequiresLiveDigest(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.page.Set(pageMarket)
+	v.market.view.Set(&app.CatalogView{})
+	tt.Frame()
+	sum := strings.Repeat(testA, testDIP64)
+	a := github.Asset{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes2, Digest: sampleSha256 + sum}
+	plan := &app.CatalogPlan{RepoID: sampleID8, Owner: testO, Repo: testR, Tag: testV2, Provider: sourceOfficialAPI,
+		Files: []app.CatalogFile{{Asset: a}}}
+	r := &marketRelease{tag: plan.Tag, plan: plan, files: []marketFile{{Asset: a}}}
+	item := &app.CatalogItem{}
+	item.Package.Name = testNeovim
+	q := v.market.startQuick(item, r, nil)
+	q.dir.Set(testCDownloads)
+	q.prepare(r, false)
+	q.assets, q.matches = r.quickAssets()
+	q.release.Set(r)
+	tt.Frame()
+	old := app.ReleaseResource(plan.RepoID, q.assets, a)
+	old.SHA256, old.DigestSource = emptyString, emptyString
+	for _, expected := range []string{emptyString, strings.Repeat(testB, testDIP64), strings.ToUpper(sum)} {
+		for _, state := range []string{downloader.StatePaused, downloader.StateFailed} {
+			v.tasks.Set([]downloader.Task{{ID: testA, State: state, Resource: old, ExpectedSHA256: expected}})
+			tt.Frame()
+			compatible := strings.EqualFold(expected, sum)
+			if tt.HasExactText(v.tr(keyDownload)()) == compatible ||
+				(tt.HasExactText(v.tr(keyResume)()) || tt.HasExactText(v.tr(keyAssetRetry)())) != compatible {
+				t.Error(expected, state, tt.Texts())
+			}
+		}
+	}
+}
+
 func TestInlineBatchQueue(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)

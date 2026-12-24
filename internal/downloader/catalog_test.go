@@ -10,6 +10,35 @@ import (
 
 const sampleCatalogOrigin = "github:10"
 
+func TestMarketPendingDigestReuse(t *testing.T) {
+	for _, expected := range []string{emptyString, digest(testEvil), digest(testData)} {
+		ctx := t.Context()
+		e, server, path := fixture(t, http.NotFound)
+		dir := filepath.Dir(path)
+		old := Selection{CatalogOrigin: sampleCatalogOrigin, ExpectedSHA256: expected, Name: filepath.Base(path),
+			Resource: Resource{URL: server.URL, Size: sampleBytes4, RepositoryID: sampleID1, ReleaseID: sampleID2, AssetID: sampleID3}}
+		initial, err := e.EnqueueBatch(ctx, dir, []Selection{old})
+		if err != nil || len(initial.Added) != singleItem {
+			t.Fatal(initial, err)
+		}
+		live := old
+		live.ExpectedSHA256 = emptyString
+		live.Resource.SHA256, live.Resource.DigestSource = digest(testData), sourceOfficialAPI
+		result, err := e.EnqueueBatch(ctx, dir, []Selection{live})
+		if expected == live.Resource.SHA256 {
+			if err != nil || result.Skipped != singleItem {
+				t.Fatal(result, err)
+			}
+		} else if !errors.Is(err, ErrAssetChanged) || result.Skipped != emptyCount || len(result.Failed) != singleItem {
+			t.Error(expected, result, err)
+		}
+		tasks := e.Tasks()
+		if len(tasks) != singleItem || tasks[firstIndex].Resource != old.Resource || tasks[firstIndex].ExpectedSHA256 != expected {
+			t.Fatal(tasks)
+		}
+	}
+}
+
 func TestCatalogDigests(t *testing.T) {
 	for _, tc := range []struct {
 		official, expected string

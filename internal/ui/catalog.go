@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
@@ -59,6 +60,8 @@ func catalogProblem(err error) string {
 		return catIdentity
 	case errors.Is(err, catalog.ErrVersion):
 		return catUpgrade
+	case errors.Is(err, downloader.ErrAssetChanged):
+		return keyPendingAssetChanged
 	case errors.Is(err, store.ErrCatalogStale), errors.Is(err, catalog.ErrChanged), errors.Is(err, app.ErrCatalogRevision):
 		return catStale
 	case errors.Is(err, app.ErrCatalogWait), !network.RetryAt(err).IsZero():

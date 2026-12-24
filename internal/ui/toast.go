@@ -126,6 +126,8 @@ func errorText(lang string, err error, update bool) string {
 		return tr(keyCheckLimited)
 	case errors.Is(err, downloader.ErrDiskSpace):
 		return tr(keyNoSpace)
+	case errors.Is(err, downloader.ErrAssetChanged):
+		return tr(keyPendingAssetChanged)
 	case errors.Is(err, network.ErrNoRange):
 		return tr(keyNoRange)
 	case errors.As(err, &status):
