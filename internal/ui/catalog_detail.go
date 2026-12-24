@@ -18,17 +18,6 @@ type catalogHistory struct {
 
 const catalogSeparator = ", "
 
-func (d *catalogUI) status(result catalog.Result) string {
-	switch result.Status {
-	case catalog.Ambiguous:
-		return d.v.tr(catAmbiguous)()
-	case catalog.NoMatch:
-		return d.v.tr(catNoMatch)()
-	case catalog.NoRule:
-		return d.v.tr(catNoRule)()
-	}
-	return fmt.Sprintf(d.v.tr(catCount)(), result.Count)
-}
 func differs(display catalog.Display, plan app.CatalogPlan) bool {
 	if display.Release == nil || display.Release.Tag != plan.Tag || display.Release.ID != fmt.Sprint(plan.ReleaseID) {
 		return true

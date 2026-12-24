@@ -333,7 +333,7 @@ func (p *projectSearch) pickVersion(pick *projectPicker, panel ui.Element) {
 			ui.Text(v.tr(keyProjectEmptyPage)).Style(captionStyle)
 			return
 		}
-		scrollView().Style(s.Width(s.Fill), s.Height(float32(min(len(rows), visibleReleaseRows)*dip36))).Children(func() {
+		scrollView().Style(insetScrollStyle, s.Height(float32(min(len(rows), visibleReleaseRows)*dip36))).Children(func() {
 			ui.Column().Style(s.Width(s.Fill)).Children(func() {
 				for _, r := range rows {
 					ui.Button(emptyString).Label(r.Tag).Style(quietButtonStyle, s.Width(s.Fill), s.Height(dip36), s.Shrink(dip0)).Disabled(busy.Get).OnClick(func() {

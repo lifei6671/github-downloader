@@ -32,6 +32,12 @@ const (
 	intelRepoLink                    = "https://github.com/intel/App/releases/download/v1.2.3/" + plainDMG
 	intelDMGAlias                    = "App-Intel.dmg"
 	betaDMG                          = "App-1.2.3-beta.1.dmg"
+	macUniversalDMG                  = "App-mac-universal-1.2.3.dmg"
+	macUniversalZip                  = "App-macos-universal2-1.2.3.zip"
+	universalPkg                     = "App-universal2.pkg"
+	universalZip                     = "App-universal.zip"
+	macNativeZip                     = "App-mac-arm64-1.2.3.zip"
+	macConflictingDMG                = "App-mac-universal-x64-1.2.3.dmg"
 )
 
 func sample(repo string, names ...string) github.Release {
@@ -296,9 +302,36 @@ func TestNimbraInstallers(t *testing.T) {
 		t.Fatal(rows[fixtureNimbraInstallersDmg], rows[fileNimbraDmg])
 	}
 	r.Assets = append(r.Assets, github.Asset{Name: fileNimbraUniversalDmg})
-	if got := expect(t, r, systemDarwin, archArm64, emptyString)[fixtureNimbraInstallersDmg]; got.Inferred {
+	if got := expect(t, r, systemDarwin, archArm64, fileNimbraUniversalDmg)[fixtureNimbraInstallersDmg]; got.Inferred {
 		t.Fatal(got)
 	}
+}
+
+func TestMacUniversalRecommendation(t *testing.T) {
+	for _, name := range []string{fileNimbraUniversalDmg, universalPkg} {
+		for _, cpu := range []string{archArm64, archAmd64} {
+			rows := expect(t, sample(testApp, name), systemDarwin, cpu, name)
+			os, arch, auxiliary := DisplayTarget(rows[name].Asset, emptyString, testApp)
+			if !rows[name].MacUniversal || os != systemDarwin || arch != archUniversal || auxiliary {
+				t.Fatal(name, cpu, rows[name], os, arch)
+			}
+		}
+	}
+	expect(t, sample(testApp, universalZip), systemDarwin, archArm64, emptyString)
+	r := sample(testApp, macUniversalDMG, macUniversalZip, macUniversalDMG+extSig)
+	for _, cpu := range []string{archArm64, archAmd64} {
+		rows := expect(t, r, systemDarwin, cpu, macUniversalDMG)
+		for _, m := range rows {
+			if !m.MacUniversal || m.Arch != systemOther {
+				t.Fatal(m)
+			}
+		}
+	}
+	expect(t, r, systemLinux, archAmd64, emptyString)
+	r.Assets = append(r.Assets, github.Asset{Name: macNativeZip})
+	expect(t, r, systemDarwin, archArm64, macNativeZip)
+	expect(t, r, systemDarwin, archAmd64, macUniversalDMG)
+	expect(t, sample(testApp, plainDMG, macConflictingDMG), systemDarwin, archArm64, emptyString)
 }
 
 func TestMacPairRespectsIntelNotes(t *testing.T) {

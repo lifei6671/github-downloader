@@ -22,6 +22,8 @@ import (
 )
 
 const (
+	catAmbiguous = "catalog_ambiguous"
+	catNoMatch   = "catalog_no_match"
 	nativeDelay  = 400 * time.Millisecond
 	nativeSystem = "system"
 	nativeItem   = "item"

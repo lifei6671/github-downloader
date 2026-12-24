@@ -30,22 +30,19 @@ type marketRank struct {
 // Compute once per result using the same metadata precedence as the cards.
 // Only the filtered pointer slice is reordered, never the source snapshot.
 func (d *catalogUI) sortMarket(items []*app.CatalogItem, order marketOrder, owned map[int64]*library.Card) {
-	if order == marketByStars || order == marketByRelease {
-		d.refreshed.Get()
-	}
 	view := d.view.Get()
 	ranks := make(map[*app.CatalogItem]marketRank, len(items))
 	for _, item := range items {
 		rank := marketRank{name: strings.ToLower(item.Package.Name)}
 		switch order {
 		case marketByStars:
-			card := d.currentCard(item, d.marketCardData(item, owned[item.Package.Repository.NumericID()]))
+			card := d.marketCardData(item, owned[item.Package.Repository.NumericID()])
 			rank.stars = marketUnknownStars
 			if card.Metadata.Stars != nil {
 				rank.stars = *card.Metadata.Stars
 			}
 		case marketByRelease:
-			rank.published = d.marketPublished(item)
+			rank.published = d.marketCardData(item, owned[item.Package.Repository.NumericID()]).Latest.PublishedAt
 		case marketByListing:
 			rank.listed = view.Listed[item.Package.ID]
 		}

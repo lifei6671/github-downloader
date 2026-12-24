@@ -38,6 +38,7 @@ type Match struct {
 	Preview                    bool
 	Kind                       Kind
 	CLI, Inferred, Recommended bool
+	MacUniversal               bool
 	Candidate                  bool
 	AliasOf                    string
 	LinuxFormat                string
@@ -165,7 +166,9 @@ func detect(words []string) platform {
 			q.cpu = arch386
 		case tokenArmv7, tokenArmv7l, tokenArmhf, tokenArm32v7:
 			q.cpu = tokenArmv7
-		case archArm, tokenArmv6, archRiscv64, archUniversal, tokenUniversal2, tokenNoarch:
+		case archUniversal, tokenUniversal2:
+			q.cpu = archUniversal
+		case archArm, tokenArmv6, archRiscv64, tokenNoarch:
 			q.cpu = systemOther
 		}
 		p.add(q)
@@ -180,6 +183,10 @@ func detectAsset(words []string, system string) platform {
 	}
 	if (system == systemDarwin || p.os == systemDarwin) && slices.Contains(words, tokenIntel) {
 		p.cpu = merge(p.cpu, archAmd64)
+	}
+	// A .dmg or .pkg extension can be the only macOS marker.
+	if p.cpu == archUniversal && merge(p.os, system) != systemDarwin {
+		p.cpu = systemOther
 	}
 	return p
 }

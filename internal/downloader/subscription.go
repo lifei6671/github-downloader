@@ -76,6 +76,7 @@ func (e *Engine) EnqueueSubscription(ctx context.Context, c store.Authorization,
 	}
 	tasks := e.Tasks()
 	pending := emptyCount
+	conflict := false
 	for _, t := range tasks {
 		if t.Origin != emptyString && t.State != StateCompleted && t.State != StateFailed && t.State != StateCanceled {
 			pending++
@@ -89,6 +90,12 @@ func (e *Engine) EnqueueSubscription(ctx context.Context, c store.Authorization,
 				state = store.DispatchState(strings.ToLower(t.State))
 			}
 			return t, false, e.db.CommitDispatch(ctx, c, c.Fingerprint, t.ID, state, nil)
+		}
+		// A manual task may have started after planning. If it cannot enforce
+		// this selection, keep looking for a compatible task before asking.
+		if t.State != StateCanceled && t.State != StateCompleted && t.Resource.RepositoryID == r.RepositoryID &&
+			t.Resource.ReleaseID == r.ReleaseID && t.Resource.AssetID == r.AssetID {
+			conflict = true
 		}
 	}
 	prev, err := e.db.SubscriptionAsset(ctx, c.RepositoryID, c.ReleaseID, c.AssetID)
@@ -113,6 +120,9 @@ func (e *Engine) EnqueueSubscription(ctx context.Context, c store.Authorization,
 	}
 	if linkTaskID != emptyString {
 		return Task{}, false, store.ErrStaleSubscription
+	}
+	if conflict && c.State != store.AuthorizationApproved {
+		return Task{}, false, ErrAssetChanged
 	}
 	if pending >= subscriptionQueueLimit {
 		return Task{}, false, ErrSubscriptionQueue

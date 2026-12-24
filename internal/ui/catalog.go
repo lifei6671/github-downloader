@@ -32,6 +32,7 @@ type catalogUI struct {
 	busy                                     *ui.Signal[bool]
 	query, category, platform, arch, problem *ui.Signal[string]
 	view                                     *ui.Signal[*app.CatalogView]
+	published                                func() map[int64]*app.CatalogItem
 	item                                     *ui.Signal[*app.CatalogItem]
 	changes, serial                          uint64
 	stop                                     context.CancelFunc
@@ -42,15 +43,28 @@ type catalogUI struct {
 	confirmedListings                        *ui.Signal[map[int64]int32]
 	refreshed                                *ui.Signal[int]
 	live                                     map[string]*marketRelease
+	tracked                                  map[*app.CatalogItem]*trackedMarketRelease
 	snapshots                                map[*app.CatalogItem]*marketRelease
 	known                                    map[int64]app.RepositoryCache
 }
 
 func (v *desktopShell) newCatalogUI() *catalogUI {
-	return &catalogUI{v: v, filter: ui.NewSignal(anyCatalogApp), order: ui.NewSignal(marketByListing), busy: ui.NewSignal(false),
+	d := &catalogUI{v: v, filter: ui.NewSignal(anyCatalogApp), order: ui.NewSignal(marketByListing), busy: ui.NewSignal(false),
 		confirmedListings: ui.NewSignalFunc(map[int64]int32{}, nil),
 		query:             ui.NewSignal(emptyString), category: ui.NewSignal(emptyString), platform: ui.NewSignal(keyReleasePlatform), arch: ui.NewSignal(keyReleaseArch), problem: ui.NewSignal(emptyString), view: ui.NewSignal[*app.CatalogView](nil), item: ui.NewSignal[*app.CatalogItem](nil),
 		flight: ui.NewSignal[*marketFlight](nil), pending: ui.NewSet[int64](), refreshed: ui.NewSignal(emptyCount), live: make(map[string]*marketRelease)}
+	// The library grid and inspector must resolve the same published item.
+	d.published = ui.NewMemoFunc(func() map[int64]*app.CatalogItem {
+		index := make(map[int64]*app.CatalogItem)
+		if view := d.view.Get(); view != nil {
+			for n := range view.Items {
+				i := &view.Items[n]
+				index[i.Package.Repository.NumericID()] = i
+			}
+		}
+		return index
+	}, nil).Get
+	return d
 }
 func catalogProblem(err error) string {
 	switch {

@@ -104,11 +104,97 @@ func TestMarketFirstLoadAndOptOut(t *testing.T) {
 	}
 }
 
+func TestMarketSyncWithoutLibraryChecks(t *testing.T) {
+	ctx := t.Context()
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	r := marketReader(t)
+	a.catalog.reader = r
+	p := a.Preferences()
+	p.Library.Auto = false
+	mustCatalog(t, a.Save(ctx, p))
+	view, err := a.MarketView(ctx, MarketStart)
+	mustCatalog(t, err)
+	if view.Binding.Due.Sub(view.Binding.Success) != testHours6*time.Hour {
+		t.Fatal(view.Binding.Success, view.Binding.Due)
+	}
+	now := view.Binding.Due.Add(-time.Second)
+	a.catalog.now = func() time.Time { return now }
+	before := r.calls.Load()
+	mustCatalog(t, a.refreshMarket(ctx))
+	if r.calls.Load() != before {
+		t.Fatal(r.calls.Load())
+	}
+	now = view.Binding.Due
+	mustCatalog(t, a.refreshMarket(ctx))
+	source, err := a.Store.CatalogSource(ctx, view.Binding.ID)
+	mustCatalog(t, err)
+	if r.calls.Load() == before || !source.Success.Equal(now) || source.Due.Sub(now) != testHours6*time.Hour {
+		t.Fatal(r.calls.Load(), source.Success, source.Due)
+	}
+	p.Recommendations = false
+	mustCatalog(t, a.Save(ctx, p))
+	now = source.Due
+	before = r.calls.Load()
+	mustCatalog(t, a.refreshMarket(ctx))
+	if r.calls.Load() != before {
+		t.Fatal(r.calls.Load())
+	}
+}
+
+func TestMarketStartupWithDailySchedule(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	a, err := Open(ctx, dir, true)
+	mustCatalog(t, err)
+	r := marketReader(t)
+	a.catalog.reader = r
+	view, err := a.MarketView(ctx, MarketStart)
+	mustCatalog(t, err)
+	s := view.Binding
+	s.Due = s.Success.Add(catalogPeriod)
+	mustCatalog(t, a.Store.CheckCatalog(ctx, s))
+	mustCatalog(t, a.Close())
+
+	a, err = Open(ctx, dir, true)
+	mustCatalog(t, err)
+	defer a.Close()
+	a.catalog.reader = r
+	now := s.Success.Add(testHours6*time.Hour + time.Second)
+	a.catalog.now = func() time.Time { return now }
+	before := r.calls.Load()
+	mustCatalog(t, a.refreshMarket(ctx))
+	s, err = a.Store.CatalogSource(ctx, s.ID)
+	mustCatalog(t, err)
+	if r.calls.Load() == before || !s.Success.Equal(now) || s.Due.Sub(now) != testHours6*time.Hour {
+		t.Fatal(r.calls.Load(), s.Success, s.Due)
+	}
+
+	// An overdue catalog must still wait after a failed attempt.
+	now = s.Due
+	s.Reason = context.DeadlineExceeded.Error()
+	s.Due = now.Add(catalogDelay)
+	mustCatalog(t, a.Store.CheckCatalog(ctx, s))
+	before = r.calls.Load()
+	mustCatalog(t, a.refreshMarket(ctx))
+	if r.calls.Load() != before {
+		t.Fatal(r.calls.Load())
+	}
+}
+
 func TestMarketIdentityAndIndependentSources(t *testing.T) {
 	a, custom, _ := setupCatalog(t)
 	defer a.Close()
 	ctx := t.Context()
 	// The existing source has the same name, but a different repository ID.
+	legacy, err := a.Store.CatalogSource(ctx)
+	mustCatalog(t, err)
+	a.catalog.now = func() time.Time { return legacy.Due.Add(time.Second) }
+	before := custom.calls.Load()
+	mustCatalog(t, a.refreshMarket(ctx))
+	if custom.calls.Load() != before {
+		t.Fatal(custom.calls.Load())
+	}
 	if _, err := a.MarketView(ctx, MarketStart); !errors.Is(err, github.ErrCatalogIdentity) {
 		t.Fatal(err)
 	}
@@ -121,7 +207,7 @@ func TestMarketIdentityAndIndependentSources(t *testing.T) {
 	mustCatalog(t, a.Save(ctx, p))
 	a.catalog.now = func() time.Time { return view.Binding.Due.Add(catalogPeriod) }
 	a.catalog.reader = custom
-	before := custom.calls.Load()
+	before = custom.calls.Load()
 	mustCatalog(t, a.refreshMarket(ctx))
 	if custom.calls.Load() != before {
 		t.Fatal(custom.calls.Load())

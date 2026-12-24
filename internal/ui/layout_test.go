@@ -89,12 +89,12 @@ func TestLibraryHeaderModes(t *testing.T) {
 					}
 				}
 				if group.H != sortBy.H || group.Center().Y != tab.Center().Y ||
-					group.Y < sortBy.Y+sortBy.H && (group.Y != sortBy.Y || group.Center().Y != search.Center().Y) {
+					group.Y+group.H > sortBy.Y && (group.Y != sortBy.Y || group.Center().Y != search.Center().Y || group.X+group.W >= search.X) {
 					t.Fatal(lang, width, group, tab, search, sortBy)
 				}
 			}
-			if width <= testDIP1040 && systems.Y < search.Y+search.H ||
-				width >= testDIP1440 && (search.X+search.W >= systems.X || cpus.X+cpus.W >= sortBy.X || systems.Y >= search.Y+search.H) {
+			if width <= testDIP1040 && systems.Y+systems.H > search.Y ||
+				width >= testDIP1440 && (cpus.X+cpus.W >= search.X || search.X+search.W >= sortBy.X || systems.Center().Y != search.Center().Y) {
 				t.Fatal(lang, width, search, systems, cpus, sortBy)
 			}
 			importStars, add, organize, check := box(keyStarsImport), box(keyAddApp), box(keyOrganizeApps), box(keyCheckUpdates)
@@ -368,7 +368,7 @@ func TestRightEdgeScrollbarDrag(t *testing.T) {
 				// the version dialog for release assets.
 				right := w
 				if page == pageRelease {
-					right = (w+readingWidth(v.viewport.Peek()))/testDIP2 - dip20 - hairlineWidth
+					right = (w+readingWidth(v.viewport.Peek()))/testDIP2 - dip20 - hairlineWidth + scrollTrack
 				}
 				from := ui.Point{X: right - testDIP1/scale, Y: r.Y + testDIP6}
 				tt.MoveTo(from)

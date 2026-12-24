@@ -124,6 +124,24 @@ func TestMobilePlatformTabs(t *testing.T) {
 	}
 }
 
+func TestSingleUniversalReleaseKeepsAuxiliaryFiles(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI,
+		Assets: []github.Asset{{ID: sampleID1, Name: boltUniversal}, {ID: sampleID2, Name: testSha256SumsTxt}}}
+	v.showTestRelease(r)
+	tt.Frame()
+	if !tt.HasExactText(boltUniversal) || tt.HasExactText(v.tr(keyReleaseArch)()) ||
+		!tt.HasExactText(v.tr(keyReleaseChecks)()) || !tt.HasExactText(v.tr(keyReleaseSources)()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyReleaseChecks)())
+	click(t, tt, v.tr(keyReleaseSources)())
+	if !tt.HasExactText(testSha256SumsTxt) || !tt.HasExactText(fmt.Sprintf(v.tr(keyReleaseSourceFile)(), zipFormat)) {
+		t.Fatal(tt.Texts())
+	}
+}
+
 func TestReleaseAvailableTabs(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
@@ -269,11 +287,11 @@ func TestSearchAssetStatusRequiresIdentity(t *testing.T) {
 		{ID: testB, State: downloader.StateQueued, Resource: downloader.Resource{RepositoryID: sampleID1, AssetID: a.ID, URL: a.URL, Size: a.Size}},
 		{ID: testC, State: downloader.StateQueued, Resource: downloader.Resource{URL: a.URL, Size: a.Size}},
 	}
-	if got := releaseStatuses(r, r.Assets, tasks, cards, nil)[a]; len(got) != emptyCount {
+	if got := releaseStatuses(r, r.Assets, tasks, cards)[a]; len(got) != emptyCount {
 		t.Fatal(got)
 	}
 	tasks[secondIndex].Resource.AssetID = a.ID
-	if got := releaseStatuses(r, r.Assets, tasks, cards, nil)[a]; len(got) != singleItem || got[firstIndex].id != testC {
+	if got := releaseStatuses(r, r.Assets, tasks, cards)[a]; len(got) != singleItem || got[firstIndex].id != testC {
 		t.Fatal(got)
 	}
 }
@@ -301,7 +319,7 @@ func TestPathOnlyReleaseStatusUsesEnqueuedRepository(t *testing.T) {
 			{ID: testC, State: downloader.StateQueued, Resource: unverified},
 			{ID: testB, State: downloader.StatePaused, Resource: resource},
 		}
-		got := releaseStatuses(r, assets, tasks, cards, nil)[a]
+		got := releaseStatuses(r, assets, tasks, cards)[a]
 		if status := got.best(nil); len(got) != singleItem || status.id != testB || status.state != downloader.StatePaused {
 			t.Error(a, got)
 		}
@@ -323,7 +341,7 @@ func TestAssetStatusAfterMetadataEdit(t *testing.T) {
 	}
 	h := store.History{TaskID: testA, ReleaseID: r.ID, AssetID: a.ID, UpdatedAt: old.UpdatedAt, Size: a.Size, FinalSHA256: old.SHA256, DigestSource: old.DigestSource}
 	cards := []library.Card{{Entry: store.Entry{Repo: testOR, History: []store.History{h}}}}
-	if got := releaseStatuses(r, r.Assets, nil, cards, nil)[a]; len(got) != singleItem || got[firstIndex].id != h.TaskID {
+	if got := releaseStatuses(r, r.Assets, nil, cards)[a]; len(got) != singleItem || got[firstIndex].id != h.TaskID {
 		t.Fatal(got)
 	}
 }
@@ -458,7 +476,7 @@ func TestAssetRedownloadUsesValidCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tasks := range [][]downloader.Task{{old, recent}, {recent, old}} {
-		got := releaseStatuses(r, r.Assets, tasks, nil, nil)[a].best(nil)
+		got := releaseStatuses(r, r.Assets, tasks, nil)[a].best(nil)
 		if got.path != recent.Path {
 			t.Fatal(got)
 		}

@@ -168,7 +168,7 @@ func (v *desktopShell) ruleGenerator(ctx context.Context, panel ui.Element, e *s
 				}
 			})
 		})
-		scrollView().Style(pageFill).Children(func() {
+		scrollView().Style(flexible, insetScrollStyle).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), hairline, s.Radius(dip10)).Children(func() {
 				for _, m := range rows {
 					ui.Row().Hidden(func() bool { return !visible(m) }).Style(rowStyle, listRowStyle, s.Height(dip41), s.Padding(dip0, dip10), s.When(chosen[m.Asset].Get, s.Background(navSelectionColor))).Children(func() {

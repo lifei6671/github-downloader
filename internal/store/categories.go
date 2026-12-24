@@ -3,10 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
+	"strings"
 )
 
-const seededKey = "library_categories_seeded"
-const categorySeedVersion = "2"
+const (
+	seededKey            = "library_categories_seeded"
+	previousCategorySeed = "2"
+	categorySeedVersion  = "3"
+)
 
 type Category struct {
 	ID                int64
@@ -14,9 +19,13 @@ type Category struct {
 	SortOrder         int
 }
 
-// SeedCategories appends missing defaults once, including for existing v4
-// libraries. An empty list after the user removes every category is intentional.
-func (s *Store) SeedCategories(ctx context.Context, defaults, legacy []Category) (returnErr error) {
+type CategoryPresets struct {
+	Previous, Current []Category
+}
+
+// Only upgrade the original preset list. A reordered, renamed or deleted
+// category reflects the user's choices, including an intentionally empty list.
+func (s *Store) SeedCategories(ctx context.Context, preferred, alternate CategoryPresets) (returnErr error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -25,18 +34,31 @@ func (s *Store) SeedCategories(ctx context.Context, defaults, legacy []Category)
 	var marker []byte
 	switch err := tx.QueryRowContext(ctx, sqlGetSelectSettings, seededKey).Scan(&marker); err {
 	case nil:
-		// The original boolean marker predates preset artwork. Only fill in
-		// untouched folder icons, without re-adding removed or renamed presets.
-		if string(marker) != legacySeeded {
+		legacy := string(marker) == legacySeeded
+		if !legacy && string(marker) != previousCategorySeed {
 			return tx.Commit()
 		}
-		for _, c := range legacy {
-			if _, err := tx.ExecContext(ctx, sqlUpdateSeedAppearance, c.Icon, c.Color, c.Name); err != nil {
-				return err
+		if legacy {
+			for _, c := range append(preferred.Previous, alternate.Previous...) {
+				if _, err := tx.ExecContext(ctx, sqlUpdateSeedAppearance, c.Icon, c.Color, c.Name); err != nil {
+					return err
+				}
+			}
+		}
+		list, err := readCategories(tx.QueryContext(ctx, sqlListCategories))
+		if err != nil {
+			return err
+		}
+		for _, presets := range []CategoryPresets{preferred, alternate} {
+			if presets.untouched(list) {
+				if err := presets.upgrade(ctx, tx, list); err != nil {
+					return err
+				}
+				break
 			}
 		}
 	case sql.ErrNoRows:
-		for _, c := range defaults {
+		for _, c := range preferred.Current {
 			if _, err := tx.ExecContext(ctx, sqlSeedCategory, c.Name, c.Icon, c.Color); err != nil {
 				return err
 			}
@@ -50,8 +72,53 @@ func (s *Store) SeedCategories(ctx context.Context, defaults, legacy []Category)
 	return tx.Commit()
 }
 
+func (p CategoryPresets) untouched(list []Category) bool {
+	if len(list) != len(p.Previous) {
+		return false
+	}
+	for n, c := range list {
+		want := p.Previous[n]
+		if c.SortOrder != n || c.Name != want.Name {
+			return false
+		}
+		if c.Icon != want.Icon || c.Color != want.Color {
+			return false
+		}
+	}
+	return true
+}
+
+func (p CategoryPresets) upgrade(ctx context.Context, tx *sql.Tx, list []Category) error {
+	next := len(p.Current)
+	for _, old := range list {
+		if slices.ContainsFunc(p.Current, func(c Category) bool { return strings.EqualFold(c.Name, old.Name) }) {
+			continue
+		}
+		// Keep obsolete categories with any memberships, including removed apps.
+		if _, err := tx.ExecContext(ctx, sqlRetireUnusedPreset, old.ID); err != nil {
+			return err
+		}
+		var id int64
+		if err := tx.QueryRowContext(ctx, sqlSetCategoryOrder, next, old.ID).Scan(&id); err == sql.ErrNoRows {
+			continue
+		} else if err != nil {
+			return err
+		}
+		next++
+	}
+	for n, c := range p.Current {
+		if _, err := tx.ExecContext(ctx, sqlUpgradePreset, c.Name, c.Icon, c.Color, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) Categories(ctx context.Context) ([]Category, error) {
-	rows, err := s.db.QueryContext(ctx, sqlListCategories)
+	return readCategories(s.db.QueryContext(ctx, sqlListCategories))
+}
+
+func readCategories(rows *sql.Rows, err error) ([]Category, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +262,11 @@ const (
 	sqlListCategories       = `SELECT id,name,icon,color,sort_order FROM library_categories WHERE id>0 ORDER BY sort_order,id`
 	sqlRestoreCategory      = `INSERT INTO library_categories(id,name,icon,color,sort_order) VALUES(?,?,?,?,?)`
 	sqlRestoreCategoryEntry = `UPDATE library_entries SET category_id=? WHERE id=? AND category_id=0 AND removed_at=-9223372036854775808`
-	sqlSeedCategory         = `INSERT INTO library_categories(name,icon,color,sort_order)
+	sqlRetireUnusedPreset   = `DELETE FROM library_categories WHERE id=? AND id>0
+ AND NOT EXISTS (SELECT 1 FROM library_entries WHERE category_id=library_categories.id)`
+	sqlUpgradePreset = `INSERT INTO library_categories(name,icon,color,sort_order) VALUES(?,?,?,?)
+ ON CONFLICT(name) WHERE id>0 DO UPDATE SET name=excluded.name,icon=excluded.icon,color=excluded.color,sort_order=excluded.sort_order`
+	sqlSeedCategory = `INSERT INTO library_categories(name,icon,color,sort_order)
  VALUES(?,?,?,(SELECT COALESCE(MAX(sort_order),-1)+1 FROM library_categories WHERE id>0))
  ON CONFLICT DO NOTHING`
 	sqlSetCategoryOrder     = `UPDATE library_categories SET sort_order=? WHERE id=? AND id>0 RETURNING id`

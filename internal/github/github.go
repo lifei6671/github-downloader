@@ -100,6 +100,7 @@ func repositoryPage(section string) bool {
 }
 
 type Asset struct {
+	CatalogSHA256 string `json:"-"` // Local catalog expectation only. Never part of the official digest or API cache.
 	DownloadCount *int64 `json:"-"` // Volatile observation from a complete asset page. Never persist it.
 	State         string `json:"state,omitempty"`
 	ID            int64  `json:"id"`

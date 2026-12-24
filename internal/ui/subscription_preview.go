@@ -68,7 +68,7 @@ func (v *desktopShell) subPreview(e *subEditor, release func() github.Release, p
 			hits[c.Asset] = c
 		}
 		only := e.matchedOnly.Get()
-		scrollView().Style(pageFill).Children(func() {
+		scrollView().Style(flexible, insetScrollStyle).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), hairline, s.Radius(dip12), s.Padding(dip0, dip10)).Children(func() {
 				for i, a := range r.Assets {
 					c, ok := hits[a]

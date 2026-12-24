@@ -33,7 +33,7 @@ func (a *categoryUI) compactNavigation() {
 	a.compactTrigger = trigger
 	trigger.Style(a.arrivalStyle(allCategories))
 	ui.Popover(trigger, a.popup, func(panel ui.Element) {
-		glassMenuPanel(panel).Style(s.Width(dip248), s.Height(func() float32 { return min(dip490, a.v.layout.Get().height-dip156) }))
+		glassMenuPanel(panel).Style(s.PaddingRight(scrollTrack), s.Width(dip248), s.Height(func() float32 { return min(dip490, a.v.layout.Get().height-dip156) }))
 		a.navigation()
 	})
 }
@@ -70,7 +70,7 @@ func (a *categoryUI) navigation() {
 		ui.Show(func() bool { e := a.edit.Get(); return e != nil && e.item.Peek().ID == id }, func() { a.editor(a.edit) }, func() { a.navItem(store.Category{ID: id}) })
 	}).EstimatedRowHeight(dip38).RowStyle(s.Of(s.Padding(dip0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Reorder(func(rows []int, to int) {
 		a.order(ui.MoveItems(a.list.Peek(), rows, to))
-	}).Style(pageFill, s.Padding(dip0), s.Gap(dip0), s.Background(s.Transparent))
+	}).Style(flexible, s.Padding(dip0), insetScrollStyle, s.Gap(dip0), s.Background(s.Transparent))
 	verticalScroll(rows.Element)
 	if !a.narrow() {
 		a.categoryRows = rows

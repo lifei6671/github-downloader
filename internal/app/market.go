@@ -75,8 +75,7 @@ func (a *App) marketSource(ctx context.Context) (int64, error) {
 // Desktop maintenance only owns the built-in store. Retain legacy sources
 // on disk without polling repositories the user can no longer manage.
 func (a *App) refreshMarket(ctx context.Context) error {
-	prefs := a.Preferences()
-	if !prefs.Recommendations || !prefs.Library.Auto {
+	if !a.Preferences().Recommendations {
 		return nil
 	}
 	list, err := a.Store.CatalogSources(ctx)
@@ -85,7 +84,7 @@ func (a *App) refreshMarket(ctx context.Context) error {
 	}
 	now := a.catalogNow()
 	for _, s := range list {
-		if s.IsMarket() && s.Enabled && !now.Before(s.Due) && !now.Before(s.Retry) {
+		if s.IsMarket() && catalogRefreshDue(s, now) {
 			return a.RefreshCatalog(ctx, false, s.ID)
 		}
 	}

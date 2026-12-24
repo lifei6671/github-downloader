@@ -242,7 +242,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 		})
 	}
 	startTask := func(id string) { launch(id, false) }
-	downloadBatch := func(items []downloader.Selection) { v.enqueueDownloads(items, v.navigation) }
+	downloadBatch := func(items []downloader.Selection) { v.enqueueDownloads(items, v.navigation, v.cardView) }
 	download := func(resource downloader.Resource, name string) {
 		downloadBatch([]downloader.Selection{{Resource: resource, Name: name}})
 	}
@@ -269,7 +269,7 @@ func view(ctx context.Context, a *app.App, win **mygo.Window, workers *sync.Wait
 						report(err)
 						return
 					}
-					v.enqueueDownloads([]downloader.Selection{{Resource: downloader.Resource{URL: q.AssetURL, Size: unknownSize}, Name: path.Base(assetURL.Path)}}, origin)
+					v.enqueueDownloads([]downloader.Selection{{Resource: downloader.Resource{URL: q.AssetURL, Size: unknownSize}, Name: path.Base(assetURL.Path)}}, origin, nil)
 				})
 				return
 			}
@@ -398,7 +398,7 @@ const (
 	singleWorker     = 1
 )
 
-func (v *desktopShell) enqueueDownloads(items []downloader.Selection, origin uint64) {
+func (v *desktopShell) enqueueDownloads(items []downloader.Selection, origin uint64, view *app.CatalogView) {
 	v.work(func() {
 		dir, err := downloadDirectory(v.app.Preferences().Directory)
 		if err != nil {
@@ -406,7 +406,7 @@ func (v *desktopShell) enqueueDownloads(items []downloader.Selection, origin uin
 			return
 		}
 		v.app.Network.MaintainDNS(time.Now())
-		result, err := v.app.Downloads.EnqueueBatch(v.ctx, dir, items)
+		result, err := v.app.EnqueueRelease(v.ctx, dir, items, view)
 		added := result.Added
 		v.post(func() {
 			v.refreshTasks(false)
@@ -422,7 +422,7 @@ func (v *desktopShell) enqueueDownloads(items []downloader.Selection, origin uin
 					toast.Title += lineBreak + errorText(v.language.Get(), err, false)
 					toast.Type = fieldError
 					toast.Action = v.tr(keyRetryFailedItems)()
-					toast.OnAction = func() { v.downloadBatch(result.Failed) }
+					toast.OnAction = func() { v.enqueueDownloads(result.Failed, v.navigation, view) }
 				}
 				v.window.AddToast(toast)
 			} else if err != nil {

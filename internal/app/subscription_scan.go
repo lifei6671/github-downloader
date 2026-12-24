@@ -668,6 +668,11 @@ scanReleases:
 				if errors.Is(e, store.ErrStaleSubscription) {
 					return result, e
 				}
+				if errors.Is(e, downloader.ErrAssetChanged) && !approved {
+					item.Reason = SubscriptionChanged
+					c.NextPending = append(c.NextPending, item)
+					continue
+				}
 				a.RecordEvent(enqueueEvent, e)
 				if errors.Is(e, store.ErrDifferentDestination) {
 					item.Reason = SubscriptionDestinationConflict

@@ -68,6 +68,10 @@ func (s Selection) MatchesPending(t Task) bool {
 }
 
 func (s Selection) acceptsDigests(old Resource, expected string) bool {
+	// An existing official digest already enforces the same catalog checksum.
+	if expected == emptyString && old.officialDigest() {
+		expected = old.SHA256
+	}
 	if s.ExpectedSHA256 != emptyString && !strings.EqualFold(s.ExpectedSHA256, expected) {
 		return false
 	}

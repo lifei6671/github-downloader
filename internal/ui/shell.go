@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -35,6 +36,8 @@ const (
 type desktopShell struct {
 	projects           *projectSearch
 	market             *catalogUI
+	marketView         atomic.Pointer[app.CatalogView]
+	cardView           *app.CatalogView
 	libraryTab         ui.Element
 	fallbackBusy       *ui.Signal[bool]
 	artUsers           map[int64]*artLease

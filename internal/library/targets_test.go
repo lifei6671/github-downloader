@@ -15,8 +15,6 @@ const (
 	targetAndroid      = "android"
 	targetIOS          = "ios"
 	targetIPA          = "app.ipa"
-	targetX64          = "amd64"
-	targetARM          = "arm64"
 	targetARMv7        = "armv7"
 	targetX86          = "386"
 	targetAPKArmv7     = "app-armeabi-v7a.apk"
@@ -24,6 +22,10 @@ const (
 	targetOther        = "other"
 	targetWinSetup     = "app-windows-x64.exe"
 	targetMacPackage   = "app-macos-arm64.dmg"
+	targetUniversal    = "app-macos-universal.dmg"
+	targetUniversal2   = "app-macos-universal2.zip"
+	targetUniversalDMG = "app-universal.dmg"
+	targetUniversalPkg = "app-universal2.pkg"
 	targetLinuxPackage = "app-linux-x86_64.tar.gz"
 	targetAPK          = "app-android-arm64-v8a.apk"
 	targetSymbols      = "app-windows-arm64-debug.zip"
@@ -68,6 +70,25 @@ func TestFilterReleaseTargets(t *testing.T) {
 		got := tc.filter.Apply(cards)
 		if len(got) != tc.count || tc.id != unsetID && got[firstIndex].ID != tc.id {
 			t.Error(tc.filter, got)
+		}
+	}
+}
+
+func TestMacUniversalReleaseTargets(t *testing.T) {
+	for _, name := range []string{targetUniversal, targetUniversal2, targetUniversalDMG, targetUniversalPkg} {
+		r := github.Release{Assets: []github.Asset{{Name: name}}}
+		cards := []Card{{Latest: r}, {Snapshot: &r}}
+		IndexTargets(cards, nil)
+		for _, arch := range []string{targetARM, targetX64} {
+			filter := Filter{Target: Target{System: targetMac, Arch: arch}}
+			if got := filter.Apply(cards); len(got) != len(cards) {
+				t.Error(name, arch, len(got))
+			}
+		}
+		for _, target := range []Target{{targetMac, targetOther}, {targetMac, targetX86}, {targetWindows, targetARM}} {
+			if got := (Filter{Target: target}).Apply(cards); len(got) != emptyCount {
+				t.Error(name, target, len(got))
+			}
 		}
 	}
 }

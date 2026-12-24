@@ -17,7 +17,7 @@ const marketWideToolbar = 1240
 
 // Both filters must match the same file. Older sources may only have profiles.
 func marketTarget(p catalog.Package, r *marketRelease, system, cpu string) bool {
-	if len(r.files) != emptyCount {
+	if r != nil && len(r.files) != emptyCount {
 		for _, file := range r.files {
 			if file.recognized() && marketTabMatch(file.platform, file.arch, system, cpu) {
 				return true
@@ -86,6 +86,19 @@ func (d *catalogUI) browse() {
 		}
 		return index
 	}, nil)
+	matchesTarget := func(item, cell *app.CatalogItem, system, cpu string) bool {
+		card := owned.Get()[item.Package.Repository.NumericID()]
+		if card == nil || d.marketCardData(cell, card).Latest.RepositoryID == unsetID {
+			return marketTarget(cell.Package, d.releaseFor(cell), system, cpu)
+		}
+		if len(card.Latest.Assets) == emptyCount {
+			return marketTarget(item.Package, nil, system, cpu)
+		}
+		if tracked := d.tracked[item]; tracked != nil {
+			return marketTarget(item.Package, &tracked.matched, system, cpu)
+		}
+		return card.Supports(libraryTarget(system, cpu))
+	}
 	var cachedView *app.CatalogView
 	var cells map[string]*app.CatalogItem
 	var terms map[string][]string
@@ -111,7 +124,7 @@ func (d *catalogUI) browse() {
 				if !i.MatchesMarket(d.query.Get(), terms) {
 					continue
 				}
-				if byTarget && !marketTarget(i.Package, d.releaseFor(i), system, cpu) {
+				if byTarget && !matchesTarget(&view.Items[j], i, system, cpu) {
 					continue
 				}
 				out = append(out, i)
@@ -135,9 +148,9 @@ func (d *catalogUI) browse() {
 	}, slices.Equal[[]*app.CatalogItem])
 	ui.Row().Style(pageFill, s.Gap(categoryRailGap)).Children(func() {
 		ui.Show(func() bool { return !v.categories.narrow() }, func() {
-			ui.Column().Style(surfaceStyle, s.Width(categoryRailWidth), s.Height(s.Fill), s.Padding(dip10), s.Shrink(dip0), s.Radius(dip18)).Children(func() {
+			ui.Column().Style(surfaceStyle, s.Width(categoryRailWidth), s.Height(s.Fill), s.Padding(dip10), s.PaddingRight(scrollTrack), s.Shrink(dip0), s.Radius(dip18)).Children(func() {
 				ui.Text(v.tr(keyMarketCategory)).Style(captionStyle, s.Margin(dip6, dip10, dip10))
-				scrollView().Style(pageFill).Children(func() {
+				scrollView().Style(flexible, insetScrollStyle).Children(func() {
 					item := func(id string, mark marketSymbol) {
 						name := mark.name
 						active := func() bool { return d.category.Get() == id }

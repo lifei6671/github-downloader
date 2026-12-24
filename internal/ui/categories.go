@@ -153,9 +153,15 @@ func (a *categoryUI) cardCategoryInfo(id int64) store.Category {
 	return store.Category{Name: a.v.tr(keyUncategorized)(), Icon: iconBox3}
 }
 
-func (a *categoryUI) cardCategory(id int64, compact func() bool) {
-	category := ui.NewMemo(func() store.Category { return a.cardCategoryInfo(id) })
+func (a *categoryUI) cardCategory(c library.Card, compact func() bool) {
+	category := ui.NewMemo(func() store.Category { return a.cardCategoryInfo(c.CategoryID) })
 	ui.Row().Style(s.Align(s.Center), s.Gap(dip3), s.Margin(dip0, dip0, dip0, dip5), s.Shrink(dip0)).Children(func() {
+		if i := a.v.market.published()[c.RepositoryID]; c.CategoryHint != emptyString && i != nil {
+			mark := a.v.market.itemSymbol(i.Package.Category)
+			ui.Icon(icons.Must(mark.icon)).Style(s.Width(dip14), s.Height(dip14), s.Shrink(dip0), s.TextColor(mark.ink))
+			ui.Text(c.CategoryHint).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip88)).TooltipTruncated()
+			return
+		}
 		ui.Icon(func() *ui.SVG { return icons.Must(categorySymbol(category.Get().Icon)) }).Style(
 			s.Width(dip14), s.Height(dip14), s.Shrink(dip0), s.Dynamic(func() s.Attr { return a.iconInk(categoryInk(category.Get().Color)) }))
 		ui.Text(func() string { return category.Get().Name }).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip88), s.When(compact, s.MaxWidth(dip52))).TooltipTruncated()
@@ -165,12 +171,16 @@ func (a *categoryUI) cardCategory(id int64, compact func() bool) {
 func (a *categoryUI) count(id int64) int { return a.counts()[id] }
 
 func (a *categoryUI) target() library.Target {
+	return libraryTarget(a.system.Get(), a.arch.Get())
+}
+
+func libraryTarget(system, arch string) library.Target {
 	var t library.Target
-	if key := a.system.Get(); key != keyReleasePlatform {
-		t.System = strings.TrimPrefix(key, prefixRelease)
+	if system != keyReleasePlatform {
+		t.System = strings.TrimPrefix(system, prefixRelease)
 	}
-	if key := a.arch.Get(); key != keyReleaseArch {
-		t.Arch = strings.TrimPrefix(key, prefixRelease)
+	if arch != keyReleaseArch {
+		t.Arch = strings.TrimPrefix(arch, prefixRelease)
 	}
 	return t
 }
