@@ -239,3 +239,96 @@ func TestPollBudget(t *testing.T) {
 		t.Fatal(ErrLimit)
 	}
 }
+
+const (
+	bulkCount = 245
+	bulkBase  = 700000
+)
+
+func bulkRotation(t *testing.T, count int) (Catalog, Tree, Batch, []string) {
+	t.Helper()
+	old, tree, _ := example(t)
+	base := tree.Packages[zero]
+	tree.Packages = nil
+	old.Packages = []Package{}
+	old.Display = []Display{}
+	var replies []string
+	for i := range count {
+		pkg := base
+		pkg.Repository.ID = digits(int64(bulkBase + i))
+		pkg.Repository.Name = base.Repository.Name + pkg.Repository.ID
+		pkg.ID = Prefix + pkg.Repository.ID
+		tree.Packages = append(tree.Packages, pkg)
+		replace := strings.NewReplacer(base.Repository.ID, pkg.Repository.ID, base.Repository.Name, pkg.Repository.Name)
+		replies = append(replies, replace.Replace(marketParentData), latestBody, replace.Replace(firstBody))
+	}
+	return old, tree, Batch{SourceID: sampleID, Commit: commitSHA, StageChanges: true, Market: make(map[string]MarketApp)}, replies
+}
+
+func TestBulkRotationPublishesOnce(t *testing.T) {
+	old, tree, b, replies := bulkRotation(t, bulkCount)
+	poll, api := fakePoll(http.StatusOK, replies...)
+	result, state, err := tree.Rotate(t.Context(), poll, old, b)
+	if err != nil || state.Pending != bulkCount-MaxBatch || poll.Requests != MaxBatch*rotationBudget || len(result.Rows) != zero {
+		t.Fatal(err, state.Pending, poll.Requests)
+	}
+	if _, _, err = tree.Build(result, old, newTime); err == nil {
+		t.Fatal(ErrIncomplete)
+	}
+	if err = state.Bind(old); err != nil {
+		t.Fatal(err)
+	}
+	b.Previous, err = ReadRotation(bytes.NewReader(marshal(t, state)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(b.Market)
+	next, _ := fakePoll(http.StatusOK, api.queue...)
+	next.Now = poll.Now
+	result, state, err = tree.Rotate(t.Context(), next, old, b)
+	if err != nil || state.Pending != zero || next.Requests != (bulkCount-MaxBatch)*rotationBudget || len(b.Market) != bulkCount {
+		t.Fatal(err, state.Pending, next.Requests, len(b.Market))
+	}
+	c, _, err := tree.Build(result, old, newTime)
+	if err != nil || c.Revision != old.Revision+one || len(c.Display) != bulkCount {
+		t.Fatal(err, c.Revision)
+	}
+	for i, pkg := range c.Packages {
+		app := b.Market[pkg.ID]
+		if app.Language != marketTestLang || app.Stars == nil || *app.Stars != marketTestStars || !app.Matches(pkg, c.Display[i]) || state.Entries[i].Staged != nil {
+			t.Fatal(pkg.ID)
+		}
+	}
+}
+
+func TestStagedRotationInterruptedPackage(t *testing.T) {
+	old, tree, b, replies := bulkRotation(t, one+one)
+	poll, _ := fakePoll(http.StatusOK, replies...)
+	poll.Budget = rotationBudget + one
+	_, state, err := tree.Rotate(t.Context(), poll, old, b)
+	if err != nil || state.Pending != one || len(state.Entries) != one || poll.Requests != poll.Budget {
+		t.Fatal(err, state.Pending, poll.Requests)
+	}
+	state.Entries[zero].Cache = []Page{{Tag: strings.Repeat(validator, MaxStateBytes/len(validator))}}
+	if err = state.Bind(old); err != nil || state.Entries[zero].Fact == nil || len(state.Entries[zero].Cache) != zero {
+		t.Fatal(err)
+	}
+	b.Previous = state
+	for _, changesOnly := range []bool{true, false} {
+		b.ChangesOnly = changesOnly
+		if !changesOnly {
+			tree.Packages[zero].Name = newName
+		}
+		next, _ := fakePoll(http.StatusOK, replies...)
+		next.Now = poll.Now
+		next.Budget = rotationBudget
+		_, s, e := tree.Rotate(t.Context(), next, old, b)
+		if changesOnly {
+			if !errors.Is(e, ErrLimit) {
+				t.Fatal(e)
+			}
+		} else if e != nil || s.Pending != one || s.Entries[zero].Definition != tree.Packages[zero].PublishedHash() {
+			t.Fatal(e, s.Pending)
+		}
+	}
+}

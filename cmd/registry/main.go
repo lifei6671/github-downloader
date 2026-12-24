@@ -229,6 +229,7 @@ func run(ctx context.Context, args []string) (any, error) {
 }
 
 type summary struct {
+	Pending      int                `json:"pending,omitempty"`
 	Boundaries   []catalog.Boundary `json:"boundaries,omitempty"`
 	ManualReview []string           `json:"review_boundaries,omitempty"`
 	Requests     int                `json:"requests"`
@@ -263,7 +264,7 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 				}
 				poll.Budget = budget
 			}
-			b := catalog.Batch{Market: make(map[string]catalog.MarketApp), SourceID: os.Getenv(sourceEnv), Commit: os.Getenv(commitEnv), ChangesOnly: args[first] == changes}
+			b := catalog.Batch{StageChanges: args[first] == rotate, Market: make(map[string]catalog.MarketApp), SourceID: os.Getenv(sourceEnv), Commit: os.Getenv(commitEnv), ChangesOnly: args[first] == changes}
 			if path := os.Getenv(stateEnv); path != empty {
 				if prev, e := readFile(path, catalog.ReadRotation); e == nil {
 					b.Previous = prev
@@ -281,6 +282,12 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 					return nil, errors.Join(err, saveJSON(os.Getenv(freshEnv), next))
 				}
 				return nil, err
+			}
+			if next.Pending >= one {
+				if e := next.Bind(old); e != nil {
+					return nil, e
+				}
+				return summary{Pending: next.Pending, Requests: poll.Requests, SourceCommit: b.Commit, Packages: len(t.Packages)}, saveJSON(os.Getenv(freshEnv), next)
 			}
 			candidate, _, e := t.Build(result, old, os.Getenv(clockEnv))
 			if e != nil {
