@@ -464,8 +464,9 @@ func TestProjectInspectorSave(t *testing.T) {
 			tt.Frame()
 			link, linked := tt.Find(v.tr(keyReleaseGithub)())
 			save, ok := tt.Find(v.tr(keyMarketSave)())
+			initial, accessible := tt.AccessNamed(v.tr(keyMarketSave)())
 			refresh, found := tt.Find(v.tr(keyRefreshPage)())
-			if !linked || !ok || !found || link.X+link.W > save.X || save.X+save.W > refresh.X ||
+			if !linked || !ok || !accessible || initial.Disabled || !found || link.X+link.W > save.X || save.X+save.W > refresh.X ||
 				link.Y != save.Y || save.Y != refresh.Y || link.H != save.H || refresh.H != save.H || save.W <= refresh.W {
 				t.Fatal(link, save, refresh, tt.Texts())
 			}
@@ -479,7 +480,8 @@ func TestProjectInspectorSave(t *testing.T) {
 				t.Fatal(err, rows, parentCalls, tt.Texts())
 			}
 			saved, ok := tt.AccessNamed(v.tr(keyStarsExisting)())
-			if !ok || !saved.Disabled || saved.Bounds != save || v.projects.detail.Peek() == nil || !tt.HasExactText(fixtureProjectFile) || v.input.Peek() != testTool {
+			if !ok || !saved.Disabled || saved.Bounds != initial.Bounds || saved.UnclippedBounds != initial.UnclippedBounds ||
+				v.projects.detail.Peek() == nil || !tt.HasExactText(fixtureProjectFile) || v.input.Peek() != testTool {
 				t.Fatal(saved, save, tt.Texts())
 			}
 			tt.ClickAt(save.Center())

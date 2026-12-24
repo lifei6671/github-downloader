@@ -913,7 +913,10 @@ func TestMarketQuickTabs(t *testing.T) {
 		tt.Frame()
 		device := func(s string) string { return fmt.Sprintf(v.tr(keyMarketDevice)(), s) }
 		system, arch := device(platformLabel(local.platform)), device(marketArch(v.language.Peek(), local.platform, local.arch))
-		if !tt.Checked(system) || tt.HasExactText(arch) || q.filter.arch.Peek() != catalog.AnyArch || q.selected.Len() != emptyCount || !tt.HasExactText(v.tr(keyReleaseRecommended)()) {
+		// The expanded fixture adds a Universal build alongside the native Mac build.
+		multipleArch := dark && local.platform == catalog.Mac
+		if !tt.Checked(system) || tt.HasExactText(arch) != multipleArch || multipleArch && !tt.Checked(v.tr(keyReleaseArch)()) ||
+			q.filter.arch.Peek() != catalog.AnyArch || q.selected.Len() != emptyCount || !tt.HasExactText(v.tr(keyReleaseRecommended)()) {
 			t.Fatal(tt.Texts())
 		}
 		menuPreview(t, tt, keyMarketDownload+hyphen+v.language.Peek())
