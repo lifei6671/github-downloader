@@ -1,18 +1,51 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
 )
+
+func TestMarketRefreshIconMotion(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		loading := ui.NewSignal(false)
+		tt := ui.NewTester(func() {
+			v := desktopShell{window: ui.Current()}
+			ui.DynamicOn(loading.Get, v.marketRefreshIcon)
+		}, testDIP32, testDIP32)
+		t.Cleanup(tt.Close)
+		tt.SetReduceMotion(reduced)
+		tt.Frame()
+		idle := tt.Image()
+		loading.Set(true)
+		tt.Frame()
+		first := tt.Image()
+		before := tt.Stats()
+		tt.Advance(testMilliseconds100 * time.Millisecond)
+		tt.Frame()
+		after := tt.Stats()
+		if bytes.Equal(first.Pix, tt.Image().Pix) != reduced || before.Arranged != after.Arranged {
+			t.Fatal(reduced, before, after)
+		}
+		loading.Set(false)
+		tt.Frame()
+		tt.Advance(testMilliseconds200 * time.Millisecond)
+		tt.Frame()
+		if !bytes.Equal(idle.Pix, tt.Image().Pix) {
+			t.Fatal(reduced, tt.Stats())
+		}
+	}
+}
 
 func TestMarketSharedReleaseDialogs(t *testing.T) {
 	ctx := t.Context()
@@ -86,6 +119,40 @@ func TestMarketSharedReleaseDialogs(t *testing.T) {
 		!tt.HasExactText(v.tr(catLimited)()) || !tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
 		t.Fatal(requests, tt.Texts())
 	}
+	// Hold the refresh until the UI has rendered the pending state.
+	before := q.release.Peek()
+	label := v.tr(catLive)()
+	button, ok := tt.Find(label)
+	if !ok || !tt.HasExactText(v.tr(keyReleaseUnverified)()) {
+		t.Fatal(tt.Texts())
+	}
+	var refresh func()
+	v.background = func(f func()) { refresh = f }
+	tt.SetReduceMotion(false)
+	click(t, tt, label)
+	tt.Advance(testMilliseconds100 * time.Millisecond)
+	tt.Frame()
+	busy, ok := tt.AccessNamed(label)
+	if !ok || !busy.Busy || !busy.Disabled || refresh == nil || q.release.Peek() != before ||
+		!tt.HasExactText(asset.Name) || !tt.HasExactText(r.Tag) {
+		t.Fatal(busy, tt.Texts())
+	}
+	if _, duplicate := tt.AccessNamed(v.tr(catLoading)()); duplicate {
+		t.Fatal(tt.Texts())
+	}
+	menuPreview(t, tt, keyMarketRefreshing)
+	tt.Advance(testMilliseconds200 * time.Millisecond)
+	tt.Frame()
+	if current, found := tt.Find(label); !found || current != button {
+		t.Fatal(current, button)
+	}
+	v.background = v.post
+	refresh()
+	tt.Frame()
+	if idle, found := tt.AccessNamed(label); !found || idle.Busy || idle.Disabled || !tt.HasExactText(asset.Name) {
+		t.Fatal(idle, tt.Texts())
+	}
+	tt.SetReduceMotion(true)
 	// A permanent move while refreshing the quick dialog also invalidates
 	// the detail behind it. Neither may restore the catalog's older files.
 	d.quick.Set(nil)
