@@ -972,7 +972,7 @@ func (v *desktopShell) applicationGrid() {
 				}
 				return a.narrow() || v.layout.Get().width-categoryRailWidth-categoryRailGap < minWidth
 			}
-			tabs := func() { v.platformTabs(a.system, a.arch, toolbarTabs, nil) }
+			tabs := func() { v.platformTabs(a.system, a.arch, toolbarTabs, nil, false) }
 			ui.Row().Style(rowStyle, s.Shrink(dip0), s.Padding(dip0, dip4)).Children(func() {
 				ui.Show(a.narrow, a.compactNavigation)
 				ui.Row().Style(searchStyle, flexible, s.Height(dip36), s.Shrink(flexUnit), s.MinWidth(percentScale), s.Align(s.Center), s.Gap(dip4), s.Background(panelColor),

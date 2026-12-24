@@ -35,6 +35,8 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 	snapshot := d.marketSnapshot(i)
 	unavailable := &marketRelease{tag: emDash}
 	current := ui.NewSignal(d.releaseFor(i))
+	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
+	scope := ui.NewSignal(keyMarketMatches)
 	blocked := func() bool { return current.Get() == unavailable }
 	history := ui.NewSignal[*catalogHistory](nil)
 	verified := ui.NewSignal(i.Verified)
@@ -221,7 +223,7 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 						if r.plan != nil && r.plan.Choice.History == unsetID && differs(i.Display, *r.plan) {
 							ui.Text(v.tr(catDifference)).Style(captionStyle, s.TextColor(accentText))
 						}
-						d.marketFiles(i, r, download)
+						d.marketFiles(i, r, download, system, arch, scope)
 					})
 				})
 				ui.Column().Style(marketPanel, s.Gap(dip2), s.Padding(dip16), s.Dynamic(func() s.Attr {
@@ -274,19 +276,13 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 	})
 }
 
-func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download func([]marketFile)) {
+func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download func([]marketFile), system, arch, scope *ui.Signal[string]) {
 	v := d.v
-	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
 	canSelect := multipleMarketFiles(r.files)
 	recognized := slices.DeleteFunc(slices.Clone(r.files), func(a marketFile) bool { return !a.recognized() })
-	initial := keyMarketMatches
-	if len(recognized) == emptyCount {
-		initial = keyMarketAllFiles
-	}
-	scope := ui.NewSignal(initial)
 	selected := ui.NewSet[int64]()
 	scopedFiles := func() []marketFile {
-		if scope.Get() == keyMarketAllFiles {
+		if len(recognized) == emptyCount || scope.Get() == keyMarketAllFiles {
 			return r.files
 		}
 		return recognized
@@ -360,7 +356,7 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, download f
 		if showScope {
 			v.filterTabs(scope, scopeSize, keyMarketMatches, keyMarketAllFiles)
 		}
-		v.platformTabs(system, arch, size, targets.Get)
+		v.platformTabs(system, arch, size, targets.Get, true)
 	})
 	ui.Show(func() bool { return len(rows.Get()) == emptyCount }, func() {
 		key := keyReleaseNoMatches
