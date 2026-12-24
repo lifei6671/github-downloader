@@ -92,6 +92,7 @@ func (rec *iconRecord) configuredIcon(data []byte) string {
 }
 
 const (
+	pathSiteFavicon   = "site/public/favicon.svg"
 	pathTauriSized    = "src-tauri/icons/128x128.png"
 	pathBuildPNG      = "build/icon.png"
 	pathBuildSized    = "build/icons/256x256.png"
