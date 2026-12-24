@@ -90,3 +90,42 @@ func (rec *iconRecord) configuredIcon(data []byte) string {
 	}
 	return first
 }
+
+const (
+	pathTauriSized    = "src-tauri/icons/128x128.png"
+	pathBuildPNG      = "build/icon.png"
+	pathBuildSized    = "build/icons/256x256.png"
+	pathResourcePNG   = "resources/icon.png"
+	pathResourceSized = "resources/icons/256x256.png"
+	pathFlutterICO    = "windows/runner/resources/app_icon.ico"
+	pathFlutterPNG    = "assets/images/icon.png"
+	pathWailsPNG      = "build/appicon.png"
+	pathFynePNG       = "Icon.png"
+	pathFastlanePNG   = "fastlane/metadata/android/en-US/images/icon.png"
+	languageDart      = "Dart"
+	languageGo        = "Go"
+	languageKotlin    = "Kotlin"
+	languageVue       = "Vue"
+)
+
+// Publisher-only probes. Prefer reviewed paths and packaged desktop artwork
+// over README branding. Keep the list finite and never enumerate upstream trees.
+func desktopIconPaths(hint, language string) []string {
+	paths := []string{hint}
+	switch language {
+	case emptyString:
+		return paths
+	case textRust:
+		return append(paths, pathTauriSized, pathSrcTauriIconsIconPng, tauriConfig, pathAssetsIconPng)
+	case textJavaScript, textTypeScript, languageVue:
+		return append(paths, pathBuildIconIco, electronConfig, pathBuildPNG, pathBuildSized, pathResourcePNG, pathResourceSized, pathTauriSized, pathSrcTauriIconsIconPng)
+	case languageDart:
+		return append(paths, pathFlutterICO, pathFlutterPNG, pathAssetsIconPng)
+	case languageGo:
+		return append(paths, pathWailsPNG, pathFynePNG, pathBuildSized, pathAssetsIconPng)
+	case languageKotlin:
+		return append(paths, pathFastlanePNG, pathResourcePNG)
+	default:
+		return append(paths, pathResourcePNG, pathAssetsIconPng)
+	}
+}

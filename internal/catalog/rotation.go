@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"time"
@@ -13,6 +14,7 @@ import (
 )
 
 type Rotation struct {
+	Pending      int        `json:"pending,omitempty"`
 	CatalogID    string     `json:"catalog_id"`
 	SourceID     string     `json:"source_repo_id"`
 	SourceCommit string     `json:"source_commit"`
@@ -23,14 +25,28 @@ type Rotation struct {
 	Cooldown     int64      `json:"cooldown"`
 	Entries      []Progress `json:"entries"`
 }
+
+// A staged observation belongs to an unpublished definition. It must survive
+// cache eviction together with the repository metadata used by the market.
+type stagedMetadata struct {
+	Stars    *int64 `json:"stars,omitempty"`
+	Language string `json:"language"`
+}
+type IconAttempt struct {
+	Source  string `json:"source"`
+	Checked int64  `json:"checked"`
+}
+
 type Progress struct {
-	Poll       int64        `json:"poll_at,omitempty"`
-	Fact       *Observation `json:"observation,omitempty"`
-	ID         string       `json:"package_id"`
-	Definition string       `json:"package_hash"`
-	Due        int64        `json:"next_due_at"`
-	Failures   int          `json:"failures"`
-	Cache      []Page       `json:"cache,omitempty"`
+	Icon       *IconAttempt    `json:"icon,omitempty"`
+	Staged     *stagedMetadata `json:"staged,omitempty"`
+	Poll       int64           `json:"poll_at,omitempty"`
+	Fact       *Observation    `json:"observation,omitempty"`
+	ID         string          `json:"package_id"`
+	Definition string          `json:"package_hash"`
+	Due        int64           `json:"next_due_at"`
+	Failures   int             `json:"failures"`
+	Cache      []Page          `json:"cache,omitempty"`
 }
 
 func ReadRotation(r io.Reader) (Rotation, error) {
@@ -44,7 +60,7 @@ func ReadRotation(r io.Reader) (Rotation, error) {
 }
 func (s Rotation) restore(source string, old Catalog, now time.Time) (map[string]Progress, int64) {
 	entries := map[string]Progress{}
-	if s.SourceID != source || s.CatalogID != old.ID || s.Snapshot != hash(old) || s.Schema != old.Schema || s.Match != old.Match || s.Checked > now.Unix() || s.Checked < now.Add(-maxStateAge).Unix() || len(s.Entries) > MaxPackages {
+	if s.SourceID != source || !s.MatchesSnapshot(old) || s.Schema != old.Schema || s.Match != old.Match || s.Checked > now.Unix() || s.Checked < now.Add(-maxStateAge).Unix() || len(s.Entries) > MaxPackages {
 		return entries, zero
 	}
 	for _, p := range s.Entries {
@@ -61,27 +77,42 @@ func (s Rotation) restore(source string, old Catalog, now time.Time) (map[string
 
 const maxFailures = 8
 
+// MatchesSnapshot checks the same canonical digest that Bind records.
+func (s Rotation) MatchesSnapshot(c Catalog) bool {
+	return s.CatalogID == c.ID && s.Snapshot == hash(c)
+}
+
 func (s *Rotation) Bind(c Catalog) error {
 	s.Snapshot = hash(c)
 	b, e := json.Marshal(s)
 	if e != nil {
 		return e
 	}
-	if len(b) > MaxStateBytes {
+	if len(b) >= MaxStateBytes {
 		for i := range s.Entries {
 			s.Entries[i].Cache = nil
-			s.Entries[i].Fact = nil
+			if s.Entries[i].Staged == nil {
+				s.Entries[i].Fact = nil
+			}
+		}
+		b, e = json.Marshal(s)
+		if e != nil {
+			return e
+		}
+		if len(b) >= MaxStateBytes {
+			return ErrLimit
 		}
 	}
 	return nil
 }
 
 type Batch struct {
-	Market      map[string]MarketApp
-	SourceID    string
-	Commit      string
-	Previous    Rotation
-	ChangesOnly bool
+	Market       map[string]MarketApp
+	SourceID     string
+	Commit       string
+	Previous     Rotation
+	ChangesOnly  bool
+	StageChanges bool
 }
 type work struct {
 	pkg     Package
@@ -101,12 +132,13 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 	poller.Cooldown = cooldown
 	state := Rotation{CatalogID: t.ID, SourceID: b.SourceID, SourceCommit: b.Commit, Schema: t.Schema, Match: t.Match, Checked: now.Unix(), Entries: []Progress{}}
 	defs, displays := old.index()
+	stage := b.StageChanges && !b.ChangesOnly && old.ID != empty
 	queue := make([]work, zero, len(t.Packages))
 	for _, p := range t.Packages {
 		h := p.PublishedHash()
 		progress := entries[p.ID]
 		changed := defs[p.ID] != h
-		if changed || progress.Definition != h {
+		if progress.Definition != h || changed && (!stage || progress.Staged == nil || progress.Fact == nil || progress.Due <= now.Unix()) {
 			progress = Progress{ID: p.ID, Definition: h}
 		}
 		queue = append(queue, work{p, progress, changed})
@@ -121,7 +153,7 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 		return cmp.Or(cmp.Compare(a.state.Due, b.state.Due), cmp.Compare(a.pkg.ID, b.pkg.ID))
 	})
 	result := Resolution{ID: t.ID, Previous: hash(old), Rows: []Row{}, SourceCommit: b.Commit}
-	processed := zero
+	processed, completed := zero, zero
 	for _, w := range queue {
 		if e := ctx.Err(); e != nil {
 			return Resolution{}, state, e
@@ -129,10 +161,34 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 		progress := w.state
 		d := displays[w.pkg.ID]
 		row := Row{PackageHash: progress.Definition, Display: d, DisplayHash: d.Hash()}
-		due := w.changed || !b.ChangesOnly && progress.Due <= now.Unix()
+		if w.changed && progress.Staged != nil {
+			obs := progress.Fact
+			if obs.ID != w.pkg.ID || obs.Repository != w.pkg.Repository || hash(obs.Policy) != hash(w.pkg.Policy) || !utc(obs.Observed) || !obs.Complete {
+				return Resolution{}, state, ErrInvalid
+			}
+			restored, e := w.pkg.resolve(*obs)
+			if e != nil {
+				return Resolution{}, state, e
+			}
+			if restored.Issue != empty {
+				return Resolution{}, state, ErrInvalid
+			}
+			restored.PackageHash, restored.DisplayHash = progress.Definition, restored.Display.Hash()
+			if b.Market != nil {
+				b.Market[w.pkg.ID] = obs.marketApp(progress.Staged.Stars, progress.Staged.Language)
+			}
+			state.Entries = append(state.Entries, progress)
+			result.Rows = append(result.Rows, restored)
+			continue
+		}
+		due := w.changed || !b.ChangesOnly && state.Pending == zero && progress.Due <= now.Unix()
 		budget := processed < MaxBatch && !poller.budgetExhausted() && poller.Cooldown <= poller.Now().Unix()
 		if w.changed && !budget {
-			return Resolution{}, state, ErrLimit
+			if !stage || completed == zero {
+				return Resolution{}, state, ErrLimit
+			}
+			state.Pending++
+			continue
 		}
 		if due && budget {
 			processed++
@@ -143,6 +199,10 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 			single := Tree{Source: t.Source, Packages: []Package{w.pkg}}
 			facts, e := single.collect(ctx, &github.Client{HTTP: poller}, old, poller.Now, b.Market)
 			// An unfinished scan cannot replace the last complete observation.
+			if w.changed && stage && completed > zero && errors.Is(e, ErrLimit) {
+				state.Pending++
+				continue
+			}
 			if !w.changed && errors.Is(e, ErrLimit) {
 				// A package that consumes a whole run must yield to other due
 				// packages. A partial budget at the tail gets a full turn next time.
@@ -172,10 +232,18 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 				progress.Failures = zero
 				progress.Cache = poller.pages
 				progress.Fact = nil
-				if len(obs.Assets) <= maxCachedAssets {
+				if stage && w.changed {
+					completed++
+					app := b.Market[w.pkg.ID]
+					progress.Staged = &stagedMetadata{Stars: app.Stars, Language: app.Language}
+				}
+				if progress.Staged != nil || len(obs.Assets) <= maxCachedAssets {
 					progress.Fact = &obs
 				}
 			} else {
+				if stage && w.changed {
+					return Resolution{}, state, fmt.Errorf(fieldError, w.pkg.ID, ErrIncomplete)
+				}
 				progress.Fact = nil
 				progress.Failures = min(progress.Failures+one, maxFailures)
 				progress.Due = max(poller.Now().Add(time.Minute<<progress.Failures).Unix(), poller.Cooldown, poller.poll)
@@ -188,5 +256,18 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 		result.Rows = append(result.Rows, row)
 	}
 	state.Cooldown = poller.Cooldown
+	if state.Pending > zero {
+		// A partial rotation is a checkpoint, never a buildable resolution.
+		return Resolution{}, state, nil
+	}
+	for i := range state.Entries {
+		entry := &state.Entries[i]
+		if entry.Staged != nil {
+			entry.Staged = nil
+			if len(entry.Fact.Assets) > maxCachedAssets {
+				entry.Fact = nil
+			}
+		}
+	}
 	return result, state, nil
 }

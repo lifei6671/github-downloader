@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -183,39 +184,53 @@ func collectWithTransport(ctx context.Context, input, previousPath, output strin
 	// Keep one complete cache for the next publication. The publisher splits
 	// the output for transport, independently of which icons were refreshed.
 	attempts, failed := first, first
-	offset := iconOffset(len(c.Packages), time.Now())
-	for j := range c.Packages {
-		p := c.Packages[(offset+j)%len(c.Packages)]
+	var state catalog.Rotation
+	if path := os.Getenv(stateEnv); path != empty {
+		state, err = readFile(path, catalog.ReadRotation)
+		if err != nil {
+			return nil, err
+		}
+		if !state.MatchesSnapshot(c) || state.Pending != first || len(state.Entries) != len(c.Packages) {
+			return nil, catalog.ErrChanged
+		}
+	}
+	now := time.Now()
+	queue := iconQueue(c.Packages, configured, cached, state.Entries, now)
+	for _, task := range queue {
 		if collect.Err() != nil || attempts >= iconBatch {
 			break
 		}
+		p := task.pkg
 		_, found := cached[p.Repository]
 		if src, explicit := configured[p.Repository]; explicit {
 			attempts++
 			data, svg, fetchErr := src.Collect(collect, net)
 			if fetchErr == nil && len(data) != first {
 				cached[p.Repository] = catalog.ProjectIcon{Repository: p.Repository, SVG: svg, Data: base64.StdEncoding.EncodeToString(data)}
+				task.record()
 				continue
 			}
 			failed++
-			if errors.Is(fetchErr, network.ErrBudget) {
+			if collect.Err() != nil || errors.Is(fetchErr, network.ErrBudget) {
 				break
 			}
-			if attempts >= iconBatch {
+			if !found && attempts >= iconBatch {
 				break
 			}
 		}
 		if found {
+			task.record()
 			continue
 		}
 		repo := p.Repository.Owner + repoSeparator + p.Repository.Name
 		attempts++
-		data, svg, err := library.CollectIcon(collect, net, repo, paths[strings.ToLower(repo)])
+		data, svg, err := library.CollectIcon(collect, net, repo, paths[strings.ToLower(repo)], updates[p.ID].Language)
+		if collect.Err() != nil || errors.Is(err, network.ErrBudget) {
+			break
+		}
+		task.record()
 		if err != nil {
 			failed++
-			if errors.Is(err, network.ErrBudget) {
-				break
-			}
 			continue
 		}
 		if len(data) != first {
@@ -241,17 +256,81 @@ func collectWithTransport(ctx context.Context, input, previousPath, output strin
 	if err := save(output, append(raw, lineFeed)); err != nil {
 		return nil, err
 	}
+	if path := os.Getenv(freshEnv); path != empty {
+		if !state.MatchesSnapshot(c) {
+			return nil, catalog.ErrChanged
+		}
+		if err = state.Bind(c); err != nil {
+			return nil, err
+		}
+		if err = saveJSON(path, state); err != nil {
+			return nil, err
+		}
+	}
 	return struct{ Total, Included, Attempted, Failed int }{len(c.Packages), len(pack.Icons), attempts, failed}, nil
 }
 
-// Each project may cost two attempts. Shift the starting position by one
-// after each sweep so a timeout cannot permanently starve the same projects.
-func iconOffset(count int, now time.Time) int {
-	if count == first {
-		return first
+type iconPriority int
+
+const (
+	missingConfigured iconPriority = iota
+	missingAutomatic
+	refreshConfigured
+)
+
+type iconTask struct {
+	pkg      catalog.Package
+	priority iconPriority
+	previous int64
+	progress *catalog.Progress
+	attempt  catalog.IconAttempt
+}
+
+func (task iconTask) record() {
+	if task.progress != nil {
+		task.progress.Icon = &task.attempt
 	}
-	const projectsPerBatch = iconBatch / two
-	days := int(now.Unix() / int64(iconRotationPeriod/time.Second))
-	batches := (count + projectsPerBatch - one) / projectsPerBatch
-	return (days%batches*projectsPerBatch + days/batches) % count
+}
+
+// Missing artwork takes precedence over refreshes. Within each class the
+// least recently attempted repository goes first, even across same-day runs.
+func iconQueue(packages []catalog.Package, configured map[catalog.Repository]library.IconSource, cached map[catalog.Repository]catalog.ProjectIcon, entries []catalog.Progress, now time.Time) []iconTask {
+	byID := make(map[string]*catalog.Progress, len(entries))
+	for j := range entries {
+		byID[entries[j].ID] = &entries[j]
+	}
+	var queue []iconTask
+	for _, p := range packages {
+		src, explicit := configured[p.Repository]
+		_, found := cached[p.Repository]
+		if found && !explicit {
+			continue
+		}
+		task := iconTask{pkg: p, progress: byID[p.ID], attempt: catalog.IconAttempt{Checked: now.Unix()}}
+		if explicit {
+			task.attempt.Source = catalog.Digest([]byte(src.Repository + repoSeparator + src.Ref + repoSeparator + src.Path))
+		}
+		switch {
+		case found:
+			task.priority = refreshConfigured
+		case explicit:
+			task.priority = missingConfigured
+		default:
+			task.priority = missingAutomatic
+		}
+		if task.progress != nil {
+			last := task.progress.Icon
+			if last != nil && last.Source == task.attempt.Source && last.Checked <= now.Unix() {
+				if time.Unix(last.Checked, first).Add(iconRotationPeriod).After(now) {
+					continue
+				}
+				task.previous = last.Checked
+			}
+		}
+		queue = append(queue, task)
+	}
+	slices.SortStableFunc(queue, func(a, b iconTask) int {
+		return cmp.Or(cmp.Compare(a.priority, b.priority), cmp.Compare(a.previous, b.previous))
+	})
+	return queue
 }
