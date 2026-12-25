@@ -329,7 +329,7 @@ GitHub 可能用 [404 表示没有私有资源访问权限](https://docs.github.
 
 ### 7.4 正文渲染与图片预览
 
-**排版与图片分工。** 复用[更新日志 Markdown](../internal/ui/release.go)的排版、代码块、表格和外链处理，保持原日志行为。[锁定的 MyGo 版本](../go.mod)为 `v1.0.0-beta.15`。`ui/markdown/spans.go` 的 `imagesOnly` 只把纯图段落作为图片显示，图文混排及链接包图会落到描述文本。`ui/markdown/image.go` 的默认加载按 Options 内的 URL 复用结果，忽略加载错误，不能仅靠再次显示同一 URL 触发重试。
+**排版与图片分工。** 复用[更新日志 Markdown](../internal/ui/release.go)的排版、代码块、表格和外链处理，保持原日志行为。[锁定的 MyGo 版本](../go.mod)为 `v1.0.0-beta.16`。`ui/markdown/spans.go` 的 `imagesOnly` 只把纯图段落作为图片显示，图文混排及链接包图会落到描述文本。`ui/markdown/image.go` 的默认加载按 Options 内的 URL 复用结果，忽略加载错误，不能仅靠再次显示同一 URL 触发重试。
 
 1. 对完整文档使用现有 Markdown 解析能力，先解析引用定义、锚点和代码边界，再按源文顺序生成可渲染的块。复用 `markdown.Options.Block` 和 `OnLink` 等入口，普通块继续用 MyGo 排版，不为每个段落重新解析孤立字符串。
 2. 将纯图、混排中的图片、引用式图片、链接包图及允许的 HTML 图片提取为可交互的原生图片块。混排保留前后文字、样式、链接目标、引用和阅读顺序。图片和外层链接分别有独立操作与无障碍名称。图片位置用文档内序号区分，资源按第 7.5 节的键去重。
