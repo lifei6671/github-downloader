@@ -57,8 +57,11 @@ func (p *projectSearch) resultCount() string {
 	if p.hasExactResult() || n == singleItem {
 		return p.v.tr(keyProjectSingle)()
 	}
-	if n == emptyCount && (len(p.pages) == emptyCount || p.filter.interrupted.Get() != nil) {
-		return emptyString
+	if n == emptyCount {
+		state := p.filter.resultState()
+		if len(p.pages) == emptyCount || state == filterChecking || state == filterIncomplete {
+			return emptyString
+		}
 	}
 	return fmt.Sprintf(p.v.tr(keyProjectOnline)(), n)
 }
@@ -131,7 +134,7 @@ func (p *projectSearch) results() {
 		if p.exactInput() {
 			return !p.hasExactResult()
 		}
-		if p.filter.empty.Get() {
+		if p.filter.resultState() != filterReady {
 			return false
 		}
 		return empty() && (p.notice.Get().failed || noMatches() ||
@@ -159,14 +162,17 @@ func (p *projectSearch) results() {
 		})
 		ui.Show(p.showResultsMotion, p.searchOrbit)
 		ui.Show(p.hasExactResult, p.exactRow)
-		ui.Show(func() bool { return p.filter.empty.Get() && empty() && !p.showResultsMotion() }, func() {
+		ui.Show(func() bool {
+			state := p.filter.resultState()
+			return empty() && (state == filterNoMatches || state == filterIncomplete) && !p.showResultsMotion()
+		}, func() {
 			ui.Column().Style(pageFill, ui.LiveOpacity(p.arrival), s.Justify(s.Center), s.Align(s.Center), s.Gap(dip10)).Children(func() {
 				ui.Text(func() string {
-					if p.filter.interrupted.Get() != nil {
+					if p.filter.resultState() == filterIncomplete {
 						return v.tr(keyFilterIncomplete)()
 					}
 					return v.tr(keyFilterEmpty)()
-				}).Hidden(p.filter.busy.Get).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
+				}).Style(bodyStyle, s.TextColor(s.Palette.TextMuted))
 				ui.Show(func() bool { return p.hasMoreProjects() }, p.pageFooter)
 			})
 		})
@@ -214,7 +220,8 @@ func (p *projectSearch) hasMoreProjects() bool {
 	case scopeAll:
 		return next
 	case scopeReleases:
-		return next && p.filter.interrupted.Get() == nil
+		state := p.filter.resultState()
+		return next && (state == filterReady || state == filterNoMatches)
 	}
 	if p.filter.busy.Get() {
 		return p.filter.appending()

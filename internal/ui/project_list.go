@@ -280,7 +280,7 @@ func (v *desktopShell) projectMetadata(current func() app.Project) {
 				return false
 			}
 			f := &v.projects.filter
-			return f.unknown.Get() && !f.busy.Get() && !f.presence(item).Known(f.scope() == scopeAssets)
+			return f.unknown.Get() && !f.busy.Get() && f.match(item, f.scope()) == matchUnverified
 		}, func() {
 			ui.Text(func() string {
 				if v.projects.filter.scope() == scopeAssets {

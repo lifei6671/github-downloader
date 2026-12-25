@@ -250,15 +250,17 @@ func TestProjectSearchAuthenticatedBatches(t *testing.T) {
 }
 
 func TestProjectSearchPartialGraphStopsPreloadedBatches(t *testing.T) {
-	account := &batchSearchAccount{missingFirst: true}
-	a := &App{GitHub: &github.Client{Account: account}}
-	page, err := a.SearchProjects(t.Context(), testSearchWord)
-	mustCatalog(t, err)
-	facts, err := a.ProjectReleases(t.Context(), account.Snapshot(), page.Items, true)
-	if !errors.Is(err, github.ErrReleaseFilterIncomplete) || account.graphs != singleItem ||
-		len(facts) != network.ReleaseFilterBatchSize-singleItem || facts[sampleID1] != github.PresenceUnknown ||
-		facts[sampleID2] != github.NoReleases {
-		t.Fatal(err, account.graphs, facts)
+	for _, assets := range []bool{false, true} {
+		account := &batchSearchAccount{missingFirst: true}
+		a := &App{GitHub: &github.Client{Account: account}}
+		page, err := a.SearchProjects(t.Context(), testSearchWord)
+		mustCatalog(t, err)
+		facts, err := a.ProjectReleases(t.Context(), account.Snapshot(), page.Items, assets)
+		if !errors.Is(err, github.ErrReleaseFilterIncomplete) || account.graphs != singleItem ||
+			len(facts) != network.ReleaseFilterBatchSize-singleItem || facts[sampleID1] != github.PresenceUnknown ||
+			facts[sampleID2] != github.NoReleases {
+			t.Fatal(assets, err, account.graphs, facts)
+		}
 	}
 }
 

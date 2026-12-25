@@ -256,8 +256,9 @@ func TestSearchReleasePresenceIncompleteWithFallback(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		got, err := c.SearchReleasePresence(ctx, []SearchResult{first, second}, true, a.Snapshot())
-		if !errors.Is(err, ErrReleaseFilterIncomplete) || got[first.ID] != old.State || got[second.ID] != NoReleases ||
+		got, err := c.SearchReleaseProgress(ctx, []SearchResult{first, second}, true, a.Snapshot(), nil)
+		if !errors.Is(err, ErrReleaseFilterIncomplete) || got.Facts[first.ID] != old.State || got.Facts[second.ID] != NoReleases ||
+			len(got.Stale) != singleItem || got.Stale[firstIndex] != first.ID ||
 			c.readPresence(ctx, key) != old || len(a.replies) != emptyCount {
 			t.Error(got, err, c.readPresence(ctx, key), len(a.replies))
 		}

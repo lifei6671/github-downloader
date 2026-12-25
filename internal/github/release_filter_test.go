@@ -51,7 +51,7 @@ func TestSearchReleasePresenceProgress(t *testing.T) {
 		}
 		seen = append(seen, hits[firstIndex].ID)
 	})
-	if err != nil || len(seen) != wantCount2 || seen[firstIndex] != sampleID2 || seen[pageStep] != sampleID1 || got[sampleID1] != ReleaseWithAssets || got[sampleID2] != ReleaseWithAssets {
+	if err != nil || len(seen) != wantCount2 || seen[firstIndex] != sampleID2 || seen[pageStep] != sampleID1 || got.Facts[sampleID1] != ReleaseWithAssets || got.Facts[sampleID2] != ReleaseWithAssets || len(got.Stale) != emptyCount {
 		t.Fatal(err, got, seen)
 	}
 }

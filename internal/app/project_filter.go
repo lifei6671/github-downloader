@@ -35,10 +35,11 @@ func (a *App) CachedProjectReleases(ctx context.Context, account auth.Snapshot, 
 // ProjectReleases returns usable facts even when a check is interrupted.
 // Cached answers alone must not authorize fetching another search page.
 func (a *App) ProjectReleases(ctx context.Context, account auth.Snapshot, rows []github.SearchResult, assets bool) (map[int64]github.ReleasePresence, error) {
-	return a.ProjectReleaseProgress(ctx, account, rows, assets, nil)
+	result, err := a.ProjectReleaseProgress(ctx, account, rows, assets, nil)
+	return result.Facts, err
 }
 
-func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot, rows []github.SearchResult, assets bool, report github.AssetProgress) (map[int64]github.ReleasePresence, error) {
+func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot, rows []github.SearchResult, assets bool, report github.AssetProgress) (github.ReleaseChecks, error) {
 	request, cancel := context.WithTimeout(ctx, projectFilterTimeout)
 	defer cancel()
 	size := network.ReleaseFilterBatchSize
@@ -46,6 +47,7 @@ func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot,
 		size = singleItem
 	}
 	facts := make(map[int64]github.ReleasePresence, len(rows))
+	result := github.ReleaseChecks{Facts: facts}
 	var checkErr error
 	// Anonymous REST checks are serial. Surface fresh hits anywhere on the
 	// page before waiting for the first uncached repository.
@@ -53,7 +55,7 @@ func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot,
 		var hits, pending []github.SearchResult
 		for _, item := range rows {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return github.ReleaseChecks{}, err
 			}
 			state, fresh := a.GitHub.CachedSearchPresence(request, item, account)
 			if !fresh || !state.Known(assets) {
@@ -73,24 +75,28 @@ func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot,
 	cacheOnly := false
 	for batch := range slices.Chunk(rows, size) {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return github.ReleaseChecks{}, ctx.Err()
 		}
 		if err := request.Err(); !cacheOnly && err != nil {
 			checkErr, cacheOnly = err, true
 		}
 		if cacheOnly {
 			for _, item := range batch {
-				if state, _ := a.GitHub.CachedSearchPresence(ctx, item, account); state != github.PresenceUnknown {
+				if state, fresh := a.GitHub.CachedSearchPresence(ctx, item, account); state != github.PresenceUnknown {
 					facts[item.ID] = state
+					if !fresh {
+						result.Stale = append(result.Stale, item.ID)
+					}
 				}
 			}
 			continue
 		}
 		checked, err := a.GitHub.SearchReleaseProgress(request, batch, assets, account, report)
 		if errors.Is(err, auth.ErrChanged) {
-			return nil, err
+			return github.ReleaseChecks{}, err
 		}
-		maps.Copy(facts, checked)
+		maps.Copy(facts, checked.Facts)
+		result.Stale = append(result.Stale, checked.Stale...)
 		if err != nil {
 			// A per-repository failure permits checking the rest of this page,
 			// but even a complete stale fallback must stop automatic pagination.
@@ -101,7 +107,7 @@ func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot,
 		}
 	}
 	if a.projectAccount() != (searchAccount{account.ID, account.Generation, account.Active}) {
-		return nil, auth.ErrChanged
+		return github.ReleaseChecks{}, auth.ErrChanged
 	}
-	return facts, checkErr
+	return result, checkErr
 }

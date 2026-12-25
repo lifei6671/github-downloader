@@ -288,6 +288,154 @@ func TestProjectFailedRepeatKeepsLocalPagination(t *testing.T) {
 	}
 }
 
+func TestProjectRetryNavigationKeepsConfirmedRows(t *testing.T) {
+	tt, v := projectDefaultFixture(t, languageChinese)
+	p := v.projects
+	f := fillFixture{counts: []int{app.SearchDisplaySize, app.SearchDisplaySize, app.SearchDisplaySize}}
+	const failedID = app.SearchDisplaySize + indexStep
+	const total = wantCount2 * app.SearchDisplaySize
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == fmt.Sprintf(fillReleasePath, failedID) {
+			return projectResponse(http.StatusServiceUnavailable, emptyString), nil
+		}
+		return f.respond(req)
+	})
+	v.queryRelease(testTool)
+	tt.Frame()
+	p.moreProjects()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if len(p.matches.Peek().Items) != total || f.checks != total-singleItem || !tt.HasText(v.tr(keyAssetRetry)()) {
+		t.Fatal(f, tt.Texts())
+	}
+	background := v.background
+	var pending func()
+	v.background = func(fn func()) { pending = fn }
+	click(t, tt, v.tr(keyAssetRetry)())
+	tt.Frame()
+	v.background = background
+	if pending == nil || !p.filter.busy.Peek() {
+		t.Fatal(tt.Texts())
+	}
+	v.page.Set(pageDownloads)
+	tt.Frame()
+	pending()
+	v.page.Set(pageRelease)
+	tt.Advance(time.Second)
+	tt.Frame()
+	rows := p.matches.Peek().Items
+	if len(rows) != total-singleItem || rows[firstIndex].ID != sampleID1 || rows[app.SearchDisplaySize].ID != failedID+indexStep ||
+		f.checks != len(rows) || p.hasMoreProjects() || !tt.HasText(v.tr(keyAssetRetry)()) {
+		t.Fatal(f, len(rows), tt.Texts())
+	}
+	v.app.GitHub.HTTP = releaseHTTPFunc(f.respond)
+	click(t, tt, v.tr(keyAssetRetry)())
+	tt.Frame()
+	if len(p.matches.Peek().Items) != total || f.checks != total || f.searches != singleItem || !p.hasMoreProjects() {
+		t.Fatal(f, tt.Texts())
+	}
+}
+
+func TestProjectAssetRetryBeyondDisplayLimit(t *testing.T) {
+	const secondBatchEnd = wantCount2 * app.SearchDisplaySize
+	for _, failedID := range []int{app.SearchDisplaySize + indexStep, fillCachedID, secondBatchEnd} {
+		t.Run(strconv.Itoa(failedID), func(t *testing.T) {
+			tt, v := projectDefaultFixture(t, languageChinese)
+			p := v.projects
+			f := fillFixture{counts: []int{app.SearchDisplaySize - singleItem, app.SearchDisplaySize, app.SearchDisplaySize}}
+			attempts := emptyCount
+			v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == fmt.Sprintf(fillReleasePath, failedID) {
+					attempts++
+					if attempts <= wantCount2 {
+						return projectResponse(http.StatusServiceUnavailable, emptyString), nil
+					}
+				}
+				return f.respond(req)
+			})
+			v.queryRelease(testTool)
+			tt.Advance(time.Second)
+			tt.Frame()
+			for attempt := singleItem; attempt <= wantCount2; attempt++ {
+				if attempts != attempt || f.checks != secondBatchEnd-singleItem || len(p.matches.Peek().Items) != app.SearchDisplaySize ||
+					!tt.HasText(v.tr(keyAssetRetry)()) || p.hasMoreProjects() {
+					t.Fatal(attempts, f, p.hasMoreProjects(), tt.Texts())
+				}
+				click(t, tt, v.tr(keyAssetRetry)())
+				tt.Frame()
+			}
+			if attempts != wantCount3 || f.checks != secondBatchEnd || f.searches != singleItem ||
+				len(p.matches.Peek().Items) != app.SearchDisplaySize || !p.hasMoreProjects() || tt.HasText(v.tr(keyAssetRetry)()) {
+				t.Fatal(attempts, f, tt.Texts())
+			}
+		})
+	}
+}
+
+func TestProjectReleaseInterruptedSkipsUncheckedBatches(t *testing.T) {
+	tt, v := projectFixture(t, languageChinese)
+	p := v.projects
+	f := fillFixture{counts: make([]int, fillMaxPages)}
+	v.app.GitHub.HTTP = releaseHTTPFunc(f.respond)
+	v.queryRelease(testTool)
+	tt.Frame()
+	for range fillMaxPages - singleItem {
+		p.moreProjects()
+		tt.Frame()
+	}
+	limited := true
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		if limited && req.URL.Path == fmt.Sprintf(fillReleasePath, app.SearchDisplaySize) {
+			return nil, network.ErrBudget
+		}
+		f.checks++
+		if req.URL.Path == fmt.Sprintf(fillReleasePath, app.SearchDisplaySize+indexStep) {
+			return projectResponse(http.StatusOK, fixtureProjectVersions), nil
+		}
+		return projectResponse(http.StatusOK, fixtureProjectEmptyVersions), nil
+	})
+	click(t, tt, v.tr(keyFilterReleases)())
+	tt.Frame()
+	rows := p.matches.Peek().Items
+	if len(rows) != singleItem || rows[firstIndex].ID != app.SearchDisplaySize || f.checks != app.SearchDisplaySize-singleItem ||
+		!tt.HasText(v.tr(keyFilterUnverified)()) || !tt.HasText(v.tr(keyAssetRetry)()) {
+		t.Fatal(f, len(rows), tt.Texts())
+	}
+	limited = false
+	background := v.background
+	var pending func()
+	v.background = func(fn func()) { pending = fn }
+	click(t, tt, v.tr(keyAssetRetry)())
+	tt.Frame()
+	checkSnapshot := func() {
+		t.Helper()
+		rows := p.matches.Peek().Items
+		if pending == nil || !p.filter.busy.Peek() || len(rows) != singleItem || rows[firstIndex].ID != app.SearchDisplaySize ||
+			p.resultCount() != v.tr(keyProjectSingle)() || !tt.HasText(v.tr(keyProjectSingle)()) {
+			t.Fatal(len(rows), p.resultCount(), tt.Texts())
+		}
+	}
+	checkSnapshot()
+	// Rebuilding local matches must not publish the in-flight retry.
+	p.merge()
+	tt.Frame()
+	checkSnapshot()
+	// The retry resolves the unverified row before the second batch arrives.
+	retry := pending
+	pending = nil
+	retry()
+	tt.Frame()
+	checkSnapshot()
+	v.background = background
+	pending()
+	tt.Frame()
+	rows = p.matches.Peek().Items
+	if len(rows) != singleItem || rows[firstIndex].ID != app.SearchDisplaySize+indexStep || f.checks != network.SearchFetchSize ||
+		f.searches != singleItem || tt.HasText(v.tr(keyAssetRetry)()) {
+		t.Fatal(f, tt.Texts())
+	}
+}
+
 func TestProjectAssetInterruptedSkipsUncheckedBatches(t *testing.T) {
 	tt, v := projectFixture(t, languageChinese)
 	p := v.projects

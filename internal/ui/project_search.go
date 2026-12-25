@@ -295,10 +295,22 @@ func (p *projectSearch) refreshFilter() {
 func (p *projectSearch) updateMatches() []github.SearchResult {
 	m := p.unfiltered
 	todo := p.applyFilter(&m)
-	// A newly confirmed, higher-ranked hit can push the selected repository
-	// past the display limit without excluding it from the filtered results.
-	eligible := m.Items
-	if projectScope(p.filter.tab.Peek()) == scopeAssets {
+	mode := projectScope(p.filter.tab.Peek())
+	// Pending checks and pagination may hide a valid choice. Only a missing
+	// candidate or an explicit exclusion invalidates its version lookup.
+	if !p.dirty && (p.choosing.Peek() != unsetID || p.picker.Peek() != nil) && p.detail.Peek() == nil &&
+		!slices.ContainsFunc(p.unfiltered.Items, func(row app.Project) bool {
+			return projectKey(row) == p.target && (len(p.pages) == emptyCount || p.filter.match(row, mode) != matchExcluded)
+		}) {
+		p.cancelChoice()
+	}
+	switch mode {
+	case scopeReleases:
+		// Keep the last published rows and count until the retry settles.
+		if p.filter.retrying && len(todo) != emptyCount {
+			return todo
+		}
+	case scopeAssets:
 		// Keep the previous view during the short loading delay. Never mount
 		// a new page of unchecked candidates before its first confirmed hit.
 		if len(todo) != emptyCount && len(m.Items) == emptyCount && !p.filter.streaming.Peek() {
@@ -318,10 +330,6 @@ func (p *projectSearch) updateMatches() []github.SearchResult {
 		}
 	}
 	p.matches.Set(m)
-	if !p.dirty && (p.choosing.Peek() != unsetID || p.picker.Peek() != nil) && p.detail.Peek() == nil &&
-		!slices.ContainsFunc(eligible, func(row app.Project) bool { return projectKey(row) == p.target }) {
-		p.cancelChoice()
-	}
 	return todo
 }
 
