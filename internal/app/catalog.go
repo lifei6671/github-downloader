@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"sync"
@@ -40,17 +41,18 @@ var (
 )
 
 type CatalogPreview struct {
-	epoch      uint64
-	replace    []store.CatalogSource
-	ExistingID int64
-	Digest     string
-	Local      bool
-	Source     catalog.Source
-	Revision   int32
-	Packages   []catalog.Package
-	Delta      catalog.Delta
-	binding    store.CatalogSource
-	items      []store.CatalogPackage
+	epoch       uint64
+	replace     []store.CatalogSource
+	ExistingID  int64
+	Digest      string
+	Local       bool
+	Source      catalog.Source
+	Revision    int32
+	Packages    []catalog.Package
+	Delta       catalog.Delta
+	binding     store.CatalogSource
+	items       []store.CatalogPackage
+	seedArtwork *bundledArtwork
 }
 
 const previewIdentity = "%s   r%d   v%d/%d   #%d / #%d"
@@ -82,6 +84,7 @@ type CatalogView struct {
 type catalogSync struct {
 	marketRetry  time.Time
 	marketCommit string
+	artwork      *artworkSnapshot
 	market       map[string]marketRecord
 	export       sync.Mutex
 	maintenance  sync.Mutex
@@ -93,6 +96,7 @@ type catalogSync struct {
 	wg           sync.WaitGroup
 	now          func() time.Time
 	reader       github.HTTPDoer
+	seed         fs.FS
 }
 type catalogRun struct {
 	id, generation int64
@@ -191,6 +195,10 @@ func catalogPreview(s store.CatalogSource, old catalog.Catalog, data []byte) (Ca
 	if e != nil {
 		return CatalogPreview{}, e
 	}
+	return parsedCatalogPreview(s, old, data, next)
+}
+
+func parsedCatalogPreview(s store.CatalogSource, old catalog.Catalog, data []byte, next catalog.Catalog) (CatalogPreview, error) {
 	digest := catalog.Digest(data)
 	if s.ID != unsetID {
 		if s.UUID != next.ID {
@@ -622,7 +630,13 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 		// Force a complete read and verify the pinned identity and revision again.
 		prior.Commit, prior.ETag, prior.Modified = emptyString, emptyString, emptyString
 	}
-	p, e := a.previewSource(ctx, s.Name, prior)
+	var p CatalogPreview
+	var e error
+	if s.ID == unsetID && !manual && a.catalog.seed != nil {
+		p, e = a.initialMarket(ctx, s)
+	} else {
+		p, e = a.previewSource(ctx, s.Name, prior)
+	}
 	if e == nil && marketRefresh {
 		if !p.binding.IsMarket() || p.binding.Name != github.ProjectCatalog {
 			e = github.ErrCatalogIdentity

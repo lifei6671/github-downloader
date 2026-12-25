@@ -2,6 +2,7 @@
 
 | Component | Version | License | Use |
 | --- | --- | --- | --- |
+| [GitHub Downloader Registry](https://github.com/lifei6671/github-downloader-registry/tree/catalog) | Bundled catalog commit | MIT (registry) | Desktop startup data. Copyright (c) 2026 Minho. License embedded as registry-snapshot.LICENSE. Icons remain subject to their respective upstream terms. |
 | [GitHub gemoji](https://github.com/github/gemoji/tree/v4.1.0) | v4.1.0 | MIT | Offline Unicode shortcode map in internal/ui/github_emoji.json, extracted from db/emoji.json (aliases → emoji). Copyright (c) 2019 GitHub, Inc. Full notice in licenses/gemoji-LICENSE |
 | [aqua pkg/asset](https://github.com/aquaproj/aqua/tree/a342c3132665eb1d44507cf493060d7aa90e7821/pkg/asset) | a342c313 | MIT | Adapted OS, architecture, version and template detection in internal/assetmatch/features.go. Copyright (c) 2021 Shunsuke Suzuki. Full notice in licenses/aqua-LICENSE |
 | [MyGo](https://github.com/egoist/mygo/tree/v1.0.0-beta.16) | v1.0.0-beta.16 | MIT | Native UI and packaging |

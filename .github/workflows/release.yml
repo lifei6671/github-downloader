@@ -12,8 +12,31 @@ jobs:
   verify:
     uses: ./.github/workflows/ci.yml
 
-  package:
+  market:
     needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - run: go run ./scripts/release -prepare-market build/registry-snapshot.zip
+      - name: Verify offline startup with the prepared snapshot
+        env:
+          REGISTRY_SNAPSHOT_DIR: ${{ github.workspace }}/build
+        run: go test ./internal/app -run '^TestReleaseMarketOffline$' -count=1 -v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: market-seed
+          path: build/registry-snapshot.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  package:
+    needs: market
     environment: ${{ github.event_name == 'push' && 'release' || 'preview' }}
     strategy:
       matrix:
@@ -31,9 +54,13 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: market-seed
+          path: build
       - name: Build preview without signing or publishing
         if: github.event_name == 'workflow_dispatch'
-        run: go run ./scripts/release
+        run: go run ./scripts/release -market build/registry-snapshot.zip
       - name: Build signed release assets
         if: github.event_name == 'push'
         env:
@@ -44,7 +71,7 @@ jobs:
         shell: bash
         run: |
           jq -e --arg repo "$GITHUB_REPOSITORY" '.updates.github == $repo' mygo.json
-          go run ./scripts/release -tag "$GITHUB_REF_NAME"
+          go run ./scripts/release -market build/registry-snapshot.zip -tag "$GITHUB_REF_NAME"
       - name: Compare a silent NSIS installation with the desktop ZIP
         if: runner.os == 'Windows'
         shell: pwsh

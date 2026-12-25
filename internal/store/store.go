@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -17,8 +18,9 @@ import (
 
 // Store serializes writes through one database connection.
 type Store struct {
-	db   *sql.DB
-	lock *os.File
+	db              *sql.DB
+	lock            *os.File
+	artworkRevision atomic.Uint64
 }
 
 // Open opens or creates the application's database.
@@ -60,6 +62,11 @@ func (s *Store) Get(ctx context.Context, key string, value any) error {
 	return json.Unmarshal(data, value)
 }
 
+// MarketArtworkKey may be replaced even at the same catalog commit.
+const MarketArtworkKey = "market/icons"
+
+func (s *Store) ArtworkRevision() uint64 { return s.artworkRevision.Load() }
+
 // Put atomically stores a JSON value.
 func (s *Store) Put(ctx context.Context, key string, value any) error {
 	data, err := json.Marshal(value)
@@ -67,6 +74,9 @@ func (s *Store) Put(ctx context.Context, key string, value any) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, sqlPutInsertSettings, key, data)
+	if err == nil && key == MarketArtworkKey {
+		s.artworkRevision.Add(oneRow)
+	}
 	return err
 }
 

@@ -49,6 +49,14 @@ registry add owner/repo --category development --tags editor,cli --yes
 
 依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.16、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。
 
+### 桌面发布版商城快照
+
+`go run ./scripts/release` 默认匿名读取[官方商城发布分支](https://github.com/lifei6671/github-downloader-registry/tree/catalog)，按同一提交获取目录、图标和发行资料。存在分片索引时逐片校验并还原完整包，仅在没有索引时读取旧版 `icons.json`。身份、摘要、目录或附件信息校验失败会中止打包。发布快照中的图标和发行资料均不得整组为空，允许个别应用缺少图标或资料。
+
+发布工作流先执行 `go run ./scripts/release -prepare-market build/registry-snapshot.zip`，用新数据库验证断网启动，再由 Windows 和 macOS 使用同一份 `-market build/registry-snapshot.zip` 构建。手动复用时仅使用可信构建生成的快照，输出文件须尚不存在。构建脚本临时将快照放入 `cmd/desktop`，编译结束后移除，并核对桌面可执行文件包含相同字节。快照不提交到版本库，也不嵌入 CLI。
+
+直接使用 Go 或 MyGo 进行开发构建时无需访问商城源，未嵌入快照的开发版沿用首次在线同步。
+
 ### macOS
 
 在安装了 Xcode Command Line Tools 的 Mac 上，从仓库根目录执行以下命令。

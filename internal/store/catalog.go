@@ -145,7 +145,24 @@ func (s *Store) RemoveCatalog(ctx context.Context, c CatalogSource) error {
 
 // ReplaceCatalog commits the raw snapshot and its complete ID index together.
 // The caller has already parsed and serialized every package outside the transaction.
-func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage, replace ...CatalogSource) (err error) {
+func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage, replace ...CatalogSource) error {
+	return s.replaceCatalog(ctx, c, items, nil, replace...)
+}
+
+// SeedMarket publishes the initial binding, package index and artwork together.
+// A concurrent binding must win over the bundled snapshot.
+func (s *Store) SeedMarket(ctx context.Context, c CatalogSource, items []CatalogPackage, artwork []byte) error {
+	if c.ID != newSource || !c.IsMarket() || len(artwork) == emptyCount {
+		return ErrCatalogStale
+	}
+	if err := s.replaceCatalog(ctx, c, items, artwork); err != nil {
+		return err
+	}
+	s.artworkRevision.Add(oneRow)
+	return nil
+}
+
+func (s *Store) replaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage, artwork []byte, replace ...CatalogSource) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -210,6 +227,11 @@ func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []Cat
 	}
 	for id := range stale {
 		if _, err = tx.ExecContext(ctx, sqlDropIndexEntry, c.ID, id); err != nil {
+			return err
+		}
+	}
+	if artwork != nil {
+		if _, err = tx.ExecContext(ctx, sqlPutInsertSettings, MarketArtworkKey, artwork); err != nil {
 			return err
 		}
 	}

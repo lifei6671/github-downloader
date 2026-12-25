@@ -55,6 +55,7 @@ const marketFirstRetry = time.Minute
 func (a *App) stopMarketRefresh() {
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
+	a.catalog.artwork = nil
 	a.stopSource(unsetID)
 	for _, r := range a.catalog.runs {
 		if r.autoMarket {
@@ -163,7 +164,18 @@ func (a *App) saveInitialMarket(ctx context.Context, p CatalogPreview) error {
 	if id, err := a.marketSource(ctx); err != nil || id != unsetID {
 		return err
 	}
-	if err := a.Store.ReplaceCatalog(ctx, p.binding, p.items); err != nil {
+	var err error
+	if p.seedArtwork != nil {
+		// Publish the already verified icons only after the transaction commits.
+		art := p.seedArtwork
+		art.decoded.revision = a.Store.ArtworkRevision() + singleItem
+		if err = a.Store.SeedMarket(ctx, p.binding, p.items, art.data); err == nil {
+			a.catalog.artwork = art.decoded
+		}
+	} else {
+		err = a.Store.ReplaceCatalog(ctx, p.binding, p.items)
+	}
+	if err != nil {
 		return err
 	}
 	a.catalog.changes.Add(singleItem)

@@ -38,6 +38,7 @@ go.work.sum
 .openidea/
 
 # Local build output
+/cmd/desktop/registry-snapshot.zip
 build/
 .mygo/
 mygo-update*.key

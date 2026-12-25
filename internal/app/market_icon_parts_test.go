@@ -85,12 +85,20 @@ func TestMarketIconPartsAtomicCache(t *testing.T) {
 	if r.requests != before || cached.Icons[repo.NumericID()] != icon {
 		t.Fatal(r.requests)
 	}
-	// A new commit can reuse the exact bytes, but a changed part must be verified.
+	// An icons-only publication still works online, but is incomplete for
+	// offline distribution. The next commit adds the missing release data.
+	if data, err := PrepareMarketSeed(ctx, github.CatalogReader{HTTP: r}); err != catalog.ErrInvalid || data != nil {
+		t.Fatal(err, len(data))
+	}
+	before = r.requests
 	r.sha = nextHashChar
-	updated := append(bytes.Clone(raw), []byte(samplePadding)...)
+	p, d := c.Packages[firstIndex], c.Display[firstIndex]
+	pack.Apps = []catalog.MarketApp{{ID: p.ID, Repository: repo, Checked: d.Observed, Release: d.Release}}
+	updated, err := json.Marshal(pack)
+	mustCatalog(t, err)
 	r.files[sampleIconIndex] = indexFor(updated)
 	// The second part still serves the old bytes. Do not downgrade to legacy.
-	r.icons = raw
+	r.icons = updated
 	failed, err := a.MarketView(ctx, MarketRefresh)
 	mustCatalog(t, err)
 	var stored marketIconCache
@@ -99,10 +107,22 @@ func TestMarketIconPartsAtomicCache(t *testing.T) {
 		!bytes.Equal(stored.Data, bundle) || r.requests != before+samplePartCount {
 		t.Fatal(failed.Icons, stored.Commit, r.requests)
 	}
+	if data, err := PrepareMarketSeed(ctx, github.CatalogReader{HTTP: r}); err == nil || data != nil {
+		t.Fatal(err, len(data))
+	}
+	before = r.requests
 	r.files[sampleSecondPart] = updated
 	retry, err := a.MarketView(ctx, MarketCached)
 	mustCatalog(t, err)
-	if retry.Icons[repo.NumericID()] != icon || r.requests != before+samplePartCount+samplePartCount {
+	if retry.Icons[repo.NumericID()] != icon || r.requests != before+samplePartCount {
 		t.Fatal(r.requests)
+	}
+	data, err := PrepareMarketSeed(ctx, github.CatalogReader{HTTP: r})
+	mustCatalog(t, err)
+	preview, err := readMarketSeed(data, a.catalogNow())
+	mustCatalog(t, err)
+	mustCatalog(t, json.Unmarshal(preview.seedArtwork.data, &stored))
+	if !bytes.Equal(stored.Data, append(padding, updated...)) {
+		t.Fatal(len(stored.Data))
 	}
 }
