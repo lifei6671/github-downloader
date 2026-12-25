@@ -37,7 +37,7 @@ const (
 
 const marketParent = `{"id":1500376503,"owner":{"id":3665700},"full_name":"lifei6671/github-downloader-registry","private":false}`
 
-func marketReader(t *testing.T) *catalogHTTP {
+func marketReader(t testing.TB) *catalogHTTP {
 	t.Helper()
 	raw, err := os.ReadFile(sampleSourcePath)
 	mustCatalog(t, err)
@@ -833,7 +833,7 @@ const (
 	testMarketBranch  = "main"
 )
 
-func openMarketCase(t *testing.T, reader *catalogHTTP) (*App, catalog.Package, CatalogChoice) {
+func openMarketCase(t testing.TB, reader *catalogHTTP) (*App, catalog.Package, CatalogChoice) {
 	t.Helper()
 	a, err := Open(t.Context(), t.TempDir(), true)
 	mustCatalog(t, err)
@@ -1167,6 +1167,72 @@ func TestMarketResumeRequiresValidSource(t *testing.T) {
 	}
 }
 
+func bookmarkCategory(t *testing.T, a *App, name string) store.Category {
+	t.Helper()
+	list, err := a.Library.Categories(t.Context())
+	mustCatalog(t, err)
+	for _, c := range list {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatal(name)
+	return store.Category{}
+}
+
+func TestBookmarkCategoryNames(t *testing.T) {
+	selected := selectedCatalog{categories: []catalog.Category{{ID: submitNetworkID, Name: submitNetworkName}}}
+	if names := selected.bookmarkCategory(submitNetworkID, languageEnglish); names.Name != submitNetworkEN || names.Alternate != submitNetworkName {
+		t.Fatal(names)
+	}
+	selected.categories[firstIndex].Name = samplePersonal
+	if names := selected.bookmarkCategory(submitNetworkID, languageEnglish); names.Name != samplePersonal || names.Alternate != emptyString {
+		t.Fatal(names)
+	}
+	if names := selected.bookmarkCategory(emptyString, languageChinese); names != (store.MarketCategory{}) {
+		t.Fatal(names)
+	}
+}
+
+func TestMarketBookmarkCategory(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	local := bookmarkCategory(t, a, submitNetworkName)
+	english, err := a.Store.SaveCategory(ctx, store.Category{Name: strings.ToUpper(submitNetworkEN)})
+	mustCatalog(t, err)
+	// Prefer the displayed category when both languages are present.
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	check := func(want int64) int64 {
+		t.Helper()
+		cards, err := a.Library.Cards(ctx, a.Preferences().Library)
+		mustCatalog(t, err)
+		if len(cards) != singleItem || cards[firstIndex].CategoryID != want {
+			t.Fatal(want, cards)
+		}
+		return cards[firstIndex].ID
+	}
+	id := check(local.ID)
+	// Explicitly moving an active entry to Uncategorized survives a duplicate click.
+	mustCatalog(t, a.Store.MoveApps(ctx, []store.CategoryMove{{EntryID: id, From: local.ID, To: unsetID}}))
+	if err = a.AddMarketApp(ctx, choice); !errors.Is(err, library.ErrAlreadyAdded) {
+		t.Fatal(err)
+	}
+	check(unsetID)
+	mustCatalog(t, a.Store.RemoveEntry(ctx, id))
+	_, err = a.Library.DeleteCategory(ctx, local.ID)
+	mustCatalog(t, err)
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	check(english.ID)
+	// A similarly named category must not count as a match.
+	mustCatalog(t, a.Store.RemoveEntry(ctx, id))
+	_, err = a.Library.DeleteCategory(ctx, english.ID)
+	mustCatalog(t, err)
+	_, err = a.Store.SaveCategory(ctx, store.Category{Name: submitNetworkName + samplePersonal})
+	mustCatalog(t, err)
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	check(unsetID)
+}
+
 func TestMarketProvisionalBookmark(t *testing.T) {
 	ctx := t.Context()
 	a, err := Open(ctx, t.TempDir(), true)
@@ -1201,7 +1267,7 @@ func TestMarketProvisionalBookmark(t *testing.T) {
 	if old.ID != id || old.RepositoryID != unsetID || old.Tracking || old.CategoryID != personal.ID ||
 		len(old.History) != singleItem || old.History[firstIndex].TaskID != catalogAssetKey ||
 		added.ID == id || added.RepositoryID != p.Repository.NumericID() || !added.Tracking ||
-		added.CategoryID != unsetID || len(added.History) != emptyCount {
+		added.CategoryID != bookmarkCategory(t, a, submitNetworkName).ID || len(added.History) != emptyCount {
 		t.Fatal(entries)
 	}
 	var meta github.Repository

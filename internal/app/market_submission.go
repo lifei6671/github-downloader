@@ -215,9 +215,9 @@ func submissionCategory(categories []catalog.Category, topics []string, local st
 			}
 			continue
 		}
-		x, ok := marketDictionary.Categories[c.ID]
+		x, ok := officialMarketClass(c)
 		if local != emptyString && (strings.EqualFold(local, c.Name) || strings.EqualFold(local, c.ID) ||
-			ok && (x.Zh == c.Name || x.En == c.Name) && (strings.EqualFold(local, x.Zh) || strings.EqualFold(local, x.En))) {
+			ok && (strings.EqualFold(local, x.Zh) || strings.EqualFold(local, x.En))) {
 			return c.Name
 		}
 	}

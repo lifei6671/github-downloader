@@ -30,7 +30,7 @@ const (
 	badLocal         = "{}"
 )
 
-func mustCatalog(t *testing.T, e error) {
+func mustCatalog(t testing.TB, e error) {
 	t.Helper()
 	if e != nil {
 		t.Fatal(e)

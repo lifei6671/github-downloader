@@ -140,6 +140,29 @@ func TestMarketRepeatFlight(t *testing.T) {
 		t.Fatal(entry)
 	}
 	save(first)
+
+	// The card, sidebar counts and category filter must agree after re-adding.
+	list, err := a.Library.Categories(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.categories.list.Set(list)
+	v.page.Set(pageLibrary)
+	tt.Frame()
+	name := d.marketCategory(first.Package)
+	index := slices.IndexFunc(list, func(c store.Category) bool { return c.Name == name })
+	if index < firstIndex {
+		t.Fatal(name)
+	}
+	category := list[index].ID
+	if v.categories.count(category) != len(view.Items) || v.categories.count(uncategorizedID) != emptyCount {
+		t.Fatal(name, v.categories.counts())
+	}
+	v.categories.active.Set(category)
+	tt.Frame()
+	if len(v.categories.filtered()) != len(view.Items) || !tt.HasExactText(marketRepo(first.Package)) {
+		t.Fatal(name, tt.Texts())
+	}
 }
 
 type marketIconFixture struct {

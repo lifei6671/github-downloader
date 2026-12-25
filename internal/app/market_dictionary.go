@@ -53,8 +53,31 @@ func (v *CatalogView) MarketClass(c catalog.Category) (MarketClass, bool) {
 	if !v.OfficialMarket() {
 		return MarketClass{}, false
 	}
+	return officialMarketClass(c)
+}
+
+func officialMarketClass(c catalog.Category) (MarketClass, bool) {
 	x, ok := marketDictionary.Categories[c.ID]
 	return x, ok && (x.Zh == c.Name || x.En == c.Name)
+}
+
+// A user's saved names survive language changes. A reused ID without
+// its original label must only match the actual name in that snapshot.
+func (s selectedCatalog) bookmarkCategory(id, lang string) store.MarketCategory {
+	for _, c := range s.categories {
+		if c.ID != id {
+			continue
+		}
+		x, ok := officialMarketClass(c)
+		if !ok {
+			return store.MarketCategory{Name: c.Name}
+		}
+		if lang == languageEnglish {
+			return store.MarketCategory{Name: x.En, Alternate: x.Zh}
+		}
+		return store.MarketCategory{Name: x.Zh, Alternate: x.En}
+	}
+	return store.MarketCategory{}
 }
 
 // MarketSearch builds a bilingual, offline index once per snapshot.

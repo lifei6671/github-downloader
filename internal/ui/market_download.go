@@ -205,7 +205,7 @@ func (q *marketDownload) enqueue(ids []int64) {
 	dir, plan := q.dir.Peek(), *q.release.Peek().plan
 	also := q.also.Peek() && d.owned(q.item) == nil
 	d.run(func(ctx context.Context) (func(), error) {
-		result, err := v.app.EnqueueCatalog(ctx, plan, ids, dir)
+		result, err := v.app.EnqueueMarket(ctx, plan, ids, dir, also)
 		// Admitted tasks must be dispatched even if the dialog has just closed.
 		v.post(func() {
 			v.refreshTasks(false)
@@ -216,10 +216,7 @@ func (q *marketDownload) enqueue(ids []int64) {
 				v.notice(keyAlreadyQueued)
 			}
 		})
-		var addErr error
-		if also && len(result.Added) > emptyCount {
-			addErr = v.app.AddMarketApp(ctx, plan.Choice)
-		}
+		addErr := result.BookmarkErr
 		if err != nil {
 			if len(result.Failed) == emptyCount {
 				return nil, err

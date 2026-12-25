@@ -286,6 +286,23 @@ func TestMarketEnqueueChecksSelectedFilesAgainstNewerTag(t *testing.T) {
 	}
 }
 
+func useLocalMarketAsset(t testing.TB, a *App, asset github.Asset) string {
+	t.Helper()
+	ctx := t.Context()
+	// Only the selected file is reachable. No metadata lookup is needed.
+	body := strings.Repeat(sourceHashChar, int(asset.Size))
+	a.Downloads.Shutdown()
+	engine, err := downloader.New(ctx, a.Store, fakeAPI(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != asset.URL {
+			return nil, network.ErrBudget
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), ContentLength: asset.Size, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}))
+	mustCatalog(t, err)
+	a.Downloads = engine
+	return body
+}
+
 func TestMarketDownloadWithoutOfficialMetadata(t *testing.T) {
 	ctx := t.Context()
 	a, _, choice := openMarketCase(t, marketReader(t))
@@ -293,16 +310,7 @@ func TestMarketDownloadWithoutOfficialMetadata(t *testing.T) {
 	plan, err := a.PreviewMarketDownload(ctx, choice)
 	mustCatalog(t, err)
 	asset := plan.Files[firstIndex].Asset
-	// Only the selected file is reachable. No metadata lookup is needed.
-	body := strings.Repeat(sourceHashChar, int(asset.Size))
-	a.Downloads.Shutdown()
-	a.Downloads, err = downloader.New(ctx, a.Store, fakeAPI(func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != asset.URL {
-			return nil, network.ErrBudget
-		}
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), ContentLength: asset.Size, Body: io.NopCloser(strings.NewReader(body))}, nil
-	}))
-	mustCatalog(t, err)
+	body := useLocalMarketAsset(t, a, asset)
 	result, err := a.EnqueueCatalog(ctx, plan, []int64{asset.ID}, t.TempDir())
 	mustCatalog(t, err)
 	if len(result.Added) != singleItem || !plan.MarketSnapshot() || api.calls != emptyCount {
@@ -1033,5 +1041,87 @@ func TestDownloadSharesMarketSnapshotWithoutConfirmingLatest(t *testing.T) {
 	mustCatalog(t, a.GitHub.WithdrawRelease(ctx, repo.Owner, repo.Name, id, emptyString))
 	if got := read(false); got.DisplayRelease().Tag != emptyString {
 		t.Fatal(got)
+	}
+}
+
+func TestMarketDownloadBookmarkBeforeCompletion(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	local := bookmarkCategory(t, a, submitNetworkName)
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	ids := []int64{plan.Files[firstIndex].Asset.ID}
+	useLocalMarketAsset(t, a, plan.Files[firstIndex].Asset)
+	dialog, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dir := t.TempDir()
+	result, err := a.EnqueueMarket(dialog, plan, ids, dir, true)
+	cancel()
+	mustCatalog(t, err)
+	mustCatalog(t, result.BookmarkErr)
+	if len(result.Added) != singleItem {
+		t.Fatal(result)
+	}
+	task := result.Added[firstIndex]
+	entries, err := a.Store.Library(ctx)
+	mustCatalog(t, err)
+	if len(entries) != singleItem || entries[firstIndex].CategoryID != local.ID {
+		t.Fatal(entries)
+	}
+	mustCatalog(t, a.Downloads.RunQueued(ctx, task.ID, nil))
+	mustCatalog(t, a.FinishDownload(ctx, task.ID))
+	cards, err := a.Library.Cards(ctx, a.Preferences().Library)
+	mustCatalog(t, err)
+	if len(cards) != singleItem || cards[firstIndex].CategoryID != local.ID || len(cards[firstIndex].History) != singleItem {
+		t.Fatal(local.ID, cards)
+	}
+}
+
+func TestMarketDownloadBookmarkRequiresAdmission(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	ids := []int64{plan.Files[firstIndex].Asset.ID}
+	dir := t.TempDir()
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if result, err := a.EnqueueMarket(canceled, plan, ids, dir, true); err == nil || len(result.Added) != emptyCount {
+		t.Fatal(result, err)
+	}
+	first, err := a.EnqueueMarket(ctx, plan, ids, dir, false)
+	mustCatalog(t, err)
+	again, err := a.EnqueueMarket(ctx, plan, ids, dir, true)
+	mustCatalog(t, err)
+	entries, err := a.Store.Library(ctx)
+	mustCatalog(t, err)
+	if len(first.Added) != singleItem || again.Skipped != singleItem || len(entries) != emptyCount {
+		t.Fatal(first, again, entries)
+	}
+}
+
+func BenchmarkMarketDownloadBookmark(b *testing.B) {
+	a, _, choice := openMarketCase(b, marketReader(b))
+	ctx, dir := b.Context(), b.TempDir()
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(b, err)
+	asset := plan.Files[firstIndex].Asset
+	useLocalMarketAsset(b, a, asset)
+	ids := []int64{asset.ID}
+	b.ReportAllocs()
+	for b.Loop() {
+		result, err := a.EnqueueMarket(ctx, plan, ids, dir, true)
+		if err != nil || result.BookmarkErr != nil || len(result.Added) != singleItem {
+			b.Fatal(result, err)
+		}
+		b.StopTimer()
+		task := result.Added[firstIndex]
+		mustCatalog(b, a.Downloads.RunQueued(ctx, task.ID, nil))
+		mustCatalog(b, a.ClearCompleted(ctx))
+		mustCatalog(b, os.Remove(task.Path))
+		entries, err := a.Store.Library(ctx)
+		mustCatalog(b, err)
+		mustCatalog(b, a.Store.RemoveEntry(ctx, entries[firstIndex].ID))
+		b.StartTimer()
 	}
 }
