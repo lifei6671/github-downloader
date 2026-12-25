@@ -49,7 +49,7 @@ func TestAccountRepositoryMovePreservesStatus(t *testing.T) {
 	s := New(nil, true)
 	defer s.Close()
 	p := s.NewAccountTransport()
-	p.transport.RegisterProtocol(httpsScheme, diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+	p.readTransport(testListAccountID, nil).(*http.Transport).RegisterProtocol(httpsScheme, diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		return budgetResponse(req, http.StatusMovedPermanently), nil
 	}))
 	_, err := p.API(t.Context(), testListAccountID, urlApiGithubCom+pathReposAB, testListCredential)
@@ -65,7 +65,7 @@ func TestAccountReleaseListResponseLimits(t *testing.T) {
 	transport := service.NewAccountTransport()
 	ctx := SubscriptionRequest(t.Context(), testListOwner, testListRepo)
 	var length int
-	transport.transport.RegisterProtocol(httpsScheme, diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+	transport.readTransport(testListAccountID, nil).(*http.Transport).RegisterProtocol(httpsScheme, diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		res := budgetResponse(req, http.StatusOK)
 		res.Header.Set(testListVersionField, testListVersion)
 		res.Body = io.NopCloser(strings.NewReader(strings.Repeat(testListPadding, length)))

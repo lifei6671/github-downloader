@@ -27,13 +27,14 @@ type projectSearch struct {
 	text                            string
 	input                           app.SearchInput
 	pages                           []github.SearchPage
+	remaining                       []github.SearchResult
 	expanded                        bool
 	local                           app.LocalProjects
 	dirty                           bool
 	delay                           func()
 	stopLocal, stopPage, stopChoice context.CancelFunc
 	localBusy, localFailed          *ui.Signal[bool]
-	loading, retry                  *ui.Signal[int]
+	loading, retry                  *ui.Signal[bool]
 	phase                           *ui.Signal[searchPhase]
 	arrival                         *ui.Animated
 	previous                        []app.Project
@@ -60,7 +61,7 @@ func (v *desktopShell) initProjectSearch() {
 	p := &projectSearch{
 		v: v, dirty: true, filter: newProjectFilter(),
 		localBusy: ui.NewSignal(false), localFailed: ui.NewSignal(false),
-		loading: ui.NewSignal(emptyCount), retry: ui.NewSignal(emptyCount),
+		loading: ui.NewSignal(false), retry: ui.NewSignal(false),
 		phase:   ui.NewSignal(searchQuiet),
 		arrival: ui.NewAnimated(fullProgress, ui.Animation{Duration: searchFade, Ease: ui.EaseOut}),
 		matches: ui.NewSignalFunc(app.SearchMatches{}, nil), notice: ui.NewSignal(projectNotice{}),
@@ -84,6 +85,9 @@ func (v *desktopShell) initProjectSearch() {
 		if page != pageRelease {
 			p.exactOpen.Set(false)
 			if p.filter.busy.Peek() {
+				if p.filter.appendState == appendLoading {
+					p.filter.appendState = appendPaused
+				}
 				p.filter.interrupted.Set(context.Canceled)
 			}
 			p.cancel()
@@ -119,8 +123,8 @@ func (v *desktopShell) initProjectSearch() {
 			clear(p.filter.facts)
 			p.cancel()
 			p.filter.reset()
-			p.pages = nil
-			p.retry.Set(emptyCount)
+			p.pages, p.remaining = nil, nil
+			p.retry.Set(false)
 			v.window.CloseToast(keyProjectFailed)
 			p.notice.Set(projectNotice{})
 			if p.input.Kind == app.SearchKeyword {
@@ -158,11 +162,25 @@ func (p *projectSearch) cancelChoice() {
 }
 
 func (p *projectSearch) cancelPage() {
+	wasLoading := p.loading.Peek()
+	p.finishPage()
+	if !wasLoading || len(p.pages) == emptyCount || projectScope(p.filter.tab.Peek()) == scopeAll {
+		return
+	}
+	// A filter change or an interrupted append can leave the old rows on
+	// screen. Reproject them without starting new work after cancellation.
+	if todo := p.updateMatches(); len(todo) != emptyCount || p.fillPage() {
+		p.filter.interrupted.Set(context.Canceled)
+		p.updateMatches()
+	}
+}
+
+func (p *projectSearch) finishPage() {
 	if p.stopPage != nil {
 		p.stopPage()
 		p.stopPage = nil
 	}
-	p.loading.Set(emptyCount)
+	p.loading.Set(false)
 	p.phase.Set(searchQuiet)
 	p.arrival.Jump(fullProgress)
 }
@@ -193,10 +211,10 @@ func (p *projectSearch) edit(text string) {
 	p.v.window.CloseToast(keyProjectFailed)
 	p.text = text
 	p.input = app.ClassifySearch(text)
-	p.pages = nil
+	p.pages, p.remaining = nil, nil
 	p.expanded = false
 	p.notice.Set(projectNotice{})
-	p.retry.Set(emptyCount)
+	p.retry.Set(false)
 	p.unfiltered = app.SearchMatches{}
 	p.matches.Set(p.unfiltered)
 	if p.list != nil {
@@ -269,7 +287,7 @@ func (p *projectSearch) merge() {
 // when the pages, local snapshot or query change, never for a filter response.
 func (p *projectSearch) refreshFilter() {
 	todo := p.updateMatches()
-	if p.filter.cancel == nil && p.loading.Peek() == emptyCount && p.v.page.Peek() == pageRelease && p.v.app != nil {
+	if p.filter.cancel == nil && !p.loading.Peek() && p.v.page.Peek() == pageRelease && p.v.app != nil {
 		p.checkFilter(todo)
 	}
 }
@@ -277,21 +295,38 @@ func (p *projectSearch) refreshFilter() {
 func (p *projectSearch) updateMatches() []github.SearchResult {
 	m := p.unfiltered
 	todo := p.applyFilter(&m)
-	// Keep the footer and reading position stable until this batch is
-	// complete. A failed or partial page still publishes its known rows.
-	if p.filter.limit > github.SearchPageSize && projectScope(p.filter.tab.Peek()) == scopeAssets && (len(todo) != emptyCount || p.fillPage() != emptyCount) {
-		return todo
+	// A newly confirmed, higher-ranked hit can push the selected repository
+	// past the display limit without excluding it from the filtered results.
+	eligible := m.Items
+	if projectScope(p.filter.tab.Peek()) == scopeAssets {
+		// Keep the previous view during the short loading delay. Never mount
+		// a new page of unchecked candidates before its first confirmed hit.
+		if len(todo) != emptyCount && len(m.Items) == emptyCount && !p.filter.streaming.Peek() {
+			return todo
+		}
+		// Manual batches keep the footer and reading position until complete.
+		limit := p.filter.requestedLimit()
+		if limit > app.SearchDisplaySize && (len(todo) != emptyCount || p.fillPage()) {
+			return todo
+		}
+		if p.filter.appendState == appendLoading {
+			p.filter.limit = limit
+			p.filter.appendState = appendIdle
+		}
+		if p.filter.available > limit {
+			m.Items = m.Items[:limit]
+		}
 	}
 	p.matches.Set(m)
 	if !p.dirty && (p.choosing.Peek() != unsetID || p.picker.Peek() != nil) && p.detail.Peek() == nil &&
-		!slices.ContainsFunc(m.Items, func(row app.Project) bool { return projectKey(row) == p.target }) {
+		!slices.ContainsFunc(eligible, func(row app.Project) bool { return projectKey(row) == p.target }) {
 		p.cancelChoice()
 	}
 	return todo
 }
 
 func (p *projectSearch) submit(literal bool) {
-	if p.input.Kind != app.SearchKeyword || p.loading.Peek() != emptyCount {
+	if p.input.Kind != app.SearchKeyword || p.loading.Peek() {
 		return
 	}
 	p.cancelChoice()
@@ -305,54 +340,41 @@ func (p *projectSearch) submit(literal bool) {
 	if p.input.Term != previousTerm {
 		p.filter.reset()
 		p.previous = p.matches.Peek().Items
-		p.pages = nil
+		p.pages, p.remaining = nil, nil
 		p.expanded = false
 		p.list.reset()
+		p.retry.Set(false)
 		p.notice.Set(projectNotice{})
 		p.merge()
 	}
 	p.preview()
-	p.retry.Set(emptyCount)
-	p.fetch(firstMenuPage)
+	// Loading hides retry. Keep the previous response's retry state intact
+	// until a replacement arrives, in case the user cancels this submission.
+	p.fetch()
 }
 
-func (p *projectSearch) fetch(page int) {
+func (p *projectSearch) fetch() {
 	v := p.v
-	if v.app == nil || p.loading.Peek() != emptyCount || page > github.SearchMaxPage {
+	if v.app == nil || p.loading.Peek() {
 		return
 	}
 	p.cancelChoice()
 	p.filter.stop()
 	ctx, cancel := context.WithCancel(v.ctx)
-	p.stopPage = p.startWait(page == firstMenuPage, p.phase, cancel)
+	p.stopPage = p.startWait(true, p.phase, cancel)
 	account := v.app.Account.Snapshot()
 	// Keep the previous notice until the response arrives so a quick retry
 	// doesn't flash the start panel.
 	v.window.CloseToast(keyProjectFailed)
-	p.loading.Set(page)
-	p.readPage(ctx, account, page, func(data github.SearchPage, err error) {
-		visible := page == firstMenuPage && p.phase.Peek() != searchQuiet
-		p.cancelPage()
-		if p.acceptPage(page, data, err) {
-			p.merge()
-			if visible {
-				p.revealResults()
-			}
-		}
-	})
-}
-
-// Manual pagination and automatic filling share the same search session,
-// account checks, page cache and retry position.
-func (p *projectSearch) readPage(ctx context.Context, account auth.Snapshot, page int, done func(github.SearchPage, error)) {
-	v, term := p.v, p.input.Term
+	p.loading.Set(true)
+	term := p.input.Term
 	v.background(func() {
 		var data github.SearchPage
 		var err error
 		if !sameSearchAccount(account, v.app.Account.Snapshot()) {
 			err = auth.ErrChanged
 		} else {
-			data, err = v.app.SearchProjects(ctx, term, page)
+			data, err = v.app.SearchProjects(ctx, term)
 		}
 		v.post(func() {
 			if ctx.Err() != nil {
@@ -361,40 +383,49 @@ func (p *projectSearch) readPage(ctx context.Context, account auth.Snapshot, pag
 			if !sameSearchAccount(account, v.app.Account.Snapshot()) {
 				err = auth.ErrChanged
 			}
-			done(data, err)
+			visible := p.phase.Peek() != searchQuiet
+			p.finishPage()
+			if errors.Is(err, auth.ErrChanged) {
+				return
+			}
+			if err != nil {
+				p.retry.Set(true)
+				p.notice.Set(p.searchFailure(err))
+				// Filter changes during a search defer their checks until the
+				// request settles. On failure we still own the previous rows.
+				if len(p.pages) != emptyCount {
+					p.refreshFilter()
+				}
+				return
+			}
+			p.previous = nil
+			p.filter.reset()
+			// A new submission must consult the original SQLite timestamps.
+			clear(p.filter.facts)
+			p.filter.revision = v.app.GitHub.PresenceRevision()
+			p.filter.limit = app.SearchDisplaySize
+			p.pages, p.remaining = nil, data.Items
+			p.appendCandidates(data)
+			p.retry.Set(data.Partial)
+			p.notice.Set(projectNotice{})
+			if msg := v.projectQuotaMessage(true, nil); msg != emptyString {
+				v.toastError(projectQuotaEvent, msg)
+			}
+			p.merge()
+			if visible {
+				p.revealResults()
+			}
 		})
 	})
 }
 
-func (p *projectSearch) acceptPage(page int, data github.SearchPage, err error) bool {
-	if errors.Is(err, auth.ErrChanged) {
-		return false
-	}
-	if err != nil {
-		p.retry.Set(page)
-		p.notice.Set(p.searchFailure(err))
-		return false
-	}
-	if page == firstMenuPage {
-		p.previous = nil
-		p.filter.reset()
-		// New submissions must see the original SQLite timestamps and any
-		// verified detail refreshed since the previous result set.
-		clear(p.filter.facts)
-		p.filter.revision = p.v.app.GitHub.PresenceRevision()
-		p.filter.limit = github.SearchPageSize
-	}
-	p.pages = append(p.pages[:page-menuPageStep], data)
-	if data.Partial {
-		p.retry.Set(page)
-	} else {
-		p.retry.Set(emptyCount)
-	}
-	p.notice.Set(projectNotice{})
-	if msg := p.v.projectQuotaMessage(true, nil); msg != emptyString {
-		p.v.toastError(projectQuotaEvent, msg)
-	}
-	return true
+// The search session owns one immutable response. Only expose a local
+// batch at a time, even if the cross-query cache expires while browsing.
+func (p *projectSearch) appendCandidates(data github.SearchPage) {
+	n := min(len(p.remaining), app.SearchDisplaySize)
+	data.Items = p.remaining[:n:n]
+	p.remaining = p.remaining[n:]
+	p.pages = append(p.pages, data)
 }
 
 func (p *projectSearch) failure(err error, search bool) string {

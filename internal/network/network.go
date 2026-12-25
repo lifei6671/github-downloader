@@ -47,6 +47,7 @@ type Service struct {
 	SystemDNS      bool
 	client         *http.Client
 	transport      *http.Transport
+	accountReads   accountReadPool
 	mu             sync.Mutex
 	recent         []Observation
 	latency        []Observation
@@ -151,7 +152,7 @@ func (s *Service) Close() {
 	s.dns.close()
 	s.proxyExit().closeIdle()
 	s.flushLocal()
-	s.transport.CloseIdleConnections()
+	s.RefreshRoutes()
 	s.relayTransport.CloseIdleConnections()
 	if s.budget.flush != nil {
 		s.budget.flush()

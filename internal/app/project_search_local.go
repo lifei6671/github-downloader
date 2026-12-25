@@ -158,6 +158,8 @@ func (local *LocalProjects) add(p Project, tags []string) {
 
 type projectRank uint8
 
+const SearchDisplaySize = 20
+
 const (
 	rankExact projectRank = iota
 	rankEquivalent
@@ -285,7 +287,7 @@ func (local LocalProjects) Match(input SearchInput, pages []github.SearchPage, e
 		if rank == rankMissing {
 			continue
 		}
-		if expanded || len(groups[rank]) < network.SearchPageSize {
+		if expanded || len(groups[rank]) < SearchDisplaySize {
 			groups[rank] = append(groups[rank], row.item)
 		} else {
 			out.MoreLocal = true
@@ -296,9 +298,9 @@ func (local LocalProjects) Match(input SearchInput, pages []github.SearchPage, e
 		if projectRank(rank) == rankPrefix {
 			out.Items = append(out.Items, online...)
 		}
-		if !expanded && shown+len(rows) > network.SearchPageSize {
+		if !expanded && shown+len(rows) > SearchDisplaySize {
 			out.MoreLocal = true
-			rows = rows[:network.SearchPageSize-shown]
+			rows = rows[:SearchDisplaySize-shown]
 		}
 		out.Items = append(out.Items, rows...)
 		shown += len(rows)

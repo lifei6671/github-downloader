@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"time"
 
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
@@ -44,11 +46,15 @@ const (
 	MarketCached MarketLoad = iota
 	MarketStart
 	MarketRefresh
+	marketMaintenance
 )
+
+const marketFirstRetry = time.Minute
 
 func (a *App) stopMarketRefresh() {
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
+	a.stopSource(unsetID)
 	for _, r := range a.catalog.runs {
 		if r.autoMarket {
 			r.cancel()
@@ -84,38 +90,77 @@ func (a *App) refreshMarket(ctx context.Context) error {
 	}
 	now := a.catalogNow()
 	for _, s := range list {
+		if s.Local || s.RepoID != store.MarketRepository {
+			continue
+		}
 		if s.IsMarket() && catalogRefreshDue(s, now) {
 			return a.RefreshCatalog(ctx, false, s.ID)
 		}
+		return nil
 	}
-	return nil
+	return a.bindMarket(ctx, marketMaintenance)
 }
 
-// Initial binding is independent of the user's pending source preview. Recheck
-// under the catalog lock in case the same source was added while fetching.
-func (a *App) bindMarket(ctx context.Context) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
-	defer cancel()
-	p, err := a.previewSource(ctx, github.ProjectCatalog, store.CatalogSource{Enabled: true})
-	if err != nil {
-		return unsetID, err
-	}
-	if !p.binding.IsMarket() {
-		return unsetID, github.ErrCatalogIdentity
-	}
+// The unbound market has no source ID yet. Share its first fetch between the
+// desktop maintenance loop and the view, independently of any pending preview.
+func (a *App) bindMarket(ctx context.Context, mode MarketLoad) error {
 	a.catalog.mu.Lock()
-	defer a.catalog.mu.Unlock()
 	if a.catalog.closed || !a.Preferences().Recommendations {
-		return unsetID, context.Canceled
+		a.catalog.mu.Unlock()
+		return context.Canceled
+	}
+	r := a.catalog.runs[unsetID]
+	// The view can join an active fetch. A completed failure, however, starts
+	// one shared cooldown for both automatic callers.
+	coolingDown := r == nil && mode != MarketRefresh && a.catalogNow().Before(a.catalog.marketRetry)
+	if coolingDown || r != nil && mode == marketMaintenance {
+		a.catalog.mu.Unlock()
+		return nil
 	}
 	if id, err := a.marketSource(ctx); err != nil || id != unsetID {
-		return id, err
+		a.catalog.mu.Unlock()
+		return err
+	}
+	source := store.CatalogSource{Name: github.ProjectCatalog, Enabled: true}
+	return a.runCatalogLocked(ctx, source, mode == MarketRefresh)
+}
+
+func (a *App) finishInitialMarket(ctx context.Context, p CatalogPreview, err error) error {
+	if !a.Preferences().Recommendations || errors.Is(ctx.Err(), context.Canceled) {
+		return context.Canceled
+	}
+	if err == nil {
+		err = a.saveInitialMarket(ctx, p)
+	}
+	if err == nil {
+		a.catalog.marketRetry = time.Time{}
+		return nil
+	}
+	// There is no durable source to carry Due or Retry until the first success.
+	delay := catalogDelay
+	if a.catalog.marketRetry.IsZero() {
+		delay = marketFirstRetry
+	}
+	a.catalog.marketRetry = a.catalogNow().Add(delay)
+	if retry := network.RetryAt(err); retry.After(a.catalog.marketRetry) {
+		a.catalog.marketRetry = retry
+	}
+	return err
+}
+
+func (a *App) saveInitialMarket(ctx context.Context, p CatalogPreview) error {
+	if !p.binding.IsMarket() {
+		return github.ErrCatalogIdentity
+	}
+	// A user may have confirmed the same source while the fetch was in flight.
+	if id, err := a.marketSource(ctx); err != nil || id != unsetID {
+		return err
 	}
 	if err := a.Store.ReplaceCatalog(ctx, p.binding, p.items); err != nil {
-		return unsetID, err
+		return err
 	}
 	a.catalog.changes.Add(singleItem)
-	return a.marketSource(ctx)
+	return nil
 }
 
 // MarketCached follows local catalog changes without rebinding or refreshing the catalog.
@@ -132,12 +177,20 @@ func (a *App) MarketView(ctx context.Context, mode MarketLoad) (CatalogView, err
 		if mode == MarketCached {
 			return CatalogView{}, nil
 		}
-		if mode == MarketStart {
-			ctx = network.Background(ctx)
+		if err := a.bindMarket(ctx, mode); err != nil {
+			return CatalogView{}, err
 		}
-		id, err = a.bindMarket(ctx)
+		id, err = a.marketSource(ctx)
 		if err != nil {
 			return CatalogView{}, err
+		}
+		if id == unsetID {
+			// Maintenance already reported the failure. The next successful
+			// sync will notify the view through CatalogChanges.
+			if mode == MarketStart {
+				return CatalogView{}, nil
+			}
+			return CatalogView{}, store.ErrCatalogStale
 		}
 	} else if mode == MarketRefresh {
 		refreshErr = a.RefreshCatalog(ctx, true, id)

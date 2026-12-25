@@ -37,7 +37,7 @@ func TestProjectFilterDenialSurvivesUnrelatedRefresh(t *testing.T) {
 	tt.Frame()
 	check := func() {
 		t.Helper()
-		if !tt.HasText(fixtureProjectPath) || !tt.HasText(v.tr(keyFilterUnverified)()) {
+		if !tt.HasText(fixtureProjectPath) || !tt.HasText(v.tr(keyAssetStatusUnknown)()) {
 			t.Fatal(tt.Texts())
 		}
 	}
@@ -51,7 +51,7 @@ func TestProjectFilterDenialSurvivesUnrelatedRefresh(t *testing.T) {
 	denied = false
 	click(t, tt, v.tr(keyAssetRetry)())
 	tt.Frame()
-	if !tt.HasText(fixtureProjectPath) || tt.HasText(v.tr(keyFilterUnverified)()) {
+	if !tt.HasText(fixtureProjectPath) || tt.HasText(v.tr(keyAssetStatusUnknown)()) {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -85,7 +85,7 @@ func TestProjectFilterSyncDoesNotRenewExpiredPresence(t *testing.T) {
 	tt.Frame()
 	click(t, tt, v.tr(keyFilterAssets)())
 	tt.Frame()
-	if checks != singleItem || !tt.HasText(fixtureProjectPath) || tt.HasText(v.tr(keyFilterUnverified)()) {
+	if checks != singleItem || !tt.HasText(fixtureProjectPath) || tt.HasText(v.tr(keyAssetStatusUnknown)()) {
 		t.Fatal(checks, tt.Texts())
 	}
 }
@@ -235,9 +235,10 @@ func TestProjectReleaseFilterPartialAndCancel(t *testing.T) {
 	}
 	click(t, tt, v.tr(keyFilterAssets)())
 	tt.Frame()
-	if !tt.HasText(v.tr(keyFilterUnverified)()) || !tt.HasText(v.tr(keyFilterUnknown)()) || len(p.matches.Peek().Items) != wantCount2 || p.filter.facts[sampleID42].presence != github.ReleaseWithAssets {
+	if !tt.HasText(v.tr(keyAssetStatusUnknown)()) || !tt.HasText(v.tr(keyAssetCheckFailed)()) || len(p.matches.Peek().Items) != wantCount2 || p.filter.facts[sampleID42].presence != github.ReleaseWithAssets {
 		t.Fatal(tt.Texts())
 	}
+	menuPreview(t, tt, keyAssetStatusUnknown)
 	var delayed func()
 	v.background = func(fn func()) { delayed = fn }
 	click(t, tt, v.tr(keyAssetRetry)())
@@ -250,6 +251,13 @@ func TestProjectReleaseFilterPartialAndCancel(t *testing.T) {
 	tt.Frame()
 	if p.filter.busy.Peek() || p.filter.unknown.Peek() || calls != singleItem+wantCount2 {
 		t.Fatal(tt.Texts(), calls)
+	}
+	click(t, tt, v.tr(keyFilterReleases)())
+	delayed()
+	tt.Frame()
+	if !tt.HasText(v.tr(keyFilterUnverified)()) || !tt.HasText(v.tr(keyFilterUnknown)()) ||
+		tt.HasText(v.tr(keyAssetStatusUnknown)()) || tt.HasText(v.tr(keyAssetCheckFailed)()) {
+		t.Fatal(tt.Texts())
 	}
 }
 

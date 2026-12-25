@@ -25,7 +25,7 @@ const (
 )
 
 const (
-	filterPageLimit               = 5
+	filterPageLimit               = network.ReleaseFilterPages
 	publicGraphVisibility         = "PUBLIC"
 	errMsgReleaseFilterIncomplete = "incomplete release filter response"
 )
@@ -89,8 +89,8 @@ func (r filterRepo) presence(prior ReleasePresence) (ReleasePresence, string) {
 	return prior, list.PageInfo.EndCursor
 }
 
-func (c *Client) filterGraph(ctx context.Context, generation uint64, targets []network.ReleaseFilterTarget) (map[string]filterRepo, error) {
-	ctx, endpoint, err := network.ReleaseFilterRequest(ctx, targets)
+func (c *Client) filterGraph(ctx context.Context, generation uint64, targets []network.ReleaseFilterTarget, step int) (map[string]filterRepo, error) {
+	ctx, endpoint, err := network.ReleaseFilterRequest(ctx, targets, step)
 	if err != nil {
 		return nil, err
 	}
@@ -110,13 +110,32 @@ func (c *Client) filterGraph(ctx context.Context, generation uint64, targets []n
 	return response.Data, nil
 }
 
-func (c *Client) filterBatches(ctx context.Context, generation uint64, items []SearchResult, assets bool, out map[int64]ReleasePresence, denied map[int64]bool) error {
+// AssetProgress receives only newly confirmed matches. The final result
+// remains authoritative for failures, stale fallback and pagination.
+type AssetProgress func([]SearchResult)
+
+func (report AssetProgress) publish(items []SearchResult, states map[int64]ReleasePresence) {
+	if report == nil {
+		return
+	}
+	var hits []SearchResult
+	for _, item := range items {
+		if states[item.ID] == ReleaseWithAssets {
+			hits = append(hits, item)
+		}
+	}
+	if len(hits) != emptyCount {
+		report(hits)
+	}
+}
+
+func (c *Client) filterBatches(ctx context.Context, generation uint64, items []SearchResult, assets bool, out map[int64]ReleasePresence, denied map[int64]bool, report AssetProgress) error {
 	targets := make([]network.ReleaseFilterTarget, len(items))
 	for i, item := range items {
 		targets[i].Path = item.Owner + slash + item.Repo
 	}
-	for page := firstPage; page <= filterPageLimit && len(items) > emptyCount; page++ {
-		data, err := c.filterGraph(ctx, generation, targets)
+	for page := firstPage; page <= network.ReleaseFilterLastStep && len(items) > emptyCount; page++ {
+		data, err := c.filterGraph(ctx, generation, targets, page)
 		if err != nil {
 			if ReleaseAccessDenied(err) {
 				for _, item := range items {
@@ -140,6 +159,7 @@ func (c *Client) filterBatches(ctx context.Context, generation uint64, items []S
 				pending = append(pending, network.ReleaseFilterTarget{Path: targets[i].Path, After: cursor})
 			}
 		}
+		report.publish(items, out)
 		items, targets = next, pending
 	}
 	return nil
@@ -148,6 +168,10 @@ func (c *Client) filterBatches(ctx context.Context, generation uint64, items []S
 // SearchReleasePresence is opt-in, bounded and lower priority than opening
 // a repository. Anonymous reads never write to the verified release cache.
 func (c *Client) SearchReleasePresence(ctx context.Context, items []SearchResult, assets bool, account auth.Snapshot) (map[int64]ReleasePresence, error) {
+	return c.SearchReleaseProgress(ctx, items, assets, account, nil)
+}
+
+func (c *Client) SearchReleaseProgress(ctx context.Context, items []SearchResult, assets bool, account auth.Snapshot, report AssetProgress) (map[int64]ReleasePresence, error) {
 	current := func() bool {
 		a := c.account()
 		return a.ID == account.ID && a.Generation == account.Generation && a.Active == account.Active
@@ -155,7 +179,7 @@ func (c *Client) SearchReleasePresence(ctx context.Context, items []SearchResult
 	if !current() {
 		return nil, auth.ErrChanged
 	}
-	if len(items) > SearchPageSize {
+	if len(items) > network.ReleaseFilterBatchSize {
 		return nil, ErrSearchResponse
 	}
 	caller := ctx
@@ -182,11 +206,12 @@ func (c *Client) SearchReleasePresence(ctx context.Context, items []SearchResult
 		}
 		missing = append(missing, item)
 	}
+	report.publish(items, out)
 	started := time.Now().UTC()
 	denied := make(map[int64]bool)
 	var err error
 	if account.Active {
-		err = c.filterBatches(ctx, account.Generation, missing, assets, out, denied)
+		err = c.filterBatches(ctx, account.Generation, missing, assets, out, denied, report)
 	} else {
 		for _, item := range missing {
 			if !current() {
@@ -199,6 +224,7 @@ func (c *Client) SearchReleasePresence(ctx context.Context, items []SearchResult
 				}
 				break
 			}
+			report.publish([]SearchResult{item}, out)
 		}
 	}
 	if !current() || errors.Is(err, auth.ErrChanged) {
@@ -206,6 +232,11 @@ func (c *Client) SearchReleasePresence(ctx context.Context, items []SearchResult
 	}
 	if errors.Is(caller.Err(), context.Canceled) {
 		return nil, caller.Err()
+	}
+	// A null or mismatched GraphQL alias leaves the batch incomplete even
+	// when the HTTP request succeeded. Keep confirmed siblings for retry.
+	if err == nil && len(denied) != emptyCount {
+		err = ErrReleaseFilterIncomplete
 	}
 	// Never seed pagination from stale data or renew a fallback's timestamp.
 	// A complete answer for one alias survives a later page failing for another.

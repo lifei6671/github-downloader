@@ -13,7 +13,7 @@ import (
 
 const (
 	searchTestTerm        = "C++ C# 截图"
-	searchTestURL         = "https://api.github.com/search/repositories?page=1&per_page=20&q=C%2B%2B+C%23+%E6%88%AA%E5%9B%BE+in%3Aname%2Cdescription+is%3Apublic"
+	searchTestURL         = "https://api.github.com/search/repositories?page=1&per_page=100&q=C%2B%2B+C%23+%E6%88%AA%E5%9B%BE+in%3Aname%2Cdescription+is%3Apublic"
 	searchTestQualifier   = "app is:private"
 	searchTestOperator    = "foo OR bar"
 	searchTestExclude     = "-test"
@@ -26,18 +26,19 @@ const (
 	searchTestPublic      = "is%3Apublic"
 	searchTestPrivate     = "is%3Aprivate"
 	searchTestPage        = "page=1"
-	searchTestExcess      = "page=6"
-	searchTestLargePage   = "per_page=100"
-	searchTestSize        = "per_page=20"
+	searchTestExcess      = "page=2"
+	searchTestLargePage   = "per_page=101"
+	searchTestOldSize     = "per_page=20"
+	searchTestSize        = "per_page=100"
 )
 
 func TestSearchEndpoints(t *testing.T) {
-	endpoint, err := RepositorySearchURL(searchTestTerm, firstPage)
+	endpoint, err := RepositorySearchURL(searchTestTerm)
 	if err != nil || endpoint != searchTestURL {
 		t.Fatal(endpoint, err)
 	}
 	for _, word := range []string{emptyString, searchTestOperator, searchTestQualifier, searchTestExclude, searchTestToken, searchTestDoubleSpace, strings.Repeat(testListOwner, SearchTermLimit+singleItem)} {
-		if _, err := RepositorySearchURL(word, firstPage); !errors.Is(err, ErrAccountEndpoint) {
+		if _, err := RepositorySearchURL(word); !errors.Is(err, ErrAccountEndpoint) {
 			t.Fatal(word, err)
 		}
 	}
@@ -49,12 +50,13 @@ func TestSearchEndpoints(t *testing.T) {
 		return nil, ErrAccountEndpoint
 	})
 	s.client.Transport = deny
-	transport.transport.RegisterProtocol(httpsScheme, deny)
+	transport.readTransport(testListAccountID, nil).(*http.Transport).RegisterProtocol(httpsScheme, deny)
 	for _, target := range []string{
 		endpoint + searchTestDuplicate, endpoint + searchTestFragment, endpoint + searchTestExtra,
 		strings.ReplaceAll(endpoint, searchTestPublic, searchTestPrivate),
 		strings.ReplaceAll(endpoint, searchTestPage, searchTestExcess),
 		strings.ReplaceAll(endpoint, searchTestSize, searchTestLargePage),
+		strings.ReplaceAll(endpoint, searchTestSize, searchTestOldSize),
 		strings.ReplaceAll(endpoint, apiHost, apiHost+httpsPortSuffix),
 		strings.ReplaceAll(endpoint, apiHost, githubHost),
 		strings.ReplaceAll(endpoint, searchPath, searchTestPath),
@@ -108,7 +110,7 @@ func TestSearchTransportRestrictions(t *testing.T) {
 		}
 	})
 	s.client.Transport = mock
-	account.transport.RegisterProtocol(httpsScheme, mock)
+	account.readTransport(testListAccountID, nil).(*http.Transport).RegisterProtocol(httpsScheme, mock)
 	r, _ := http.NewRequest(http.MethodGet, searchTestURL, nil)
 	r.Header.Set(headerAuthorization, testListCredential)
 	res, err := s.Do(r)

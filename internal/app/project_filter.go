@@ -35,14 +35,41 @@ func (a *App) CachedProjectReleases(ctx context.Context, account auth.Snapshot, 
 // ProjectReleases returns usable facts even when a check is interrupted.
 // Cached answers alone must not authorize fetching another search page.
 func (a *App) ProjectReleases(ctx context.Context, account auth.Snapshot, rows []github.SearchResult, assets bool) (map[int64]github.ReleasePresence, error) {
+	return a.ProjectReleaseProgress(ctx, account, rows, assets, nil)
+}
+
+func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot, rows []github.SearchResult, assets bool, report github.AssetProgress) (map[int64]github.ReleasePresence, error) {
 	request, cancel := context.WithTimeout(ctx, projectFilterTimeout)
 	defer cancel()
-	size := github.SearchPageSize
+	size := network.ReleaseFilterBatchSize
 	if !account.Active {
 		size = singleItem
 	}
 	facts := make(map[int64]github.ReleasePresence, len(rows))
 	var checkErr error
+	// Anonymous REST checks are serial. Surface fresh hits anywhere on the
+	// page before waiting for the first uncached repository.
+	if !account.Active && report != nil && assets {
+		var hits, pending []github.SearchResult
+		for _, item := range rows {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			state, fresh := a.GitHub.CachedSearchPresence(request, item, account)
+			if !fresh || !state.Known(assets) {
+				pending = append(pending, item)
+				continue
+			}
+			facts[item.ID] = state
+			if state == github.ReleaseWithAssets {
+				hits = append(hits, item)
+			}
+		}
+		if len(hits) != emptyCount {
+			report(hits)
+		}
+		rows = pending
+	}
 	cacheOnly := false
 	for batch := range slices.Chunk(rows, size) {
 		if ctx.Err() != nil {
@@ -59,7 +86,7 @@ func (a *App) ProjectReleases(ctx context.Context, account auth.Snapshot, rows [
 			}
 			continue
 		}
-		checked, err := a.GitHub.SearchReleasePresence(request, batch, assets, account)
+		checked, err := a.GitHub.SearchReleaseProgress(request, batch, assets, account, report)
 		if errors.Is(err, auth.ErrChanged) {
 			return nil, err
 		}

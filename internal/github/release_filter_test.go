@@ -15,6 +15,7 @@ import (
 const (
 	filterTestOwner     = "Owner"
 	filterTestOther     = "Other"
+	filterGraphPreview  = `{"data":{"r0":{"databaseId":1,"nameWithOwner":"Owner/sample","visibility":"PUBLIC","releases":{"nodes":[{"isDraft":false,"releaseAssets":{"totalCount":0}}],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}},"r1":{"databaseId":2,"nameWithOwner":"Other/sample","visibility":"PUBLIC","releases":{"nodes":[{"isDraft":false,"releaseAssets":{"totalCount":1}}],"pageInfo":{"hasNextPage":true,"endCursor":"another"}}}}}`
 	filterGraphEndpoint = "https://api.github.com/graphql"
 	filterGraphFirst    = `{"data":{"r0":{"databaseId":1,"nameWithOwner":"Owner/sample","visibility":"PUBLIC","releases":{"nodes":[{"isDraft":false,"releaseAssets":{"totalCount":0}}],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}},"r1":{"databaseId":2,"nameWithOwner":"Other/sample","visibility":"PUBLIC","releases":{"nodes":[{"isDraft":true,"releaseAssets":{"totalCount":1}}],"pageInfo":{"hasNextPage":false}}}}}`
 	filterGraphOlder    = `{"data":{"r0":{"databaseId":1,"nameWithOwner":"Owner/sample","visibility":"PUBLIC","releases":{"nodes":[{"isDraft":false,"releaseAssets":{"totalCount":1}}],"pageInfo":{"hasNextPage":false}}}}}`
@@ -39,6 +40,22 @@ func (a *filterAccount) Get(ctx context.Context, generation uint64, endpoint str
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
+func TestSearchReleasePresenceProgress(t *testing.T) {
+	a := &filterAccount{replies: []string{filterGraphPreview, filterGraphOlder}}
+	c := Client{Account: a}
+	rows := []SearchResult{{ID: sampleID1, Owner: filterTestOwner, Repo: searchFixtureTerm}, {ID: sampleID2, Owner: filterTestOther, Repo: searchFixtureTerm}}
+	var seen []int64
+	got, err := c.SearchReleaseProgress(t.Context(), rows, true, a.Snapshot(), func(hits []SearchResult) {
+		if len(hits) != singleItem || len(a.replies)+len(seen) != singleItem {
+			t.Fatal(hits, seen)
+		}
+		seen = append(seen, hits[firstIndex].ID)
+	})
+	if err != nil || len(seen) != wantCount2 || seen[firstIndex] != sampleID2 || seen[pageStep] != sampleID1 || got[sampleID1] != ReleaseWithAssets || got[sampleID2] != ReleaseWithAssets {
+		t.Fatal(err, got, seen)
+	}
+}
+
 func TestSearchReleasePresence(t *testing.T) {
 	a := &filterAccount{}
 	c := Client{Account: a}
@@ -55,7 +72,7 @@ func TestSearchReleasePresence(t *testing.T) {
 	}
 	a.replies = []string{filterGraphMissing}
 	results, err = c.SearchReleasePresence(t.Context(), rows, true, a.Snapshot())
-	if err != nil || results[sampleID1].Known(true) || results[sampleID2].Known(true) {
+	if !errors.Is(err, ErrReleaseFilterIncomplete) || results[sampleID1].Known(true) || results[sampleID2].Known(true) {
 		t.Fatal(results, err)
 	}
 	a.replies = []string{filterGraphOlder}

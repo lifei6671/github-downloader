@@ -416,8 +416,49 @@ func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
+type accountReadPool struct {
+	owner     *AccountTransport
+	id        int64
+	exit      *proxyExit
+	transport interface {
+		http.RoundTripper
+		CloseIdleConnections()
+	}
+}
+
+// Only one verified principal and exit can own the reusable API pool.
+// Detach the entire pool so a late response cannot repopulate its successor.
+func (p *AccountTransport) readTransport(id int64, exit *proxyExit) http.RoundTripper {
+	s := p.service
+	s.mu.Lock()
+	old := s.accountReads
+	if old.owner == p && old.id == id && old.exit == exit {
+		s.mu.Unlock()
+		return old.transport
+	}
+	t := p.transport.Clone()
+	t.DisableKeepAlives = false
+	t.IdleConnTimeout = s.transport.IdleConnTimeout
+	t.MaxConnsPerHost = maxHostRequests
+	next := accountReadPool{owner: p, id: id, exit: exit, transport: t}
+	if exit != nil {
+		next.transport = exit.transport(s, t)
+	}
+	s.accountReads = next
+	s.mu.Unlock()
+	if old.transport != nil {
+		old.transport.CloseIdleConnections()
+	}
+	return next.transport
+}
+
 func (p *AccountTransport) outbound(req *http.Request) (*http.Response, error) {
 	return p.service.openRoute(req, nil, false, func(r *http.Request, exit *proxyExit, _ uint64) (*http.Response, error) {
+		// Token exchange, refresh and pre-login identity probes stay single-use.
+		id := principal(r.Context())
+		if !p.registryOnly && id > unsetID && r.URL.Host == apiHost && (r.Method == http.MethodGet || r.Context().Value(graphRequest{}) != nil) {
+			return p.readTransport(id, exit).RoundTrip(r)
+		}
 		if exit != nil {
 			return exit.transport(p.service, p.transport).RoundTrip(r)
 		}

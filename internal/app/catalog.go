@@ -80,6 +80,7 @@ type CatalogView struct {
 }
 
 type catalogSync struct {
+	marketRetry  time.Time
 	marketCommit string
 	market       map[string]marketRecord
 	export       sync.Mutex
@@ -553,7 +554,6 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		return ErrCatalogPaused
 	}
 	a.catalog.mu.Lock()
-	autoMarket := !manual && s.RepoID == store.MarketRepository
 	if a.catalog.closed {
 		a.catalog.mu.Unlock()
 		return context.Canceled
@@ -562,6 +562,12 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		a.catalog.mu.Unlock()
 		return nil
 	}
+	return a.runCatalogLocked(ctx, s, manual)
+}
+
+// Releases catalog.mu before waiting. Only the last departing waiter cancels
+// the work. The first market sync shares the same lifetime under unsetID.
+func (a *App) runCatalogLocked(ctx context.Context, s store.CatalogSource, manual bool) error {
 	if a.catalog.runs == nil {
 		a.catalog.runs = make(map[int64]*catalogRun)
 	}
@@ -571,6 +577,7 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		if !manual {
 			work = network.Background(work)
 		}
+		autoMarket := !manual && s.RepoID == store.MarketRepository
 		r = &catalogRun{autoMarket: autoMarket, id: s.ID, generation: s.Generation, cancel: cancel, done: make(chan struct{})}
 		a.catalog.runs[s.ID] = r
 		a.catalog.wg.Go(func() { a.syncCatalog(work, s, r, manual) })
@@ -591,6 +598,7 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		return ctx.Err()
 	}
 }
+
 func (a *App) CatalogChanges() uint64 { return a.catalog.changes.Load() }
 func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalogRun, manual bool) {
 	marketRefresh := manual && s.IsMarket() && s.Name == github.ProjectCatalog
@@ -617,6 +625,10 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 		return
 	}
 	delete(a.catalog.runs, s.ID)
+	if s.ID == unsetID {
+		r.err = a.finishInitialMarket(ctx, p, e)
+		return
+	}
 	if errors.Is(ctx.Err(), context.Canceled) || !manual && !a.Preferences().autoRefreshCatalog(s) {
 		r.err = context.Canceled
 		return

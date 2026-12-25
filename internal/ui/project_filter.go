@@ -10,20 +10,23 @@ import (
 	"github.com/lifei6671/github-downloader/internal/app"
 	auth "github.com/lifei6671/github-downloader/internal/auth/github"
 	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/network"
 )
 
 const (
-	keyFilterCancel      = "project_filter_cancel"
-	keyFilterReleases    = "project_filter_releases"
-	keyFilterAssets      = "project_filter_assets"
-	keyFilterReleaseHint = "project_filter_release_hint"
-	keyFilterAssetHint   = "project_filter_asset_hint"
-	keyFilterAssetBusy   = "project_filter_asset_busy"
-	keyFilterBusy        = "project_filter_busy"
-	keyFilterUnknown     = "project_filter_unknown"
-	keyFilterIncomplete  = "project_filter_incomplete"
-	keyFilterUnverified  = "project_filter_unverified"
-	keyFilterEmpty       = "project_filter_empty"
+	keyFilterCancel       = "project_filter_cancel"
+	keyFilterReleases     = "project_filter_releases"
+	keyFilterAssets       = "project_filter_assets"
+	keyFilterReleaseHint  = "project_filter_release_hint"
+	keyFilterAssetHint    = "project_filter_asset_hint"
+	keyFilterAssetBusy    = "project_filter_asset_busy"
+	keyFilterBusy         = "project_filter_busy"
+	keyFilterUnknown      = "project_filter_unknown"
+	keyAssetCheckFailed   = "project_filter_asset_check_failed"
+	keyAssetStatusUnknown = "project_filter_asset_status_unknown"
+	keyFilterIncomplete   = "project_filter_incomplete"
+	keyFilterUnverified   = "project_filter_unverified"
+	keyFilterEmpty        = "project_filter_empty"
 )
 
 type projectScope string
@@ -40,12 +43,23 @@ type projectFact struct {
 	expires     time.Time
 }
 
+type projectAppendState uint8
+
+const (
+	appendIdle projectAppendState = iota
+	appendLoading
+	appendPaused
+)
+
 type projectFilter struct {
 	tab                  *ui.Signal[string]
 	limit                int
+	appendState          projectAppendState
 	available            int
+	deferred             bool
 	interrupted          *ui.Signal[error]
 	busy, unknown, empty *ui.Signal[bool]
+	streaming            *ui.Signal[bool]
 	phase                *ui.Signal[searchPhase]
 	facts                map[int64]projectFact
 	attempted            map[int64]bool
@@ -57,7 +71,8 @@ type projectFilter struct {
 func newProjectFilter() projectFilter {
 	return projectFilter{
 		interrupted: ui.NewSignalFunc[error](nil, nil),
-		tab:         ui.NewSignal(string(scopeAssets)), limit: github.SearchPageSize, busy: ui.NewSignal(false), unknown: ui.NewSignal(false), empty: ui.NewSignal(false),
+		streaming:   ui.NewSignal(false),
+		tab:         ui.NewSignal(string(scopeAssets)), limit: app.SearchDisplaySize, busy: ui.NewSignal(false), unknown: ui.NewSignal(false), empty: ui.NewSignal(false),
 		phase: ui.NewSignal(searchQuiet), facts: make(map[int64]projectFact), attempted: make(map[int64]bool),
 	}
 }
@@ -65,10 +80,18 @@ func newProjectFilter() projectFilter {
 // The shared tab control uses localization keys as its selection.
 func (f *projectFilter) scope() projectScope { return projectScope(f.tab.Get()) }
 
-// The first batch owns the central orbit. Later batches keep the list
-// mounted and show progress in its footer.
+// Keep the last published limit until the next batch is ready to display.
+func (f *projectFilter) requestedLimit() int {
+	if f.appendState == appendLoading {
+		return f.limit + app.SearchDisplaySize
+	}
+	return f.limit
+}
+
+// Once the first confirmed rows are visible, keep them interactive and
+// move the remaining work to the existing footer.
 func (f *projectFilter) appending() bool {
-	return f.busy.Get() && f.limit > github.SearchPageSize
+	return f.busy.Get() && (f.requestedLimit() > app.SearchDisplaySize || f.streaming.Get())
 }
 
 func (f *projectFilter) stop() {
@@ -80,7 +103,11 @@ func (f *projectFilter) stop() {
 		f.cancel()
 		f.cancel = nil
 	}
+	if f.appendState == appendLoading {
+		f.appendState = appendIdle
+	}
 	f.busy.Set(false)
+	f.streaming.Set(false)
 	f.phase.Set(searchQuiet)
 }
 
@@ -90,7 +117,7 @@ func (f *projectFilter) stop() {
 func (p *projectSearch) syncPresence() {
 	v, f := p.v, &p.filter
 	if v.app == nil || v.app.GitHub == nil || len(p.pages) == emptyCount || v.page.Peek() != pageRelease ||
-		f.syncCancel != nil || f.busy.Peek() || p.loading.Peek() != emptyCount || p.detail.Peek() != nil || p.picker.Peek() != nil {
+		f.syncCancel != nil || f.busy.Peek() || p.loading.Peek() || p.detail.Peek() != nil || p.picker.Peek() != nil {
 		return
 	}
 	revision := v.app.GitHub.PresenceRevision()
@@ -136,6 +163,7 @@ func (p *projectSearch) syncPresence() {
 
 func (f *projectFilter) reset() {
 	f.stop()
+	f.appendState = appendIdle
 	if f.interrupted.Peek() != nil {
 		// Retry against the original SQLite timestamps, including stale
 		// negatives that would otherwise suppress the next check.
@@ -159,19 +187,26 @@ func (p *projectSearch) filterLabel() string {
 
 func (p *projectSearch) filterControls() {
 	f, v := &p.filter, p.v
-	change := func() {
+	change := func(resume bool) {
 		v.window.CloseToast(keyFilterIncomplete)
+		if resume {
+			// Navigation cancelled the worker, not the completed batches.
+			// Keep fresh facts and the reading position while resuming.
+			f.interrupted.Set(nil)
+		}
 		f.reset()
 		p.previous = nil
-		if p.list != nil {
+		if resume {
+			f.appendState = appendLoading
+		} else if p.list != nil {
 			p.list.reset()
 		}
 		p.refreshFilter()
 	}
 	ui.Watch(f.tab.Get, func(next, prev string) {
 		if prev != emptyString && next != prev {
-			f.limit = github.SearchPageSize
-			change()
+			f.limit = app.SearchDisplaySize
+			change(false)
 		}
 	})
 	ui.Show(func() bool { return !p.exactInput() }, func() {
@@ -194,12 +229,21 @@ func (p *projectSearch) filterControls() {
 			}, func() {
 				ui.Show(func() bool { return f.unknown.Get() || f.interrupted.Get() != nil }, func() {
 					ui.Text(func() string {
+						if f.empty.Get() && f.interrupted.Get() != nil {
+							// The empty panel already carries the incomplete message.
+							return emptyString
+						}
 						if !f.unknown.Get() {
 							return v.tr(keyFilterIncomplete)()
 						}
+						if f.scope() == scopeAssets {
+							return v.tr(keyAssetCheckFailed)()
+						}
 						return v.tr(keyFilterUnknown)()
 					}).Style(captionStyle, flexible, s.SingleLine(true), s.TextAlign(s.End)).TooltipTruncated()
-					ui.Button(v.tr(keyAssetRetry)).Style(quietButtonStyle).OnClick(change)
+					ui.Button(v.tr(keyAssetRetry)).Style(quietButtonStyle).OnClick(func() {
+						change(f.appendState == appendPaused)
+					})
 				})
 			})
 		})
@@ -220,7 +264,9 @@ func (p *projectSearch) applyFilter(m *app.SearchMatches) []github.SearchResult 
 	f := &p.filter
 	mode := projectScope(f.tab.Peek())
 	assets := mode == scopeAssets
+	limit := f.requestedLimit()
 	f.available = emptyCount
+	f.deferred = false
 	if len(p.pages) == emptyCount || mode == scopeAll {
 		f.empty.Set(false)
 		return nil
@@ -236,55 +282,62 @@ func (p *projectSearch) applyFilter(m *app.SearchMatches) []github.SearchResult 
 		}
 		presence := f.presence(item)
 		if !presence.Known(assets) {
-			unknown = true
-			if !f.attempted[item.ID] && f.interrupted.Peek() == nil {
+			// All may already have exposed several batches. On interruption
+			// keep unverified rows only from batches that were checked.
+			if !f.attempted[item.ID] {
+				if f.interrupted.Peek() != nil {
+					continue
+				}
+				if assets && len(shown) >= limit {
+					f.deferred = true
+					continue
+				}
 				todo = append(todo, item.SearchResult)
+				if assets {
+					continue
+				}
 			}
+			unknown = true
 		} else if presence == github.NoReleases || assets && presence == github.ReleaseWithoutAssets {
 			continue
 		}
 		shown = append(shown, item)
 	}
-	f.unknown.Set(unknown)
+	f.unknown.Set(unknown || len(todo) != emptyCount)
 	f.empty.Set(len(shown) == emptyCount && len(m.Items) > emptyCount)
-	// Keep overflow in the unfiltered snapshot, including on the last
-	// remote page. The next click can reveal it without a search request.
 	f.available = len(shown)
-	if assets && f.available > f.limit {
-		shown = shown[:f.limit]
-	}
 	m.Items = shown
 	return todo
 }
 
-// Only complete, confirmed results can trigger another automatic request.
-// Failed or incomplete pages keep their manual retry affordance.
-func (p *projectSearch) fillPage() int {
+// Only complete, confirmed results can advance to another local batch.
+func (p *projectSearch) fillPage() bool {
 	f := &p.filter
-	if projectScope(f.tab.Peek()) != scopeAssets || f.unknown.Peek() || f.interrupted.Peek() != nil || f.available >= f.limit || p.retry.Peek() != emptyCount {
-		return emptyCount
+	if projectScope(f.tab.Peek()) != scopeAssets || f.unknown.Peek() || f.interrupted.Peek() != nil || f.available >= f.requestedLimit() {
+		return false
 	}
-	return nextSearchPage(p.pages)
+	return p.hasNextPage()
 }
 
 func (p *projectSearch) checkFilter(todo []github.SearchResult) {
 	f, v := &p.filter, p.v
-	page := p.fillPage()
-	if len(todo) == emptyCount && page == emptyCount {
+	if len(todo) == emptyCount && !p.fillPage() {
 		return
 	}
 	ctx, cancel := context.WithCancel(v.ctx)
-	f.cancel = p.startWait(f.limit == github.SearchPageSize, f.phase, cancel)
+	// A tab change can already have confirmed rows in the in-memory facts.
+	f.streaming.Set(projectScope(f.tab.Peek()) == scopeAssets && f.available > emptyCount)
+	f.cancel = p.startWait(f.requestedLimit() == app.SearchDisplaySize && !f.streaming.Peek(), f.phase, cancel)
 	f.busy.Set(true)
-	p.filterStep(ctx, v.app.Account.Snapshot(), todo, page)
+	p.filterStep(ctx, v.app.Account.Snapshot(), todo)
 }
 
-// Every step belongs to the same cancellable wait. Check each raw page
-// before requesting the next one, keeping the orbit and slow timer alive.
-func (p *projectSearch) filterStep(ctx context.Context, account auth.Snapshot, todo []github.SearchResult, page int) {
+// Every step belongs to the same cancellable wait. Recompute the number of
+// confirmed hits after each batch before starting more release checks.
+func (p *projectSearch) filterStep(ctx context.Context, account auth.Snapshot, todo []github.SearchResult) {
 	f, v := &p.filter, p.v
 	finish := func() {
-		visible := f.limit == github.SearchPageSize && f.phase.Peek() != searchQuiet && p.loading.Peek() == emptyCount
+		visible := !f.appending() && f.phase.Peek() != searchQuiet && !p.loading.Peek()
 		f.stop()
 		if visible {
 			p.revealResults()
@@ -292,30 +345,50 @@ func (p *projectSearch) filterStep(ctx context.Context, account auth.Snapshot, t
 	}
 	advance := func() {
 		missing := p.updateMatches()
-		next := p.fillPage()
-		if len(missing) == emptyCount && next == emptyCount {
+		if len(missing) == emptyCount && !p.fillPage() {
 			finish()
 			return
 		}
-		p.filterStep(ctx, account, missing, next)
+		p.filterStep(ctx, account, missing)
 	}
-	if page != emptyCount {
-		p.readPage(ctx, account, page, func(data github.SearchPage, err error) {
-			if !p.acceptPage(page, data, err) {
-				if p.retry.Peek() == page {
-					p.updateMatches()
-				}
-				finish()
+	if len(todo) == emptyCount {
+		// Yield between batches so a tab change can cancel pending work.
+		v.post(func() {
+			if ctx.Err() != nil {
 				return
 			}
+			if !sameSearchAccount(account, v.app.Account.Snapshot()) {
+				f.stop()
+				return
+			}
+			p.appendCandidates(p.pages[firstIndex])
 			p.unfiltered = p.local.Match(p.input, p.pages, p.expanded)
 			advance()
 		})
 		return
 	}
 	assets := projectScope(f.tab.Peek()) == scopeAssets
+	if assets && len(todo) > network.ReleaseFilterBatchSize {
+		todo = todo[:network.ReleaseFilterBatchSize]
+	}
+	var report github.AssetProgress
+	if assets && f.requestedLimit() == app.SearchDisplaySize {
+		report = func(hits []github.SearchResult) {
+			v.post(func() {
+				if ctx.Err() != nil || !sameSearchAccount(account, v.app.Account.Snapshot()) {
+					return
+				}
+				expires := time.Now().Add(app.ProjectFilterLifetime)
+				for _, item := range hits {
+					f.facts[item.ID] = projectFact{item.Owner, item.Repo, github.ReleaseWithAssets, expires}
+				}
+				f.streaming.Set(true)
+				p.updateMatches()
+			})
+		}
+	}
 	v.background(func() {
-		found, err := v.app.ProjectReleases(ctx, account, todo, assets)
+		found, err := v.app.ProjectReleaseProgress(ctx, account, todo, assets, report)
 		v.post(func() {
 			if ctx.Err() != nil {
 				return

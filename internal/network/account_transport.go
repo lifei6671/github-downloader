@@ -58,10 +58,12 @@ func (p *AccountTransport) dialTLS(ctx context.Context, network, address string)
 	if err != nil || port != httpsPort || (host != githubHost && host != apiHost) {
 		return nil, ErrAccountEndpoint
 	}
-	// net/http detaches dials for connection reuse. Account connections are
-	// single-use, so keep the original request's cancellation and deadline.
+	// Keep the request deadline for route selection, but also honor the
+	// transport cancelling a surplus dial when an idle connection wins.
 	if request, ok := ctx.Value(routeContextKey{}).(context.Context); ok {
-		ctx = request
+		var cancel context.CancelFunc
+		ctx, cancel = routeDialContext(request, ctx)
+		defer cancel()
 	}
 	attempted := make(map[string]bool)
 	routes := p.accountRoutes(host)
@@ -200,10 +202,12 @@ func (p *AccountTransport) send(ctx context.Context, endpoint string, form url.V
 	if err != nil {
 		return nil, noHTTPStatus, ErrOAuthTransport
 	}
-	req.GetBody = nil
 	req.Header.Set(headerAccept, string(accept))
 	req.Header.Set(headerUserAgent, userAgent)
 	if form != nil {
+		// OAuth forms are single-use. Keep the fixed read-only GraphQL body
+		// rewindable if a reused connection fails before writing any bytes.
+		req.GetBody = nil
 		req.Header.Set(headerContentType, formMediaType)
 	} else if method == http.MethodPost {
 		req.Header.Set(headerContentType, string(jsonMediaType))

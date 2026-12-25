@@ -26,7 +26,6 @@ type searchAccount struct {
 type searchPageKey struct {
 	searchAccount
 	term string
-	page int
 }
 
 type cachedSearchPage struct {
@@ -118,12 +117,12 @@ func copySearchPage(p github.SearchPage) github.SearchPage {
 	return p
 }
 
-// SearchProjects caches only validated, complete online pages. Local state is merged by Match.
-func (a *App) SearchProjects(ctx context.Context, term string, page int) (github.SearchPage, error) {
+// SearchProjects caches the complete validated candidate set per term and account. Local state is merged by Match.
+func (a *App) SearchProjects(ctx context.Context, term string) (github.SearchPage, error) {
 	if err := ctx.Err(); err != nil {
 		return github.SearchPage{}, err
 	}
-	key := searchPageKey{a.projectAccount(), term, page}
+	key := searchPageKey{a.projectAccount(), term}
 	cache := &a.search
 	cache.mu.Lock()
 	now := time.Now()
@@ -181,7 +180,7 @@ func (a *App) fetchProjectPage(ctx context.Context, key searchPageKey, p *pendin
 	defer p.cancel()
 	defer close(p.done)
 	account := auth.Snapshot{ID: key.id, Generation: key.generation, Active: key.active}
-	p.result, p.err = a.GitHub.SearchRepositoriesFor(ctx, key.term, key.page, account)
+	p.result, p.err = a.GitHub.SearchRepositoriesFor(ctx, key.term, account)
 	cache := &a.search
 	cache.mu.Lock()
 	defer cache.mu.Unlock()

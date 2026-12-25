@@ -26,7 +26,8 @@ const (
 	fixtureProjectTag           = fixtureProjectReleases + "/tags/v1"
 	fixtureProjectPath          = "Org/tool"
 	fixtureLocalProjectPath     = "Org/tool-%02d"
-	fixtureProjectResults       = `{"total_count":2,"incomplete_results":false,"items":[{"id":42,"owner":{"login":"Org"},"name":"tool","full_name":"Org/tool","description":"A desktop tool for organizing local applications","language":"Go","private":false,"stargazers_count":3420,"pushed_at":"2026-12-20T00:00:00Z"},{"id":43,"owner":{"login":"AnotherOwner"},"name":"tool","full_name":"AnotherOwner/tool","description":"Command line tools","private":false,"archived":true}]}`
+	fixtureProjectRows          = `{"id":42,"owner":{"login":"Org"},"name":"tool","full_name":"Org/tool","description":"A desktop tool for organizing local applications","language":"Go","private":false,"stargazers_count":3420,"pushed_at":"2026-12-20T00:00:00Z"},{"id":43,"owner":{"login":"AnotherOwner"},"name":"tool","full_name":"AnotherOwner/tool","description":"Command line tools","private":false,"archived":true}`
+	fixtureProjectResults       = `{"total_count":2,"incomplete_results":false,"items":[` + fixtureProjectRows + `]}`
 	fixtureProjectIdentity      = `{"id":42,"full_name":"Org/tool","private":false}`
 	fixtureProjectPreview       = `{"id":3,"tag_name":"v1","published_at":"2026-12-14T11:00:00Z","body":"v1","prerelease":true,"assets":[]}`
 	fixtureProjectVersions      = "[" + fixtureProjectPreview + "]"
@@ -36,20 +37,14 @@ const (
 	fixtureStableImage          = "project-stable"
 	fixtureFooterImage          = "project-footer-"
 	fixtureFooterHover          = "project-footer-hover-"
-	fixtureLoadingImage         = "project-wave-"
 	fixtureSearchingImage       = "project-searching"
 	fixtureLocalBusyImage       = "project-local-searching"
 	fixtureProjectFile          = "tool-windows-x64.zip"
 	fixtureProjectImage         = "project-query-"
 	fixturePickerImage          = "project-versions-"
 	fixtureDetailImage          = "project-detail-"
-	fixturePageOne              = "page=1"
-	fixturePageTwo              = "page=2"
 	fixtureLiteralTerm          = "test-tool"
 	fixtureSearchParam          = "q"
-	fixtureNextLink             = "Link"
-	fixtureNextRelation         = `>; rel="next"`
-	fixtureLinkStart            = "<"
 	fixtureLastResults          = `{"total_count":3,"incomplete_results":false,"items":[{"id":44,"owner":{"login":"Third"},"name":"tool","full_name":"Third/tool","private":false}]}`
 )
 
@@ -142,7 +137,7 @@ func TestProjectSearchResultHeader(t *testing.T) {
 			tt.Frame()
 			tt.KeyPress(ui.Cmd, ui.KeyK)
 			tt.Frame()
-			if !p.field.Focused() || v.input.Peek() != testTool || p.loading.Peek() != emptyCount {
+			if !p.field.Focused() || v.input.Peek() != testTool || p.loading.Peek() {
 				t.Fatal(tt.Texts(), p.field.Focused())
 			}
 			tt.Type(projectNoHitsKeyword)
@@ -153,7 +148,7 @@ func TestProjectSearchResultHeader(t *testing.T) {
 			tt.KeyPress(ui.Cmd, ui.KeyK)
 			tt.Type(testTool)
 			tt.Frame()
-			if v.input.Peek() != testTool || p.loading.Peek() != emptyCount {
+			if v.input.Peek() != testTool || p.loading.Peek() {
 				t.Fatal(v.input.Peek(), p.loading.Peek())
 			}
 		})
@@ -174,11 +169,12 @@ func checkProjectFooter(t *testing.T, lang string) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	p := v.projects
-	rows := make([]github.SearchResult, github.SearchPageSize)
+	rows := make([]github.SearchResult, app.SearchDisplaySize)
 	for i := range rows {
 		rows[i] = github.SearchResult{ID: int64(i + indexStep), Owner: testProjectOwner, Repo: fmt.Sprintf(testProjectName, i), Description: testProjectDesc}
 	}
-	p.pages = []github.SearchPage{{Items: rows, More: true}}
+	p.pages = []github.SearchPage{{Items: rows}}
+	p.remaining = []github.SearchResult{{ID: sampleID42, Owner: testProjectOwner, Repo: testTool}}
 	p.merge()
 	tt.Frame()
 	tt.Frame()
@@ -188,10 +184,8 @@ func checkProjectFooter(t *testing.T, lang string) {
 		t.Fatal(scroll.MaxY(), tt.Texts())
 	}
 	v.app.GitHub.HTTP = releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
-		if !strings.Contains(r.URL.RawQuery, fixturePageTwo) {
-			t.Fatal(r.URL)
-		}
-		return projectResponse(http.StatusOK, fixtureLastResults), nil
+		t.Fatal(r.URL)
+		return nil, github.ErrSearchResponse
 	})
 	var jobs []func()
 	v.background = func(fn func()) { jobs = append(jobs, fn) }
@@ -199,7 +193,7 @@ func checkProjectFooter(t *testing.T, lang string) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	button, ok := tt.Find(more)
-	last := p.list.buttons[github.SearchPageSize].LayoutBounds()
+	last := p.list.buttons[app.SearchDisplaySize].LayoutBounds()
 	distance := button.Center().Y - last.Center().Y - projectRowHeight/centerDivisor
 	if !ok || len(jobs) != emptyCount || button.Y <= last.Y+last.H || distance > dip32 {
 		t.Fatal(button, scroll.Y(), scroll.MaxY(), len(jobs), tt.Texts())
@@ -217,45 +211,15 @@ func checkProjectFooter(t *testing.T, lang string) {
 	}
 	menuPreview(t, tt, fixtureFooterHover+lang)
 	click(t, tt, more)
-	tt.Advance(projectWaveLag)
-	tt.Frame()
-	menuPreview(t, tt, fixtureLoadingImage+lang)
-	if during := p.list.buttons[github.SearchPageSize].LayoutBounds(); during.Y != last.Y || tt.HasText(v.tr(keyProjectCancel)()) {
-		t.Fatal(last, during, tt.Texts())
-	}
-	tt.ClickAt(button.Center())
-	tt.Frame()
-	if len(jobs) != singleItem || p.loading.Peek() != wantCount2 {
+	if len(jobs) != emptyCount || p.loading.Peek() || len(p.pages) != wantCount2 || len(p.remaining) != emptyCount {
 		t.Fatal(len(jobs), tt.Texts())
 	}
-	tt.SetReduceMotion(true)
-	tt.Frame()
-	if !tt.HasText(v.tr(keyProjectLoading)()) {
-		t.Fatal(tt.Texts())
-	}
-	tt.Advance(searchSlowAfter)
-	tt.Frame()
-	if !tt.HasText(v.tr(keyProjectCancel)()) || !tt.HasText(v.tr(keyProjectHeading)()) || tt.HasText(v.tr(keyProjectWorking)()) {
-		t.Fatal(tt.Texts())
-	}
-	tt.KeyPress(noModifiers, ui.KeyEscape)
-	tt.Frame()
-	jobs[firstIndex]()
-	tt.Frame()
-	if p.loading.Peek() != emptyCount || !tt.HasText(more) || len(p.matches.Peek().Items) != len(rows) || scroll.Y() != before {
-		t.Fatal(before, scroll.Y(), tt.Texts())
-	}
-	click(t, tt, more)
-	if len(jobs) != wantCount2 {
-		t.Fatal(len(jobs))
-	}
-	jobs[indexStep]()
 	tt.Advance(time.Second)
 	tt.Frame()
 	// Replacing the compact footer changes MyGo's height estimate for
 	// unmeasured rows. The last visible card must stay at the same position.
-	after := p.list.buttons[github.SearchPageSize].LayoutBounds()
-	if after != last || tt.HasText(more) || len(p.matches.Peek().Items) != len(rows)+singleItem || p.loading.Peek() != emptyCount {
+	after := p.list.buttons[app.SearchDisplaySize].LayoutBounds()
+	if after != last || tt.HasText(more) || len(p.matches.Peek().Items) != len(rows)+singleItem || p.loading.Peek() {
 		t.Fatal(last, after, tt.Texts())
 	}
 }
@@ -266,17 +230,11 @@ func TestProjectSearchPageRetryAndStaleSelection(t *testing.T) {
 	v.app.GitHub.HTTP = releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
 		case fixtureSearchEndpoint:
-			if strings.Contains(r.URL.RawQuery, fixturePageOne) {
-				res := projectResponse(http.StatusOK, fixtureProjectResults)
-				next := strings.ReplaceAll(r.URL.String(), fixturePageOne, fixturePageTwo)
-				res.Header.Set(fixtureNextLink, fixtureLinkStart+next+fixtureNextRelation)
-				return res, nil
-			}
 			attempts++
 			if attempts == singleItem {
-				return nil, network.ErrBudget
+				return projectResponse(http.StatusOK, fmt.Sprintf(fillSearchFormat, wantCount2, true, fixtureProjectRows)), nil
 			}
-			return projectResponse(http.StatusOK, fixtureLastResults), nil
+			return projectResponse(http.StatusOK, fixtureProjectResults), nil
 		case fixtureProjectParent:
 			return projectResponse(http.StatusOK, fixtureProjectIdentity), nil
 		case fixtureProjectLatest:
@@ -287,13 +245,12 @@ func TestProjectSearchPageRetryAndStaleSelection(t *testing.T) {
 	v.input.Set(testTool)
 	tt.Frame()
 	click(t, tt, v.tr(keyCatSearch)())
-	click(t, tt, v.tr(keyProjectMore)())
 	p := v.projects
-	if p.retry.Peek() != wantCount2 || len(p.matches.Peek().Items) != wantCount2 {
+	if !p.retry.Peek() || p.hasNextPage() || len(p.matches.Peek().Items) != wantCount2 {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, v.tr(keyAssetRetry)())
-	if attempts != wantCount2 || len(p.pages) != wantCount2 || len(p.matches.Peek().Items) != wantCount3 {
+	if attempts != wantCount2 || p.retry.Peek() || len(p.pages) != singleItem || len(p.matches.Peek().Items) != wantCount2 {
 		t.Fatal(attempts, tt.Texts())
 	}
 	var pending []func()
@@ -876,7 +833,7 @@ func TestProjectSearchLoadingTransition(t *testing.T) {
 			click(t, tt, v.tr(keyProjectCancel)())
 			deliver()
 			tt.Frame()
-			if p.loading.Peek() != emptyCount || p.phase.Peek() != searchQuiet || len(p.displayedItems()) != emptyCount || tt.HasText(v.tr(keyProjectCancel)()) || tt.HasText(v.tr(keyWaitingIo)()) {
+			if p.loading.Peek() || p.phase.Peek() != searchQuiet || len(p.displayedItems()) != emptyCount || tt.HasText(v.tr(keyProjectCancel)()) || tt.HasText(v.tr(keyWaitingIo)()) {
 				t.Fatal(tt.Texts())
 			}
 			click(t, tt, v.tr(keyCatSearch)())
@@ -990,21 +947,28 @@ func TestProjectLiteralFailureDropsSplitPagination(t *testing.T) {
 			}
 			return projectResponse(http.StatusOK, fixtureLastResults), nil
 		}
-		res := projectResponse(http.StatusOK, fixtureProjectResults)
-		next := strings.ReplaceAll(req.URL.String(), fixturePageOne, fixturePageTwo)
-		res.Header.Set(fixtureNextLink, fixtureLinkStart+next+fixtureNextRelation)
-		return res, nil
+		rows := []string{fixtureProjectRows}
+		for i := range app.SearchDisplaySize {
+			rows = append(rows, fmt.Sprintf(fillRowFormat, i+indexStep))
+		}
+		return projectResponse(http.StatusOK, fmt.Sprintf(fillSearchFormat, app.SearchDisplaySize+wantCount2, false, strings.Join(rows, fillComma))), nil
 	})
 	v.input.Set(fixtureLiteralTerm)
 	tt.Advance(time.Second)
 	click(t, tt, v.tr(keyCatSearch)())
 	p := v.projects
-	if !tt.HasText(v.tr(keyProjectMore)()) || !tt.HasText(fixtureProjectPath) {
+	if !p.hasNextPage() || !tt.HasText(fixtureProjectPath) {
+		t.Fatal(tt.Texts())
+	}
+	tt.Scroll(p.list.buttons[sampleID42].LayoutBounds().Center(), dip0, p.list.scroll.MaxY())
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText(v.tr(keyProjectMore)()) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, v.tr(keyProjectLiteral)())
-	if attempts != singleItem || p.nextPage() != emptyCount || tt.HasText(v.tr(keyProjectMore)()) || tt.HasText(fixtureProjectPath) {
-		t.Fatal(attempts, p.nextPage(), tt.Texts())
+	if attempts != singleItem || len(p.remaining) != emptyCount || p.hasNextPage() || tt.HasText(v.tr(keyProjectMore)()) || tt.HasText(fixtureProjectPath) {
+		t.Fatal(attempts, p.hasNextPage(), tt.Texts())
 	}
 	click(t, tt, v.tr(keyProjectSearchRetry)())
 	if attempts != wantCount2 || len(p.pages) != singleItem || len(p.matches.Peek().Items) != singleItem || tt.HasText(fixtureProjectPath) {
@@ -1040,7 +1004,7 @@ func TestProjectSearchRetainsPriorRowsOnlyDuringQuery(t *testing.T) {
 	tt.ClickAt(title.Center())
 	tt.ClickAt(p.list.buttons[sampleID42].LayoutBounds().Center())
 	tt.Frame()
-	if opened != emptyString || p.loading.Peek() != firstMenuPage || p.choosing.Peek() != unsetID {
+	if opened != emptyString || !p.loading.Peek() || p.choosing.Peek() != unsetID {
 		t.Fatal(opened, p.loading.Peek(), p.choosing.Peek())
 	}
 	tt.Advance(searchDelay)
@@ -1052,7 +1016,7 @@ func TestProjectSearchRetainsPriorRowsOnlyDuringQuery(t *testing.T) {
 	tt.Frame()
 	deliver()
 	tt.Frame()
-	if tt.HasText(fixtureProjectPath) || len(p.displayedItems()) != emptyCount || p.loading.Peek() != emptyCount {
+	if tt.HasText(fixtureProjectPath) || len(p.displayedItems()) != emptyCount || p.loading.Peek() {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -1111,7 +1075,7 @@ func checkProjectFirstPagePosition(t *testing.T, wait time.Duration) {
 	}
 	if wait == searchDelay {
 		deliver = nil
-		p.fetch(firstMenuPage)
+		p.fetch()
 		tt.Advance(wait)
 		frame()
 		tt.KeyPress(ui.Cmd, ui.KeyK)
@@ -1158,7 +1122,7 @@ func TestProjectSearchProgressWithLocalResults(t *testing.T) {
 	tt.Frame()
 	job()
 	tt.Frame()
-	if tt.HasText(v.tr(keyProjectWorking)()) || !tt.HasText(fixtureProjectPath) || v.projects.loading.Peek() != emptyCount || row != v.projects.list.buttons[sampleID42].LayoutBounds() {
+	if tt.HasText(v.tr(keyProjectWorking)()) || !tt.HasText(fixtureProjectPath) || v.projects.loading.Peek() || row != v.projects.list.buttons[sampleID42].LayoutBounds() {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -1196,7 +1160,7 @@ func TestProjectSearchReauthNotice(t *testing.T) {
 			late()
 			tt.Frame()
 			hint := v.tr(keyAccountPrefix + string(auth.ReauthRequired))()
-			if !tt.HasText(hint) || len(p.pages) != emptyCount || len(p.matches.Peek().Items) != emptyCount || p.loading.Peek() != emptyCount {
+			if !tt.HasText(hint) || len(p.pages) != emptyCount || len(p.matches.Peek().Items) != emptyCount || p.loading.Peek() {
 				t.Fatal(tt.Texts())
 			}
 			v.cards.Set([]library.Card{{ID: sampleID1, RepositoryID: sampleID42, Repo: fixtureProjectPath}})
@@ -1253,7 +1217,7 @@ func TestProjectSearchLimitAndCancellation(t *testing.T) {
 	tt.Frame()
 	late()
 	tt.Frame()
-	if tt.HasText(v.tr(keyProjectWorking)()) || tt.HasText(v.tr(keySearchQuotaExhausted)()) || v.projects.loading.Peek() != emptyCount {
+	if tt.HasText(v.tr(keyProjectWorking)()) || tt.HasText(v.tr(keySearchQuotaExhausted)()) || v.projects.loading.Peek() {
 		t.Fatal(tt.Texts())
 	}
 }
