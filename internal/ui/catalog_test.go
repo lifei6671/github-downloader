@@ -117,7 +117,7 @@ func TestMarketRepeatFlight(t *testing.T) {
 		tt.Advance(testMilliseconds100 * time.Millisecond)
 		menuPreview(t, tt, keyMarketSaved)
 		if f := d.flight.Peek(); f == nil || f.card.RepositoryID != p.Repository.NumericID() || f.box.Empty() || f.box.H >= before.H || tt.HasExactText(v.tr(keyLibraryChecking)()) {
-			t.Fatal(p.Name, d.problem.Peek(), f)
+			t.Fatal(p.Name, tt.Texts(), f)
 		}
 		start, ok := tt.Find(marketRepo(p))
 		tt.Advance(testMilliseconds100 * time.Millisecond)
@@ -1558,7 +1558,7 @@ func TestCatalogViews(t *testing.T) {
 		d.category.Set(catalogSmall)
 		d.update(view)
 		tt.Frame()
-		if d.item.Peek() != nil || d.category.Peek() != emptyString || d.problem.Peek() != catStale {
+		if d.item.Peek() != nil || d.category.Peek() != emptyString || !tt.HasText(v.tr(catStale)()) {
 			t.Fatal(catStale)
 		}
 		d.update(&next)
@@ -1567,7 +1567,6 @@ func TestCatalogViews(t *testing.T) {
 		if !tt.HasText(v.tr(catNone)()) {
 			t.Fatal(catNone)
 		}
-		d.problem.Set(emptyString)
 		d.view.Set(nil)
 		tt.Frame()
 		if !tt.HasText(v.tr(catEmpty)()) {

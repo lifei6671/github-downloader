@@ -40,6 +40,31 @@ func sampleCards(n int) []library.Card {
 	return cards
 }
 
+func TestLibraryCheckFailureKeepsCardInformation(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	tt.Resize(testDIP820, testDIP600)
+	cards := sampleCards(cardCount2)
+	cards[secondIndex].Checked = v.clock.Peek()
+	v.cards.Set(cards)
+	tt.Frame()
+	tt.Frame()
+	checked := v.tr(keyLastChecked)() + singleSpace + cards[secondIndex].Checked.Local().Format(clockLayout)
+	published := v.tr(keyReleaseDate)() + singleSpace + cards[firstIndex].Latest.PublishedAt.Local().Format(dateLayout)
+	for _, problem := range []string{emptyString, keyRefreshFailed, keyCheckLimited} {
+		next := append([]library.Card(nil), cards...)
+		for i := range next {
+			next[i].Problem = problem
+		}
+		v.cards.Set(next)
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText(checked) || !tt.HasText(published) || !tt.HasText(v.tr(keyDownloadedLatest)()) ||
+			!tt.HasText(v.tr(keyUpdateAvailable)()) || tt.HasText(v.tr(keyLibraryPending)()) {
+			t.Fatal(problem, tt.Texts())
+		}
+	}
+}
+
 func TestLibraryPlatformFilters(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	a := &v.categories

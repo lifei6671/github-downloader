@@ -161,13 +161,31 @@ func (d *starDialog) appendRows(rows []library.StarRow) {
 	d.rows.Set(append(d.rows.Peek(), rows...))
 }
 
+func (d *starDialog) feedback(key string) {
+	v := d.v
+	d.message.Set(key)
+	if key == emptyString {
+		v.window.CloseToast(keyStarsFailed)
+		return
+	}
+	text := v.tr(key)()
+	if key == keyStarsStopped || key == keyStarsMax {
+		v.window.AddToast(ui.Toast{ID: keyStarsFailed, Title: text})
+		return
+	}
+	if key != keyStarsWriteFailed && key != keyStarsCategoryLost && d.retry.After(time.Now()) {
+		text += fmt.Sprintf(v.tr(keyLibraryRetry)(), d.retry.Local().Format(clockSecondsLayout))
+	}
+	v.toastError(keyStarsFailed, text)
+}
+
 func (d *starDialog) fetch() {
 	v := d.v
 	if d.loading.Peek() || d.saving.Peek() || v.app == nil {
 		return
 	}
 	d.loading.Set(true)
-	d.message.Set(emptyString)
+	d.feedback(emptyString)
 	d.retry = time.Time{}
 	ctx, cancel := context.WithCancel(v.ctx)
 	d.cancel = cancel
@@ -198,7 +216,7 @@ func (d *starDialog) fetch() {
 				if final {
 					d.cancel = nil
 					d.retry = network.RetryAt(problem)
-					d.message.Set(starProblem(problem))
+					d.feedback(starProblem(problem))
 					d.more.Set(hasNext)
 					d.loading.Set(false)
 				}
@@ -314,6 +332,7 @@ func (d *starDialog) submit() {
 	ctx, cancel := context.WithCancel(v.ctx)
 	d.cancel = cancel
 	d.saving.Set(true)
+	v.window.CloseToast(keyStarsFailed)
 	preview, category := d.preview, d.category.Peek()
 	v.work(func() {
 		defer cancel()
@@ -340,11 +359,11 @@ func (d *starDialog) submit() {
 			switch {
 			case errors.Is(err, store.ErrImportCategory):
 				d.category.Set(uncategorizedID)
-				d.message.Set(keyStarsCategoryLost)
+				d.feedback(keyStarsCategoryLost)
 			case result.Canceled > emptyCount && result.Failed == emptyCount, errors.Is(err, context.Canceled):
-				d.message.Set(keyStarsStopped)
+				d.feedback(keyStarsStopped)
 			default:
-				d.message.Set(keyStarsWriteFailed)
+				d.feedback(keyStarsWriteFailed)
 			}
 		})
 	})

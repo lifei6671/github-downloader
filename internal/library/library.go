@@ -23,6 +23,7 @@ import (
 
 type Client interface {
 	Authenticated() bool
+	AccountGeneration() uint64
 	BackgroundAPIRetryAt() (time.Time, bool)
 	RepositoryIfChanged(context.Context, string, string, github.Repository) (github.Repository, error)
 	CheckLatest(context.Context, string, string) (string, error)
@@ -46,10 +47,12 @@ type Library struct {
 	Icons   *Icons
 	Changed chan struct{}
 	// Run one refresh at a time. Manual work can interrupt the background pass.
-	mu       sync.Mutex
-	gate     sync.Mutex
-	stopAuto context.CancelFunc
-	manual   bool
+	mu         sync.Mutex
+	gate       sync.Mutex
+	stopAuto   context.CancelFunc
+	manual     bool
+	retry      authRetry
+	authPaused bool
 }
 
 func New(db *store.Store, client Client, icons *Icons) *Library {

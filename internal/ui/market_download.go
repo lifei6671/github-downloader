@@ -57,7 +57,6 @@ func (d *catalogUI) startQuick(i *app.CatalogItem, source *marketRelease, files 
 		q.history = source.plan.Choice.History
 		q.historyTag = source.plan.Choice.HistoryTag
 	}
-	d.problem.Set(emptyString)
 	d.quick.Set(q)
 	q.load(source, false)
 	return q
@@ -82,14 +81,15 @@ func (q *marketDownload) load(source *marketRelease, retry bool) {
 			dir, _ = downloadDirectory(emptyString)
 		}
 		r := source
-		if retry || r == nil || r.plan == nil {
+		refresh := retry || r == nil || r.plan == nil
+		if refresh {
 			var err error
 			r, err = d.marketRelease(ctx, q.item, choice, retry)
 			if err != nil {
 				return func() {
 					q.loading.Set(false)
-					q.release.Set(nil)
 					if marketReleaseRevoked(err) {
+						q.release.Set(nil)
 						d.rememberRelease(q.item, nil)
 						if q.onRefresh != nil {
 							q.onRefresh(nil)
@@ -101,6 +101,9 @@ func (q *marketDownload) load(source *marketRelease, retry bool) {
 		assets, matches := r.quickAssets()
 		return func() {
 			q.loading.Set(false)
+			if refresh {
+				d.feedback(r.warning)
+			}
 			q.assets, q.matches = assets, matches
 			q.dir.Set(dir)
 			if q.history == unsetID && (retry || source == nil) {
@@ -219,19 +222,21 @@ func (q *marketDownload) enqueue(ids []int64) {
 		if also && len(result.Added) > emptyCount {
 			addErr = v.app.AddMarketApp(ctx, plan.Choice)
 		}
-		return func() {
-			if err != nil {
-				if len(result.Failed) > emptyCount {
-					var names []string
-					for _, failed := range result.Failed {
-						names = append(names, failed.Name)
-					}
-					v.alert(fmt.Sprintf(v.tr(catFailed)(), strings.Join(names, catalogSeparator)) + lineBreak + errorText(v.language.Get(), err, false))
-				}
-				return
+		if err != nil {
+			if len(result.Failed) == emptyCount {
+				return nil, err
 			}
+			return func() {
+				var names []string
+				for _, failed := range result.Failed {
+					names = append(names, failed.Name)
+				}
+				v.alert(fmt.Sprintf(v.tr(catFailed)(), strings.Join(names, catalogSeparator)) + lineBreak + errorText(v.language.Get(), err, false))
+			}, nil
+		}
+		return func() {
 			if addErr != nil && !errors.Is(addErr, library.ErrAlreadyAdded) {
-				v.notice(keyMarketAddFailed)
+				d.feedback(keyMarketAddFailed)
 			}
 			if also && addErr == nil && len(result.Added) > emptyCount {
 				q.also.Set(false)
@@ -239,7 +244,7 @@ func (q *marketDownload) enqueue(ids []int64) {
 			if q.selected.PeekLen() == emptyCount {
 				q.multi.Set(false)
 			}
-		}, err
+		}, nil
 	})
 }
 
@@ -285,14 +290,15 @@ func (q *marketDownload) dialog(panel ui.Element) {
 	})
 	preferenceDivider()
 	ui.Column().Style(pageFill, s.Padding(dip16, dip20), s.Gap(dip12)).Children(func() {
-		ui.Show(func() bool { return d.problem.Get() != emptyString }, func() {
-			ui.Text(func() string { return v.tr(d.problem.Get())() }).Style(labelStyle, s.TextColor(s.Palette.Danger))
-		})
 		ui.DynamicOn(q.release.Get, func(r *marketRelease) {
 			if r == nil {
 				ui.Show(q.loading.Get, func() {
 					ui.Box().Style(pageFill, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						ui.Text(v.tr(catLoading)).Style(captionStyle)
+					})
+				}, func() {
+					ui.Box().Style(pageFill, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Button(v.tr(keyAssetRetry)).Style(controlStyle).OnClick(func() { q.load(nil, true) })
 					})
 				})
 				return

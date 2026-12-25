@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -19,6 +20,7 @@ import (
 
 type testCatalog struct {
 	authenticated    bool
+	generation       uint64
 	retryAt          *time.Time
 	id               int64
 	repo, head, full int
@@ -170,7 +172,8 @@ func TestAddWithoutDownloadAndReuseHistory(t *testing.T) {
 	}
 }
 
-func (f *testCatalog) Authenticated() bool { return f.authenticated }
+func (f *testCatalog) Authenticated() bool       { return f.authenticated }
+func (f *testCatalog) AccountGeneration() uint64 { return f.generation }
 func (f *testCatalog) BackgroundAPIRetryAt() (time.Time, bool) {
 	if f.retryAt == nil {
 		return time.Time{}, false
@@ -581,6 +584,121 @@ func TestLoginReevaluatesSavedQuota(t *testing.T) {
 		if err := l.Check(ctx, policy, previews, sampleCount1, func(p Progress) { result = p }); err != nil ||
 			result.Issue != nil || f.repo != wantCount1 || f.full != wantCount1 || f.head != wantCount0 {
 			t.Fatal(msgLoginDidNotUnblockRESTRefresh, result, f, err)
+		}
+	}
+}
+
+func TestSharedAuthFailurePreservesLibraryAndRetries(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		ctx := t.Context()
+		l, f := testLib(t)
+		f.authenticated = true
+		policy := schedule
+		policy.Auto, policy.IncludePrereleases = !manual, true
+		if err := l.db.RecordDownload(ctx, testOtherProject, sampleID43, store.History{TaskID: test2, Tag: testV100}); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		f.preview = github.Release{Tag: testV200, FetchedAt: now}
+		if !manual {
+			f.preview.FetchedAt = now.Add(-testHours13 * time.Hour)
+		}
+		for id, repo := range map[int64]string{sampleID1: testOR, sampleID2: testOtherProject} {
+			meta := github.Repository{FullName: repo, Stars: new(int64), Language: testGo, FetchedAt: now}
+			if err := l.db.Put(ctx, store.RepositoryMetadataKey(id), meta); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cards := func() []Card {
+			t.Helper()
+			list, err := l.Cards(ctx, policy)
+			if err != nil || len(list) != wantCount2 {
+				t.Fatal(list, err)
+			}
+			return list
+		}
+		before := cards()
+		f.err = auth.ErrRefreshNotSent
+		var progress Progress
+		var subscriptions bool
+		if err := l.CheckWithSubscriptions(ctx, policy, CheckRequest{Manual: manual}, func(p Progress) {
+			progress = p
+		}, func(context.Context) error {
+			subscriptions = true
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		states, err := l.db.RefreshStates(ctx)
+		if err != nil || len(states) != emptyCount || !reflect.DeepEqual(before, cards()) ||
+			!l.AuthPaused() || f.full != wantCount1 || progress.Failed != emptyCount || progress.Issue != nil || subscriptions {
+			t.Fatal(manual, states, err, f, progress, subscriptions, l.AuthPaused())
+		}
+		f.err = nil
+		if err := l.Check(ctx, policy, false, unsetID, nil); err != nil || f.full != wantCount1 || !l.AuthPaused() {
+			t.Fatal(manual, err, f)
+		}
+		l.retry.at = time.Now().Add(-time.Second)
+		if err := l.Check(ctx, policy, false, unsetID, nil); err != nil || f.full != wantCount3 || l.AuthPaused() {
+			t.Fatal(manual, err, f)
+		}
+		for _, card := range cards() {
+			if card.Problem != emptyString || !card.Checked.After(now) || card.Latest.Tag != f.tag {
+				t.Fatal(manual, card)
+			}
+		}
+	}
+}
+
+func TestSharedAuthFailureDuringRepositoryLookup(t *testing.T) {
+	for _, cause := range []error{auth.ErrRefreshNotSent, network.ErrNotSent, auth.ErrReconnect, auth.ErrStorage, auth.ErrChanged} {
+		ctx := t.Context()
+		l, _ := testLib(t)
+		account := &checkAccount{err: cause}
+		l.client = &github.Client{Account: account, Store: l.db}
+		if err := l.Check(ctx, schedule, true, sampleID1, nil); err != nil {
+			t.Fatal(err)
+		}
+		states, err := l.db.RefreshStates(ctx)
+		if err != nil || len(states) != emptyCount || account.repos != wantCount1 || account.releases != emptyCount ||
+			l.AuthPaused() != errors.Is(cause, network.ErrNotSent) {
+			t.Fatal(cause, err, states, account, l.AuthPaused())
+		}
+	}
+}
+
+func TestManualAuthRetryStaysWithSessionAndUnfinishedApps(t *testing.T) {
+	for _, switched := range []bool{false, true} {
+		ctx := t.Context()
+		l, f := testLib(t)
+		f.authenticated = true
+		policy := schedule
+		policy.Auto = false
+		if err := l.db.RecordDownload(ctx, testOtherProject, sampleID43, store.History{TaskID: test2, Tag: testV100}); err != nil {
+			t.Fatal(err)
+		}
+		for id, repo := range map[int64]string{sampleID1: testOR, sampleID2: testOtherProject} {
+			meta := github.Repository{FullName: repo, Stars: new(int64), Language: testGo, FetchedAt: time.Now()}
+			if err := l.db.Put(ctx, store.RepositoryMetadataKey(id), meta); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := l.Check(ctx, policy, true, unsetID, func(p Progress) {
+			if p.Done == wantCount1 {
+				f.err = auth.ErrRefreshNotSent
+			}
+		}); err != nil || f.full != wantCount2 || !l.AuthPaused() {
+			t.Fatal(err, f)
+		}
+		want := wantCount3
+		if switched {
+			f.generation++
+			want = wantCount2
+		}
+		f.err = nil
+		l.retry.at = time.Now().Add(-time.Second)
+		if err := l.Check(ctx, policy, false, unsetID, nil); err != nil || f.full != want || l.AuthPaused() {
+			t.Fatal(switched, err, f)
 		}
 	}
 }

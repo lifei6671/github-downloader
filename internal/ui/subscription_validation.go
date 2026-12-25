@@ -32,6 +32,7 @@ func (v *desktopShell) ruleValidation(parent context.Context, e *subEditor, curr
 		}
 		child, c := context.WithCancel(ctx)
 		stop = c
+		v.window.CloseToast(keySubError)
 		rows.Set(nil)
 		running.Set(true)
 		failed.Set(false)
@@ -60,6 +61,9 @@ func (v *desktopShell) ruleValidation(parent context.Context, e *subEditor, curr
 				}
 				running.Set(false)
 				failed.Set(err != nil && !stopped)
+				if failed.Peek() {
+					v.subscriptionError(keySubValidationError)
+				}
 				done.Set(err == nil)
 				if err == nil && assetmatch.HistoryChanges(current.Tag, selected, rows.Peek(), rules()) == ruleFirstIndex {
 					expanded.Set(false)
@@ -121,7 +125,6 @@ func (v *desktopShell) ruleValidation(parent context.Context, e *subEditor, curr
 				}))
 			})
 		})
-		ui.Show(failed.Get, func() { ui.Text(v.tr(keySubValidationError)).Style(captionStyle, s.TextColor(s.Palette.Warning)) })
 		ui.Show(func() bool { return done.Get() && len(rows.Get()) == emptyCount }, func() { ui.Text(v.tr(keySubNoRelease)).Style(captionStyle) })
 		disclosure(expanded.Get, s.Gap(dip4), func() {
 			ui.Dynamic(func() {

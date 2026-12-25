@@ -20,6 +20,7 @@ import (
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
@@ -139,7 +140,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	tt.SetReduceMotion(true)
 	cards, err := a.Library.Cards(ctx, v.prefs.Peek().Library)
 	if err != nil || len(cards) != singleItem {
-		t.Fatal(cards, err, v.market.problem.Peek())
+		t.Fatal(cards, err)
 	}
 	card := &cards[firstIndex]
 	stars := int64(sampleID123)
@@ -196,7 +197,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		t.Fatal(v.page.Peek(), v.tasks.Peek())
 	}
 	if queries != emptyCount || len(tasks) != singleItem || tasks[firstIndex].State != downloader.StateCompleted || tasks[firstIndex].Path != filepath.Join(target, fixtureBinary) {
-		t.Fatal(queries, tasks, v.market.problem.Peek())
+		t.Fatal(queries, tasks)
 	}
 	v.refreshTasks(false)
 	tt.Frame()
@@ -252,8 +253,17 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if q := v.market.quick.Peek(); q == nil || q.selected.Len() != singleItem || q.release.Peek().plan.Choice.History == unsetID {
 		t.Fatal(tt.Texts())
 	}
+	a.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) {
+		return nil, network.ErrBudget
+	})
 	hit(catLive)
-	if q := v.market.quick.Peek(); q == nil || q.selected.Len() != singleItem || !q.release.Peek().publishedAt.Equal(original) {
+	if q := v.market.quick.Peek(); q == nil || q.selected.Len() != singleItem || q.release.Peek() == nil ||
+		q.release.Peek().tag != fixtureTagName || !tt.HasText(v.tr(catLimited)()) {
+		t.Fatal(tt.Texts())
+	}
+	a.GitHub.HTTP = transport
+	hit(catLive)
+	if q := v.market.quick.Peek(); q == nil || q.selected.Len() != singleItem || !q.release.Peek().publishedAt.Equal(original) || tt.HasText(v.tr(catLimited)()) {
 		t.Fatal(tt.Texts())
 	}
 	apptest.AnswerOpen([]string{t.TempDir()})
@@ -282,8 +292,8 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	hit(keyMarketDownload)
-	if !tt.HasExactText(v.tr(keyDownload)()) || v.market.problem.Peek() != emptyString {
-		t.Fatal(tt.Texts(), v.market.problem.Peek())
+	if !tt.HasExactText(v.tr(keyDownload)()) || tt.HasText(v.tr(catInvalid)()) {
+		t.Fatal(tt.Texts())
 	}
 	if q := v.market.quick.Peek(); q == nil || q.release.Peek() == nil || v.market.item.Peek() != nil {
 		t.Fatal(tt.Texts())
@@ -305,6 +315,6 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		t.Fatal(queries, before)
 	}
 	if len(tasks) != singleItem || tasks[firstIndex].Path != filepath.Join(target, fixtureBinary) || tasks[firstIndex].State != downloader.StateCompleted || v.market.item.Peek() != nil || v.market.quick.Peek() == nil {
-		t.Fatal(tasks, v.market.problem.Peek())
+		t.Fatal(tasks)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
 	"github.com/lifei6671/github-downloader/internal/catalog"
@@ -26,32 +25,33 @@ const (
 )
 
 type catalogUI struct {
-	v                                        *desktopShell
-	filter                                   *ui.Signal[catalogFilter]
-	order                                    *ui.Signal[marketOrder]
-	busy                                     *ui.Signal[bool]
-	query, category, platform, arch, problem *ui.Signal[string]
-	view                                     *ui.Signal[*app.CatalogView]
-	published                                func() map[int64]*app.CatalogItem
-	item                                     *ui.Signal[*app.CatalogItem]
-	changes, serial                          uint64
-	stop                                     context.CancelFunc
-	quick                                    *ui.Signal[*marketDownload]
-	anchors                                  map[int64]ui.Element
-	flight                                   *ui.Signal[*marketFlight]
-	pending                                  *ui.Set[int64]
-	confirmedListings                        *ui.Signal[map[int64]int32]
-	refreshed                                *ui.Signal[int]
-	live                                     map[string]*marketRelease
-	tracked                                  map[*app.CatalogItem]*trackedMarketRelease
-	snapshots                                map[*app.CatalogItem]*marketRelease
-	known                                    map[int64]app.RepositoryCache
+	v                               *desktopShell
+	filter                          *ui.Signal[catalogFilter]
+	order                           *ui.Signal[marketOrder]
+	busy                            *ui.Signal[bool]
+	query, category, platform, arch *ui.Signal[string]
+	view                            *ui.Signal[*app.CatalogView]
+	published                       func() map[int64]*app.CatalogItem
+	item                            *ui.Signal[*app.CatalogItem]
+	changes, serial                 uint64
+	stop                            context.CancelFunc
+	quick                           *ui.Signal[*marketDownload]
+	anchors                         map[int64]ui.Element
+	flight                          *ui.Signal[*marketFlight]
+	pending                         *ui.Set[int64]
+	confirmedListings               *ui.Signal[map[int64]int32]
+	refreshed                       *ui.Signal[int]
+	live                            map[string]*marketRelease
+	tracked                         map[*app.CatalogItem]*trackedMarketRelease
+	snapshots                       map[*app.CatalogItem]*marketRelease
+	known                           map[int64]app.RepositoryCache
 }
 
 func (v *desktopShell) newCatalogUI() *catalogUI {
 	d := &catalogUI{v: v, filter: ui.NewSignal(anyCatalogApp), order: ui.NewSignal(marketByListing), busy: ui.NewSignal(false),
 		confirmedListings: ui.NewSignalFunc(map[int64]int32{}, nil),
-		query:             ui.NewSignal(emptyString), category: ui.NewSignal(emptyString), platform: ui.NewSignal(keyReleasePlatform), arch: ui.NewSignal(keyReleaseArch), problem: ui.NewSignal(emptyString), view: ui.NewSignal[*app.CatalogView](nil), item: ui.NewSignal[*app.CatalogItem](nil),
+		quick:             ui.NewSignal[*marketDownload](nil),
+		query:             ui.NewSignal(emptyString), category: ui.NewSignal(emptyString), platform: ui.NewSignal(keyReleasePlatform), arch: ui.NewSignal(keyReleaseArch), view: ui.NewSignal[*app.CatalogView](nil), item: ui.NewSignal[*app.CatalogItem](nil),
 		flight: ui.NewSignal[*marketFlight](nil), pending: ui.NewSet[int64](), refreshed: ui.NewSignal(emptyCount), live: make(map[string]*marketRelease)}
 	// The library grid and inspector must resolve the same published item.
 	d.published = ui.NewMemoFunc(func() map[int64]*app.CatalogItem {
@@ -78,7 +78,7 @@ func catalogProblem(err error) string {
 		return keyPendingAssetChanged
 	case errors.Is(err, store.ErrCatalogStale), errors.Is(err, catalog.ErrChanged), errors.Is(err, app.ErrCatalogRevision):
 		return catStale
-	case errors.Is(err, app.ErrCatalogWait), !network.RetryAt(err).IsZero():
+	case errors.Is(err, app.ErrCatalogWait), quotaLimited(err), !network.RetryAt(err).IsZero():
 		return catLimited
 	case github.ReleaseAccessDenied(err):
 		return keyPermissionDenied
@@ -93,6 +93,12 @@ func catalogProblem(err error) string {
 	}
 }
 
+func (d *catalogUI) feedback(key string) {
+	if key != emptyString {
+		d.v.toastError(keyMarketRefreshFailed, d.v.tr(key)())
+	}
+}
+
 // Each operation captures its inputs on the UI thread and publishes a single
 // snapshot. Leaving a view invalidates callbacks even if cancellation was late.
 func (d *catalogUI) run(fn func(context.Context) (func(), error)) {
@@ -102,7 +108,7 @@ func (d *catalogUI) run(fn func(context.Context) (func(), error)) {
 	d.serial++
 	serial := d.serial
 	d.busy.Set(true)
-	d.problem.Set(emptyString)
+	d.v.window.CloseToast(keyMarketRefreshFailed)
 	ctx, cancel := context.WithCancel(d.v.ctx)
 	d.stop = cancel
 	d.v.work(func() {
@@ -114,7 +120,11 @@ func (d *catalogUI) run(fn func(context.Context) (func(), error)) {
 			}
 			d.stop = nil
 			d.busy.Set(false)
-			d.problem.Set(catalogProblem(err))
+			if key := catalogProblem(err); key == catInvalid {
+				d.v.toastError(keyMarketRefreshFailed, errorText(d.v.language.Peek(), err, false))
+			} else {
+				d.feedback(key)
+			}
 			if done != nil {
 				done()
 			}
@@ -144,11 +154,11 @@ func (d *catalogUI) update(view *app.CatalogView) {
 		}
 		if d.quick != nil && d.quick.Peek() != nil {
 			d.quick.Set(nil)
-			d.problem.Set(catStale)
+			d.feedback(catStale)
 		}
 		if d.item.Peek() != nil {
 			d.item.Set(nil)
-			d.problem.Set(catStale)
+			d.feedback(catStale)
 		}
 		return
 	}
@@ -157,21 +167,18 @@ func (d *catalogUI) update(view *app.CatalogView) {
 		switch {
 		case j < emptyCount:
 			d.item.Set(nil)
-			d.problem.Set(catStale)
+			d.feedback(catStale)
 		case view.Items[j].Package.Hash() != prev.Package.Hash():
 			d.item.Set(&view.Items[j])
-			d.problem.Set(catStale)
+			d.feedback(catStale)
 		}
 	}
 }
 func (d *catalogUI) reader() {
 	v := d.v
 	ui.Row().Style(rowStyle).Children(d.marketHeader)
-	ui.Show(func() bool { return d.problem.Get() != emptyString && d.quick.Get() == nil && d.item.Get() == nil }, func() {
-		ui.Text(func() string { return v.tr(d.problem.Get())() }).Style(labelStyle, s.TextColor(s.Palette.Danger))
-	})
 	ui.Show(func() bool { return d.view.Get() != nil }, d.browse, func() {
-		ui.Show(func() bool { return !d.busy.Get() && d.problem.Get() == emptyString }, func() { ui.Text(v.tr(catEmpty)).Style(captionStyle) })
+		ui.Show(func() bool { return !d.busy.Get() }, func() { ui.Text(v.tr(catEmpty)).Style(captionStyle) })
 	})
 }
 

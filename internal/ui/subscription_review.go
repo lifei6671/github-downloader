@@ -84,9 +84,10 @@ func (v *desktopShell) subscriptionReview(ctx context.Context, e *subEditor) {
 					}
 					e.busy.Set(false)
 					if err != nil {
-						e.message.Set(keySubError)
+						v.subscriptionError(keySubError)
 						return
 					}
+					v.window.CloseToast(keySubError)
 					if e.status.Peek() == r {
 						e.status.Set(&updated)
 					}

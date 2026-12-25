@@ -115,7 +115,7 @@ func (a *categoryUI) categoryMenu(m *ui.MenuParts, c store.Category, showAppeara
 		if a.count(c.ID) > emptyCount {
 			a.removing.Set(c)
 		} else {
-			a.remove(c.ID, nil)
+			a.remove(c.ID)
 		}
 	})
 }

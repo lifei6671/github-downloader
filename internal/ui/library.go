@@ -51,6 +51,8 @@ func (v *desktopShell) observeLibrary() {
 			return
 		case <-v.app.Library.Changed:
 		}
+		paused := v.app.Library.AuthPaused()
+		v.post(func() { v.authPaused.Set(paused) })
 		policy := v.app.Preferences().Library
 		revision := v.categories.revision.Load()
 		cards, err := v.app.Library.Cards(v.ctx, policy)
@@ -102,6 +104,7 @@ func (v *desktopShell) observeLibrary() {
 
 const (
 	libraryQuotaEvent = "library-quota"
+	libraryAuthEvent  = "library-auth"
 	keyQuotaExhausted = "quota_exhausted"
 	keyQuotaRetry     = "quota_retry"
 	keyQuotaLogin     = "quota_login"
@@ -114,7 +117,7 @@ func (v *desktopShell) libraryQuota(start auth.Snapshot, message string) {
 		return
 	}
 	v.acknowledgeProjectQuota(false)
-	toast := ui.Toast{ID: libraryQuotaEvent, Type: fieldError, Title: message, Timeout: toastSeconds6 * time.Second}
+	toast := ui.Toast{ID: libraryQuotaEvent, Type: fieldError, Title: message, Timeout: errorToastTimeout}
 	if !now.Active {
 		toast.Title += lineBreak + v.tr(keyQuotaLogin)()
 		toast.Action = v.tr(keyQuotaSettings)()
@@ -1295,7 +1298,7 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 							if c.Problem == keyTrackingPaused || c.Problem == keyIdentityChanged {
 								return v.tr(c.Problem)()
 							}
-							if c.Candidate != emptyString || c.Problem != emptyString && !update {
+							if c.Candidate != emptyString {
 								return v.tr(keyLibraryPending)()
 							}
 							return v.tr(c.State)()
@@ -1303,7 +1306,7 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 							switch {
 							case checking(), c.Problem == keyTrackingPaused, c.Problem == keyIdentityChanged:
 								return s.Of()
-							case c.Candidate != emptyString || c.Problem != emptyString && !update:
+							case c.Candidate != emptyString:
 								return s.Of(s.TextColor(gold), s.Background(pair(hexFFF0CF, hex513918)))
 							case update:
 								return s.Of(s.TextColor(accentText), s.Background(pair(hexE9EFFF, hex11264D)))
@@ -1339,10 +1342,6 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 			space()
 			var stamp, label string
 			switch {
-			case c.Problem == keyRefreshFailed && c.Latest.Tag != emptyString:
-				label = keyLibraryRetained
-			case c.Problem != emptyString && c.Problem != keyTrackingPaused:
-				label = c.Problem
 			case c.Candidate != emptyString:
 				label = keyPendingVersion
 			case update && !c.Latest.PublishedAt.IsZero():
@@ -1373,15 +1372,7 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 					return stamp
 				}
 				return full()
-			}).Style(captionStyle, s.SingleLine(true), s.Shrink(dip0), s.MaxWidth(dip126), s.When(compact, s.MaxWidth(dip80)), s.Dynamic(func() s.Attr {
-				if checking() {
-					return s.TextColor(accentText)
-				}
-				if c.Problem == keyRefreshFailed || c.Problem == keyIdentityChanged {
-					return s.TextColor(s.Palette.Danger)
-				}
-				return s.Of()
-			})).Tooltip(full)
+			}).Style(captionStyle, s.SingleLine(true), s.Shrink(dip0), s.MaxWidth(dip126), s.When(compact, s.MaxWidth(dip80)), s.When(checking, s.TextColor(accentText))).Tooltip(full)
 		})
 		v.cardVersions(c, insetColor, func() string { return v.versionLabel(c) })
 		ui.Show(v.categories.organizing.Get, func() { v.categories.cardSelection(c, preview != nil) }, func() {

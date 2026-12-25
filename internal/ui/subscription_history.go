@@ -42,7 +42,7 @@ func (v *desktopShell) historyForm(ctx context.Context, e *subEditor, release fu
 			return
 		}
 		e.busy.Set(true)
-		e.message.Set(emptyString)
+		v.window.CloseToast(keySubError)
 		generation := v.account.state.Peek().Generation
 		v.work(func() {
 			batch, err := action()
@@ -58,8 +58,7 @@ func (v *desktopShell) historyForm(ctx context.Context, e *subEditor, release fu
 					retryGeneration.Set(generation)
 					retryAt.Set(retry)
 				} else if err != nil {
-					e.message.Set(keySubError)
-					v.report(err)
+					v.subscriptionError(keySubError)
 				}
 			})
 		})
@@ -70,7 +69,7 @@ func (v *desktopShell) historyForm(ctx context.Context, e *subEditor, release fu
 		case app.HistoryRecent:
 			n, err := strconv.Atoi(count.Peek())
 			if err != nil || n <= firstIndex {
-				e.message.Set(keyInvalidSelection)
+				v.subscriptionError(keyInvalidSelection)
 				return
 			}
 			scope.Count = n
@@ -78,7 +77,7 @@ func (v *desktopShell) historyForm(ctx context.Context, e *subEditor, release fu
 			a, err1 := time.ParseInLocation(time.DateOnly, start.Peek(), time.Local)
 			b, err2 := time.ParseInLocation(time.DateOnly, end.Peek(), time.Local)
 			if err1 != nil || err2 != nil || b.Before(a) {
-				e.message.Set(keyInvalidSelection)
+				v.subscriptionError(keyInvalidSelection)
 				return
 			}
 			scope.From = a.UTC()
@@ -100,9 +99,6 @@ func (v *desktopShell) historyForm(ctx context.Context, e *subEditor, release fu
 			return v.app.CreateHistory(ctx, cfg, rules, scope)
 		})
 	}
-	ui.Show(func() bool { return e.message.Get() != emptyString }, func() {
-		ui.Text(func() string { return v.tr(e.message.Get())() }).Style(captionStyle, s.TextColor(s.Palette.Danger))
-	})
 	ui.Show(e.busy.Get, func() { ui.Text(v.tr(keySubScanning)).Style(captionStyle) })
 	// A refresh rebuilds the rows. Keep choices only for the same job and
 	// exact asset snapshot, independent of the item's position in the list.

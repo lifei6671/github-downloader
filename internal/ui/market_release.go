@@ -322,7 +322,7 @@ func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choic
 	}
 	if err != nil {
 		r.warning = keyMarketRefreshFailed
-		if quotaLimited(err) || catalogProblem(err) == catLimited {
+		if catalogProblem(err) == catLimited {
 			r.warning = catLimited
 		}
 	}

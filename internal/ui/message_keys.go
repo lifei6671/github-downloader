@@ -354,10 +354,10 @@ const (
 	keyLibraryOptions         = "library_options"
 	keyLibraryPending         = "library_pending"
 	keyLibraryRecords         = "library_records"
-	keyLibraryRetained        = "library_retained"
 	keyLibraryRetry           = "library_retry"
 	keyLibrarySame            = "library_same"
 	keyLibrarySummary         = "library_summary"
+	keyLibraryAuthRetry       = "library_auth_retry"
 	keyLicense                = "license"
 	keyLicenseHint            = "license_hint"
 	keyLicenseName            = "license_name"
@@ -712,11 +712,16 @@ const (
 
 // Message keys
 const (
-	keyAccountBalance       = "account_balance"
-	keyAccountBrowser       = "account_browser"
-	keyAccountCallback      = "account_callback"
-	keyAccountCandidate     = "account_candidate"
-	keyAccountCleanup       = "account_cleanup"
+	keyAccountBalance   = "account_balance"
+	keyAccountBrowser   = "account_browser"
+	keyAccountCallback  = "account_callback"
+	keyAccountCandidate = "account_candidate"
+	keyAccountCleanup   = "account_cleanup"
+
+	keyAccountNeedsReconnect     = "account_needs_reconnect"
+	keyAccountStorageUnavailable = "account_storage_unavailable"
+	keyAccountCleanupPending     = "account_cleanup_pending"
+
 	keyAccountDenied        = "account_denied"
 	keyAccountDisconnect    = "account_disconnect"
 	keyAccountFailed        = "account_failed"

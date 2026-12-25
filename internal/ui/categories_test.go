@@ -482,7 +482,8 @@ func TestCategoryManager(t *testing.T) {
 	tt.Type(sampleDevCategories)
 	click(t, tt, v.tr(keyCreateCategory)())
 	run()
-	if !tt.HasText(v.tr(keyCategoryExists)()) {
+	shortcut := strings.Replace(ui.ShortcutText(ui.Cmd, ui.KeyEnter), addSymbol+ui.ShortcutText(noModifiers, ui.KeyEnter), enterSymbol, primaryAction)
+	if !tt.HasText(v.tr(keyCategoryExists)()) || !tt.HasText(fmt.Sprintf(v.tr(keyCategoryEditKeys)(), shortcut)) {
 		t.Fatal(tt.Texts())
 	}
 	if !tt.Focused(v.tr(keyCategoryName)()) {

@@ -65,6 +65,7 @@ type desktopShell struct {
 	inspecting         *ui.Signal[appInspection]
 	subscriptionNotice *ui.Signal[*app.SubscriptionResult]
 	progress           *ui.Signal[library.Progress]
+	authPaused         *ui.Signal[bool]
 	running            *ui.Signal[bool]
 	stopBatch          context.CancelFunc
 
@@ -195,6 +196,7 @@ func (v *desktopShell) render() {
 	v.inspecting = ui.NewSignal(appInspection{})
 	v.subscriptionNotice = ui.NewSignal[*app.SubscriptionResult](nil)
 	v.progress = ui.NewSignal(library.Progress{})
+	v.authPaused = ui.NewSignal(false)
 	v.running = ui.NewSignal(false)
 	v.saving = ui.NewSignal(false)
 	v.checkTarget = ui.NewSignal(emptyString)
@@ -225,6 +227,7 @@ func (v *desktopShell) render() {
 	v.initCategories()
 	// Toast placement reads both library forms on the first frame.
 	v.toastViewport()
+	v.watchLibraryAuth()
 	v.watchProjectQuota()
 	v.initPlatform()
 

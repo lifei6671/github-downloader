@@ -94,12 +94,6 @@ func (p *projectSearch) status() string {
 	} else if len(m.Items) > emptyCount {
 		parts = append(parts, v.tr(keyProjectLocal)())
 	}
-	if p.localFailed.Get() {
-		parts = append(parts, v.tr(keyProjectLocalError)())
-	}
-	if msg := p.notice.Get().message; msg != emptyString {
-		parts = append(parts, msg)
-	}
 	if len(parts) == emptyCount && len(m.Items) != emptyCount && m.Suggestion == emptyString {
 		return v.tr(keyProjectOpenHint)()
 	}
@@ -130,7 +124,7 @@ func (p *projectSearch) results() {
 	empty := func() bool { return len(p.displayedItems()) == emptyCount }
 	noMatches := func() bool {
 		return empty() && len(p.pages) > emptyCount && !p.pages[firstIndex].Partial &&
-			!p.localBusy.Get() && !p.localFailed.Get() && p.notice.Get().message == emptyString &&
+			!p.localBusy.Get() && !p.notice.Get().failed &&
 			app.ClassifySearch(v.input.Get()).Kind == app.SearchKeyword
 	}
 	panel := func() bool {
@@ -140,8 +134,8 @@ func (p *projectSearch) results() {
 		if p.filter.empty.Get() {
 			return false
 		}
-		return empty() && (p.notice.Get().title != emptyString || noMatches() ||
-			(len(p.pages) == emptyCount && !p.localFailed.Get() && p.matches.Get().Suggestion == emptyString &&
+		return empty() && (p.notice.Get().failed || noMatches() ||
+			(len(p.pages) == emptyCount && p.matches.Get().Suggestion == emptyString &&
 				app.ClassifySearch(v.input.Get()).Kind != app.SearchInvalid))
 	}
 	ui.Column().Style(projectPanel, pageFill, s.Overflow(s.Clip)).Children(func() {
@@ -172,7 +166,7 @@ func (p *projectSearch) results() {
 			})
 		})
 		ui.Show(func() bool { return panel() && !p.showResultsMotion() }, func() {
-			ui.Show(func() bool { return p.notice.Get().title != emptyString }, p.failurePanel, func() {
+			ui.Show(func() bool { return p.notice.Get().failed }, p.failurePanel, func() {
 				ui.Show(noMatches, p.noMatchesPanel, p.startPanel)
 			})
 		})

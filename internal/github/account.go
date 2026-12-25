@@ -30,6 +30,9 @@ func (c *Client) account() auth.Snapshot {
 // Authenticated reports whether release checks can use the account REST path.
 func (c *Client) Authenticated() bool { return c.account().Active }
 
+// AccountGeneration scopes deferred checks to the session that requested them.
+func (c *Client) AccountGeneration() uint64 { return c.account().Generation }
+
 // A proactive refresh can fail before the first API request. Only public,
 // interactive reads can use the anonymous budget in that case.
 func canReadPublicRelease(ctx context.Context, err error) bool {

@@ -130,6 +130,6 @@ func (v *desktopShell) notifyProjectQuota(q projectQuotaState) {
 		messages = append(messages, v.quotaText(q, true, nil))
 	}
 	if len(messages) != emptyCount {
-		v.window.AddToast(ui.Toast{ID: projectQuotaEvent, Type: fieldError, Title: strings.Join(messages, lineBreak), Timeout: toastSeconds6 * time.Second})
+		v.window.AddToast(ui.Toast{ID: projectQuotaEvent, Type: fieldError, Title: strings.Join(messages, lineBreak), Timeout: errorToastTimeout})
 	}
 }

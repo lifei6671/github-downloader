@@ -121,11 +121,8 @@ func (v *desktopShell) initProjectSearch() {
 			p.filter.reset()
 			p.pages = nil
 			p.retry.Set(emptyCount)
-			var notice projectNotice
-			if was.Active && now.Status == auth.ReauthRequired && p.input.Kind == app.SearchKeyword {
-				notice = projectNotice{title: keyProjectFailed, message: v.tr(keyAccountPrefix + string(now.Status))()}
-			}
-			p.notice.Set(notice)
+			v.window.CloseToast(keyProjectFailed)
+			p.notice.Set(projectNotice{})
 			if p.input.Kind == app.SearchKeyword {
 				p.merge()
 			}
@@ -193,6 +190,7 @@ func (p *projectSearch) edit(text string) {
 	}
 	p.cancel()
 	p.filter.reset()
+	p.v.window.CloseToast(keyProjectFailed)
 	p.text = text
 	p.input = app.ClassifySearch(text)
 	p.pages = nil
@@ -251,6 +249,11 @@ func (p *projectSearch) preview() {
 			p.dirty = false
 			p.local = local
 			p.localBusy.Set(false)
+			if err != nil && !p.localFailed.Peek() && p.input.Kind == app.SearchKeyword && v.page.Peek() == pageRelease {
+				v.toastError(keyProjectLocalError, v.tr(keyProjectLocalError)())
+			} else if err == nil {
+				v.window.CloseToast(keyProjectLocalError)
+			}
 			p.localFailed.Set(err != nil)
 			p.merge()
 		})
@@ -325,6 +328,7 @@ func (p *projectSearch) fetch(page int) {
 	account := v.app.Account.Snapshot()
 	// Keep the previous notice until the response arrives so a quick retry
 	// doesn't flash the start panel.
+	v.window.CloseToast(keyProjectFailed)
 	p.loading.Set(page)
 	p.readPage(ctx, account, page, func(data github.SearchPage, err error) {
 		visible := page == firstMenuPage && p.phase.Peek() != searchQuiet
@@ -386,7 +390,10 @@ func (p *projectSearch) acceptPage(page int, data github.SearchPage, err error) 
 	} else {
 		p.retry.Set(emptyCount)
 	}
-	p.notice.Set(projectNotice{message: p.v.projectQuotaMessage(true, nil)})
+	p.notice.Set(projectNotice{})
+	if msg := p.v.projectQuotaMessage(true, nil); msg != emptyString {
+		p.v.toastError(projectQuotaEvent, msg)
+	}
 	return true
 }
 

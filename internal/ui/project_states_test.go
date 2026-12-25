@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -11,11 +10,12 @@ import (
 )
 
 const (
-	projectStartPreview  = "search-start-"
-	projectErrorPreview  = "search-error-"
-	projectNoHitsPreview = "search-no-hits-"
-	projectNoHitsKeyword = "搜索示例"
-	projectEmptyResponse = `{"total_count":0,"incomplete_results":false,"items":[]}`
+	legacyProjectTimeoutCode = "ERR_CONNECTION_TIMED_OUT"
+	projectStartPreview      = "search-start-"
+	projectErrorPreview      = "search-error-"
+	projectNoHitsPreview     = "search-no-hits-"
+	projectNoHitsKeyword     = "搜索示例"
+	projectEmptyResponse     = `{"total_count":0,"incomplete_results":false,"items":[]}`
 )
 
 func TestProjectStartAndRecovery(t *testing.T) {
@@ -55,8 +55,8 @@ func TestProjectStartAndRecovery(t *testing.T) {
 			})
 			v.queryRelease(testTool)
 			settle()
-			detail := fmt.Sprintf(projectErrorFormat, searchTimeout, projectAPIEndpoint)
-			if !tt.HasText(v.tr(keyProjectUnreachable)()) || !tt.HasText(detail) || tt.HasText(v.tr(keyProjectHeading)()) ||
+			detail := v.tr(keyProjectConnectionHint)()
+			if !tt.HasText(v.tr(keyProjectUnavailable)()) || !tt.HasText(detail) || !tt.HasText(v.tr(keyDismiss)()) || tt.HasText(legacyProjectTimeoutCode) || tt.HasText(apiHost) || tt.HasExactText(v.tr(keyProjectHeading)()) ||
 				tt.HasText(v.tr(keyProjectEmpty)()) || !tt.HasText(v.tr(keyProjectSearchRetry)()) {
 				t.Fatal(tt.Texts())
 			}
@@ -114,7 +114,7 @@ func TestProjectNoMatchesAndLocalFallback(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !tt.HasText(fixtureProjectPath) || !tt.HasText(v.tr(keyAssetRetry)()) || tt.HasText(v.tr(keyProjectUnreachable)()) || tt.HasText(v.tr(keyProjectEmpty)()) {
+	if !tt.HasText(fixtureProjectPath) || !tt.HasText(v.tr(keyAssetRetry)()) || tt.HasText(v.tr(keyProjectUnavailable)()) || tt.HasText(v.tr(keyProjectEmpty)()) {
 		t.Fatal(tt.Texts())
 	}
 }

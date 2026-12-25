@@ -22,6 +22,46 @@ import (
 
 const accountLoginPreview = "account-login"
 
+func TestLibraryAuthToastOffersSettingsWhenActionRequired(t *testing.T) {
+	for _, status := range []auth.Status{auth.ReauthRequired, auth.StorageError} {
+		tt, v := categoryFixture(t, false)
+		v.account.state.Set(auth.Snapshot{Status: status})
+		tt.Frame()
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		if !tt.HasText(v.tr(keyAccountPrefix+string(status))()) || tt.HasText(v.tr(keyLibraryAuthRetry)()) {
+			t.Fatal(status, tt.Texts())
+		}
+		click(t, tt, v.tr(keyQuotaSettings)())
+		if v.page.Peek() != pageSettings || v.settingsTab.Peek() != accountTab {
+			t.Fatal(status, v.page.Peek(), v.settingsTab.Peek())
+		}
+	}
+}
+
+func TestAccountOperationFailureKeepsConnection(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.openSettings(accountTab)
+	v.account.state.Set(auth.Snapshot{Status: auth.Connected, Active: true, ID: sampleID1, Login: sampleOctocat})
+	tt.Frame()
+	status := v.tr(keyAccountPrefix + string(auth.Connected))()
+	before, ok := tt.Find(status)
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	v.accountFeedback(auth.ErrDenied)
+	tt.Frame()
+	tt.Advance(testMilliseconds300 * time.Millisecond)
+	if after, found := tt.Find(status); !found || after != before || !tt.HasText(v.tr(keyAccountDenied)()) {
+		t.Fatal(before, after, tt.Texts())
+	}
+	click(t, tt, v.tr(keyDismiss)())
+	tt.Advance(testMilliseconds300 * time.Millisecond)
+	if tt.HasText(v.tr(keyAccountDenied)()) || !tt.HasText(status) {
+		t.Fatal(tt.Texts())
+	}
+}
+
 func TestAccountAndStarScreens(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt, v := shellWithTheme(t, dark)
@@ -192,7 +232,7 @@ func TestAccountAndStarScreens(t *testing.T) {
 		}
 		v.account.state.Set(auth.Snapshot{Status: auth.StorageError, PendingLogin: sampleOctocat})
 		tt.Frame()
-		if !tt.HasText(v.tr(keyAccountOnce)()) {
+		if !tt.HasText(v.tr(keyAccountStorageUnavailable)()) || !tt.HasText(v.tr(keyAccountOnce)()) {
 			t.Fatal(msgNoExplicitSessionChoice)
 		}
 		v.account.state.Set(auth.Snapshot{Status: auth.Disconnected})
@@ -454,11 +494,18 @@ func TestStarDialogImport(t *testing.T) {
 	d.user.Set(sampleSample)
 	tt.Frame()
 	click(t, tt, v.tr(keyStarsPreview)())
-	if !d.more.Peek() || d.selected.PeekLen() != wantCount1 || d.message.Peek() != keyStarsFailed {
+	if !d.more.Peek() || d.selected.PeekLen() != wantCount1 || d.message.Peek() != keyStarsFailed || !tt.HasText(v.tr(keyStarsFailed)()) {
 		t.Fatal(msgLostPartialPage, f.calls, d.message.Peek())
 	}
+	tt.Advance(testMilliseconds300 * time.Millisecond)
+	menuPreview(t, tt, keyStarsFailed)
+	notice, visible := tt.Find(v.tr(keyStarsFailed)())
+	header, found := tt.Find(v.tr(keyStarsImport)())
+	if !visible || !found || notice.Y+notice.H > header.Y {
+		t.Fatal(notice, header, tt.Texts())
+	}
 	click(t, tt, v.tr(keyStarsResume)())
-	if d.more.Peek() || d.selected.PeekLen() != wantCount2 {
+	if d.more.Peek() || d.selected.PeekLen() != wantCount2 || tt.HasText(v.tr(keyStarsFailed)()) {
 		t.Fatal(msgResumeFailed)
 	}
 	click(t, tt, sampleSampleTool1)
