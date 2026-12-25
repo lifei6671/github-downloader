@@ -280,13 +280,12 @@ func (a *App) officialCatalogPlan(s store.CatalogSource, p catalog.Package, c Ca
 }
 func catalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, r github.Release, info catalog.MarketApp) (CatalogPlan, error) {
 	repoID := p.Repository.NumericID()
-	origin := CatalogOrigin{Local: s.Local, SourceID: s.ID, Source: s.Name, UUID: s.UUID, Commit: s.Commit, Snapshot: s.Hash, Revision: s.Revision, Schema: s.Schema, Match: s.Match, PackageID: p.ID, Hash: c.Hash, Profile: c.Profile}
+	origin := CatalogOrigin{Local: s.Local, SourceID: s.ID, Source: s.Name, UUID: s.UUID, Commit: s.Commit, Snapshot: s.Hash, Revision: s.Revision, Schema: s.Schema, Match: s.Match, PackageID: p.ID, Hash: c.Hash}
 	plan := CatalogPlan{market: s.IsMarket() && s.Name == github.ProjectCatalog, Origin: origin, Choice: c, RepoID: repoID, ReleaseID: r.ID, Owner: r.Owner, Repo: r.Repo, Tag: r.Tag, Provider: r.Provider, Prerelease: r.Prerelease, PublishedAt: r.PublishedAt, observed: r.FetchedAt}
 	locks := map[string]string{}
 	for _, lock := range p.Policy.Locked {
 		locks[lock.ID] = lock.SHA
 	}
-	indices := map[int64]int{}
 	checksums := marketChecksums(info, p.Repository, r)
 	for _, file := range r.Assets {
 		id := strconv.FormatInt(file.ID, catalogBase)
@@ -294,21 +293,45 @@ func catalogPlan(s store.CatalogSource, p catalog.Package, c CatalogChoice, r gi
 		if err != nil {
 			return CatalogPlan{}, err
 		}
-		indices[file.ID] = len(plan.Files)
 		plan.Files = append(plan.Files, CatalogFile{Asset: file, Expected: expected})
 	}
-	if c.Profile != emptyString {
-		i := slices.IndexFunc(p.Profiles, func(v catalog.Profile) bool { return v.ID == c.Profile })
+	return plan.bindProfile(p, r, c.Profile)
+}
+
+// WithMarketProfile binds the selected device rule to the same verified files.
+// Never refresh the release or accept a modified plan while changing profiles.
+func (plan CatalogPlan) WithMarketProfile(pkg catalog.Package, id string) (CatalogPlan, error) {
+	if plan.fingerprint() != plan.seal || pkg.Hash() != plan.Choice.Hash {
+		return CatalogPlan{}, catalog.ErrChanged
+	}
+	r := plan.release()
+	plan.Files = slices.Clone(plan.Files)
+	for i, file := range plan.Files {
+		r.Assets = append(r.Assets, file.Asset)
+		plan.Files[i].Rules, plan.Files[i].Conflicts = nil, nil
+	}
+	return plan.bindProfile(pkg, r, id)
+}
+
+func (plan CatalogPlan) bindProfile(pkg catalog.Package, r github.Release, id string) (CatalogPlan, error) {
+	plan.Choice.Profile, plan.Origin.Profile = id, id
+	plan.Origin.Group, plan.Result = emptyString, catalog.Result{}
+	if id != emptyString {
+		i := slices.IndexFunc(pkg.Profiles, func(v catalog.Profile) bool { return v.ID == id })
 		if i < emptyCount {
 			return CatalogPlan{}, catalog.ErrChanged
 		}
-		profile := p.Profiles[i]
+		profile := pkg.Profiles[i]
 		group, rules := profile.SelectGroup(r.Tag, r.Prerelease)
 		result, preview, err := catalog.MatchProfile(profile.ID, group, rules, r, true)
 		if err != nil {
 			return CatalogPlan{}, err
 		}
 		plan.Origin.Group, plan.Result = group, result
+		indices := make(map[int64]int, len(plan.Files))
+		for n, file := range plan.Files {
+			indices[file.Asset.ID] = n
+		}
 		for _, candidate := range preview.Matches {
 			f := &plan.Files[indices[candidate.Asset.ID]]
 			f.Rules, f.Conflicts = candidate.Rules, candidate.Conflicts
@@ -343,16 +366,25 @@ func (a *App) EnqueueCatalog(ctx context.Context, p CatalogPlan, ids []int64, di
 			return result, catalog.ErrChanged
 		}
 	}
-	items, err := current.selections(ids)
+	a.catalog.mu.Lock()
+	defer a.catalog.mu.Unlock()
+	items, err := a.validatedCatalogSelections(ctx, current, ids)
 	if err != nil {
 		return result, err
 	}
-	a.catalog.mu.Lock()
-	defer a.catalog.mu.Unlock()
-	if err := a.validateCatalogSelection(ctx, p, items); err != nil {
-		return result, err
-	}
 	return a.Downloads.EnqueueBatch(ctx, dir, items)
+}
+
+// Caller holds catalog.mu through admission or the pending-task check.
+func (a *App) validatedCatalogSelections(ctx context.Context, p CatalogPlan, ids []int64) ([]downloader.Selection, error) {
+	items, err := p.selections(ids)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.validateCatalogSelection(ctx, p, items); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 func (p CatalogPlan) release() github.Release {
@@ -406,7 +438,7 @@ func (a *App) validateCatalogSelection(ctx context.Context, p CatalogPlan, items
 	}
 	// The optional file list may have arrived since the preview opened.
 	record := a.marketRecord(s, pkg.ID)
-	if p.Provider == marketProvider && record.assetConflict {
+	if p.MarketSnapshot() && record.assetConflict {
 		return catalog.ErrChanged
 	}
 	if err := a.checkMarketSelection(ctx, p, items); err != nil {

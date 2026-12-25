@@ -25,6 +25,7 @@ const (
 	errCatalogRevision = "invalid catalog revision or digest"
 	errCatalogWait     = "catalog refresh is cooling down"
 	errCatalogPaused   = "catalog identity requires confirmation"
+	marketPeriod       = 6 * time.Hour
 	catalogPeriod      = 24 * time.Hour
 	catalogJitter      = 3600
 	catalogDelay       = 15 * time.Minute
@@ -60,11 +61,12 @@ func (p CatalogPreview) Identity() string {
 func (p CatalogPreview) Repository() string { return p.binding.Name }
 
 type CatalogItem struct {
-	assetConflict bool
-	Market        catalog.MarketApp
-	Package       catalog.Package
-	Display       catalog.Display
-	Verified      bool
+	assetConflict    bool
+	identityConflict bool
+	Market           catalog.MarketApp
+	Package          catalog.Package
+	Display          catalog.Display
+	Verified         bool
 }
 type CatalogView struct {
 	// Changes belongs to the same locked read as Binding and Items.
@@ -166,13 +168,21 @@ func (a *App) previewSource(ctx context.Context, name string, s store.CatalogSou
 	s.RepoID, s.OwnerID, s.Name, s.Commit = f.RepoID, f.OwnerID, f.Name, f.Commit
 	s.ETag, s.Modified, s.Representation = f.ETag, f.Modified, f.Representation
 	s.Success = now
-	s.Due = now.Add(catalogPeriod + time.Duration(s.RepoID%catalogJitter)*time.Second)
 	s.Retry = time.Time{}
 	s.Reason = emptyString
-	if f.Data == nil {
-		return CatalogPreview{binding: s, Source: old.Source, Revision: old.Revision}, nil
+	p := CatalogPreview{binding: s, Source: old.Source, Revision: old.Revision}
+	if f.Data != nil {
+		p, e = catalogPreview(s, old, f.Data)
+		if e != nil {
+			return CatalogPreview{}, e
+		}
 	}
-	return catalogPreview(s, old, f.Data)
+	if p.binding.IsMarket() {
+		p.binding.Due = now.Add(marketPeriod)
+	} else {
+		p.binding.Due = now.Add(catalogPeriod + time.Duration(s.RepoID%catalogJitter)*time.Second)
+	}
+	return p, nil
 }
 func catalogPreview(s store.CatalogSource, old catalog.Catalog, data []byte) (CatalogPreview, error) {
 	next, e := catalog.Read(bytes.NewReader(data))
@@ -380,6 +390,7 @@ func decodeCatalogItem(p store.CatalogPackage) (CatalogItem, error) {
 		return CatalogItem{}, ErrCatalogRevision
 	}
 	item.Verified = p.VerifiedRepo > unsetID
+	item.identityConflict = p.VerifiedRepo == store.CatalogIdentityConflict
 	return item, nil
 }
 func (a *App) CatalogView(ctx context.Context, ids ...int64) (CatalogView, error) {
@@ -487,9 +498,26 @@ func (a *App) closeCatalog() {
 	a.catalog.mu.Unlock()
 	a.catalog.wg.Wait()
 }
+
+func catalogRefreshDue(s store.CatalogSource, now time.Time) bool {
+	due := s.Due
+	// Older builds stored a daily deadline. Preserve backoff after failures.
+	if s.IsMarket() && s.Reason == emptyString {
+		due = s.Success.Add(marketPeriod)
+	}
+	return s.Enabled && !now.Before(due) && !now.Before(s.Retry)
+}
+
+func (p Preferences) autoRefreshCatalog(s store.CatalogSource) bool {
+	if s.RepoID == store.MarketRepository {
+		return s.IsMarket() && p.Recommendations
+	}
+	return p.Library.Auto
+}
+
 func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) error {
 	if !manual {
-		if !a.Preferences().Library.Auto || !a.catalog.maintenance.TryLock() {
+		if !a.catalog.maintenance.TryLock() {
 			return nil
 		}
 		defer a.catalog.maintenance.Unlock()
@@ -515,7 +543,7 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		return e
 	}
 	now := a.catalogNow()
-	if !manual && (!s.Enabled || now.Before(s.Due) || now.Before(s.Retry)) {
+	if !manual && !catalogRefreshDue(s, now) {
 		return nil
 	}
 	if now.Before(s.Retry) {
@@ -526,9 +554,13 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 	}
 	a.catalog.mu.Lock()
 	autoMarket := !manual && s.RepoID == store.MarketRepository
-	if a.catalog.closed || autoMarket && !a.Preferences().Recommendations {
+	if a.catalog.closed {
 		a.catalog.mu.Unlock()
 		return context.Canceled
+	}
+	if !manual && !a.Preferences().autoRefreshCatalog(s) {
+		a.catalog.mu.Unlock()
+		return nil
 	}
 	if a.catalog.runs == nil {
 		a.catalog.runs = make(map[int64]*catalogRun)
@@ -585,7 +617,7 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 		return
 	}
 	delete(a.catalog.runs, s.ID)
-	if errors.Is(ctx.Err(), context.Canceled) || !manual && !a.Preferences().Library.Auto || r.autoMarket && !a.Preferences().Recommendations {
+	if errors.Is(ctx.Err(), context.Canceled) || !manual && !a.Preferences().autoRefreshCatalog(s) {
 		r.err = context.Canceled
 		return
 	}

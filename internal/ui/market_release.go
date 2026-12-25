@@ -15,6 +15,7 @@ import (
 	"github.com/lifei6671/github-downloader/internal/assetmatch"
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/github"
+	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/locales"
 )
 
@@ -33,7 +34,6 @@ type marketRelease struct {
 	warning                string
 	publishedAt, checkedAt time.Time
 	files                  []marketFile
-	results                []catalog.Result
 }
 
 const marketUniversal = "Universal"
@@ -46,6 +46,10 @@ func newMarketFile(a github.Asset, tag, repo string) marketFile {
 // A release can contain builds for more targets than the registry recommends.
 func (f marketFile) recognized() bool {
 	return !f.auxiliary && (f.matched || f.platform != emptyString)
+}
+
+func (f marketFile) macUniversal() bool {
+	return f.platform == catalog.Mac && f.arch == catalog.Universal
 }
 
 func multipleMarketFiles(files []marketFile) bool {
@@ -91,8 +95,16 @@ func marketDeviceTarget(os catalog.Platform, arch catalog.Architecture) bool {
 }
 
 func deviceProfile(i *app.CatalogItem) string {
+	var tag string
+	if i.Display.Release != nil {
+		tag = i.Display.Release.Tag
+	}
+	return releaseDeviceProfile(i.Package, tag, i.Display.Profiles)
+}
+
+func releaseDeviceProfile(pkg catalog.Package, tag string, results []catalog.Result) string {
 	var candidates []string
-	for _, profile := range i.Package.Profiles {
+	for _, profile := range pkg.Profiles {
 		if !marketDeviceTarget(profile.OS, profile.Arch) {
 			continue
 		}
@@ -101,27 +113,39 @@ func deviceProfile(i *app.CatalogItem) string {
 	if len(candidates) == singleItem {
 		return candidates[firstIndex]
 	}
-	if len(candidates) == emptyCount || i.Display.Release == nil {
+	if len(candidates) == emptyCount || tag == emptyString {
 		return emptyString
 	}
 	// Prefer one installer to portable variants only when the source's unique
 	// matches agree. The actual download still revalidates the same profile.
-	installer := emptyString
-	for _, result := range i.Display.Profiles {
+	var installers, universal []string
+	var native bool
+	for _, result := range results {
 		if !slices.Contains(candidates, result.ID) || result.Status != catalog.Matched || result.Count != singleItem || len(result.Assets) != singleItem {
 			continue
 		}
 		sample := result.Assets[firstIndex]
-		release := github.Release{Repo: i.Package.Repository.Name, Tag: i.Display.Release.Tag, Assets: []github.Asset{{Name: sample.Name, Size: sample.Size}}}
+		release := github.Release{Repo: pkg.Repository.Name, Tag: tag, Assets: []github.Asset{{Name: sample.Name, Size: sample.Size}}}
 		ranked := assetmatch.Rank(release, runtime.GOOS, runtime.GOARCH)
-		if len(ranked) == singleItem && ranked[firstIndex].Kind == assetmatch.Installer {
-			if installer != emptyString {
-				return emptyString
-			}
-			installer = result.ID
+		if len(ranked) != singleItem || ranked[firstIndex].Kind != assetmatch.Installer {
+			continue
+		}
+		if ranked[firstIndex].MacUniversal {
+			universal = append(universal, result.ID)
+		} else {
+			installers = append(installers, result.ID)
+			native = ranked[firstIndex].Recommended
 		}
 	}
-	return installer
+	// A universal DMG is a fallback for both Mac CPUs. It must not tie
+	// with the single installer built specifically for this device.
+	if len(installers) == singleItem && (len(universal) == emptyCount || native) {
+		return installers[firstIndex]
+	}
+	if len(installers) == emptyCount && len(universal) == singleItem {
+		return universal[firstIndex]
+	}
+	return emptyString
 }
 
 func (r *marketRelease) identify(p catalog.Profile, result catalog.Result, device string, ids []int64, index map[int64]int) {
@@ -211,15 +235,15 @@ func (d *catalogUI) marketSnapshot(i *app.CatalogItem) *marketRelease {
 
 // The v1 display supplies matched examples. The full list may include other targets.
 func snapshotRelease(i *app.CatalogItem) *marketRelease {
-	r := &marketRelease{tag: emDash, results: i.Display.Profiles}
+	r := &marketRelease{tag: emDash}
 	if h := i.Display.Release; h != nil {
 		r.tag = h.Tag
 		r.publishedAt = snapshotPublished(i)
 	}
 	index := map[int64]int{}
 	device := deviceProfile(i)
-	samples := make([][]int64, len(r.results))
-	for j, result := range r.results {
+	samples := make([][]int64, len(i.Display.Profiles))
+	for j, result := range i.Display.Profiles {
 		for _, a := range result.Assets {
 			id, err := strconv.ParseInt(a.ID, decimalBase, strconv.IntSize)
 			if err != nil {
@@ -252,7 +276,7 @@ func snapshotRelease(i *app.CatalogItem) *marketRelease {
 		r.files = append(r.files, newMarketFile(github.Asset{ID: id, Name: a.Name, Size: a.Size}, r.tag, i.Package.Repository.Name))
 	}
 	var release github.Release
-	for j, result := range r.results {
+	for j, result := range i.Display.Profiles {
 		n := slices.IndexFunc(i.Package.Profiles, func(p catalog.Profile) bool { return p.ID == result.ID })
 		if n < firstIndex {
 			continue
@@ -281,8 +305,7 @@ func snapshotRelease(i *app.CatalogItem) *marketRelease {
 // Match every profile against the same verified release, including non-native
 // platforms. This happens on the background worker, never during list layout.
 func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choice app.CatalogChoice, refresh bool) (*marketRelease, error) {
-	device := deviceProfile(i)
-	choice.Profile = device
+	choice.Profile = deviceProfile(i)
 	preview := d.v.app.PreviewMarketDownload
 	if refresh {
 		preview = d.v.app.PreviewCatalogDownload
@@ -307,27 +330,96 @@ func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choic
 		return r, nil
 	}
 	release := github.Release{ID: plan.ReleaseID, Tag: plan.Tag, Prerelease: plan.Prerelease, Owner: plan.Owner, Repo: plan.Repo}
-	index := map[int64]int{}
-	for n, file := range plan.Files {
-		a := file.Asset
-		index[a.ID] = n
-		r.files = append(r.files, newMarketFile(a, plan.Tag, plan.Repo))
-		release.Assets = append(release.Assets, a)
+	for _, file := range plan.Files {
+		release.Assets = append(release.Assets, file.Asset)
 	}
-	for _, profile := range i.Package.Profiles {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		result, ids, err := marketProfileMatches(profile, release)
-		if err != nil {
-			return nil, err
-		}
-		r.results = append(r.results, result)
-		r.identify(profile, result, device, ids, index)
+	if err := r.matchFiles(ctx, i.Package, release); err != nil {
+		return nil, err
 	}
 	slices.SortStableFunc(r.files, marketRecommendedFirst)
 	return r, nil
 }
+
+func (r *marketRelease) matchFiles(ctx context.Context, p catalog.Package, release github.Release) error {
+	index := make(map[int64]int, len(release.Assets))
+	r.files = make([]marketFile, len(release.Assets))
+	for n, a := range release.Assets {
+		index[a.ID] = n
+		r.files[n] = newMarketFile(a, release.Tag, release.Repo)
+	}
+	results := make([]catalog.Result, len(p.Profiles))
+	matches := make([][]int64, len(p.Profiles))
+	for n, profile := range p.Profiles {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		result, ids, err := marketProfileMatches(profile, release)
+		if err != nil {
+			return err
+		}
+		results[n], matches[n] = result, ids
+	}
+	// Tracked cards only need target labels. Detail and quick download must
+	// recommend and record the same profile for the selected release.
+	var device string
+	if r.plan != nil {
+		device = releaseDeviceProfile(p, release.Tag, results)
+		if device != r.plan.Choice.Profile {
+			plan, err := r.plan.WithMarketProfile(p, device)
+			if err != nil {
+				return err
+			}
+			r.plan = &plan
+		}
+	}
+	for n, profile := range p.Profiles {
+		r.identify(profile, results[n], device, matches[n], index)
+	}
+	return nil
+}
+
+type trackedMarketRelease struct {
+	release github.Release
+	matched marketRelease
+}
+
+// Run on the library observer. Reuse matches across history and category
+// changes, but rematch edited attachments or a new catalog revision.
+func prepareTrackedMarketReleases(ctx context.Context, view *app.CatalogView, cards []library.Card, mixed bool, previous map[*app.CatalogItem]*trackedMarketRelease) map[*app.CatalogItem]*trackedMarketRelease {
+	if view == nil {
+		return nil
+	}
+	byID := make(map[int64]*library.Card, len(cards))
+	for n := range cards {
+		c := &cards[n]
+		if len(c.Latest.Assets) != emptyCount && c.Latest.RepositoryID == c.RepositoryID && c.Latest.Tag != emptyString && !c.Latest.LegacyOrder {
+			byID[c.RepositoryID] = c
+		}
+	}
+	next := make(map[*app.CatalogItem]*trackedMarketRelease)
+	for n := range view.Items {
+		if ctx.Err() != nil {
+			break
+		}
+		i := &view.Items[n]
+		c := byID[i.Package.Repository.NumericID()]
+		if c == nil || !i.MatchesCard(*c) || !i.MatchesTracking(mixed) {
+			continue
+		}
+		r := c.Latest
+		if old := previous[i]; old != nil && old.release.ID == r.ID && old.release.Repo == r.Repo &&
+			old.release.Tag == r.Tag && old.release.Prerelease == r.Prerelease && slices.Equal(old.release.Assets, r.Assets) {
+			next[i] = old
+			continue
+		}
+		entry := &trackedMarketRelease{release: r}
+		if err := entry.matched.matchFiles(ctx, i.Package, r); err == nil {
+			next[i] = entry
+		}
+	}
+	return next
+}
+
 func marketRecommendedFirst(a, b marketFile) int {
 	if a.recommended == b.recommended {
 		return emptyCount
@@ -336,6 +428,21 @@ func marketRecommendedFirst(a, b marketFile) int {
 		return -singleItem
 	}
 	return singleItem
+}
+
+func (r *marketRelease) recommendedTarget() (catalog.Platform, catalog.Architecture) {
+	os, arch := catalog.AnyOS, catalog.AnyArch
+	if len(r.files) == emptyCount || !r.files[firstIndex].recommended {
+		return os, arch
+	}
+	file := r.files[firstIndex]
+	if string(file.platform) == runtime.GOOS {
+		os = file.platform
+	}
+	if string(file.arch) == runtime.GOARCH || file.macUniversal() {
+		arch = catalog.Architecture(runtime.GOARCH)
+	}
+	return os, arch
 }
 
 type marketFilters struct {
@@ -415,6 +522,19 @@ func (f marketFilters) controls(v *desktopShell, files []marketFile) {
 			available[file.platform] = make(map[catalog.Architecture]bool)
 		}
 		available[file.platform][file.arch] = true
+	}
+	if mac := available[catalog.Mac]; mac[catalog.Universal] {
+		// A Universal build is available to both Mac CPUs. Keep its own
+		// filter when the release also contains architecture-specific builds.
+		if len(arches) == singleItem {
+			arches = nil
+		}
+		for _, cpu := range []catalog.Architecture{catalog.X64, catalog.ARM64} {
+			mac[cpu] = true
+			if !slices.Contains(arches, cpu) {
+				arches = append(arches, cpu)
+			}
+		}
 	}
 	if len(systems) <= singleItem || !slices.Contains(systems, f.os.Peek()) {
 		f.os.Set(catalog.AnyOS)

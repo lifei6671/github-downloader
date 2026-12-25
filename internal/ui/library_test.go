@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -289,6 +290,52 @@ func TestCardMenuAndDetailBackdrop(t *testing.T) {
 	tt.ClickCount(backdrop, testBackdropClicks)
 	if v.inspecting.Peek() != (appInspection{}) || v.page.Peek() != pageLibrary {
 		t.Fatal(v.inspecting.Peek(), tt.Texts())
+	}
+}
+
+const (
+	downVidRepo     = "Downvid/downvid"
+	downVidTag      = "v1.15.0"
+	downVidLinux    = "DownVid-Wails-linux-x64-1.15.0.deb"
+	downVidLinuxTar = "DownVid-Wails-linux-x64-1.15.0.tar.gz"
+	downVidMac      = "DownVid-Wails-mac-universal-1.15.0.dmg"
+	downVidMacZip   = "DownVid-Wails-mac-universal-1.15.0.zip"
+	downVidWin      = "DownVid-Wails-windows-x64-1.15.0-installer.exe"
+	downVidWinZip   = "DownVid-Wails-windows-x64-1.15.0.zip"
+	downVidPreview  = "downvid-assets"
+)
+
+func TestLibraryDetailsNativeAttachmentFilters(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	cards := sampleCards(singleItem)
+	c := &cards[firstIndex]
+	c.Repo = downVidRepo
+	c.Latest.Owner, c.Latest.Repo, _ = strings.Cut(c.Repo, pathSlash)
+	c.Latest.Tag, c.Latest.Body = downVidTag, emptyString
+	c.Latest.Assets = []github.Asset{
+		{ID: sampleID1, Name: downVidLinux}, {ID: sampleID2, Name: downVidLinuxTar},
+		{ID: sampleID3, Name: downVidMac}, {ID: sampleID4, Name: downVidMacZip},
+		{ID: sampleID5, Name: downVidWin}, {ID: sampleID6, Name: downVidWinZip},
+	}
+	v.cards.Set(cards)
+	v.page.Set(pageLibrary)
+	tt.Frame()
+	click(t, tt, c.Repo)
+	click(t, tt, v.tr(keyReleaseAssets)())
+	if runtime.GOOS == systemDarwin {
+		if !tt.Checked(v.tr(keyReleaseDarwin)()) || !tt.Checked(v.tr(prefixRelease+runtime.GOARCH)()) ||
+			!tt.HasText(downVidMac) || !tt.HasText(downVidMacZip) || tt.HasText(downVidWin) || tt.HasText(downVidLinux) ||
+			!tt.HasExactText(v.tr(keyReleaseSuggested)()) {
+			t.Fatal(tt.Texts())
+		}
+		menuPreview(t, tt, downVidPreview)
+	}
+	click(t, tt, v.tr(keyReleaseWindows)())
+	click(t, tt, v.tr(keyAppDetails)())
+	click(t, tt, v.tr(keyReleaseAssets)())
+	if !tt.Checked(v.tr(keyReleaseWindows)()) || !tt.HasText(downVidWin) || tt.HasText(downVidMac) {
+		t.Fatal(tt.Texts())
 	}
 }
 

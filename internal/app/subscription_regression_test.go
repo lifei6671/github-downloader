@@ -156,6 +156,45 @@ func TestSubscriptionBeforeCollection(t *testing.T) {
 	}
 }
 
+func TestSubscriptionManualDigestConflict(t *testing.T) {
+	for _, paused := range []bool{true, false} {
+		f := subscriptionSetup(t, ModeLatest, StartCurrent)
+		f.entries = []string{fileAppArm64Dmg}
+		f.digest = beforeCollectionDigest
+		asset := github.Asset{ID: sampleID301, Name: fileAppArm64Dmg, Size: bitUnit << mibShift,
+			URL:       fmt.Sprintf(urlGithubComExampleClientReleasesDownloadSubscriptionScan, f.latest, fileAppArm64Dmg),
+			UpdatedAt: sample20261215T000000Z}
+		release := github.Release{ID: sampleID3, Owner: previewTestOwner, Repo: previewTestRepo, Tag: guardTag, Provider: sourceOfficialAPI}
+		manual := ReleaseResource(f.s.RepositoryID, release, asset)
+		if paused {
+			f.loadPausedTask(t, manual)
+		} else if _, err := f.a.Downloads.EnqueueIn(f.ctx, manual, f.dir, asset.Name); err != nil {
+			t.Fatal(err)
+		}
+		original := f.a.Downloads.Tasks()[firstIndex]
+		r := f.check(t, true, f.now)
+		if r.Reason != SubscriptionChanged || len(r.Unconfirmed()) != singleItem || len(r.Tasks) != emptyCount || len(r.Failed) != emptyCount {
+			t.Fatal(paused, r)
+		}
+		if tasks := f.a.Downloads.Tasks(); len(tasks) != singleItem || tasks[firstIndex] != original {
+			t.Fatal(tasks)
+		}
+		if err := f.a.ApproveSubscription(f.ctx, f.s, r, r.Unconfirmed()); err != nil {
+			t.Fatal(err)
+		}
+		r = f.check(t, true, f.now.Add(time.Minute))
+		tasks := f.a.Downloads.Tasks()
+		if len(r.Tasks) != singleItem || len(tasks) != wantCount2 || len(r.Pending) != emptyCount {
+			t.Fatal(r, tasks)
+		}
+		for _, task := range tasks {
+			if task.ID == original.ID && task != original || task.ID != original.ID && task.Resource.SHA256 != beforeCollectionHash {
+				t.Fatal(task)
+			}
+		}
+	}
+}
+
 func TestSubscriptionPausedDigestMatch(t *testing.T) {
 	f := subscriptionSetup(t, ModeLatest, StartCurrent)
 	f.entries = []string{fileAppArm64Dmg}

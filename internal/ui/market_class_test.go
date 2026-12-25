@@ -61,6 +61,27 @@ func TestMarketSymbols(t *testing.T) {
 	if len(seen) != classCount {
 		t.Fatal(seen)
 	}
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		list := app.DefaultCategories(lang)
+		if len(list) != classCount {
+			t.Fatal(list)
+		}
+		v.language.Set(lang)
+		symbols := make(map[string]marketSymbol, classCount)
+		for id, x := range fixture.Categories {
+			mark := v.marketSymbol(view, catalog.Category{ID: id, Name: x.Zh})
+			symbols[mark.name()] = mark
+		}
+		previous := -singleItem
+		for _, c := range list {
+			mark, found := symbols[c.Name]
+			pos := bytes.Index(b, []byte(c.Name))
+			if pos <= previous || !found || categorySymbol(c.Icon) != mark.icon || categoryInk(c.Color) != mark.ink {
+				t.Fatal(c, previous, pos)
+			}
+			previous = pos
+		}
+	}
 	for id, icon := range map[string]string{legacyMedia: iconPlay, legacyMobile: iconAndroid, classUnknown: iconBox3, emptyString: iconBox3} {
 		mark := v.marketSymbol(view, catalog.Category{ID: id, Name: id})
 		if mark.icon != icon || mark.name() == emptyString || icons.Must(mark.icon) == nil {

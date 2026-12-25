@@ -250,7 +250,7 @@ func (v *desktopShell) historyForm(ctx context.Context, e *subEditor, release fu
 		}
 		// Both slices follow approval order. Reverse the groups for display only,
 		// keeping each checkbox bound to the original approval index.
-		scrollView().Style(pageFill).Children(func() {
+		scrollView().Style(flexible, insetScrollStyle).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), hairline, s.Radius(dip10)).Children(func() {
 				end := len(b.Items)
 				covered := len(b.Releases)

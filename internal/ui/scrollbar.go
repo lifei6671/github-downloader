@@ -16,6 +16,10 @@ const (
 
 var scrollInk = pair(scrollInkLight, scrollInkDark)
 
+// Move the overlay track into the parent's right padding. Reserve the entire
+// hit area even in narrow panels and keep it stable when the thumb hides.
+var insetScrollStyle = s.Of(s.AlignSelf(s.Stretch), s.MarginRight(-scrollTrack), s.PaddingRight(scrollTrack))
+
 func scrollbarStyle(t *ui.Theme, expanded bool) ui.ScrollbarStyle {
 	ink := t.Resolve(scrollInk)
 	st := ui.ScrollbarStyle{TrackWidth: scrollTrack, ThumbWidth: dip3, MinLength: dip24,

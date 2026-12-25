@@ -2,6 +2,7 @@ package app
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lifei6671/github-downloader/internal/store"
@@ -32,7 +33,7 @@ func TestCategoryDefaultsOnUpgrade(t *testing.T) {
 	must(err)
 	list, err := a.Library.Categories(ctx)
 	must(err)
-	if len(list) != wantCount7 || list[firstIndex] != custom || list[secondIndex] != existing || list[thirdIndex].Name != sampleNetworking {
+	if len(list) != len(marketDictionary.Categories)+singleItem || list[firstIndex] != custom || list[secondIndex] != existing || list[thirdIndex].Name != sampleAIClass {
 		t.Fatal(list)
 	}
 	entries, err := a.Store.Library(ctx)
@@ -65,12 +66,12 @@ func TestCategoryDefaultsNewLibrary(t *testing.T) {
 	defer a.Close()
 	list, err := a.Library.Categories(t.Context())
 	defaults := DefaultCategories(languageChinese)
-	if err != nil || len(list) != wantCount6 || len(list) != len(defaults) {
+	if err != nil || len(list) != len(marketDictionary.Categories) || len(list) != len(defaults) {
 		t.Fatal(err, list)
 	}
 	seen := map[string]bool{}
 	for i, c := range list {
-		if c.Icon == emptyString || c.Icon == sampleFolder || seen[c.Icon] {
+		if c.Icon == emptyString || seen[c.Icon] {
 			t.Fatal(msgExpectedDistinctPresetIcons, list)
 		}
 		seen[c.Icon] = true
@@ -91,7 +92,7 @@ func TestCategoryUpgradeLegacyIconsOnce(t *testing.T) {
 	db, err := store.Open(filepath.Join(dir, databaseFilename))
 	must(err)
 	must(db.Put(ctx, sampleLibraryCategoriesSeeded, true))
-	defaults := DefaultCategories(languageEnglish)
+	defaults := legacyCategories(languageEnglish)
 	for i, c := range defaults {
 		before := store.Category{Name: c.Name}
 		switch i {
@@ -136,7 +137,62 @@ const (
 	sampleDevelopment                 = "development"
 	sampleFolder                      = "folder"
 	sampleLibraryCategoriesSeeded     = "library_categories_seeded"
-	sampleNetworking                  = "Networking"
+	sampleAIClass                     = "AI Tools"
+	previousCategoryVersion           = 2
+	sampleOtherRepoPath               = "other/repository"
 	samplePersonal                    = "Personal"
 	sampleTerminal                    = "terminal"
 )
+
+func TestMarketCategoryUpgrade(t *testing.T) {
+	for _, customized := range []bool{false, true} {
+		ctx, dir := t.Context(), t.TempDir()
+		db, err := store.Open(filepath.Join(dir, databaseFilename))
+		mustCatalog(t, err)
+		mustCatalog(t, db.Put(ctx, sampleLibraryCategoriesSeeded, previousCategoryVersion))
+		before := legacyCategories(languageEnglish)
+		if customized {
+			before[firstIndex].Name = sampleCustomTools
+		}
+		for i, c := range before {
+			before[i], err = db.SaveCategory(ctx, c)
+			mustCatalog(t, err)
+		}
+		_, err = db.AddRepository(ctx, testOR, sampleCount12, before[firstIndex].ID, nil)
+		mustCatalog(t, err)
+		_, err = db.AddRepository(ctx, sampleOtherRepoPath, sampleCount15, before[fifthIndex].ID, nil)
+		mustCatalog(t, err)
+		mustCatalog(t, db.Close())
+		a, err := Open(ctx, dir, false)
+		mustCatalog(t, err)
+		list, err := a.Library.Categories(ctx)
+		mustCatalog(t, err)
+		entries, err := a.Store.Library(ctx)
+		mustCatalog(t, err)
+		mustCatalog(t, a.Close())
+		if len(entries) != sampleCount2 {
+			t.Fatal(entries)
+		}
+		assignments := map[string]int64{testOR: before[firstIndex].ID, sampleOtherRepoPath: before[fifthIndex].ID}
+		for _, entry := range entries {
+			if entry.CategoryID != assignments[entry.Repo] {
+				t.Fatal(entry)
+			}
+		}
+		if customized {
+			if !slices.Equal(list, before) {
+				t.Fatal(list)
+			}
+			continue
+		}
+		want := DefaultCategories(languageEnglish)
+		if len(list) != len(want)+singleItem || list[len(want)].SortOrder != len(want) || list[len(want)].ID != before[fifthIndex].ID || list[len(want)].Name != before[fifthIndex].Name {
+			t.Fatal(list)
+		}
+		for n, c := range want {
+			if list[n].Name != c.Name || list[n].Icon != c.Icon || list[n].Color != c.Color || list[n].SortOrder != n {
+				t.Fatal(n, list[n], c)
+			}
+		}
+	}
+}

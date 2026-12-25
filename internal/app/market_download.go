@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -15,12 +16,12 @@ import (
 )
 
 const (
-	marketProvider       = "catalog_snapshot"
-	marketUploaded       = "uploaded"
-	marketPathSeparators = "/\\"
+	MarketSnapshotProvider = "catalog_snapshot"
+	marketUploaded         = "uploaded"
+	marketPathSeparators   = "/\\"
 )
 
-func (p CatalogPlan) MarketSnapshot() bool { return p.Provider == marketProvider }
+func (p CatalogPlan) MarketSnapshot() bool { return p.Provider == MarketSnapshotProvider }
 
 func (a *App) checkMarketIdentity(ctx context.Context, row store.CatalogPackage, p catalog.Package) error {
 	if row.VerifiedRepo == store.CatalogIdentityConflict {
@@ -132,7 +133,7 @@ func (a *App) AddMarketApp(ctx context.Context, c CatalogChoice) error {
 		meta.FullName = name
 		meta.ETag, meta.LastModified = emptyString, emptyString
 	}
-	meta = MarketMetadata(meta, info, checked)
+	meta = marketMetadata(meta, info, checked)
 	entry := store.StarEntry{ID: id, Repo: name, Metadata: meta, Fetched: meta.FetchedAt}
 	result, err := a.Store.ImportMarket(ctx, entry)
 	if err != nil {
@@ -148,9 +149,29 @@ func (a *App) AddMarketApp(ctx context.Context, c CatalogChoice) error {
 	return nil
 }
 
-// MarketMetadata combines display fields without advancing the freshness of
+func (i *CatalogItem) MarketChecked() time.Time {
+	stamp := i.Market.Checked
+	if stamp == emptyString {
+		stamp = i.Display.Observed
+	}
+	checked, _ := time.Parse(time.RFC3339, stamp)
+	return checked
+}
+
+// The catalog supplies the localized product copy. Keep repository data
+// intact when the publisher omits a field.
+func (i *CatalogItem) SharedCard(c library.Card) library.Card {
+	c.DisplayName = i.Package.Name
+	c.Metadata = marketMetadata(c.Metadata, i.Market, i.MarketChecked())
+	if i.Package.Description != emptyString {
+		c.Metadata.Description = i.Package.Description
+	}
+	return c
+}
+
+// marketMetadata combines display fields without advancing the freshness of
 // the GitHub API cache. A missing field is not a zero star count.
-func MarketMetadata(meta github.Repository, info catalog.MarketApp, checked time.Time) github.Repository {
+func marketMetadata(meta github.Repository, info catalog.MarketApp, checked time.Time) github.Repository {
 	newer := !meta.FetchedAt.After(checked)
 	if info.Stars != nil && (meta.Stars == nil || newer) {
 		meta.Stars = info.Stars
@@ -192,6 +213,103 @@ func (a *App) PreviewMarketDownload(ctx context.Context, c CatalogChoice) (Catal
 		return plan, err
 	}
 	return a.PreviewCatalogDownload(ctx, c)
+}
+
+// EnqueueRelease keeps the library's direct download action. A catalog release
+// must still match the displayed revision, selected files and current repository.
+func (a *App) EnqueueRelease(ctx context.Context, dir string, items []downloader.Selection, view *CatalogView) (downloader.BatchResult, error) {
+	if len(items) == emptyCount || items[firstIndex].Resource.DigestSource != MarketSnapshotProvider {
+		return a.Downloads.EnqueueBatch(ctx, dir, items)
+	}
+	a.catalog.mu.Lock()
+	defer a.catalog.mu.Unlock()
+	checked, err := a.librarySnapshotSelections(ctx, view, items)
+	if err != nil {
+		return downloader.BatchResult{Failed: items}, err
+	}
+	result, err := a.Downloads.EnqueueBatch(ctx, dir, checked)
+	if len(result.Failed) != emptyCount {
+		// Validation may have upgraded an attachment to an official digest.
+		// Retry the original snapshot picks, even if validation reordered them.
+		// Generated archives pass through unchanged and share the zero ID.
+		original := make(map[int64]int, len(items))
+		for i, pick := range items {
+			if pick.Resource.AssetID != unsetID {
+				original[pick.Resource.AssetID] = i
+			}
+		}
+		for i, failed := range result.Failed {
+			if n, ok := original[failed.Resource.AssetID]; ok {
+				result.Failed[i] = items[n]
+			}
+		}
+	}
+	return result, err
+}
+
+// CheckSnapshotResume validates the same selection as a new library download.
+func (a *App) CheckSnapshotResume(ctx context.Context, view *CatalogView, pick downloader.Selection, taskID string) error {
+	a.catalog.mu.Lock()
+	defer a.catalog.mu.Unlock()
+	items, err := a.librarySnapshotSelections(ctx, view, []downloader.Selection{pick})
+	if err != nil {
+		return err
+	}
+	return a.checkPendingResume(items[firstIndex], taskID)
+}
+
+// Caller holds catalog.mu. Rebuild the plan from the displayed revision.
+func (a *App) librarySnapshotSelections(ctx context.Context, view *CatalogView, items []downloader.Selection) ([]downloader.Selection, error) {
+	if !view.OfficialMarket() {
+		return nil, store.ErrCatalogStale
+	}
+	repoID := items[firstIndex].Resource.RepositoryID
+	var choice CatalogChoice
+	for _, item := range view.Items {
+		if item.Package.Repository.NumericID() == repoID {
+			s := view.Binding
+			choice = CatalogChoice{SourceID: s.ID, Snapshot: s.Hash, Commit: s.Commit, PackageID: item.Package.ID, Hash: item.Package.Hash()}
+			break
+		}
+	}
+	if choice.PackageID == emptyString {
+		return nil, store.ErrCatalogStale
+	}
+	s, item, err := a.marketItem(ctx, choice)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := marketSnapshotPlan(s, item, choice)
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[int64]github.Asset, len(plan.Files))
+	for _, f := range plan.Files {
+		files[f.Asset.ID] = f.Asset
+	}
+	var ids []int64
+	var archives []downloader.Selection
+	for _, pick := range items {
+		r := pick.Resource
+		if r.RepositoryID != plan.RepoID || r.ReleaseID != plan.ReleaseID || r.Tag != plan.Tag || r.Prerelease != plan.Prerelease {
+			return nil, catalog.ErrChanged
+		}
+		// The standard release list also offers GitHub's generated source archives.
+		if r.AssetID == unsetID {
+			archives = append(archives, pick)
+			continue
+		}
+		file, ok := files[r.AssetID]
+		if !ok || pick.Name != file.Name || r.URL != file.URL || r.Size != file.Size {
+			return nil, catalog.ErrChanged
+		}
+		ids = append(ids, r.AssetID)
+	}
+	checked, err := a.validatedCatalogSelections(ctx, plan, ids)
+	if err != nil {
+		return nil, err
+	}
+	return append(checked, archives...), nil
 }
 
 // A zero plan without an error requests an upstream check. Following a
@@ -246,18 +364,19 @@ func (a *App) CheckMarketResume(ctx context.Context, plan CatalogPlan, assetID i
 	if !plan.market || plan.fingerprint() != plan.seal {
 		return catalog.ErrChanged
 	}
-	items, err := plan.selections([]int64{assetID})
+	a.catalog.mu.Lock()
+	defer a.catalog.mu.Unlock()
+	items, err := a.validatedCatalogSelections(ctx, plan, []int64{assetID})
 	if err != nil {
 		return err
 	}
-	a.catalog.mu.Lock()
-	defer a.catalog.mu.Unlock()
-	if err := a.validateCatalogSelection(ctx, plan, items); err != nil {
-		return err
-	}
+	return a.checkPendingResume(items[firstIndex], taskID)
+}
+
+func (a *App) checkPendingResume(item downloader.Selection, taskID string) error {
 	for _, task := range a.Downloads.Tasks() {
 		if task.ID == taskID && (task.State == downloader.StatePaused || task.State == downloader.StateFailed) &&
-			items[firstIndex].MatchesPending(task) {
+			item.MatchesPending(task) {
 			return nil
 		}
 	}
@@ -316,26 +435,27 @@ func validatedMarketAssets(r github.Release) map[int64]*github.Asset {
 	return byID
 }
 
-func marketSnapshotPlan(s store.CatalogSource, item CatalogItem, c CatalogChoice) (CatalogPlan, error) {
+// Use the same policy and attachment set for library display and download planning.
+func marketSnapshotRelease(item CatalogItem) (github.Release, error) {
 	p, h := item.Package, item.Display.Release
 	if item.assetConflict {
-		return CatalogPlan{}, catalog.ErrChanged
+		return github.Release{}, catalog.ErrChanged
 	}
 	if h == nil {
-		return CatalogPlan{}, github.ErrReleaseWithdrawn
+		return github.Release{}, github.ErrReleaseWithdrawn
 	}
 	id, err := strconv.ParseInt(h.ID, catalogBase, catalogBits)
 	if err != nil {
-		return CatalogPlan{}, err
+		return github.Release{}, err
 	}
 	published, err := time.Parse(time.RFC3339, h.Published)
 	if err != nil {
-		return CatalogPlan{}, err
+		return github.Release{}, err
 	}
-	r := github.Release{ID: id, Tag: h.Tag, Owner: p.Repository.Owner, Repo: p.Repository.Name, Prerelease: h.Prerelease, Provider: marketProvider, PublishedAt: published}
+	r := github.Release{ID: id, Tag: h.Tag, Owner: p.Repository.Owner, Repo: p.Repository.Name, Prerelease: h.Prerelease, Provider: MarketSnapshotProvider, PublishedAt: published}
 	r.FetchedAt, err = time.Parse(time.RFC3339, item.Display.Observed)
 	if err != nil {
-		return CatalogPlan{}, err
+		return github.Release{}, err
 	}
 	entries := item.MarketAssets()
 	if len(entries) == emptyCount {
@@ -353,17 +473,98 @@ func marketSnapshotPlan(s store.CatalogSource, item CatalogItem, c CatalogChoice
 	for _, asset := range entries {
 		n, e := strconv.ParseInt(asset.ID, catalogBase, catalogBits)
 		if e != nil {
-			return CatalogPlan{}, e
+			return github.Release{}, e
 		}
-		r.Assets = append(r.Assets, github.Asset{ID: n, Name: asset.Name, Size: asset.Size})
+		r.Assets = append(r.Assets, github.Asset{ID: n, Name: asset.Name, Size: asset.Size, CatalogSHA256: asset.SHA})
 	}
 	r, err = github.CatalogRelease(r)
 	if err != nil {
-		return CatalogPlan{}, err
+		return github.Release{}, err
 	}
-	r, err = p.Policy.Restrict(r)
+	return p.Policy.Restrict(r)
+}
+
+func marketSnapshotPlan(s store.CatalogSource, item CatalogItem, c CatalogChoice) (CatalogPlan, error) {
+	p := item.Package
+	r, err := marketSnapshotRelease(item)
 	if err != nil {
 		return CatalogPlan{}, err
 	}
 	return catalogPlan(s, p, c, r, item.Market)
+}
+
+// MatchesCard excludes provisional entries and stale paths after a repository move.
+func (i *CatalogItem) MatchesCard(c library.Card) bool {
+	p := i.Package.Repository
+	return !i.identityConflict && c.Problem != library.IdentityChanged && c.RepositoryID > unsetID &&
+		c.RepositoryID == p.NumericID() && strings.EqualFold(c.Repo, p.Owner+slash+p.Name)
+}
+
+func (i *CatalogItem) MatchesTracking(mixed bool) bool {
+	p := i.Package.Policy
+	return p.Mode == catalog.Latest && (p.Channel == catalog.Mixed) == mixed
+}
+
+// Check every displayed attachment, including the bounded samples in older
+// catalogs. Keep any official digest upgrades local to this comparison.
+func (a *App) checkSnapshotAssets(ctx context.Context, r github.Release) error {
+	plan := CatalogPlan{Owner: r.Owner, Repo: r.Repo, RepoID: r.RepositoryID,
+		Tag: r.Tag, ReleaseID: r.ID, Prerelease: r.Prerelease, observed: r.FetchedAt}
+	items := make([]downloader.Selection, len(r.Assets))
+	for n, file := range r.Assets {
+		items[n] = downloader.Selection{Resource: ReleaseResource(r.RepositoryID, r, file),
+			Name: file.Name, ExpectedSHA256: file.CatalogSHA256}
+	}
+	return a.checkMarketSelection(ctx, plan, items)
+}
+
+// ShareMarketSnapshots runs on the library observer, never the scheduler. It
+// reads local cache and revocations without fetching or writing a GitHub release.
+func (a *App) ShareMarketSnapshots(ctx context.Context, view *CatalogView, cards []library.Card, mixed bool) error {
+	if !view.OfficialMarket() || view.Binding.Reason == github.ErrCatalogIdentity.Error() || view.Binding.Reason == catalog.ErrVersion.Error() {
+		return nil
+	}
+	byID := make(map[int64]*library.Card, len(cards))
+	for n := range cards {
+		c := &cards[n]
+		if c.Latest.Tag == emptyString && c.Candidate == emptyString && !c.SharedPath {
+			byID[c.RepositoryID] = c
+		}
+	}
+	for n := range view.Items {
+		i := &view.Items[n]
+		c := byID[i.Package.Repository.NumericID()]
+		if c == nil || !i.MatchesCard(*c) || !i.MatchesTracking(mixed) || i.Display.Release == nil {
+			continue
+		}
+		r, err := marketSnapshotRelease(*i)
+		if err != nil {
+			continue
+		}
+		r.RepositoryID = c.RepositoryID
+		err = a.GitHub.CheckRepositoryIdentity(ctx, r.Owner, r.Repo, r.RepositoryID)
+		if err == nil {
+			err = a.GitHub.CheckRepositoryRelease(ctx, r, emptyString, mixed)
+		}
+		if err == nil {
+			err = a.checkSnapshotAssets(ctx, r)
+		}
+		if errors.Is(err, github.ErrSubscriptionIdentity) || errors.Is(err, github.ErrReleaseWithdrawn) || errors.Is(err, catalog.ErrChanged) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		c.Snapshot = &r
+		if len(c.History) != emptyCount {
+			comparison := r
+			if len(i.MarketAssets()) == emptyCount {
+				// A sample cannot prove that a previously downloaded asset was removed.
+				comparison.Assets = nil
+			}
+			policy := library.Schedule{IncludePrereleases: mixed}
+			c.State = policy.Version(comparison, c.History)
+		}
+	}
+	return nil
 }

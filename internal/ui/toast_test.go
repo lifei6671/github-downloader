@@ -14,9 +14,27 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/app"
+	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/store"
+	"github.com/lifei6671/github-downloader/locales"
 )
+
+func TestSnapshotDownloadErrorText(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		for err, key := range map[error]string{
+			store.ErrCatalogStale: catStale, catalog.ErrChanged: catStale, app.ErrCatalogRevision: catStale,
+			github.ErrReleaseWithdrawn: catNoRelease, github.ErrSubscriptionIdentity: catRepo,
+			downloader.ErrAssetChanged: keyPendingAssetChanged, downloader.ErrDiskSpace: keyNoSpace,
+		} {
+			if got := errorText(lang, errors.Join(err), false); got != locales.T(lang, key) {
+				t.Error(lang, err, got, key)
+			}
+		}
+	}
+}
 
 func TestSoftwareUpdateBadgesAndDialog(t *testing.T) {
 	for _, lang := range []string{languageChinese, languageEnglish} {

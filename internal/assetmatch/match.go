@@ -100,6 +100,11 @@ func RankForLanguage(r github.Release, os, arch, language string) []Match {
 	var windowsInstallers []int
 	for i := range rows {
 		m := &rows[i]
+		if m.Arch == archUniversal {
+			// Universal is compatible with both Mac CPUs, not a single CPU label.
+			m.MacUniversal = m.System == systemDarwin
+			m.Arch = systemOther
+		}
 		if !m.Program() || m.AliasOf != emptyString || m.Preview && !wantsPreview {
 			continue
 		}
@@ -117,7 +122,11 @@ func RankForLanguage(r github.Release, os, arch, language string) []Match {
 		if wantsPreview && m.Preview {
 			priority += previewPriority
 		}
-		if priority > bestLocale || priority == bestLocale && score > highest {
+		better := priority > bestLocale || priority == bestLocale && score > highest
+		if best >= firstIndex && rows[best].MacUniversal != m.MacUniversal && rows[best].Preview == m.Preview {
+			better = !m.MacUniversal
+		}
+		if better {
 			best, highest, bestLocale = i, score, priority
 		}
 	}
@@ -137,6 +146,7 @@ func RankForLanguage(r github.Release, os, arch, language string) []Match {
 		if base := companionOf(m.Name); base != emptyString {
 			if j, ok := names[base]; ok {
 				rows[i].System, rows[i].Arch = rows[j].System, rows[j].Arch
+				rows[i].MacUniversal = rows[j].MacUniversal
 			}
 		}
 	}
@@ -260,7 +270,7 @@ func localePriority(locale, language string) int {
 }
 
 func (m Match) score(repo, os, arch string) int {
-	if (os != systemWindows && os != systemLinux && os != systemDarwin) || (arch != archAmd64 && arch != archArm64) || m.System != os || m.Arch != arch {
+	if (os != systemWindows && os != systemLinux && os != systemDarwin) || (arch != archAmd64 && arch != archArm64) || m.System != os || m.Arch != arch && !m.MacUniversal {
 		return noScore
 	}
 	// A complete platform match is mandatory; bonuses cannot buy compatibility.

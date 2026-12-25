@@ -40,8 +40,11 @@ var categoryColors = []struct {
 	{colorPurple, keyCategoryPurple, pair(purpleLightHex, purpleDarkHex)},
 }
 
-// Only resolve local assets that the picker offers, even for older databases.
+// The two extra preset glyphs are embedded locally with the market artwork.
 func categorySymbol(name string) string {
+	if name == iconEdit || name == iconFolderTransfer {
+		return name
+	}
 	for _, icon := range categoryIcons {
 		if icon.name == name {
 			return name
@@ -51,6 +54,9 @@ func categorySymbol(name string) string {
 }
 
 func categoryInk(name string) s.Color {
+	if ink, ok := marketInks[marketHue(name)]; ok {
+		return ink
+	}
 	if strings.HasPrefix(name, hashSign) {
 		if ink, err := s.ParseHex(name); err == nil && ink.A > transparentAlpha {
 			return ink

@@ -121,10 +121,27 @@ type Card struct {
 	Latest                    github.Release
 	State, Problem, Candidate string
 	Checked                   time.Time
+	// Desktop display only. A catalog observation never establishes Latest.
+	DisplayName, CategoryHint string
+	Snapshot                  *github.Release
 	targets                   []Target
 }
 
-func (c Card) Name() string { _, name, _ := strings.Cut(c.Repo, slash); return name }
+func (c Card) Name() string {
+	if c.DisplayName != emptyString {
+		return c.DisplayName
+	}
+	_, name, _ := strings.Cut(c.Repo, slash)
+	return name
+}
+
+func (c Card) DisplayRelease() github.Release {
+	if c.Snapshot != nil {
+		return *c.Snapshot
+	}
+	return c.Latest
+}
+
 func (c Card) Last() store.History {
 	if len(c.History) > emptyCount {
 		return c.History[firstIndex]
@@ -263,7 +280,9 @@ func matchesSearch(c Card, category string, terms []string) bool {
 	repo := strings.ToLower(c.Repo)
 	_, name, _ := strings.Cut(repo, slash)
 	for _, term := range terms {
-		if strings.Contains(repo, term) || strings.Contains(strings.ToLower(c.Metadata.Language), term) || strings.Contains(strings.ToLower(category), term) || strings.Contains(strings.ToLower(c.Metadata.Description), term) || abbreviated(name, term) {
+		if strings.Contains(repo, term) || abbreviated(name, term) || strings.Contains(strings.ToLower(c.DisplayName), term) ||
+			strings.Contains(strings.ToLower(c.CategoryHint), term) || strings.Contains(strings.ToLower(category), term) ||
+			strings.Contains(strings.ToLower(c.Metadata.Language), term) || strings.Contains(strings.ToLower(c.Metadata.Description), term) {
 			continue
 		}
 		return false
@@ -276,7 +295,7 @@ func (f Filter) Apply(cards []Card) []Card {
 	out := make([]Card, emptyCount, len(cards))
 	for _, c := range cards {
 		if f.Updates && c.State != keyUpdateAvailable || f.Pinned && !c.Pinned || f.Subscribed && !c.Subscribed ||
-			!c.supports(f.Target) || !matchesSearch(c, f.Categories[c.CategoryID], needle) {
+			!c.Supports(f.Target) || !matchesSearch(c, f.Categories[c.CategoryID], needle) {
 			continue
 		}
 		out = append(out, c)
@@ -318,7 +337,7 @@ func (f Filter) Apply(cards []Card) []Card {
 				return sortAfter
 			}
 		case keyByRelease:
-			d = b.Latest.PublishedAt.Compare(a.Latest.PublishedAt)
+			d = b.DisplayRelease().PublishedAt.Compare(a.DisplayRelease().PublishedAt)
 		default:
 			d = b.AddedAt.Compare(a.AddedAt)
 			if d == equalOrder {

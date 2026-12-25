@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,10 @@ func TestMarketReleaseSharing(t *testing.T) {
 func TestMarketEnqueueRejectsReplacedAsset(t *testing.T) {
 	ctx := t.Context()
 	a, _, choice := openMarketCase(t, marketReader(t))
+	view, err := a.MarketView(ctx, MarketCached)
+	mustCatalog(t, err)
+	snapshot, err := marketSnapshotRelease(view.Items[firstIndex])
+	mustCatalog(t, err)
 	old, err := a.PreviewMarketDownload(ctx, choice)
 	mustCatalog(t, err)
 	file := old.Files[firstIndex]
@@ -183,10 +188,65 @@ func TestMarketEnqueueRejectsReplacedAsset(t *testing.T) {
 	if !errors.Is(err, catalog.ErrChanged) || len(result.Added) != emptyCount || len(a.Downloads.Tasks()) != emptyCount {
 		t.Fatal(result, err)
 	}
+	picks := []downloader.Selection{{Resource: ReleaseResource(old.RepoID, snapshot, file.Asset), Name: file.Asset.Name}}
+	result, err = a.EnqueueRelease(ctx, dir, picks, &view)
+	if !errors.Is(err, catalog.ErrChanged) || len(a.Downloads.Tasks()) != emptyCount {
+		t.Fatal(result, err)
+	}
 	result, err = a.EnqueueCatalog(ctx, live, []int64{replacement.ID}, dir)
 	mustCatalog(t, err)
 	if len(result.Added) != singleItem || result.Added[firstIndex].Resource.AssetID != replacement.ID || api.calls != emptyCount {
 		t.Fatal(result, api.calls)
+	}
+}
+
+const (
+	testMarketSourceURL  = "https://github.com/example-owner/example-app/archive/refs/tags/v1.2.3.zip"
+	testMarketSourceSize = -1
+)
+
+func TestLibrarySnapshotBatchFailures(t *testing.T) {
+	ctx := t.Context()
+	reader, _, sum := marketChecksumReader(t)
+	a, _, choice := openMarketCase(t, reader)
+	view, err := a.MarketView(ctx, MarketCached)
+	mustCatalog(t, err)
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	file := plan.Files[firstIndex].Asset
+	source := github.Asset{Name: testReleaseZip, URL: testMarketSourceURL, Size: testMarketSourceSize}
+	picks := []downloader.Selection{
+		{Resource: ReleaseResource(plan.RepoID, plan.release(), file), Name: file.Name},
+		{Resource: ReleaseResource(plan.RepoID, plan.release(), source), Name: source.Name},
+	}
+	dir := t.TempDir()
+	// A pending task without the required checksum blocks only the attachment.
+	_, err = a.Downloads.EnqueueBatch(ctx, dir, picks[:singleItem])
+	mustCatalog(t, err)
+	// An official lookup can supply a digest while the original snapshot is open.
+	file.State, file.Digest = marketUploaded, marketDigestPrefix+sum
+	raw, err := json.Marshal([]github.Asset{file})
+	mustCatalog(t, err)
+	a.GitHub.HTTP = &interactiveHTTP{catalogParent, catalogRelease, string(raw)}
+	_, err = a.PreviewCatalogDownload(ctx, choice)
+	mustCatalog(t, err)
+	result, err := a.EnqueueRelease(ctx, dir, picks, &view)
+	if !errors.Is(err, downloader.ErrAssetChanged) || len(result.Added) != singleItem ||
+		result.Added[firstIndex].Resource.URL != source.URL || len(result.Failed) != singleItem || result.Failed[firstIndex].Name != file.Name {
+		t.Fatal(result, err)
+	}
+	if !slices.Equal(result.Failed, picks[:singleItem]) {
+		t.Error(result.Failed)
+	}
+	// A withdrawal must block both the failed subset and the original batch.
+	mustCatalog(t, a.GitHub.WithdrawRelease(ctx, plan.Owner, plan.Repo, plan.RepoID, plan.Tag))
+	result, err = a.EnqueueRelease(ctx, dir, result.Failed, &view)
+	if !errors.Is(err, github.ErrReleaseWithdrawn) || !slices.Equal(result.Failed, picks[:singleItem]) {
+		t.Error(result, err)
+	}
+	result, err = a.EnqueueRelease(ctx, dir, picks, &view)
+	if !errors.Is(err, github.ErrReleaseWithdrawn) || len(result.Added) != emptyCount || result.Skipped != emptyCount || !slices.Equal(result.Failed, picks) {
+		t.Fatal(result, err)
 	}
 }
 
@@ -274,6 +334,32 @@ func marketChecksumReader(t *testing.T) (*catalogHTTP, string, string) {
 	reader.icons, err = json.Marshal(catalog.IconPack{ID: c.ID, Snapshot: catalog.Digest(reader.data), Icons: []catalog.ProjectIcon{}, Apps: []catalog.MarketApp{info}})
 	mustCatalog(t, err)
 	return reader, body, sum
+}
+
+func TestMarketProfilePreservesSelectionChecks(t *testing.T) {
+	reader, _, sum := marketChecksumReader(t)
+	a, pkg, choice := openMarketCase(t, reader)
+	choice.Profile = pkg.Profiles[firstIndex].ID
+	original, err := a.PreviewMarketDownload(t.Context(), choice)
+	mustCatalog(t, err)
+	manual, err := original.WithMarketProfile(pkg, emptyString)
+	mustCatalog(t, err)
+	if manual.Choice.Profile != emptyString || manual.Origin.Profile != emptyString || manual.Origin.Group != emptyString ||
+		manual.Result.ID != emptyString || len(manual.Files[firstIndex].Rules) != emptyCount || manual.Files[firstIndex].Expected != sum {
+		t.Fatal(manual)
+	}
+	if original.fingerprint() != original.seal || len(original.Files[firstIndex].Rules) != singleItem {
+		t.Fatal(original)
+	}
+	changed := pkg
+	changed.Name += nextHashChar
+	if _, err := manual.WithMarketProfile(changed, choice.Profile); !errors.Is(err, catalog.ErrChanged) {
+		t.Fatal(err)
+	}
+	manual.Files[firstIndex].Expected = emptyString
+	if _, err := manual.WithMarketProfile(pkg, choice.Profile); !errors.Is(err, catalog.ErrChanged) {
+		t.Fatal(err)
+	}
 }
 
 func TestMarketDigestAcrossRefresh(t *testing.T) {
@@ -409,23 +495,35 @@ func TestMarketResumeAfterBackgroundCheck(t *testing.T) {
 		api := a.GitHub.HTTP.(*marketTransport)
 		a.Downloads, err = downloader.New(ctx, a.Store, api)
 		mustCatalog(t, err)
-		mustCatalog(t, a.CheckMarketResume(ctx, old, file.ID, task.ID))
+		view, err := a.MarketView(ctx, MarketCached)
+		mustCatalog(t, err)
+		pick := downloader.Selection{Resource: ReleaseResource(old.RepoID, old.release(), file), Name: file.Name}
+		checkResume := func(want error) {
+			t.Helper()
+			if err := a.CheckMarketResume(ctx, old, file.ID, task.ID); !errors.Is(err, want) {
+				t.Fatal(hasDigest, err, want)
+			}
+			if err := a.CheckSnapshotResume(ctx, &view, pick, task.ID); !errors.Is(err, want) {
+				t.Fatal(hasDigest, err, want)
+			}
+		}
+		checkResume(nil)
 		r := old.release()
 		r.Provider, r.PublishedAt, r.FetchedAt = sourceOfficialAPI, old.PublishedAt, time.Now()
 		file.State, file.Digest = marketUploaded, marketDigestPrefix+sum
 		r.Assets = []github.Asset{file}
 		mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, old.RepoID, r, r.Tag, false))
-		err = a.CheckMarketResume(ctx, old, file.ID, task.ID)
 		if hasDigest {
-			mustCatalog(t, err)
-		} else if !errors.Is(err, downloader.ErrAssetChanged) {
-			t.Fatal(err)
+			checkResume(nil)
+		} else {
+			checkResume(downloader.ErrAssetChanged)
 		}
 		r.FetchedAt, r.Assets[firstIndex].Digest = time.Now(), replacementDigest
 		mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, old.RepoID, r, r.Tag, false))
-		err = a.CheckMarketResume(ctx, old, file.ID, task.ID)
-		if hasDigest && !errors.Is(err, catalog.ErrChanged) || !hasDigest && !errors.Is(err, downloader.ErrAssetChanged) {
-			t.Fatal(hasDigest, err)
+		if hasDigest {
+			checkResume(catalog.ErrChanged)
+		} else {
+			checkResume(downloader.ErrAssetChanged)
 		}
 		saved := a.Downloads.Tasks()[firstIndex]
 		if api.calls != emptyCount || saved.State != downloader.StatePaused || saved.Resource != task.Resource || saved.ExpectedSHA256 != task.ExpectedSHA256 {
@@ -799,5 +897,141 @@ func TestMarketReleasePolicy(t *testing.T) {
 		if r, ok := read(tag, !pinned); ok {
 			t.Fatal(pinned, r)
 		}
+	}
+}
+
+func TestLibrarySnapshotChecksOfficialTag(t *testing.T) {
+	ctx := t.Context()
+	reader, _, sum := marketChecksumReader(t)
+	a, p, choice := openMarketCase(t, reader)
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	view, err := a.MarketView(ctx, MarketCached)
+	mustCatalog(t, err)
+	snapshot, err := marketSnapshotRelease(view.Items[firstIndex])
+	mustCatalog(t, err)
+	id := p.Repository.NumericID()
+	official := snapshot
+	official.Provider = sourceOfficialAPI
+	file := snapshot.Assets[firstIndex]
+	file.State, file.Digest, file.CatalogSHA256 = marketUploaded, marketDigestPrefix+sum, emptyString
+	check := func(r github.Release, asset github.Asset, want bool) {
+		t.Helper()
+		r.Assets = []github.Asset{asset}
+		mustCatalog(t, a.GitHub.SaveRepositoryRelease(ctx, id, r, r.Tag, false))
+		cards, err := a.Library.Cards(ctx, a.Preferences().Library)
+		mustCatalog(t, err)
+		state := cards[firstIndex].State
+		mustCatalog(t, a.ShareMarketSnapshots(ctx, &view, cards, false))
+		card := cards[firstIndex]
+		if (card.Snapshot != nil) != want || card.Latest.Tag != emptyString || !card.Checked.IsZero() || !want && card.State != state {
+			t.Error(want, r.Tag, r.ID, asset.ID, asset.Digest, card)
+		}
+		if card.Snapshot != nil && (card.Snapshot.Provider != MarketSnapshotProvider || card.Snapshot.Assets[firstIndex].SHA256() != emptyString) {
+			t.Fatal(card.Snapshot)
+		}
+	}
+	replaced := file
+	replaced.ID++
+	official.FetchedAt = snapshot.FetchedAt.Add(-time.Minute)
+	check(official, replaced, true)
+	official.FetchedAt = time.Now().Add(-time.Minute)
+	check(official, file, true)
+	official.FetchedAt = time.Now()
+	check(official, replaced, false)
+	conflict := file
+	conflict.Digest = replacementDigest
+	official.FetchedAt = time.Now()
+	check(official, conflict, false)
+	official.ID++
+	official.FetchedAt = time.Now()
+	check(official, file, false)
+}
+
+func TestDownloadSharesMarketSnapshotWithoutConfirmingLatest(t *testing.T) {
+	ctx := t.Context()
+	reader, _, sum := marketChecksumReader(t)
+	a, p, choice := openMarketCase(t, reader)
+	view, err := a.MarketView(ctx, MarketCached)
+	mustCatalog(t, err)
+	plan, err := a.PreviewMarketDownload(ctx, choice)
+	mustCatalog(t, err)
+	repo := p.Repository
+	id := repo.NumericID()
+	file := plan.Files[firstIndex].Asset
+	mustCatalog(t, a.Library.Record(ctx, downloader.Task{
+		ID: sampleTask, State: downloader.StateCompleted, CompletedAt: time.Now(), Path: file.Name,
+		Resource: downloader.Resource{RepositoryID: id, ReleaseID: plan.ReleaseID, AssetID: file.ID, Tag: plan.Tag, URL: file.URL},
+	}))
+	read := func(mixed bool) library.Card {
+		t.Helper()
+		policy := a.Preferences().Library
+		policy.IncludePrereleases = mixed
+		cards, err := a.Library.Cards(ctx, policy)
+		mustCatalog(t, err)
+		if len(cards) != singleItem {
+			t.Fatal(cards)
+		}
+		mustCatalog(t, a.ShareMarketSnapshots(ctx, &view, cards, mixed))
+		return cards[firstIndex]
+	}
+	card := read(false)
+	r := card.DisplayRelease()
+	if r.Provider != MarketSnapshotProvider || r.Tag != plan.Tag || r.ID != plan.ReleaseID || !r.PublishedAt.Equal(plan.PublishedAt) ||
+		len(r.Assets) != len(plan.Files) || r.Assets[firstIndex].Name != file.Name || r.Assets[firstIndex].Digest != emptyString ||
+		r.Assets[firstIndex].CatalogSHA256 != sum || plan.Files[firstIndex].Expected != sum ||
+		card.State != menuDownloadedState || card.Latest.Tag != emptyString || !card.Checked.IsZero() || card.Last().Tag != plan.Tag ||
+		read(true).Snapshot != nil {
+		t.Fatal(card, r)
+	}
+	// Sharing only changes the observed cards, never the scheduler's input.
+	policy := a.Preferences().Library
+	cards, err := a.Library.Cards(ctx, policy)
+	mustCatalog(t, err)
+	other := &cards[firstIndex]
+	if other.State == menuDownloadedState || other.Snapshot != nil {
+		t.Fatal(other)
+	}
+	// A reused tag cannot turn a different release into a matching download.
+	other.History[firstIndex].ReleaseID++
+	mustCatalog(t, a.ShareMarketSnapshots(ctx, &view, cards, false))
+	if other.State == menuDownloadedState || other.State != policy.Version(r, other.History) {
+		t.Fatal(other)
+	}
+	other.History[firstIndex].Tag = menuOlderTag
+	mustCatalog(t, a.ShareMarketSnapshots(ctx, &view, cards, false))
+	if updates := (library.Filter{Updates: true}).Apply(cards); len(updates) != singleItem || !other.Checked.IsZero() {
+		t.Fatal(other)
+	}
+	if _, ok := a.GitHub.CachedRepositoryRelease(ctx, repo.Owner, repo.Name, id, emptyString, false); ok || a.GitHub.HTTP.(*marketTransport).calls != emptyCount {
+		t.Fatal(r)
+	}
+	item := &view.Items[firstIndex]
+	assets := item.Market.Assets
+	item.Market.Assets = nil
+	other.History[firstIndex] = card.Last()
+	other.History[firstIndex].AssetID++
+	mustCatalog(t, a.ShareMarketSnapshots(ctx, &view, cards, false))
+	if other.State != menuDownloadedState || len(other.Snapshot.Assets) == emptyCount {
+		t.Fatal(other)
+	}
+	item.Market.Assets = assets
+	item.assetConflict = true
+	if read(false).Snapshot != nil {
+		t.Fatal(item.Package.ID)
+	}
+	item.assetConflict = false
+	item.Package.Policy.Mode = catalog.Pinned
+	if read(false).Snapshot != nil {
+		t.Fatal(item.Package.ID)
+	}
+	item.Package = p
+	live, err := a.PreviewCatalogDownload(ctx, choice)
+	mustCatalog(t, err)
+	if got := read(false); got.Snapshot != nil || got.Latest.ID != live.ReleaseID || !got.Checked.Equal(live.CheckedAt) {
+		t.Fatal(got)
+	}
+	mustCatalog(t, a.GitHub.WithdrawRelease(ctx, repo.Owner, repo.Name, id, emptyString))
+	if got := read(false); got.DisplayRelease().Tag != emptyString {
+		t.Fatal(got)
 	}
 }

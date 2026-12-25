@@ -10,7 +10,6 @@ type marketHue string
 
 // Radix Colors 3.0, solid step 11 in both themes.
 const (
-	marketClassPrefix           = "market_class_"
 	legacyMobile                = "mobile"
 	legacyMedia                 = "media"
 	marketAmber       marketHue = "Amber"
@@ -62,7 +61,7 @@ func (v *desktopShell) marketSymbol(view *app.CatalogView, c catalog.Category) m
 		return mark
 	}
 	if x, ok := view.MarketClass(c); ok {
-		return marketSymbol{x.Icon, marketInks[marketHue(x.Color)], v.tr(marketClassPrefix + c.ID)}
+		return marketSymbol{x.Icon, marketInks[marketHue(x.Color)], v.tr(app.MarketClassPrefix + c.ID)}
 	}
 	if view.OfficialMarket() {
 		switch c.ID {

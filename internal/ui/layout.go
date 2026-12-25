@@ -97,7 +97,7 @@ func readingHeight(size ui.Size) float32 {
 }
 
 func (v *desktopShell) readingBody(chrome float32) s.Attr {
-	return s.Of(s.Width(s.Fill), s.MinHeight(dip80), s.Dynamic(func() s.Attr {
+	return s.Of(insetScrollStyle, s.MinHeight(dip80), s.Dynamic(func() s.Attr {
 		return s.MaxHeight(readingHeight(v.viewport.Get()) - chrome)
 	}))
 }

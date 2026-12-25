@@ -168,14 +168,10 @@ func (q *marketDownload) prepare(r *marketRelease, refresh bool) {
 		}
 		return
 	}
-	if len(r.files) > emptyCount && r.files[firstIndex].recommended && !q.changed {
-		f := r.files[firstIndex]
-		if string(f.platform) == runtime.GOOS {
-			q.filter.os.Set(f.platform)
-		}
-		if string(f.arch) == runtime.GOARCH {
-			q.filter.arch.Set(f.arch)
-		}
+	if !q.changed {
+		os, arch := r.recommendedTarget()
+		q.filter.os.Set(os)
+		q.filter.arch.Set(arch)
 	}
 }
 
@@ -330,6 +326,7 @@ func (r *marketRelease) quickAssets() (github.Release, map[int64]assetmatch.Matc
 	p := r.plan
 	release := github.Release{RepositoryID: p.RepoID, ID: p.ReleaseID, Provider: p.Provider, Owner: p.Owner, Repo: p.Repo, Tag: p.Tag, Prerelease: p.Prerelease}
 	for _, file := range p.Files {
+		file.Asset.CatalogSHA256 = file.Expected
 		release.Assets = append(release.Assets, file.Asset)
 	}
 	rows := make(map[int64]assetmatch.Match, len(release.Assets))
@@ -342,13 +339,7 @@ func (r *marketRelease) quickAssets() (github.Release, map[int64]assetmatch.Matc
 func (q *marketDownload) filePicker(r *marketRelease) {
 	v := q.d.v
 	release, matches := q.assets, q.matches
-	expected := make(map[int64]string)
-	for _, file := range r.plan.Files {
-		if file.Expected != emptyString {
-			expected[file.Asset.ID] = file.Expected
-		}
-	}
-	status := v.observeAssets(pageMarket, func() github.Release { return release }, func() []github.Asset { return release.Assets }, expected)
+	status := v.observeAssets(pageMarket, func() github.Release { return release }, func() []github.Asset { return release.Assets })
 	disabled := func() bool { return q.d.busy.Get() || q.dir.Get() == emptyString }
 	multi := q.multi
 	canSelect := multipleMarketFiles(r.files)
@@ -415,7 +406,7 @@ func (q *marketDownload) filePicker(r *marketRelease) {
 					q.selected.Set(f.ID, !q.selected.PeekHas(f.ID))
 				}
 			}
-			v.assetRow(row, false, expected[f.ID], toggle, func(button s.Attr) {
+			v.assetRow(row, false, toggle, func(button s.Attr) {
 				ui.Show(selectable, func() {
 					checked := ui.NewSignal(q.selected.PeekHas(f.ID))
 					ui.Watch(func() bool { return q.selected.Has(f.ID) }, func(on, _ bool) { checked.Set(on) })

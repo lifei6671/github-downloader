@@ -43,7 +43,7 @@ func (matches assetMatches) best(missing map[string]bool) assetStatus {
 	return best
 }
 
-func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader.Task, cards []library.Card, expected map[int64]string) map[github.Asset]assetMatches {
+func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader.Task, cards []library.Card) map[github.Asset]assetMatches {
 	byID := make(map[int64]github.Asset)
 	byURL := make(map[string]github.Asset)
 	for _, a := range assets {
@@ -58,7 +58,7 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 	indexed := make(map[string]bool)
 	repositoryID := releaseRepositoryID(r, cards)
 	match := func(a github.Asset, res downloader.Resource, digest string) bool {
-		if want := expected[a.ID]; want != emptyString && !strings.EqualFold(want, digest) {
+		if want := a.CatalogSHA256; want != emptyString && !strings.EqualFold(want, digest) {
 			return false
 		}
 		return app.ReleaseResource(repositoryID, r, a).SameAsset(res)
@@ -98,7 +98,7 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 				continue
 			}
 		} else {
-			item := downloader.Selection{Resource: app.ReleaseResource(repositoryID, r, a), ExpectedSHA256: expected[a.ID]}
+			item := downloader.Selection{Resource: app.ReleaseResource(repositoryID, r, a), ExpectedSHA256: a.CatalogSHA256}
 			if !item.MatchesPending(t) {
 				continue
 			}
@@ -108,12 +108,12 @@ func releaseStatuses(r github.Release, assets []github.Asset, tasks []downloader
 	return out
 }
 
-func (v *desktopShell) observeAssets(page string, release func() github.Release, assets func() []github.Asset, expected map[int64]string) func(github.Asset) assetStatus {
+func (v *desktopShell) observeAssets(page string, release func() github.Release, assets func() []github.Asset) func(github.Asset) assetStatus {
 	states := ui.NewMemoFunc(func() map[github.Asset]assetMatches {
 		if v.page.Get() != page {
 			return nil
 		}
-		return releaseStatuses(release(), assets(), v.tasks.Get(), v.cards.Get(), expected)
+		return releaseStatuses(release(), assets(), v.tasks.Get(), v.cards.Get())
 	}, func(a, b map[github.Asset]assetMatches) bool {
 		return maps.EqualFunc(a, b, slices.Equal[assetMatches])
 	})
@@ -254,6 +254,22 @@ func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, che
 				submit(picked.Get())
 			}).Disabled(func() bool { return len(picked.Get()) == emptyCount }).Style(primaryStyle, assetActionStyle)
 		})
+	})
+}
+
+func (v *desktopShell) resumeReleaseAsset(r github.Release, asset github.Asset, st assetStatus) {
+	if r.Provider != app.MarketSnapshotProvider {
+		v.resumeAsset(st)
+		return
+	}
+	view := v.cardView
+	pick := downloader.Selection{Resource: v.releaseResource(r, asset), Name: asset.Name}
+	v.work(func() {
+		if err := v.app.CheckSnapshotResume(v.ctx, view, pick, st.id); err != nil {
+			v.report(err)
+			return
+		}
+		v.post(func() { v.resumeAsset(st) })
 	})
 }
 

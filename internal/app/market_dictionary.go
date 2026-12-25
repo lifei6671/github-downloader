@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/lifei6671/github-downloader/internal/catalog"
+	"github.com/lifei6671/github-downloader/internal/store"
+	"github.com/lifei6671/github-downloader/locales"
 )
 
 //go:embed market_dictionary.json
@@ -25,6 +27,20 @@ func init() {
 	if err := json.Unmarshal(dictionaryBytes, &marketDictionary); err != nil {
 		panic(err)
 	}
+}
+
+// The official dictionary includes categories with no current listings.
+const marketCategoryOrder = "ai development editors cli system files transfer downloads network remote security audio video capture design documents productivity education games"
+const MarketClassPrefix = "market_class_"
+
+func DefaultCategories(lang string) []store.Category {
+	ids := strings.Fields(marketCategoryOrder)
+	list := make([]store.Category, len(ids))
+	for n, id := range ids {
+		x := marketDictionary.Categories[id]
+		list[n] = store.Category{Name: locales.T(lang, MarketClassPrefix+id), Icon: x.Icon, Color: x.Color}
+	}
+	return list
 }
 
 // OfficialMarket requires both the repository binding and the expected catalog.

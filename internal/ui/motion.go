@@ -161,7 +161,7 @@ func (v *desktopShell) updateBadge(position s.Attr) {
 
 // Keep the base text and the inverse copy on the same optical baseline.
 func tabLabelLift(keys []string) float32 {
-	if keys[firstIndex] == keyReleasePlatform || keys[firstIndex] == keyReleaseArch || keys[firstIndex] == keyMarketMatches {
+	if keys[firstIndex] == keyReleasePlatform || keys[firstIndex] == keyReleaseArch {
 		return fullProgress
 	}
 	return noProgress

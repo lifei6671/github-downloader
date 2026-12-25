@@ -76,11 +76,122 @@ func TestCancelPreservesProgress(t *testing.T) {
 }
 
 const (
-	notesParagraph = "本次更新优化了截图、录屏、长截图、贴图与快捷键设置，支持自定义文字标注和多语言输入。"
-	notesListItem  = "\n\n- **快捷键设置** 支持自定义文字标注，按 `Esc` 退出编辑。"
-	notesLightPNG  = "app-notes-light.png"
-	notesDarkPNG   = "app-notes-dark.png"
+	notesParagraph    = "本次更新优化了截图、录屏、长截图、贴图与快捷键设置，支持自定义文字标注和多语言输入。"
+	notesListItem     = "\n\n- **快捷键设置** 支持自定义文字标注，按 `Esc` 退出编辑。"
+	notesLightPNG     = "app-notes-light.png"
+	notesDarkPNG      = "app-notes-dark.png"
+	assetScrollPNG    = "assets-scroll-%s-%d.png"
+	historyScrollPNG  = "app-history-scroll.png"
+	categoryScrollPNG = "app-category-scroll.png"
 )
+
+func TestInspectorAssetScrollbarClearance(t *testing.T) {
+	for _, page := range []string{pageLibrary, pageRelease} {
+		for _, count := range []int{sampleCount30, largeRelease + singleItem} {
+			tt, v := shellWithTheme(t, count > largeRelease)
+			tt.SetReduceMotion(true)
+			if count > largeRelease {
+				tt.Resize(testDIP820, testDIP600)
+			}
+			v.ctx = t.Context()
+			v.background = func(f func()) { f() }
+			v.post = v.background
+			r := github.Release{Owner: testO, Repo: testR, Tag: testV1, ID: sampleID8, Body: testFixes2}
+			for i := range count {
+				r.Assets = append(r.Assets, github.Asset{ID: int64(i + indexStep), Name: fmt.Sprintf(testAssetZip, i),
+					URL: fmt.Sprintf(urlGithubComORReleasesDownloadV1AssetZip, i), Size: sampleBytes1234})
+			}
+			if page == pageLibrary {
+				cards := sampleCards(cardCount6)
+				cards[firstIndex].Latest = r
+				v.cards.Set(cards)
+				v.page.Set(page)
+				tt.Frame()
+				v.inspecting.Set(appInspection{id: sampleID1, tab: keyReleaseAssets})
+			} else {
+				v.showTestRelease(r)
+			}
+			tt.Frame()
+			tt.Advance(time.Second)
+			dialog, ok := tt.AccessByRole(ui.RoleDialog, emptyString)
+			label := fmt.Sprintf(v.tr(keyReleaseItems)(), count)
+			before, found := tt.Find(label)
+			if !ok || !found {
+				t.Fatal(page, count, tt.Texts())
+			}
+			// The track belongs in the panel padding, outside the group count.
+			right := float32(dialog.Bounds.X+dialog.Bounds.W) - dip20
+			edge := ui.Point{X: right + scrollTrack*ratio0p5, Y: before.Center().Y}
+			tt.MoveTo(edge)
+			tt.Frame()
+			barPreview(t, tt, fmt.Sprintf(assetScrollPNG, page, count))
+			if hover, ok := tt.Find(label); !ok || hover != before || hover.X+hover.W > right {
+				t.Error(page, count, before, hover, right)
+			}
+			tt.Press(edge, noModifiers)
+			edge.Y += dip12
+			tt.MoveTo(edge)
+			tt.Release(edge)
+			tt.Frame()
+			if _, ok := tt.AccessByRole(ui.RoleDialog, emptyString); !ok {
+				t.Fatal(page, count, tt.Texts())
+			}
+			if after, ok := tt.Find(label); ok && after.Y >= before.Y {
+				t.Error(page, count, before, after)
+			}
+		}
+	}
+}
+
+func TestAppHistoryScrollbarClearance(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	cards := sampleCards(cardCount1)
+	for i := range sampleCount20 {
+		cards[firstIndex].History = append(cards[firstIndex].History, store.History{Tag: testV1, Path: fmt.Sprintf(testAssetZip, i)})
+	}
+	v.cards.Set(cards)
+	v.inspecting.Set(appInspection{id: sampleID1, tab: keyAppDetails})
+	tt.Frame()
+	tt.Advance(time.Second)
+	dialog, ok := tt.AccessByRole(ui.RoleDialog, emptyString)
+	show, found := tt.AccessNamed(v.tr(keyShowFile)())
+	if !ok || !found {
+		t.Fatal(tt.Texts())
+	}
+	edge := ui.Point{X: float32(dialog.Bounds.X+dialog.Bounds.W) - dip20 + scrollTrack*ratio0p5, Y: float32(show.Bounds.Y) + dip4}
+	tt.MoveTo(edge)
+	tt.Frame()
+	barPreview(t, tt, historyScrollPNG)
+	tt.Press(edge, noModifiers)
+	edge.Y += dip12
+	tt.MoveTo(edge)
+	tt.Release(edge)
+	tt.Frame()
+	if after, ok := tt.AccessNamed(v.tr(keyShowFile)()); !ok || after.Bounds.Y >= show.Bounds.Y {
+		t.Fatal(show.Bounds, after.Bounds)
+	}
+}
+
+func TestCategoryScrollbarClearance(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	list := app.DefaultCategories(languageChinese)
+	for i := range list {
+		list[i].ID = int64(i + indexStep)
+	}
+	v.categories.list.Set(list)
+	tt.Resize(testDIP1180, testDIP600)
+	tt.Frame()
+	tt.Frame()
+	first := list[firstIndex].Name
+	tt.MoveTo(categoryPoint(t, tt, first))
+	tt.Frame()
+	barPreview(t, tt, categoryScrollPNG)
+	more, ok := tt.AccessNamed(fmt.Sprintf(v.tr(keyCategoryMore)(), first))
+	bounds := v.categories.categoryRows.Element.Bounds()
+	if !ok || float32(more.Bounds.X+more.Bounds.W) > bounds.X+bounds.W-scrollTrack {
+		t.Fatal(more.Bounds, bounds)
+	}
+}
 
 func TestAppNotesScrollbarClearance(t *testing.T) {
 	for _, tc := range []struct {

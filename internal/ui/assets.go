@@ -38,6 +38,9 @@ func nativeFilters(rows []assetmatch.Match) (string, string) {
 		return keyReleaseWindows, keyReleaseArch
 	}
 	if len(rows) > emptyCount && rows[firstIndex].Recommended {
+		if rows[firstIndex].MacUniversal {
+			return keyReleaseDarwin, prefixRelease + runtime.GOARCH
+		}
 		return prefixRelease + rows[firstIndex].System, prefixRelease + rows[firstIndex].Arch
 	}
 	return keyReleasePlatform, keyReleaseArch
@@ -108,7 +111,10 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 					continue
 				}
 				index.fileCount++
-				if row.Program() || row.System != systemOther || row.Arch != systemOther {
+				if row.MacUniversal {
+					index.targets.add(keyReleaseDarwin, keyReleaseAmd64)
+					index.targets.add(keyReleaseDarwin, keyReleaseArm64)
+				} else if row.Program() || row.System != systemOther || row.Arch != systemOther {
 					index.targets.add(prefixRelease+row.System, prefixRelease+row.Arch)
 				}
 			}
@@ -118,8 +124,12 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 			// Preserve a manual choice on refresh if it is still available.
 			// A filter picked while ranking was in flight wins over automatic defaults.
 			unchanged := system.Peek() == beforeOS && arch.Peek() == beforeArch
-			if unchanged && (reset || !slices.ContainsFunc(index.rows, func(row assetmatch.Match) bool {
-				return (system.Peek() == keyReleasePlatform || system.Peek() == prefixRelease+row.System) && (arch.Peek() == keyReleaseArch || arch.Peek() == prefixRelease+row.Arch)
+			if index.fileCount <= singleItem {
+				// A hidden toolbar cannot clear a filter hiding checksums or sources.
+				system.Set(keyReleasePlatform)
+				arch.Set(keyReleaseArch)
+			} else if unchanged && (reset || !slices.ContainsFunc(index.rows, func(row assetmatch.Match) bool {
+				return releaseTargetMatches(row, system.Peek(), arch.Peek())
 			})) {
 				osKey, cpuKey := nativeFilters(index.rows)
 				system.Set(osKey)
@@ -149,6 +159,16 @@ func (v *desktopShell) rankAssets(release func() github.Release, system, arch *u
 	return result
 }
 
+func releaseTargetMatches(row assetmatch.Match, system, arch string) bool {
+	if system != keyReleasePlatform && system != prefixRelease+row.System {
+		return false
+	}
+	if row.MacUniversal {
+		return arch == keyReleaseArch || arch == keyReleaseAmd64 || arch == keyReleaseArm64
+	}
+	return arch == keyReleaseArch || arch == prefixRelease+row.Arch
+}
+
 func (v *desktopShell) filterTabs(selection *ui.Signal[string], size tabMetrics, keys ...string) ui.Element {
 	return ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(
 		s.Gap(size.gap), s.Padding(size.gap), s.Height(size.height+dip2*size.gap),
@@ -169,6 +189,14 @@ func (t platformTargets) add(system, arch string) {
 }
 
 func (v *desktopShell) platformTabs(system, arch *ui.Signal[string], size tabMetrics, targets func() platformTargets, keepArches bool) {
+	if targets != nil {
+		// Don't limit phone builds to the desktop's CPU in release and market details.
+		ui.Watch(system.Get, func(key, previous string) {
+			if key == keyReleaseAndroid && previous == prefixRelease+runtime.GOOS && arch.Peek() == prefixRelease+runtime.GOARCH {
+				arch.Set(keyReleaseArch)
+			}
+		})
+	}
 	if size.inset == nil {
 		size.inset = func() float32 {
 			if v.appGridWidth() < dip880 {
@@ -244,12 +272,6 @@ func architectureLabelKey(system, key string) string {
 func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string]) {
 	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
 	ranking := v.rankAssets(release, system, arch)
-	// Don't limit phone builds to the desktop's CPU even if an emulator build exists.
-	ui.Watch(system.Get, func(key, previous string) {
-		if key == keyReleaseAndroid && previous == prefixRelease+runtime.GOOS && arch.Peek() == prefixRelease+runtime.GOARCH {
-			arch.Set(keyReleaseArch)
-		}
-	})
 	sources := ui.NewMemoFunc(func() []assetmatch.Match { return sourceArchives(release()) }, nil)
 	assets := ui.NewMemoFunc(func() []github.Asset {
 		files := append([]github.Asset(nil), release().Assets...)
@@ -258,7 +280,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		}
 		return files
 	}, nil)
-	status := v.observeAssets(v.page.Peek(), release, assets.Get, nil)
+	status := v.observeAssets(v.page.Peek(), release, assets.Get)
 	multi := ui.NewSignal(false)
 	search, searchOpen := ui.NewSignal(emptyString), ui.NewSignal(false)
 	var field *ui.TextInputElement
@@ -343,7 +365,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			return out
 		}
 		for i, row := range index.rows {
-			if osKey != keyReleasePlatform && osKey != prefixRelease+row.System || cpuKey != keyReleaseArch && cpuKey != prefixRelease+row.Arch {
+			if !releaseTargetMatches(row, osKey, cpuKey) {
 				continue
 			}
 			if query != emptyString && !strings.Contains(index.names[i], query) {
@@ -492,7 +514,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	keys := []string{keyReleaseSuggested, keyReleasePackages, keyReleaseAliases, keyReleaseComponents, keyReleaseChecks, keyReleaseExtras, keyReleaseSourceGroup, keyReleaseSources}
 	drawAsset := func(key string, row assetmatch.Match) {
 		state := func() assetStatus { return status(row.Asset) }
-		v.assetRow(row, key == keyReleaseSources, emptyString, func() {
+		v.assetRow(row, key == keyReleaseSources, func() {
 			if multi.Peek() && state().available() {
 				pick := checked.Get()[row.Asset]
 				pick.Set(!pick.Peek())
@@ -501,7 +523,9 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			ui.Show(func() bool { return multi.Get() && state().available() }, func() {
 				ui.Checkbox(checked.Get()[row.Asset], emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), row.Name) }).Style(s.Padding(dip8))
 			}, func() {
-				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, v.resumeAsset, button)
+				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, func(st assetStatus) {
+					v.resumeReleaseAsset(release(), row.Asset, st)
+				}, button)
 			})
 		})
 	}
@@ -559,10 +583,10 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			} else {
 				drawAsset(e.group, e.row)
 			}
-		}).EstimatedRowHeight(dip68).RowStyle(s.Of(s.Padding(dip0, dip0, dip6, dip0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(pageFill, s.Padding(dip0)).Hidden(func() bool { return count() == emptyCount })
+		}).EstimatedRowHeight(dip68).RowStyle(s.Of(s.Padding(dip0, dip0, dip6, dip0), s.Background(s.Transparent), s.Hover(s.Background(s.Transparent)))).Style(flexible, s.Padding(dip0), insetScrollStyle).Hidden(func() bool { return count() == emptyCount })
 		verticalScroll(list.TrackScroll(scroll))
 	}, func() {
-		list := scrollView().Hidden(func() bool { return count() == emptyCount }).Style(pageFill, s.Padding(dip0)).TrackScroll(scroll)
+		list := scrollView().Hidden(func() bool { return count() == emptyCount }).Style(flexible, s.Padding(dip0), insetScrollStyle).TrackScroll(scroll)
 		list.Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(dip6)).Children(func() {
 				for _, key := range keys {
@@ -584,7 +608,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	})
 }
 
-func (v *desktopShell) assetRow(row assetmatch.Match, source bool, catalogDigest string, toggle func(), action func(s.Attr)) {
+func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func(), action func(s.Attr)) {
 	fill, border := pair(hexF6F7FF, hex202635), separatorColor
 	button := assetSecondary
 	icon, ink, bg := iconFolder, s.Palette.TextMuted, panelColor
@@ -661,7 +685,7 @@ func (v *desktopShell) assetRow(row assetmatch.Match, source bool, catalogDigest
 				status, mark, color := keyReleaseUnverified, iconErrorWarning, pair(hex955300, hexFFBD77)
 				digest, origin := row.SHA256(), keyReleaseDigestSource
 				if digest == emptyString {
-					digest, origin = catalogDigest, keyMarketDigestSource
+					digest, origin = row.CatalogSHA256, keyMarketDigestSource
 				}
 				if digest != emptyString {
 					status, mark, color = keyTaskSha, iconShieldCheck, s.Palette.TextMuted

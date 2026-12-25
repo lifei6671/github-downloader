@@ -7,19 +7,24 @@ import (
 	"github.com/lifei6671/github-downloader/internal/github"
 )
 
+const (
+	targetX64 = "amd64"
+	targetARM = "arm64"
+)
+
 // Target keeps the normalized labels of a single release attachment together.
 // An empty field in a filter accepts every value of that dimension.
 type Target struct {
 	System, Arch string
 }
 
-func (c Card) supports(want Target) bool {
+func (c Card) Supports(want Target) bool {
 	if want == (Target{}) {
 		return true
 	}
 	targets := c.targets
 	if targets == nil {
-		targets = programTargets(c.Latest)
+		targets = programTargets(c.DisplayRelease())
 	}
 	for _, t := range targets {
 		if (want.System == emptyString || want.System == t.System) &&
@@ -35,13 +40,20 @@ func programTargets(r github.Release) []Target {
 		return nil
 	}
 	targets := []Target{}
+	add := func(t Target) {
+		if !slices.Contains(targets, t) {
+			targets = append(targets, t)
+		}
+	}
 	for _, m := range assetmatch.Rank(r, emptyString, emptyString) {
 		if !m.Program() {
 			continue
 		}
-		t := Target{System: m.System, Arch: m.Arch}
-		if !slices.Contains(targets, t) {
-			targets = append(targets, t)
+		if m.MacUniversal {
+			add(Target{System: m.System, Arch: targetX64})
+			add(Target{System: m.System, Arch: targetARM})
+		} else {
+			add(Target{System: m.System, Arch: m.Arch})
 		}
 	}
 	return targets
@@ -57,13 +69,13 @@ func IndexTargets(cards, previous []Card) {
 	for i := range cards {
 		c := &cards[i]
 		if prev := old[c.ID]; prev != nil && prev.targets != nil {
-			a, b := prev.Latest, c.Latest
+			a, b := prev.DisplayRelease(), c.DisplayRelease()
 			if a.ID == b.ID && a.Repo == b.Repo && a.Tag == b.Tag && a.Prerelease == b.Prerelease &&
 				a.Body == b.Body && slices.Equal(a.Assets, b.Assets) {
 				c.targets = prev.targets
 				continue
 			}
 		}
-		c.targets = programTargets(c.Latest)
+		c.targets = programTargets(c.DisplayRelease())
 	}
 }

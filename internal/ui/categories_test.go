@@ -244,6 +244,8 @@ func TestCategoryScreens(t *testing.T) {
 		click(t, tt, v.tr(keyAddApp)())
 		capture(iconAdd)
 		click(t, tt, v.tr(keyUncategorized)())
+		tt.Scroll(categoryPoint(t, tt, list[firstIndex].Name), testDIP0, testDIP1080)
+		tt.Advance(testMilliseconds400 * time.Millisecond)
 		click(t, tt, v.tr(keyNewCategory)())
 		capture(samplePicker)
 		if !tt.HasText(v.tr(keyCategoryName)()) || !tt.HasText(v.tr(keyRepoInput)()) {
@@ -1400,6 +1402,8 @@ func TestCategoryCustomColor(t *testing.T) {
 	tt.Resize(testDIP820, testDIP600)
 	tt.Frame()
 	click(t, tt, v.tr(keyCategoryNav)())
+	tt.Scroll(categoryPoint(t, tt, sampleDev), testDIP0, testDIP1080)
+	tt.Advance(testMilliseconds400 * time.Millisecond)
 	click(t, tt, fmt.Sprintf(v.tr(keyCategoryEditIcon)(), sampleStudio))
 	edit(sampleEe7711)
 	if dir := os.Getenv(testStitchPreview); dir != emptyString {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +35,39 @@ func TestMarketPendingDigestReuse(t *testing.T) {
 		}
 		tasks := e.Tasks()
 		if len(tasks) != singleItem || tasks[firstIndex].Resource != old.Resource || tasks[firstIndex].ExpectedSHA256 != expected {
+			t.Fatal(tasks)
+		}
+	}
+}
+
+func TestMarketExpectedDigestReusesOfficialTask(t *testing.T) {
+	for _, sum := range []string{emptyString, digest(testEvil), digest(testData)} {
+		ctx := t.Context()
+		e, server, path := fixture(t, http.NotFound)
+		dir := filepath.Dir(path)
+		old := Selection{Name: filepath.Base(path), Resource: Resource{URL: server.URL, Size: sampleBytes4,
+			RepositoryID: sampleID1, ReleaseID: sampleID2, AssetID: sampleID3, DigestSource: sourceOfficialAPI, SHA256: sum}}
+		initial, err := e.EnqueueBatch(ctx, dir, []Selection{old})
+		if err != nil || len(initial.Added) != singleItem {
+			t.Fatal(initial, err)
+		}
+		pick := old
+		pick.Resource.SHA256 = emptyString
+		pick.CatalogOrigin, pick.ExpectedSHA256 = sampleCatalogOrigin, strings.ToUpper(digest(testData))
+		want := sum == digest(testData)
+		if pick.MatchesPending(initial.Added[firstIndex]) != want {
+			t.Error(sum, initial)
+		}
+		result, err := e.EnqueueBatch(ctx, dir, []Selection{pick})
+		if want {
+			if err != nil || result.Skipped != singleItem {
+				t.Fatal(result, err)
+			}
+		} else if !errors.Is(err, ErrAssetChanged) || result.Skipped != emptyCount || len(result.Failed) != singleItem {
+			t.Error(sum, result, err)
+		}
+		tasks := e.Tasks()
+		if len(tasks) != singleItem || tasks[firstIndex].Resource != old.Resource || tasks[firstIndex].ExpectedSHA256 != emptyString {
 			t.Fatal(tasks)
 		}
 	}

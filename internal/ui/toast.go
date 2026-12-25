@@ -160,6 +160,10 @@ func errorText(lang string, err error, update bool) string {
 	case errors.As(err, &path):
 		return tr(keyFileFailed)
 	default:
+		switch key := catalogProblem(err); key {
+		case catStale, catNoRelease, catRepo:
+			return tr(key)
+		}
 		return tr(keyErrorUnknown)
 	}
 }

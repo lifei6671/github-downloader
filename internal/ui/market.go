@@ -19,6 +19,13 @@ import (
 
 func (v *desktopShell) marketplace() {
 	d := v.market
+	// The observer reads immutable catalog data off the UI thread.
+	ui.Watch(d.view.Get, func(view, _ *app.CatalogView) {
+		v.marketView.Store(view)
+		if v.app != nil && v.app.Library != nil {
+			v.app.Library.Notify()
+		}
+	})
 	// Keep only the public fields and icon reference when a card leaves
 	// the active list. The loaded catalog covers removals before startup.
 	d.known = make(map[int64]app.RepositoryCache)
@@ -382,13 +389,19 @@ func (d *catalogUI) repository(id int64) app.RepositoryCache {
 	return app.RepositoryCache{}
 }
 
-func marketChecked(i *app.CatalogItem) time.Time {
-	stamp := i.Market.Checked
-	if stamp == emptyString {
-		stamp = i.Display.Observed
+func (d *catalogUI) sharedCard(i *app.CatalogItem, c library.Card) library.Card {
+	d.refreshed.Get()
+	c = i.SharedCard(c)
+	if r := d.live[i.Package.ID]; r != nil && !r.checkedAt.Before(c.Metadata.FetchedAt) && !r.checkedAt.Before(i.MarketChecked()) {
+		meta := r.plan.Repository()
+		if meta.Stars != nil {
+			c.Metadata.Stars = meta.Stars
+		}
+		if meta.Language != emptyString {
+			c.Metadata.Language = meta.Language
+		}
 	}
-	checked, _ := time.Parse(time.RFC3339, stamp)
-	return checked
+	return c
 }
 
 func (d *catalogUI) marketCardData(i *app.CatalogItem, owned *library.Card) library.Card {
@@ -396,13 +409,23 @@ func (d *catalogUI) marketCardData(i *app.CatalogItem, owned *library.Card) libr
 	c := library.Card{Entry: store.Entry{Repo: marketRepo(p), RepositoryID: p.Repository.NumericID()}, State: keyNotDownloaded}
 	if owned != nil {
 		c = *owned
+		c.Snapshot = nil
 	} else {
 		c.Metadata = d.repository(c.RepositoryID).Metadata
 	}
-	c.Checked = marketChecked(i)
-	c.Metadata = app.MarketMetadata(c.Metadata, i.Market, c.Checked)
-	c.Metadata.Description = p.Description
-	c.Latest = github.Release{}
+	c = d.sharedCard(i, c)
+	tracked := owned != nil && i.MatchesCard(c) && i.MatchesTracking(d.v.prefs.Get().Library.IncludePrereleases) &&
+		c.Latest.RepositoryID == c.RepositoryID && c.Latest.Tag != emptyString && !c.Latest.LegacyOrder
+	if r := d.live[p.ID]; r != nil && (!tracked || !r.checkedAt.Before(c.Checked)) {
+		c.Latest = github.Release{ID: r.plan.ReleaseID, Tag: r.tag, Prerelease: r.plan.Prerelease, PublishedAt: r.publishedAt}
+		c.Checked = r.checkedAt
+		return c
+	}
+	if tracked {
+		return c
+	}
+	c.Checked = i.MarketChecked()
+	c.Latest = github.Release{PublishedAt: snapshotPublished(i)}
 	if r := i.Display.Release; r != nil {
 		c.Latest.Tag, c.Latest.Prerelease = r.Tag, r.Prerelease
 	}
@@ -469,10 +492,12 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 		})
 		ui.DynamicOn(entryID, func(_ int64) { d.marketBookmark(i, owned(), s.Of()) })
 	})
-	ui.Text(renderEmoji(p.Description)).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.LineHeight(dip16/bodyFontSize), s.Height(dip48), s.MaxLines(dip3)).TooltipTruncated()
+	card := ui.NewMemoFunc(func() library.Card {
+		return d.marketCardData(i, owned())
+	}, nil).Get
+	ui.Text(func() string { return renderEmoji(card().Metadata.Description) }).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.LineHeight(dip16/bodyFontSize), s.Height(dip48), s.MaxLines(dip3)).TooltipTruncated()
 	ui.Dynamic(func() {
-		d.refreshed.Get()
-		version := d.currentCard(i, d.marketCardData(i, owned()))
+		version := card()
 		d.marketMetadata(i, version, false)
 		v.cardVersions(version, marketInset, func() string {
 			if p.Policy.Mode == catalog.Pinned {
@@ -483,13 +508,14 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 	})
 	ui.Row().Style(rowStyle, s.Height(dip36), s.Shrink(dip0)).Children(func() {
 		ui.Column().Style(flexible, s.Gap(dip1)).Children(func() {
-			ui.DynamicOn(d.refreshed.Get, func(_ int) {
-				d.marketTime(i)
-			})
+			ui.DynamicOn(func() time.Time { return card().Latest.PublishedAt }, d.marketTime)
 		})
 		v.inlineDownload(func() progressSample {
-			d.refreshed.Get()
-			return v.marketTransfer(i, d.releaseFor(i), nil)
+			r := card().Latest
+			if r.ID == unsetID {
+				return v.marketTransfer(i, d.releaseFor(i), nil)
+			}
+			return v.releaseTransfer(id, marketRepo(p), r.Tag, r.ID, nil)
 		}, inlineCard, open, func() {
 			v.ioAction(keyDownload, v.tr(keyMarketDownload), download).Style(
 				quietButtonStyle, labelStyle, s.Height(dip36), s.MinWidth(dip108), s.Padding(dip0, dip12), s.Gap(dip6), s.Radius(dip10), s.Shrink(dip0),
@@ -500,21 +526,6 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 		})
 		v.cardInfo(open).Disabled(d.busy)
 	})
-}
-
-func (d *catalogUI) currentCard(i *app.CatalogItem, c library.Card) library.Card {
-	if r := d.live[i.Package.ID]; r != nil {
-		c.Latest.Tag, c.Latest.Prerelease = r.tag, r.plan.Prerelease
-		c.Checked = r.checkedAt
-		meta := r.plan.Repository()
-		if meta.Stars != nil {
-			c.Metadata.Stars = meta.Stars
-		}
-		if meta.Language != emptyString {
-			c.Metadata.Language = meta.Language
-		}
-	}
-	return c
 }
 
 func (d *catalogUI) marketBookmark(i *app.CatalogItem, owned *library.Card, style s.Attr) {
@@ -558,15 +569,7 @@ func (d *catalogUI) marketMetadata(i *app.CatalogItem, c library.Card, detail bo
 	})
 }
 
-func (d *catalogUI) marketPublished(i *app.CatalogItem) time.Time {
-	if live := d.live[i.Package.ID]; live != nil {
-		return live.publishedAt
-	}
-	return snapshotPublished(i)
-}
-
-func (d *catalogUI) marketTime(i *app.CatalogItem) {
-	at := d.marketPublished(i)
+func (d *catalogUI) marketTime(at time.Time) {
 	if at.IsZero() {
 		ui.Text(emDash).Style(captionStyle)
 		return

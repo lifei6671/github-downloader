@@ -197,6 +197,24 @@ func TestMarketQuickInlineProgress(t *testing.T) {
 	}
 }
 
+func TestReleaseCatalogDigest(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	sum := strings.Repeat(testA, testDIP64)
+	asset := github.Asset{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes2, CatalogSHA256: sum}
+	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, Assets: []github.Asset{asset}}
+	v.showTestRelease(r)
+	tt.Frame()
+	checkDigestHover(t, tt, v, keyMarketDigestSource, sum)
+	r.Assets = []github.Asset{asset}
+	r.Assets[firstIndex].CatalogSHA256 = emptyString
+	v.release.Set(r)
+	tt.Frame()
+	if !tt.HasExactText(v.tr(keyReleaseUnverified)()) || tt.HasExactText(v.tr(keyTaskSha)()) {
+		t.Fatal(tt.Texts())
+	}
+}
+
 func TestMarketQuickRequiresExpectedDigest(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
@@ -234,6 +252,11 @@ func TestMarketQuickRequiresExpectedDigest(t *testing.T) {
 			check(keyDownload)
 		}
 	}
+	official := task
+	official.ExpectedSHA256 = emptyString
+	official.Resource.DigestSource, official.Resource.SHA256 = sourceOfficialAPI, expected
+	v.tasks.Set([]downloader.Task{official})
+	check(keyResume)
 	task.State, task.FinalSHA256 = downloader.StateCompleted, other
 	v.tasks.Set([]downloader.Task{task})
 	check(keyDownload)
@@ -307,7 +330,7 @@ func TestInlineBatchQueue(t *testing.T) {
 	v.showDownloads = func() { t.Fatal(pageDownloads) }
 	var launched []string
 	v.resume = func(id string) { launched = append(launched, id) }
-	v.downloadBatch = func(items []downloader.Selection) { v.enqueueDownloads(items, v.navigation) }
+	v.downloadBatch = func(items []downloader.Selection) { v.enqueueDownloads(items, v.navigation, v.cardView) }
 	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, ID: sampleID8, Provider: sourceOfficialAPI, Assets: []github.Asset{
 		{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes100, URL: urlGithubComORReleasesDownloadAssetStatus},
 		{ID: sampleID2, Name: testLinuxX64Zip, Size: sampleBytes100, URL: urlGithubComORReleasesDownload},

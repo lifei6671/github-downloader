@@ -92,10 +92,14 @@ func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
 	if err := net.RestoreLocal(ctx); err != nil || len(net.LocalChoices()) > emptyCount {
 		a.RecordEvent(eventRestoreLocal, err)
 	}
-	defaults := DefaultCategories(a.Preferences().Language)
-	// Preset names keep their original language after a language switch.
-	legacy := append(DefaultCategories(languageChinese), DefaultCategories(languageEnglish)...)
-	if err := db.SeedCategories(ctx, defaults, legacy); err != nil {
+	presets := func(lang string) store.CategoryPresets {
+		return store.CategoryPresets{Previous: legacyCategories(lang), Current: DefaultCategories(lang)}
+	}
+	preferred, alternate := presets(languageChinese), presets(languageEnglish)
+	if a.Preferences().Language == languageEnglish {
+		preferred, alternate = alternate, preferred
+	}
+	if err := db.SeedCategories(ctx, preferred, alternate); err != nil {
 		return nil, errors.Join(err, a.Close())
 	}
 	if err := a.Library.Reconcile(ctx, engine.Tasks()); err != nil {
@@ -129,8 +133,8 @@ func (a *App) SetFallback(ctx context.Context, enabled bool) error {
 	return nil
 }
 
-// DefaultCategories creates editable presets for a new library.
-func DefaultCategories(lang string) []store.Category {
+// The six original presets identify untouched libraries during the one-time upgrade.
+func legacyCategories(lang string) []store.Category {
 	return []store.Category{
 		{Name: locales.T(lang, categoryDevelopment), Icon: iconCode, Color: colorBlue},
 		{Name: locales.T(lang, categoryNetwork), Icon: iconRouter, Color: colorTeal},
