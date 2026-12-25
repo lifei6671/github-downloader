@@ -34,13 +34,13 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 	unavailable := &marketRelease{tag: emDash}
 	current := ui.NewSignal(d.releaseFor(i))
 	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
-	platform, cpu := current.Peek().recommendedTarget()
-	if platform != catalog.AnyOS {
-		system.Set(marketSystemKey(platform))
+	selectDevice := func(r *marketRelease) {
+		if platform, cpu := r.defaultTarget(); platform != catalog.AnyOS {
+			system.Set(marketSystemKey(platform))
+			arch.Set(marketArchKey(cpu))
+		}
 	}
-	if cpu != catalog.AnyArch {
-		arch.Set(marketArchKey(cpu))
-	}
+	selectDevice(current.Peek())
 	blocked := func() bool { return current.Get() == unavailable }
 	history := ui.NewSignal[*catalogHistory](nil)
 	verified := ui.NewSignal(i.Verified)
@@ -87,6 +87,10 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 			return func() {
 				if id == unsetID {
 					d.rememberRelease(i, r)
+					// The initial snapshot may omit packages in the full release.
+					if !refresh && system.Peek() == keyReleasePlatform && arch.Peek() == keyReleaseArch {
+						selectDevice(r)
+					}
 				}
 				d.feedback(r.warning)
 				showRelease(r)

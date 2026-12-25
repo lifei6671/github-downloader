@@ -25,6 +25,7 @@
 
 <p align="center">
   <a href="https://github.com/lifei6671/github-downloader/releases/latest"><strong>下载安装</strong></a> |
+  <a href="#应用商城">应用商城</a> |
   <a href="#导入-github-收藏">导入 GitHub 收藏</a> |
   <a href="#项目分类与批量整理">项目分类</a> |
   <a href="#快速开始">快速开始</a> |
@@ -37,7 +38,7 @@
   <img src="docs/screenshots/library.png" width="100%" alt="我的应用按分类展示项目卡片，可对比最近下载版本和最新稳定版，或从顶部导入 GitHub 收藏">
 </picture>
 
-> [v0.4.1](https://github.com/lifei6671/github-downloader/releases/tag/v0.4.1) 新增软件源。在「我的应用」中打开「软件源」，选择「使用项目源」，预览并确认订阅[公开测试源](https://github.com/lifei6671/github-downloader-registry)。同步后可离线查看版本和附件，下载时再次核对 GitHub 上的实际文件。截图中的收藏、应用库和下载任务为示例数据。
+> 截图取自当前开发版，随 GitHub 的浅色或深色主题切换。应用库、收藏和下载任务使用示例数据。
 
 ## 项目介绍
 
@@ -49,6 +50,22 @@ GitTrove 是一款适用于 Windows 和 macOS 的免费开源桌面应用。粘�
 
 ## 核心功能
 
+### 应用商城
+
+在「应用商城」按分类浏览开源软件，也可以搜索应用名或仓库。点击书签可将项目收录到「我的应用」。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/market-dark.png">
+  <img src="docs/screenshots/market.png" width="100%" alt="应用商城按分类展示开源软件，每张卡片都可查看详情、收录应用或立即下载">
+</picture>
+
+点击应用名称查看详情，或点击「立即下载」选择文件。两个入口都会按本机系统和架构筛选附件。以 Windows x64 上的 RSCode 为例，系统安装包、用户安装包和 ZIP 压缩包会同时列出。没有匹配项时显示全部附件，也可以手动切换平台。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/market-download-dark.png">
+  <img src="docs/screenshots/market-download.png" width="100%" alt="RSCode 下载窗口已选中 Windows 和 x64，列出两个 EXE 安装包和一个 ZIP 压缩包">
+</picture>
+
 ### 导入 GitHub 收藏
 
 1. 在「我的应用」点击「导入 GitHub 收藏」，输入 GitHub 用户名或个人主页链接。已连接 GitHub 账号时，默认选择「本人收藏」。
@@ -58,7 +75,7 @@ GitTrove 是一款适用于 Windows 和 macOS 的免费开源桌面应用。粘�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/stars-dark.png">
-  <img src="docs/screenshots/stars.png" width="100%" alt="GitHub 收藏预览中筛选 Go 和 Rust 仓库，按 Star 从高到低排序，勾选 7 个项目导入开发工具分类">
+  <img src="docs/screenshots/stars.png" width="100%" alt="GitHub 收藏预览只显示未收录的仓库，按 Star 数量从高到低排序，已勾选 4 个项目">
 </picture>
 
 导入会跳过已收录的仓库，只更新本地应用库，不会自动下载文件、修改 GitHub 上的 Star 或持续同步收藏。开启自动检查后，应用会在后台分批查询新增项目的版本。
@@ -69,7 +86,7 @@ GitTrove 是一款适用于 Windows 和 macOS 的免费开源桌面应用。粘�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/categories-dark.png">
-  <img src="docs/screenshots/categories.png" width="100%" alt="整理应用时选中两个未分类项目，展开移动到分类菜单并指向网络工具">
+  <img src="docs/screenshots/categories.png" width="100%" alt="批量整理 LocalSend 和 PowerToys，展开移动到分类菜单并指向效率工具">
 </picture>
 
 - **新建分类**　点击「我的分类」旁的加号。点击分类图标可换图标和颜色，右键分类可改名或调整顺序。
@@ -113,7 +130,7 @@ GitTrove 是一款适用于 Windows 和 macOS 的免费开源桌面应用。粘�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/downloads-dark.png">
-  <img src="docs/screenshots/downloads.png" width="100%" alt="下载任务显示实时速度、下载进度、文件来源和 SHA-256 校验结果">
+  <img src="docs/screenshots/downloads.png" width="100%" alt="下载任务显示实时速度、下载进度、暂停状态和已完成文件的校验结果">
 </picture>
 
 ### 桌面体验
@@ -178,9 +195,9 @@ GitHub 对仓库搜索和版本查询分别计额。达到限额时，应用会�
 
 ### 使用和分享软件源
 
-开发分支在「我的应用」后显示「应用商城」，自动加载[官方源](https://github.com/lifei6671/github-downloader-registry)。在「应用设置 → 下载与应用」关闭「开启应用商城」开关可隐藏商城并停止自动加载。点击书签收录或取消收录，点击项目标题、应用图标或详情图标查看详情。图标、仓库信息和版本附件随源同步。下载直接使用快照，手动刷新版本才查询应用仓库。
+「应用商城」自动加载[官方源](https://github.com/lifei6671/github-downloader-registry)。在「应用设置 → 下载与应用」关闭「开启应用商城」开关可隐藏商城并停止自动加载。点击书签收录或取消收录，点击项目标题、应用图标或详情图标查看详情。图标、仓库信息和版本附件随源同步。下载直接使用快照，手动刷新版本才查询应用仓库。
 
-当前开发版已移除「我的应用」中的「软件源」入口，保留已有订阅和本地数据。以下操作适用于提供该入口的旧版。
+新版已移除「我的应用」中的「软件源」入口，保留已有订阅和本地数据。以下操作适用于提供该入口的旧版。
 
 可添加公开 GitHub 源，或使用「导入清单」打开完整的 `catalog.json`。在「切换来源」中切换源或打开编辑器。导入后可以断网查看版本和附件样例。选择多个软件后先核验公开身份和目标分类，再确认收录。下载会重新核验所选官方资源。
 
