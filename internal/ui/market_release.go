@@ -430,19 +430,16 @@ func marketRecommendedFirst(a, b marketFile) int {
 	return singleItem
 }
 
-func (r *marketRelease) recommendedTarget() (catalog.Platform, catalog.Architecture) {
-	os, arch := catalog.AnyOS, catalog.AnyArch
-	if len(r.files) == emptyCount || !r.files[firstIndex].recommended {
-		return os, arch
+// Default filters require a single compatible target, even when several
+// packages for that target make an installer recommendation ambiguous.
+func (r *marketRelease) defaultTarget() (catalog.Platform, catalog.Architecture) {
+	os, arch := catalog.Platform(runtime.GOOS), catalog.Architecture(runtime.GOARCH)
+	for _, file := range r.files {
+		if !file.auxiliary && file.platform == os && (file.arch == arch || file.macUniversal()) {
+			return os, arch
+		}
 	}
-	file := r.files[firstIndex]
-	if string(file.platform) == runtime.GOOS {
-		os = file.platform
-	}
-	if string(file.arch) == runtime.GOARCH || file.macUniversal() {
-		arch = catalog.Architecture(runtime.GOARCH)
-	}
-	return os, arch
+	return catalog.AnyOS, catalog.AnyArch
 }
 
 type marketFilters struct {

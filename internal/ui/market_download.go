@@ -171,11 +171,9 @@ func (q *marketDownload) prepare(r *marketRelease, refresh bool) {
 		}
 		return
 	}
-	if !q.changed {
-		os, arch := r.recommendedTarget()
-		q.filter.os.Set(os)
-		q.filter.arch.Set(arch)
-	}
+	os, arch := r.defaultTarget()
+	q.filter.os.Set(os)
+	q.filter.arch.Set(arch)
 }
 
 func (q *marketDownload) chooseDir() {

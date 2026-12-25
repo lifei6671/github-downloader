@@ -715,7 +715,7 @@ func TestMarketDetailTabs(t *testing.T) {
 	tt.SetReduceMotion(true)
 	item := app.CatalogItem{Package: c.Packages[firstIndex], Display: c.Display[firstIndex]}
 	win := item.Display.Profiles[firstIndex].Assets[firstIndex].Name
-	// Exercise the unfiltered default even on a Windows x64 test host.
+	// Filenames still identify device targets without recommendation profiles.
 	item.Package.Profiles = nil
 	item.Market.Assets = []catalog.Asset{
 		{ID: otherMarketAsset, Name: testLinuxArm64, Size: singleItem},
@@ -725,6 +725,24 @@ func TestMarketDetailTabs(t *testing.T) {
 	v.page.Set(pageMarket)
 	tt.Frame()
 	click(t, tt, item.Package.Name)
+	showAll := func() {
+		t.Helper()
+		if !tt.Checked(v.tr(keyReleasePlatform)()) {
+			click(t, tt, v.tr(keyReleasePlatform)())
+		}
+		if !tt.Checked(v.tr(keyReleaseArch)()) {
+			click(t, tt, v.tr(keyReleaseArch)())
+		}
+	}
+	os, arch := catalog.Platform(runtime.GOOS), catalog.Architecture(runtime.GOARCH)
+	if (os == catalog.Windows && arch == catalog.X64) || (os == catalog.Linux && arch == catalog.ARM64) {
+		if !tt.Checked(v.tr(marketSystemKey(os))()) || !tt.Checked(v.tr(marketArchKey(arch))()) {
+			t.Fatal(tt.Texts())
+		}
+	} else if !tt.Checked(v.tr(keyReleasePlatform)()) || !tt.Checked(v.tr(keyReleaseArch)()) {
+		t.Fatal(tt.Texts())
+	}
+	showAll()
 	if !tt.Checked(v.tr(keyReleasePlatform)()) || !tt.HasExactText(win) || !tt.HasExactText(testLinuxArm64) || !tt.HasExactText(testRustDeskUpdate) {
 		t.Fatal(tt.Texts())
 	}
@@ -798,6 +816,7 @@ func TestMarketDetailTabs(t *testing.T) {
 	tt.Resize(testDIP820, testDIP600)
 	tt.Frame()
 	click(t, tt, item.Package.Name)
+	showAll()
 	menuPreview(t, tt, catalogDetail+hyphen+catalogSmall)
 	arm, ok := tt.Find(v.tr(keyReleaseArmv7)())
 	if !ok {
@@ -846,7 +865,7 @@ func TestMarketMacInstallers(t *testing.T) {
 				want = boltNativeX64
 			}
 		}
-		os, arch := r.recommendedTarget()
+		os, arch := r.defaultTarget()
 		if r.files[firstIndex].Name != want || os != catalog.Mac || arch != catalog.Architecture(runtime.GOARCH) {
 			t.Fatal(want, os, arch, r.files)
 		}
@@ -861,6 +880,14 @@ func TestMarketRecommendationChecksActualTarget(t *testing.T) {
 	}
 	if otherArch == localArch {
 		otherArch = catalog.X64
+	}
+	mixed := marketRelease{files: []marketFile{
+		{platform: localOS, arch: otherArch},
+		{platform: otherOS, arch: localArch},
+		{platform: localOS, arch: localArch, auxiliary: true},
+	}}
+	if os, arch := mixed.defaultTarget(); os != catalog.AnyOS || arch != catalog.AnyArch {
+		t.Fatal(os, arch)
 	}
 	profile := catalog.Profile{ID: testGenericTarget, OS: catalog.AnyOS, Arch: catalog.AnyArch}
 	item := &app.CatalogItem{Package: catalog.Package{Profiles: []catalog.Profile{profile}}}
@@ -1002,9 +1029,39 @@ func TestMarketNativeAttachmentFilters(t *testing.T) {
 	}
 	click(t, tt, v.tr(keyMarketBack)())
 
-	// With both filters hidden, a recommendation must not hide companion files.
+	// Several local packages can match even when none is recommended.
 	native := local
-	native.arch = arch
+	native.arch, native.recommended = arch, false
+	archive := native
+	archive.ID, archive.Name = sampleID3, testAppZip
+	multiple := &marketRelease{tag: r.tag, plan: r.plan, files: []marketFile{other, native, archive, apkARM, apkX64}}
+	v.market.rememberRelease(&item, multiple)
+	tt.Frame()
+	click(t, tt, item.Package.Name)
+	checkLocalFiles := func() {
+		t.Helper()
+		if !tt.HasExactText(native.Name) || !tt.HasExactText(archive.Name) || tt.HasExactText(other.Name) ||
+			tt.HasExactText(apkARM.Name) || tt.HasExactText(apkX64.Name) || tt.HasExactText(v.tr(keyReleaseRecommended)()) {
+			t.Fatal(tt.Texts())
+		}
+	}
+	checkLocalFiles()
+	if !tt.Checked(v.tr(marketSystemKey(os))()) || !tt.Checked(v.tr(marketArchKey(arch))()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyMarketBack)())
+	quick := v.market.startQuick(&item, multiple, nil)
+	showQuickFixture(quick, multiple)
+	tt.Frame()
+	checkLocalFiles()
+	if quick.filter.os.Peek() != os || quick.filter.arch.Peek() != arch || quick.selected.Len() != emptyCount {
+		t.Fatal(quick.filter.os.Peek(), quick.filter.arch.Peek(), quick.selected.Keys())
+	}
+	v.market.quick.Set(nil)
+	tt.Frame()
+
+	// With both filters hidden, a recommendation must not hide companion files.
+	native.recommended = true
 	checks := marketFile{Asset: github.Asset{ID: sampleID4, Name: testSha256SumsTxt}, auxiliary: true}
 	only := &marketRelease{tag: r.tag, plan: r.plan, files: []marketFile{native, checks}}
 	v.market.rememberRelease(&item, only)
