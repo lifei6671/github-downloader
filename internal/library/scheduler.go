@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	auth "github.com/lifei6671/github-downloader/internal/auth/github"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
@@ -61,6 +62,66 @@ type CheckRequest struct {
 	AfterAdd *github.ReleaseCheck
 }
 
+// The batch gate owns retry state. Scheduled checks remain due in SQLite.
+// Only manual checks need a reminder to bypass the normal freshness interval.
+type authRetry struct {
+	generation uint64
+	previews   bool
+	at         time.Time
+	failures   int
+	manual     map[int64]CheckRequest
+}
+
+func (l *Library) AuthPaused() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.authPaused
+}
+
+func (l *Library) setAuthPaused(paused bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.authPaused != paused {
+		l.authPaused = paused
+		l.Notify()
+	}
+}
+
+func (l *Library) clearAuthRetry() {
+	l.retry = authRetry{}
+	l.setAuthPaused(false)
+}
+
+// ErrNotSent is specific to credential exchanges, including the refresh
+// after a 401. Ordinary repository connection failures must stay per app.
+func retryableAuthFailure(err error) bool {
+	return errors.Is(err, network.ErrNotSent) || errors.Is(err, auth.ErrActive)
+}
+
+func accountUnavailable(err error) bool {
+	return errors.Is(err, auth.ErrReconnect) || errors.Is(err, auth.ErrStorage) || errors.Is(err, auth.ErrChanged)
+}
+
+func (l *Library) pauseChecks(generation uint64, policy Schedule, request CheckRequest, remaining []Card) {
+	r := &l.retry
+	r.generation, r.previews = generation, policy.IncludePrereleases
+	if now := time.Now(); !now.Before(r.at) {
+		r.at = now.Add(time.Minute << min(r.failures, maxBackoffShift))
+		r.failures++
+	}
+	if request.Manual {
+		if r.manual == nil {
+			r.manual = make(map[int64]CheckRequest)
+		}
+		// Never retain visibility proofs from an earlier batch.
+		request.AfterAdd = nil
+		for _, card := range remaining {
+			r.manual[card.ID] = request
+		}
+	}
+	l.setAuthPaused(true)
+}
+
 // Check runs in a desktop-owned worker. A manual batch has a finite snapshot;
 // stopping it leaves completed work and unrelated foreground queries intact.
 func (l *Library) Check(ctx context.Context, policy Schedule, manual bool, id int64, progress func(Progress)) error {
@@ -86,7 +147,7 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 		l.gate.Lock()
 		defer l.gate.Unlock()
 	} else {
-		if (!policy.Auto && after == nil) || !l.gate.TryLock() {
+		if !l.gate.TryLock() {
 			return nil
 		}
 		l.mu.Lock()
@@ -108,8 +169,19 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 	} else {
 		ctx = github.WithReleaseCheck(ctx)
 	}
-	if !manual && !policy.Auto {
-		return after(ctx)
+	generation := l.client.AccountGeneration()
+	if l.retry.generation != generation || l.retry.previews != policy.IncludePrereleases {
+		l.clearAuthRetry()
+	}
+	if !manual && !policy.Auto && len(l.retry.manual) == emptyCount {
+		l.clearAuthRetry()
+		if after != nil {
+			return after(ctx)
+		}
+		return nil
+	}
+	if !manual && time.Now().Before(l.retry.at) {
+		return nil
 	}
 	cards, err := l.Cards(ctx, policy)
 	if err != nil {
@@ -119,7 +191,15 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 	if err != nil {
 		return err
 	}
-	cards = slices.DeleteFunc(cards, func(c Card) bool { return id != unsetID && c.ID != id || id == unsetID && !c.Tracking })
+	cards = slices.DeleteFunc(cards, func(c Card) bool {
+		if id != unsetID {
+			return c.ID != id
+		}
+		if retry, ok := l.retry.manual[c.ID]; !manual && ok {
+			return !c.Tracking && retry.ID == unsetID
+		}
+		return !c.Tracking || !manual && !policy.Auto
+	})
 	kind := policy.releaseKind()
 	slices.SortStableFunc(cards, func(a, b Card) int {
 		if !manual && a.Checked.IsZero() && b.Checked.IsZero() {
@@ -130,14 +210,22 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 	})
 	remaining := initialReleaseBatch
 	p := Progress{Total: len(cards)}
-	for _, card := range cards {
+	for index, card := range cards {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if generation != l.client.AccountGeneration() {
+			l.clearAuthRetry()
+			return nil
+		}
+		current := request
+		if retry, ok := l.retry.manual[card.ID]; !manual && ok {
+			current = retry
 		}
 		state := states[card.ID]
 		// A store observation already supplied the release. Do not spend a
 		// first-check request on the maintenance wake following a download.
-		if !manual && card.Checked.IsZero() {
+		if !current.Manual && card.Checked.IsZero() {
 			observed := state[store.MarketImport].LastSuccessAt
 			if h := card.Last(); h.CatalogOrigin != emptyString && h.CompletedAt.After(observed) {
 				observed = h.CompletedAt
@@ -148,7 +236,7 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 			}
 		}
 		fallback := state[initialReleaseKey].NextDueAt
-		if !manual && !fallback.IsZero() && card.Checked.IsZero() && card.Latest.Tag == emptyString && card.Problem != keyIdentityChanged {
+		if !current.Manual && !fallback.IsZero() && card.Checked.IsZero() && card.Latest.Tag == emptyString && card.Problem != keyIdentityChanged {
 			release := state[kind]
 			now := time.Now()
 			// The persisted attempt survives restarts. An anonymous failure
@@ -165,10 +253,19 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 		if progress != nil {
 			progress(p)
 		}
-		issue, err := l.checkOne(ctx, card, state, request, policy)
+		issue, err := l.checkOne(ctx, card, state, current, policy, generation)
 		if err != nil {
+			switch {
+			case retryableAuthFailure(err):
+				l.pauseChecks(generation, policy, request, cards[index:])
+				return nil
+			case accountUnavailable(err):
+				l.clearAuthRetry()
+				return nil
+			}
 			return err
 		}
+		delete(l.retry.manual, card.ID)
 		if issue.Reason != emptyString && (p.Issue == nil || p.Issue.Reason == keyCheckLimited && issue.Reason != keyCheckLimited) {
 			p.Issue = &issue
 		}
@@ -180,6 +277,9 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 			p.Failed++
 		}
 		p.Done++
+	}
+	if !manual || id == unsetID || len(l.retry.manual) == emptyCount {
+		l.clearAuthRetry()
 	}
 	if progress != nil {
 		p.Current = emptyCount
@@ -229,7 +329,7 @@ func due(now time.Time, state store.RefreshState, last time.Time, period time.Du
 	return last.IsZero() || !now.Before(last.Add(period))
 }
 
-func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.RefreshState, request CheckRequest, policy Schedule) (CheckIssue, error) {
+func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.RefreshState, request CheckRequest, policy Schedule, generation uint64) (CheckIssue, error) {
 	manual := request.Manual
 	// Removing an application interrupts automatic work, but a manual batch
 	// keeps its original snapshot even when repository metadata is still fresh.
@@ -275,7 +375,18 @@ func (l *Library) checkOne(ctx context.Context, c Card, states map[string]store.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if generation != l.client.AccountGeneration() {
+			return auth.ErrChanged
+		}
+		if retryableAuthFailure(err) || accountUnavailable(err) {
+			return err
+		}
 		at := time.Now()
+		if err == nil && !l.retry.at.IsZero() {
+			l.retry.at = time.Time{}
+			l.retry.failures = emptyCount
+			l.setAuthPaused(false)
+		}
 		if err != nil {
 			// An authenticated latest lookup can also discover a recycled
 			// path. Block both tracking modes until the parent is rechecked.

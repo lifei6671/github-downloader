@@ -32,6 +32,11 @@ func (v *desktopShell) toastViewport() {
 			if !mainWindow {
 				return dip12
 			}
+			// Keep the active dialog's title and controls accessible.
+			if v.account.dialog.Get() != nil || v.inspecting.Get().id != unsetID ||
+				v.market != nil && (v.market.item.Get() != nil || v.market.quick.Get() != nil) {
+				return dip6
+			}
 			top := titleExtent(v.viewport.Get(), bar.Get().Height)
 			if v.page.Get() == pageLibrary && (v.categories.adding.Get() || v.account.choosing(pageLibrary)) {
 				return top + v.layout.Get().top + libraryFormHeight + dip8
@@ -80,7 +85,7 @@ func (v *desktopShell) toastError(id, text string) {
 	if v.trayWindow != nil {
 		target = v.trayWindow
 	}
-	target.AddToast(ui.Toast{ID: id, Title: text, Type: fieldError, Timeout: toastSeconds6 * time.Second})
+	target.AddToast(ui.Toast{ID: id, Title: text, Type: fieldError, Timeout: errorToastTimeout})
 }
 
 func quotaLimited(err error) bool {
@@ -198,5 +203,6 @@ func checkMessage(lang string, p library.Progress) string {
 }
 
 const (
-	toastSeconds6 = 6
+	toastSeconds6     = 6
+	errorToastTimeout = 8 * time.Second
 )

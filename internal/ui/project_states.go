@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -23,59 +22,37 @@ const (
 	keyProjectEmptyHint      = "project_empty_hint"
 	keyProjectEditQuery      = "project_edit_query"
 	keyProjectFailed         = "project_failed"
-	keyProjectUnreachable    = "project_unreachable"
 	keyProjectConnectionHint = "project_connection_hint"
-	keyProjectDetails        = "project_error_details"
+	keyProjectUnavailable    = "project_unavailable"
 	keyProjectSearchRetry    = "project_search_retry"
 	keyProjectDiagnostics    = "project_diagnostics"
-	projectErrorFormat       = "%s  %s"
-	projectAPIEndpoint       = apiHost + ":443"
 	projectExampleOBS        = "obsproject/obs-studio"
 	projectExampleNeovim     = "neovim/neovim"
 	projectExampleScrcpy     = "Genymobile/scrcpy"
 	projectExamplePowerToys  = "microsoft/PowerToys"
 )
 
-type searchErrorCode string
-
-const (
-	searchTimeout     searchErrorCode = "ERR_CONNECTION_TIMED_OUT"
-	searchDNS         searchErrorCode = "ERR_NAME_NOT_RESOLVED"
-	searchConnect     searchErrorCode = "ERR_CONNECTION_FAILED"
-	searchInterrupted searchErrorCode = "ERR_CONNECTION_CLOSED"
-)
-
 type projectNotice struct {
-	title, message string
-	code           searchErrorCode
+	failed, diagnostics bool
 }
 
-// Show only recognized causes and the public endpoint. Transport errors can
-// contain the query URL, account details or a user's proxy address.
 func (p *projectSearch) searchFailure(err error) projectNotice {
-	n := projectNotice{title: keyProjectFailed, message: p.failure(err, true)}
+	v := p.v
+	message := p.failure(err, true)
 	var status *network.StatusError
-	var dns *net.DNSError
 	var cert *tls.CertificateVerificationError
 	var transport net.Error
+	n := projectNotice{failed: true}
 	switch {
 	case quotaLimited(err), errors.As(err, &status):
-		return n
 	case network.IsProxyFailure(err), errors.As(err, &cert), errors.Is(err, network.ErrSyntheticDNS):
-		n.title = keyProjectUnreachable
-		return n
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &transport) && transport.Timeout():
-		n.code = searchTimeout
-	case errors.As(err, &dns):
-		n.code = searchDNS
-	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
-		n.code = searchInterrupted
-	case errors.As(err, &transport), errors.Is(err, network.ErrOAuthTransport):
-		n.code = searchConnect
-	default:
-		return n
+		n.diagnostics = true
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &transport), errors.Is(err, network.ErrOAuthTransport),
+		errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		n.diagnostics = true
+		message = v.tr(keyProjectConnectionHint)()
 	}
-	n.title = keyProjectUnreachable
+	v.toastError(keyProjectFailed, message)
 	return n
 }
 
@@ -147,26 +124,12 @@ func (p *projectSearch) noMatchesPanel() {
 func (p *projectSearch) failurePanel() {
 	v := p.v
 	ui.Column().Style(pageFill, s.Justify(s.Center), s.Align(s.Center), s.Padding(dip0, dip16)).Children(func() {
-		projectStateIcon(iconErrorWarning, s.Palette.Danger, pair(symbolLightHex, symbolDarkHex))
-		projectStateText(func() string { return v.tr(p.notice.Get().title)() }, func() string {
-			n := p.notice.Get()
-			if n.code == searchTimeout || n.code == searchConnect {
-				return v.tr(keyProjectConnectionHint)()
-			}
-			return n.message
-		})
-		ui.Show(func() bool { return p.notice.Get().code != emptyString }, func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(dip6), s.Background(insetColor), hairline, s.Radius(dip6),
-				s.Padding(dip7, dip12), s.Margin(dip14, dip0, dip0)).Children(func() {
-				ui.Text(v.tr(keyProjectDetails)).Style(captionStyle)
-				ui.Text(func() string { return fmt.Sprintf(projectErrorFormat, p.notice.Get().code, projectAPIEndpoint) }).
-					Style(captionStyle, s.Font(monospaceFont))
-			})
-		})
+		projectStateIcon(iconSearch, accentText, projectBadgeFill)
+		ui.Text(v.tr(keyProjectUnavailable)).Style(s.FontSize(fontSize16Project), s.Margin(dip16, dip0, dip0))
 		projectStateActions(func(button s.Attr) {
 			v.ioAction(keyRefresh, v.tr(keyProjectSearchRetry), func() { p.fetch(firstMenuPage) }).
 				Style(primaryStyle, releaseAction, button).Disabled(func() bool { return p.loading.Get() != emptyCount })
-			ui.Show(func() bool { return p.notice.Get().title == keyProjectUnreachable }, func() {
+			ui.Show(func() bool { return p.notice.Get().diagnostics }, func() {
 				ui.Button(v.tr(keyProjectDiagnostics)).Style(controlStyle, button).OnClick(func() { v.page.Set(pageDiagnostics) })
 			})
 		})

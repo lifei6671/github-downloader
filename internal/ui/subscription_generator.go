@@ -20,6 +20,7 @@ func (v *desktopShell) prepareRules(ctx context.Context, e *subEditor, source fu
 	}
 	original, cfg := source(), e.config
 	e.busy.Set(true)
+	v.window.CloseToast(keySubError)
 	e.message.Set(keySubInferReview)
 	v.work(func() {
 		full, err := v.app.RuleRelease(ctx, cfg, original)
@@ -28,16 +29,15 @@ func (v *desktopShell) prepareRules(ctx context.Context, e *subEditor, source fu
 				return
 			}
 			e.busy.Set(false)
+			e.message.Set(emptyString)
 			if err != nil {
-				e.message.Set(keySubInferUnverified)
-				v.report(err)
+				v.subscriptionError(keySubInferUnverified)
 				return
 			}
 			if now := source(); now.Tag != original.Tag || now.ID != original.ID || len(full.Assets) == emptyCount {
-				e.message.Set(keySubInferSelection)
+				v.subscriptionError(keySubInferSelection)
 				return
 			}
-			e.message.Set(emptyString)
 			e.verified.Set(&full)
 			e.generate.Set(true)
 		})

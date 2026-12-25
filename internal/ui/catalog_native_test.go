@@ -97,7 +97,7 @@ func TestNativeCatalogWindow(t *testing.T) {
 					case catLoading:
 						d.busy.Set(true)
 					case catUpgrade, catIdentity, catRetained, catLimited:
-						d.problem.Set(screen)
+						d.feedback(screen)
 					}
 				})
 			})

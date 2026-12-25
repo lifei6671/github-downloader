@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -111,6 +112,15 @@ func TestMarketRefreshFailureFeedback(t *testing.T) {
 	v.page.Set(pageMarket)
 	tt.Frame()
 	tt.Advance(time.Second)
+	view := &app.CatalogView{}
+	view.Binding.Reason = catRetained
+	v.market.view.Set(view)
+	tt.Frame()
+	count := fmt.Sprintf(v.tr(keyMarketCount)(), len(view.Items))
+	beforeCount, ok := tt.Find(count)
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
 	v.app = &app.App{} // Recommendations off: the request fails before network I/O.
 	v.ctx = t.Context()
 	var job func()
@@ -130,13 +140,16 @@ func TestMarketRefreshFailureFeedback(t *testing.T) {
 	job()
 	tt.Frame()
 	tt.Advance(testMilliseconds200 * time.Millisecond)
-	result, ok := tt.Find(v.tr(keyMarketRefreshFailed)())
-	if !ok || v.market.busy.Peek() || tt.HasText(v.tr(keyMarketRefreshed)()) || result.X < before.X || result.X+result.W > before.X+before.W {
+	if after, found := tt.Find(count); !found || after != beforeCount || v.market.view.Peek() != view {
+		t.Fatal(beforeCount, after, tt.Texts())
+	}
+	result, ok := tt.Find(v.tr(catRetained)())
+	if !ok || v.market.busy.Peek() || tt.HasText(v.tr(keyMarketRefreshed)()) || !tt.HasText(label) || !tt.HasText(v.tr(keyDismiss)()) {
 		t.Fatal(before, result, tt.Texts())
 	}
 	menuPreview(t, tt, keyMarketRefreshFailed)
-	tt.Advance(resultDuration + time.Second)
-	if after, ok := tt.Find(label); !ok || after != before || tt.HasText(v.tr(keyMarketRefreshFailed)()) {
+	tt.Advance(errorToastTimeout + time.Second)
+	if after, ok := tt.Find(label); !ok || after != before || tt.HasText(v.tr(catRetained)()) {
 		t.Fatal(before, after, tt.Texts())
 	}
 }

@@ -20,7 +20,7 @@ func (d *catalogUI) addMarket(i *app.CatalogItem) {
 	}
 	choice := d.choice(i)
 	d.pending.Set(id, true)
-	d.problem.Set(emptyString)
+	v.window.CloseToast(keyMarketRefreshFailed)
 	// Capture before a successful write removes the row from "not collected".
 	var m marketFlight
 	if el := d.anchors[-id]; el.Valid() && !el.Shown().Empty() && !v.window.Preferences().ReduceMotion {
@@ -39,7 +39,7 @@ func (d *catalogUI) addMarket(i *app.CatalogItem) {
 		v.post(func() {
 			d.pending.Set(id, false)
 			if err != nil {
-				d.problem.Set(catalogProblem(err))
+				d.feedback(catalogProblem(err))
 				return
 			}
 			if v.page.Peek() != pageMarket {

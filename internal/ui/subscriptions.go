@@ -117,20 +117,24 @@ func (e *subEditor) rules() []assetmatch.Rule {
 	return result
 }
 
-func (e *subEditor) addSelection(release github.Release, rules []assetmatch.Rule) bool {
+func (e *subEditor) addSelection(v *desktopShell, release github.Release, rules []assetmatch.Rule) bool {
 	bound, err := assetmatch.Capture(release, rules)
 	if err != nil {
-		e.message.Set(keyInvalidSelection)
+		v.subscriptionError(keyInvalidSelection)
 		return false
 	}
-	return e.add(bound...)
+	return e.add(v, bound...)
 }
 
 const keyInvalidSelection = "sub_invalid"
 
-func (e *subEditor) add(rules ...assetmatch.Rule) bool {
+func (v *desktopShell) subscriptionError(key string) {
+	v.toastError(keySubError, v.tr(key)())
+}
+
+func (e *subEditor) add(v *desktopShell, rules ...assetmatch.Rule) bool {
 	if len(e.fields.Peek())+len(rules) > assetmatch.MaxRules {
-		e.message.Set(keyInvalidSelection)
+		v.subscriptionError(keyInvalidSelection)
 		return false
 	}
 	e.message.Set(emptyString)
@@ -267,14 +271,14 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 		cfg.Channel, cfg.Mode, cfg.Start, cfg.Layout, cfg.Directory = e.channel.Peek(), e.mode.Peek(), e.start.Peek(), e.layout.Peek(), strings.TrimSpace(e.dir.Peek())
 		count, err1 := strconv.Atoi(e.count.Peek())
 		if err1 != nil || count < minFiles {
-			e.message.Set(keyInvalidSelection)
+			v.subscriptionError(keyInvalidSelection)
 			return
 		}
 		cfg.MaxFiles = count
 		if e.mib.Peek() != strconv.FormatInt(cfg.MaxBytes>>mibShift, decimalBase) {
 			mib, err := strconv.ParseInt(e.mib.Peek(), decimalBase, subscriptionMiBBits)
 			if err != nil || mib < minMiB {
-				e.message.Set(keyInvalidSelection)
+				v.subscriptionError(keyInvalidSelection)
 				return
 			}
 			cfg.MaxBytes = mib << mibShift
@@ -283,7 +287,7 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 		snapshot := release()
 		origin := source()
 		if !disableOnly && origin.RepositoryID != unsetID && origin.RepositoryID != cfg.RepositoryID {
-			e.message.Set(keyIdentityChanged)
+			v.subscriptionError(keyIdentityChanged)
 			return
 		}
 		capture := verified() || snapshot.Provider == sourceOfficialAPI
@@ -320,16 +324,17 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 				e.busy.Set(false)
 				if err != nil {
 					if quotaLimited(err) {
-						e.message.Set(keyCheckLimited)
+						v.subscriptionError(keyCheckLimited)
 						return
 					}
 					if errors.Is(err, github.ErrSubscriptionIdentity) {
-						e.message.Set(keyIdentityChanged)
+						v.subscriptionError(keyIdentityChanged)
 						return
 					}
-					e.message.Set(keyInvalidSelection)
+					v.subscriptionError(keyInvalidSelection)
 					return
 				}
+				v.window.CloseToast(keySubError)
 				e.config = updated
 				savedRules := updated.Rules()
 				for i, f := range e.fields.Peek() {

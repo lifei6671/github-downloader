@@ -160,6 +160,7 @@ func (p *projectSearch) filterLabel() string {
 func (p *projectSearch) filterControls() {
 	f, v := &p.filter, p.v
 	change := func() {
+		v.window.CloseToast(keyFilterIncomplete)
 		f.reset()
 		p.previous = nil
 		if p.list != nil {
@@ -193,14 +194,8 @@ func (p *projectSearch) filterControls() {
 			}, func() {
 				ui.Show(func() bool { return f.unknown.Get() || f.interrupted.Get() != nil }, func() {
 					ui.Text(func() string {
-						if err := f.interrupted.Get(); err != nil && !f.unknown.Get() {
-							if err == context.Canceled || err == github.ErrReleaseFilterIncomplete {
-								return v.tr(keyFilterIncomplete)()
-							}
-							if msg := v.quotaText(projectQuotaState{}, false, err); msg != emptyString {
-								return msg
-							}
-							return errorText(v.language.Get(), err, false)
+						if !f.unknown.Get() {
+							return v.tr(keyFilterIncomplete)()
 						}
 						return v.tr(keyFilterUnknown)()
 					}).Style(captionStyle, flexible, s.SingleLine(true), s.TextAlign(s.End)).TooltipTruncated()
@@ -330,6 +325,11 @@ func (p *projectSearch) filterStep(ctx context.Context, account auth.Snapshot, t
 				return
 			}
 			f.interrupted.Set(err)
+			if err != nil && err != context.Canceled && err != github.ErrReleaseFilterIncomplete {
+				v.toastError(keyFilterIncomplete, p.failure(err, false))
+			} else if err == nil {
+				v.window.CloseToast(keyFilterIncomplete)
+			}
 			expires := time.Now().Add(app.ProjectFilterLifetime)
 			for _, item := range todo {
 				f.attempted[item.ID] = true

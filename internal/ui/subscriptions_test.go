@@ -729,7 +729,7 @@ func TestSubscriptionPartialConfirmation(t *testing.T) {
 	tt := ui.NewTester(func() {
 		light, _ := themes()
 		ui.Current().SetTheme(light)
-		v = &desktopShell{app: a, language: ui.NewSignal(languageChinese), background: run, post: run}
+		v = &desktopShell{window: ui.Current(), app: a, language: ui.NewSignal(languageChinese), background: run, post: run}
 		editor = newSubEditor(cfg, ui.NewSignal(false))
 		editor.status.Set(status())
 		ui.Column().Children(func() { v.subscriptionReview(ctx, editor) })
@@ -938,9 +938,11 @@ func TestSubscriptionSaveRechecksCachedRepository(t *testing.T) {
 	click(t, tt, v.tr(keySubSave)())
 	tt.Frame()
 	cfg, err := v.app.Subscription(ctx, id, r.RepositoryID)
-	if err != nil || calls != singleItem || len(cfg.Rules()) != emptyCount || !tt.HasText(v.tr(keyIdentityChanged)()) {
+	if err != nil || calls != singleItem || len(cfg.Rules()) != emptyCount || !tt.HasText(v.tr(keyIdentityChanged)()) || !tt.HasText(v.tr(keySubDirty)()) {
 		t.Fatal(err, calls, cfg.Rules(), tt.Texts())
 	}
+	tt.Advance(testMilliseconds300 * time.Millisecond)
+	menuPreview(t, tt, keyIdentityChanged)
 	v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		return officialRuleFixture(r, req), nil
@@ -948,7 +950,7 @@ func TestSubscriptionSaveRechecksCachedRepository(t *testing.T) {
 	click(t, tt, v.tr(keySubSave)())
 	tt.Frame()
 	cfg, err = v.app.Subscription(ctx, id, r.RepositoryID)
-	if err != nil || calls != wantCount2 || len(cfg.Rules()) != singleItem {
+	if err != nil || calls != wantCount2 || len(cfg.Rules()) != singleItem || tt.HasText(v.tr(keyIdentityChanged)()) {
 		t.Fatal(err, calls, cfg.Rules())
 	}
 	applyToggle := func() app.Subscription {

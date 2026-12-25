@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -46,6 +47,81 @@ func TestPageActionStaysInPlace(t *testing.T) {
 					t.Fatal(lang, width, item.page, r, sampleWant, anchor)
 				}
 			}
+		}
+	}
+}
+
+func TestLibraryAuthToast(t *testing.T) {
+	const (
+		lightPreview = "library-auth-light.png"
+		darkPreview  = "library-auth-dark.png"
+	)
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		dark := lang == languageEnglish
+		tt, v := categoryFixture(t, dark)
+		v.language.Set(lang)
+		tt.Resize(testDIP820, testDIP600)
+		tt.Frame()
+		tt.Frame()
+		find := func(label string) ui.Rect {
+			t.Helper()
+			box, ok := tt.Find(label)
+			if !ok {
+				t.Fatal(lang, label, tt.Texts())
+			}
+			return box
+		}
+		summary := fmt.Sprintf(v.tr(keyLibrarySummary)(), cardCount6, sampleCount3, emptyCount)
+		original := find(summary)
+		search := find(v.tr(keySearchApps)())
+		card := find(testMotrix)
+		notice := v.tr(keyLibraryAuthRetry)()
+		v.authPaused.Set(true)
+		tt.Frame()
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		row := find(notice)
+		texts := tt.Texts()
+		first := slices.Index(texts, notice)
+		if find(summary) != original || find(v.tr(keySearchApps)()) != search || find(testMotrix) != card ||
+			row.X+row.W > testDIP820 || first < firstIndex || slices.Contains(texts[first+indexStep:], notice) ||
+			tt.HasText(v.tr(keyLibraryPending)()) || !tt.HasText(v.tr(keyDismiss)()) {
+			t.Fatal(lang, row, original, tt.Texts())
+		}
+		if dir := os.Getenv(testStitchPreview); dir != emptyString {
+			file := lightPreview
+			if dark {
+				file = darkPreview
+			}
+			savePreview(t, filepath.Join(dir, file), tt.Image())
+		}
+		click(t, tt, v.tr(keyDismiss)())
+		tt.MoveTo(card.Center())
+		v.cards.Set(slices.Clone(v.cards.Peek()))
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		if tt.HasText(notice) {
+			t.Fatal(msgToastLeftBehind, tt.Texts())
+		}
+		v.authPaused.Set(false)
+		tt.Frame()
+		v.authPaused.Set(true)
+		tt.Frame()
+		tt.Advance(testSeconds7 * time.Second)
+		find(notice)
+		tt.Advance(testSeconds2 * time.Second)
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		if tt.HasText(notice) {
+			t.Fatal(msgToastLeftBehind, tt.Texts())
+		}
+		v.authPaused.Set(false)
+		tt.Frame()
+		v.authPaused.Set(true)
+		tt.Frame()
+		find(notice)
+		v.authPaused.Set(false)
+		tt.Frame()
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		if tt.HasText(notice) || find(summary) != original {
+			t.Fatal(lang, tt.Texts())
 		}
 	}
 }

@@ -26,7 +26,6 @@ type accountUI struct {
 	state          *ui.Signal[auth.Snapshot]
 	avatar         *ui.Signal[*ui.Bitmap]
 	quota          *ui.Signal[network.Quota]
-	message        *ui.Signal[string]
 	busy           *ui.Signal[bool]
 	source, dialog *ui.Signal[*starDialog]
 	draft          string
@@ -36,7 +35,7 @@ func (v *desktopShell) initAccount() {
 	v.account = accountUI{
 		avatar: ui.NewSignal[*ui.Bitmap](nil),
 		state:  ui.NewSignal(auth.Snapshot{Status: auth.Unconfigured}), quota: ui.NewSignal(network.Quota{}),
-		message: ui.NewSignal(emptyString), busy: ui.NewSignal(false),
+		busy:   ui.NewSignal(false),
 		source: ui.NewSignal[*starDialog](nil), dialog: ui.NewSignal[*starDialog](nil),
 	}
 	a := &v.account
@@ -58,6 +57,32 @@ func (v *desktopShell) initAccount() {
 		}
 	})
 	ui.DialogFor(a.dialog, func(d *starDialog, panel ui.Element) { d.render(panel) })
+}
+
+// Watch the cause, not the card snapshots. Closing a toast must silence the
+// current outage even as the library refreshes or the user switches pages.
+func (v *desktopShell) watchLibraryAuth() {
+	ui.Watch(func() string {
+		status := v.account.state.Get().Status
+		if status == auth.ReauthRequired || status == auth.StorageError {
+			return keyAccountPrefix + string(status)
+		}
+		if len(v.cards.Get()) != emptyCount && v.authPaused.Get() {
+			return keyLibraryAuthRetry
+		}
+		return emptyString
+	}, func(key, _ string) {
+		if key == emptyString {
+			v.window.CloseToast(libraryAuthEvent)
+			return
+		}
+		toast := ui.Toast{ID: libraryAuthEvent, Type: fieldError, Title: v.tr(key)(), Timeout: errorToastTimeout}
+		if key != keyLibraryAuthRetry && (v.page.Peek() != pageSettings || v.settingsTab.Peek() != accountTab) {
+			toast.Action = v.tr(keyQuotaSettings)()
+			toast.OnAction = func() { v.openSettings(accountTab) }
+		}
+		v.window.AddToast(toast)
+	})
 }
 
 func (v *desktopShell) syncAccount() {
@@ -120,12 +145,20 @@ func accountMessage(err error) string {
 	}
 }
 
+func (v *desktopShell) accountFeedback(err error) {
+	if key := accountMessage(err); key != emptyString {
+		v.toastError(keyAccountFailed, v.tr(key)())
+	} else if err == nil {
+		v.window.CloseToast(keyAccountFailed)
+	}
+}
+
 func (v *desktopShell) accountAction(action func(*auth.Service) error) {
 	a := &v.account
 	if v.app == nil || v.app.Account == nil || a.busy.Peek() {
 		return
 	}
-	a.message.Set(emptyString)
+	v.window.CloseToast(keyAccountFailed)
 	a.busy.Set(true)
 	v.work(func() {
 		err := action(v.app.Account)
@@ -135,7 +168,7 @@ func (v *desktopShell) accountAction(action func(*auth.Service) error) {
 		v.post(func() {
 			a.busy.Set(false)
 			v.syncAccount()
-			a.message.Set(accountMessage(err))
+			v.accountFeedback(err)
 		})
 	})
 }
@@ -180,6 +213,12 @@ func (v *desktopShell) accountSettings() {
 		pending := state.PendingLogin != emptyString && state.Status != auth.Exchanging
 		waiting := state.Status == auth.Authorizing || state.Status == auth.Exchanging
 		status := keyAccountPrefix + string(state.Status)
+		switch state.Status {
+		case auth.ReauthRequired:
+			status = keyAccountNeedsReconnect
+		case auth.StorageError:
+			status = keyAccountStorageUnavailable
+		}
 		ui.Column().Style(panelStyle, s.Padding(dip18), s.Gap(dip16)).Children(func() {
 			line(func() {
 				if state.Login != emptyString {
@@ -227,14 +266,9 @@ func (v *desktopShell) accountSettings() {
 			if pending {
 				ui.Text(func() string { return fmt.Sprintf(v.tr(keyAccountCandidate)(), state.PendingLogin) }).Style(bodyStyle, s.Width(s.Fill))
 			}
-			ui.Show(func() bool { return a.message.Get() != emptyString || state.CleanupFailed }, func() {
-				ui.Text(func() string {
-					if state.CleanupFailed {
-						return v.tr(keyAccountCleanup)()
-					}
-					return v.tr(a.message.Get())()
-				}).Style(captionStyle, s.Width(s.Fill), s.TextColor(s.Palette.Danger))
-			})
+			if state.CleanupFailed {
+				ui.Text(v.tr(keyAccountCleanupPending)).Style(captionStyle, s.Width(s.Fill), s.TextColor(s.Palette.Warning)).Tooltip(v.tr(keyAccountCleanup))
+			}
 			if state.Active && !waiting && !pending && state.Status != auth.SessionOnly {
 				return
 			}
@@ -251,7 +285,7 @@ func (v *desktopShell) accountSettings() {
 				switch {
 				case waiting:
 					if state.CanReopen {
-						ui.Button(v.tr(keyAccountReopen)).Style(controlStyle).OnClick(func() { a.message.Set(accountMessage(v.app.Account.Reopen(mygo.Shell.OpenExternal))) })
+						ui.Button(v.tr(keyAccountReopen)).Style(controlStyle).OnClick(func() { v.accountFeedback(v.app.Account.Reopen(mygo.Shell.OpenExternal)) })
 					}
 					ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(cancel)
 				case pending:

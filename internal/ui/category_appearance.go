@@ -130,20 +130,12 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 	})
 	ui.Popover(anchor, open, func(panel ui.Element) {
 		panel.Style(s.Width(dip309), s.Padding(dip10, dip12), s.Gap(dip4), hairline, s.Radius(dip14), s.Background(s.Palette.Surface))
-		failed := ui.NewSignal(false)
 		apply := func(c store.Category) {
 			if draft != nil {
 				draft.Set(c)
 				return
 			}
-			failed.Set(false)
-			a.save(c, func(store.Category) {}, func(error) {
-				if open.Peek() {
-					failed.Set(true)
-				} else {
-					v.alert(v.tr(keyCategoryFailed)())
-				}
-			})
+			a.save(c, func(store.Category) {}, nil)
 		}
 		selected := func(on func() bool) s.Attr {
 			return s.Dynamic(func() s.Attr {
@@ -192,7 +184,6 @@ func (a *categoryUI) appearanceButton(open *ui.Signal[bool], current func() stor
 			}
 			a.customColor(current, apply, selected(func() bool { return strings.HasPrefix(current().Color, hashSign) }))
 		})
-		ui.Show(failed.Get, func() { ui.Text(v.tr(keyCategoryFailed)).Style(captionStyle, s.TextColor(s.Palette.Danger)) })
 	}, ui.Placement{Side: ui.SideBottom, Offset: dip5})
 }
 

@@ -45,7 +45,7 @@ func TestHistoryOptimizationReport(t *testing.T) {
 		light, _ := themes()
 		ui.Current().SetTheme(light)
 		sync := func(f func()) { f() }
-		v = &desktopShell{language: ui.NewSignal(languageChinese), background: sync, post: sync}
+		v = &desktopShell{window: ui.Current(), language: ui.NewSignal(languageChinese), background: sync, post: sync}
 		plans = ui.NewSignalFunc(initial, nil)
 		report = ui.NewSignalFunc([]assetmatch.HistoryDelta(nil), nil)
 		history := ui.NewSignalFunc([]github.Release{old}, nil)

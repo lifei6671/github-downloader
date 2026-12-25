@@ -47,14 +47,14 @@ func (v *desktopShell) ruleList(ctx context.Context, e *subEditor, release func(
 		})
 		libraryMenu(add.MenuBase(ui.NewSignal(false)), func(m *ui.MenuParts) {
 			menuAction(m, v.tr(keySubFromAssets)(), iconFileText).Disabled(len(release().Assets) == emptyCount).OnClick(func() { v.prepareRules(ctx, e, release) })
-			menuAction(m, v.tr(keySubManual)(), iconEdit).OnClick(func() { e.add(assetmatch.Rule{Enabled: true}) })
+			menuAction(m, v.tr(keySubManual)(), iconEdit).OnClick(func() { e.add(v, assetmatch.Rule{Enabled: true}) })
 		})
 	})
 	ui.DynamicOn(func() int { return len(e.fields.Get()) }, func(n int) {
 		if n == firstIndex {
 			ui.Row().Style(rowStyle, s.Wrap(true), s.Background(insetColor), s.Radius(dip12), s.Padding(dip14)).Children(func() {
 				ui.Button(v.tr(keySubFromAssets)).Style(controlStyle, s.TextColor(accentText)).Disabled(func() bool { return e.busy.Get() || len(release().Assets) == emptyCount }).OnClick(func() { v.prepareRules(ctx, e, release) })
-				ui.Button(v.tr(keySubManual)).Style(controlStyle).Disabled(e.busy.Get).OnClick(func() { e.add(assetmatch.Rule{Enabled: true}) })
+				ui.Button(v.tr(keySubManual)).Style(controlStyle).Disabled(e.busy.Get).OnClick(func() { e.add(v, assetmatch.Rule{Enabled: true}) })
 			})
 		}
 		for i, f := range e.fields.Peek() {
@@ -84,7 +84,7 @@ func (v *desktopShell) ruleList(ctx context.Context, e *subEditor, release func(
 						}))
 						space()
 					})
-					iconButton(iconClipboard, v.tr(keySubDuplicate), func() { e.add(f.value()) }).Disabled(func() bool { return e.busy.Get() || n >= assetmatch.MaxRules })
+					iconButton(iconClipboard, v.tr(keySubDuplicate), func() { e.add(v, f.value()) }).Disabled(func() bool { return e.busy.Get() || n >= assetmatch.MaxRules })
 					iconButton(iconDeleteBin, v.tr(keySubRemove), func() {
 						e.message.Set(emptyString)
 						e.fields.Set(slices.Delete(slices.Clone(e.fields.Peek()), i, i+indexStep))

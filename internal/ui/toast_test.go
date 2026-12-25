@@ -257,7 +257,7 @@ func TestUpdateNotFoundToastDoesNotMoveSettings(t *testing.T) {
 	if !tt.HasText(message) || strings.Count(strings.Join(tt.Texts(), lineBreak), message) != wantCount1 {
 		t.Fatal(msgSameErrorShouldRestartASingleToast, tt.Texts())
 	}
-	tt.Advance(testSeconds4 * time.Second)
+	tt.Advance(testSeconds6 * time.Second)
 	if tt.HasText(message) {
 		t.Fatal(msgToastLeftBehind)
 	}

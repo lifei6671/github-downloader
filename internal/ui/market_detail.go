@@ -80,10 +80,6 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 					if marketReleaseRevoked(err) && (id == unsetID || tag == current.Peek().tag || !errors.Is(err, github.ErrReleaseWithdrawn)) {
 						d.rememberRelease(i, nil)
 						showRelease(nil)
-					} else if id == unsetID && !blocked() {
-						d.rememberRelease(i, nil)
-						verified.Set(false)
-						current.Set(snapshot)
 					}
 				}, err
 			}
@@ -92,6 +88,7 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 				if id == unsetID {
 					d.rememberRelease(i, r)
 				}
+				d.feedback(r.warning)
 				showRelease(r)
 			}, nil
 		})
@@ -114,9 +111,6 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 		ui.Text(v.tr(keyAppDetails)).Style(dialogTitleStyle, flexible)
 		ui.Show(d.busy, func() { ui.Spinner().Label(v.tr(catLoading)) })
 		iconButton(iconClose, v.tr(keyMarketBack), func() { d.item.Set(nil) })
-	})
-	ui.Show(func() bool { return d.problem.Get() != emptyString && d.quick.Get() == nil }, func() {
-		ui.Text(func() string { return v.tr(d.problem.Get())() }).Style(labelStyle, s.TextColor(s.Palette.Danger))
 	})
 	scrollView().Style(flexible, insetScrollStyle).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(dip16), s.Padding(dip1, dip3, dip16)).Children(func() {
@@ -418,13 +412,10 @@ func (d *catalogUI) rememberRelease(i *app.CatalogItem, r *marketRelease) {
 }
 
 func (v *desktopShell) marketCacheStatus(i *app.CatalogItem, r *marketRelease, hasBadge bool) {
-	if r.warning == emptyString && (r.plan == nil || !r.plan.Cached) {
+	if r.plan == nil || !r.plan.Cached {
 		return
 	}
 	line(func() {
-		if r.warning != emptyString {
-			ui.Text(v.tr(r.warning)).Style(captionStyle, s.TextColor(s.Palette.Danger))
-		}
 		at := r.checkedAt
 		if at.IsZero() {
 			at = i.MarketChecked()

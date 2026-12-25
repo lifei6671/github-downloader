@@ -213,7 +213,6 @@ func (d *starDialog) previewForm() {
 		})
 	})
 	preferenceDivider()
-	d.problem()
 	line(func() {
 		ui.Show(func() bool { return d.loading.Get() || d.saving.Get() }, func() {
 			ui.Button(emptyString).Label(v.tr(keyStarsStop)).Style(controlStyle, s.Gap(dip6)).OnClick(d.stop).Children(func() {
@@ -271,19 +270,6 @@ func (d *starDialog) row(r library.StarRow) {
 			ui.Icon(icons.Must(iconStar)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(pair(hexA75A00, hexFFCA76)))
 			ui.Text(starCount(r.Stars)).Style(captionStyle, s.Font(monospaceFont))
 		})
-	})
-}
-
-func (d *starDialog) problem() {
-	v := d.v
-	ui.Show(func() bool { return d.message.Get() != emptyString }, func() {
-		ui.Text(func() string {
-			message := v.tr(d.message.Get())()
-			if !d.retry.IsZero() {
-				message += fmt.Sprintf(v.tr(keyLibraryRetry)(), d.retry.Local().Format(clockSecondsLayout))
-			}
-			return message
-		}).Style(captionStyle, s.Width(s.Fill), s.MaxLines(dip2), s.TextColor(s.Palette.Danger)).TooltipTruncated()
 	})
 }
 

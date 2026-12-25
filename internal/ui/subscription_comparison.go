@@ -325,7 +325,7 @@ func (v *desktopShell) confirmRule(ctx context.Context, e *subEditor, r github.R
 					return v.tr(key)()
 				}
 				return v.tr(keyHistoryInfer)()
-			}).Label(v.tr(keyHistoryInfer)).Style(subLink, s.Width(historyActionWidth), s.When(func() bool { return refresh.feedback.Get() == string(refreshFailed) }, s.TextColor(s.Palette.Warning))).Disabled(func() bool { return pending.Get() || anyEdited() || trial.Get() != nil }).OnClick(func() {
+			}).Label(v.tr(keyHistoryInfer)).Style(subLink, s.Width(historyActionWidth)).Disabled(func() bool { return pending.Get() || anyEdited() || trial.Get() != nil }).OnClick(func() {
 				rows := history.Peek()
 				pending.Set(true)
 				refresh.report.Set(nil)
@@ -341,11 +341,12 @@ func (v *desktopShell) confirmRule(ctx context.Context, e *subEditor, r github.R
 							refresh.notify(string(refreshStale))
 							return
 						}
-						if err != nil {
-							refresh.notify(string(refreshFailed))
+						outcome := refreshResult(options, plans)
+						if err != nil || outcome == refreshFailed {
+							v.subscriptionError(string(refreshFailed))
 							return
 						}
-						outcome := refreshResult(options, plans)
+						v.window.CloseToast(keySubError)
 						refresh.notify(string(outcome))
 						refresh.report.Set(report)
 						if outcome == refreshUpdated {
@@ -357,7 +358,7 @@ func (v *desktopShell) confirmRule(ctx context.Context, e *subEditor, r github.R
 		})
 		ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(closeDialog)
 		ui.Button(v.tr(keyAddRuleGroup)).Style(primaryStyle).Disabled(func() bool { return pending.Get() || overflow() || !exact() || trial.Get() != nil }).OnClick(func() {
-			if e.addSelection(r, rules()) {
+			if e.addSelection(v, r, rules()) {
 				closeDialog()
 			}
 		})

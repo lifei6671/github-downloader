@@ -103,6 +103,8 @@ func (v *desktopShell) relayEditor() func(network.RelayChoice) {
 		hasAddress := func() bool { return strings.TrimSpace(address.Get()) != emptyString }
 		unavailable := func() bool { return disabled() || !hasAddress() || draft.Get().issue != emptyString }
 		changed := func() {
+			v.window.CloseToast(keyRelayInvalid)
+			v.window.CloseToast(keyCheckFailed)
 			message.Set(emptyString)
 			removing.Set(false)
 			if editing && enabled.Peek() && (!hasAddress() || draft.Get().RelayEndpoint != item.Endpoint) {
@@ -133,9 +135,9 @@ func (v *desktopShell) relayEditor() func(network.RelayChoice) {
 				}
 				if err := network.ValidateRelays(p.Relays); err != nil {
 					if errors.Is(err, network.ErrDuplicateRelay) {
-						message.Set(keyRelayDuplicate)
+						v.toastError(keyRelayInvalid, v.tr(keyRelayDuplicate)())
 					} else {
-						message.Set(keyRelayInvalid)
+						v.toastError(keyRelayInvalid, v.tr(keyRelayInvalid)())
 					}
 					return
 				}
@@ -145,7 +147,7 @@ func (v *desktopShell) relayEditor() func(network.RelayChoice) {
 		test := func() {
 			ep := draft.Get().RelayEndpoint
 			busy.Set(true)
-			message.Set(emptyString)
+			v.window.CloseToast(keyCheckFailed)
 			v.work(func() {
 				err := v.app.Network.ProbeRelayDraft(v.ctx, ep)
 				v.post(func() {
@@ -156,9 +158,9 @@ func (v *desktopShell) relayEditor() func(network.RelayChoice) {
 					case errors.Is(err, network.ErrRelayRange):
 						message.Set(keyRelayUnsupported)
 					case network.IsProxyFailure(err):
-						v.alert(errorText(v.language.Peek(), err, false))
+						v.toastError(keyCheckFailed, errorText(v.language.Peek(), err, false))
 					default:
-						message.Set(keyCheckFailed)
+						v.toastError(keyCheckFailed, v.tr(keyCheckFailed)())
 					}
 				})
 			})

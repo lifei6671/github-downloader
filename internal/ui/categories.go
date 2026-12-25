@@ -276,6 +276,7 @@ func (a *categoryUI) write(save func() error, done func(), failure func(error)) 
 		v.post(func() {
 			a.busy.Set(false)
 			if err == nil {
+				v.window.CloseToast(keyCategoryFailed)
 				done()
 				return
 			}
@@ -283,7 +284,7 @@ func (a *categoryUI) write(save func() error, done func(), failure func(error)) 
 				failure(err)
 				return
 			}
-			v.alert(v.tr(keyCategoryFailed)())
+			v.toastError(keyCategoryFailed, v.tr(keyCategoryFailed)())
 		})
 	})
 }
@@ -345,13 +346,19 @@ func (a *categoryUI) editor(state *ui.Signal[*categoryEdit]) {
 	v := a.v
 	e := state.Peek()
 	lastName := e.name.Peek()
+	invalid := func(key string) {
+		e.message.Set(key)
+		v.toastError(keyCategoryFailed, v.tr(key)())
+	}
 	ui.Watch(e.name.Get, func(now, _ string) {
 		if now != lastName {
 			e.message.Set(emptyString)
+			v.window.CloseToast(keyCategoryFailed)
 			lastName = now
 		}
 	})
 	cancel := func() {
+		v.window.CloseToast(keyCategoryFailed)
 		if state == a.edit {
 			delete(a.drafts, e.item.Peek().ID)
 		}
@@ -361,17 +368,17 @@ func (a *categoryUI) editor(state *ui.Signal[*categoryEdit]) {
 		c := e.item.Peek()
 		c.Name = strings.TrimSpace(e.name.Peek())
 		if c.Name == emptyString {
-			e.message.Set(keyCategoryBlank)
+			invalid(keyCategoryBlank)
 			return
 		}
 		if library.CategoryNameTooLong(c.Name) {
-			e.message.Set(keyCategoryLong)
+			invalid(keyCategoryLong)
 			return
 		}
 		for _, lang := range []string{languageChinese, languageEnglish} {
 			for _, key := range []string{keyLibraryAll, keyAvailable, keyPinned, keyUncategorized} {
 				if strings.EqualFold(c.Name, locales.T(lang, key)) {
-					e.message.Set(keyCategoryExists)
+					invalid(keyCategoryExists)
 					return
 				}
 			}
@@ -389,11 +396,11 @@ func (a *categoryUI) editor(state *ui.Signal[*categoryEdit]) {
 		}, func(err error) {
 			switch {
 			case errors.Is(err, library.ErrCategoryName):
-				e.message.Set(keyCategoryNameError)
+				invalid(keyCategoryNameError)
 			case errors.Is(err, library.ErrCategoryExists):
-				e.message.Set(keyCategoryExists)
+				invalid(keyCategoryExists)
 			default:
-				e.message.Set(keyCategoryFailed)
+				v.toastError(keyCategoryFailed, v.tr(keyCategoryFailed)())
 			}
 		})
 	}
@@ -464,13 +471,8 @@ func (a *categoryUI) editActions(bar ui.Element, e *categoryEdit, submit, cancel
 		hairline, s.BorderColor(menuEdge), s.Radius(dip10),
 		s.Shadow(s.BoxShadow{Y: dip3, Blur: dip10, Spread: -dip2, Color: pair(hex0B173118, hex00000050)})).
 		Material(menuGlass{}).Children(func() {
-		ui.Text(func() string {
-			if key := e.message.Get(); key != emptyString {
-				return v.tr(key)()
-			}
-			return fmt.Sprintf(v.tr(keyCategoryEditKeys)(), shortcut)
-		}).Style(captionStyle, s.Shrink(flexUnit), s.MinWidth(dip0), s.MaxLines(dip2), s.LineHeight(dip1p15),
-			s.When(func() bool { return e.message.Get() != emptyString }, s.TextColor(s.Palette.Danger))).TooltipTruncated()
+		ui.Text(func() string { return fmt.Sprintf(v.tr(keyCategoryEditKeys)(), shortcut) }).
+			Style(captionStyle, s.Shrink(flexUnit), s.MinWidth(dip0), s.MaxLines(dip2), s.LineHeight(dip1p15)).TooltipTruncated()
 		button := s.Of(s.Width(dip28), s.Height(dip28), s.Shrink(dip0), s.Padding(dip5), s.Radius(dip7))
 		iconButton(iconCheck, v.tr(action), submit).Style(button, s.Background(inverse), s.TextColor(onInverse),
 			s.Hover(s.Background(pair(hex424655, hexC3C6D7))), s.Pressed(s.Background(pair(hex191B23, hexCBDCFF)))).
@@ -483,15 +485,13 @@ func (a *categoryUI) editActions(bar ui.Element, e *categoryEdit, submit, cancel
 func (a *categoryUI) confirmDelete(c store.Category, panel ui.Element) {
 	v := a.v
 	a.dialog(panel, keyDeleteCategory)
-	failed := ui.NewSignal(false)
 	ui.Text(func() string { return fmt.Sprintf(v.tr(keyDeleteCategoryHint)(), c.Name, a.count(c.ID)) }).Style(bodyStyle, s.LineHeight(dip1p5))
-	ui.Show(failed.Get, func() { ui.Text(v.tr(keyCategoryFailed)).Style(captionStyle, s.TextColor(s.Palette.Danger)) })
 	line(func() {
 		space()
 		dialogActions(func() {
 			ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(func() { a.removing.Set(store.Category{}) }).Disabled(a.busy).AutoFocus()
 		}, func() {
-			ui.Button(v.tr(keyDeleteCategory)).Style(controlStyle, s.TextColor(s.Palette.Danger)).Disabled(a.busy).OnClick(func() { a.remove(c.ID, func(error) { failed.Set(true) }) })
+			ui.Button(v.tr(keyDeleteCategory)).Style(controlStyle, s.TextColor(s.Palette.Danger)).Disabled(a.busy).OnClick(func() { a.remove(c.ID) })
 		})
 	})
 }
@@ -516,7 +516,7 @@ func (a *categoryUI) publish(moves []store.CategoryMove, removed int64) {
 	a.v.cards.Set(cards)
 }
 
-func (a *categoryUI) remove(id int64, failure func(error)) {
+func (a *categoryUI) remove(id int64) {
 	v := a.v
 	var deleted store.CategoryDeletion
 	a.write(func() error { var err error; deleted, err = v.app.Library.DeleteCategory(v.ctx, id); return err }, func() {
@@ -540,7 +540,7 @@ func (a *categoryUI) remove(id int64, failure func(error)) {
 			a.focusAfterRemove.Set(target)
 		}
 		a.offerRestore(deleted)
-	}, failure)
+	}, nil)
 }
 
 // Share a single undo slot with moves so a later move supersedes this undo.

@@ -36,7 +36,6 @@ func (v *desktopShell) marketplace() {
 			}
 		}
 	}, nil)
-	d.quick = ui.NewSignal[*marketDownload](nil)
 	d.anchors = make(map[int64]ui.Element)
 	enabled := func() bool { return v.prefs.Get().Recommendations }
 	resume := !v.prefs.Peek().Recommendations
@@ -112,6 +111,16 @@ func (d *catalogUI) loadMarket(mode app.MarketLoad, done func(error)) {
 		}
 		return func() {
 			d.changes = revision
+			if err != nil {
+				key := catalogProblem(err)
+				if key == catInvalid {
+					key = keyMarketRefreshFailed
+					if previous != nil || view.Binding.ID != unsetID {
+						key = catRetained
+					}
+				}
+				d.feedback(key)
+			}
 			if done != nil {
 				done(err)
 			}
@@ -119,7 +128,7 @@ func (d *catalogUI) loadMarket(mode app.MarketLoad, done func(error)) {
 				return
 			}
 			if view.Binding.ID == unsetID {
-				if err != nil && mode == app.MarketRefresh && d.view.Peek() != nil {
+				if err != nil && previous != nil {
 					return
 				}
 				d.snapshots = nil
@@ -129,7 +138,7 @@ func (d *catalogUI) loadMarket(mode app.MarketLoad, done func(error)) {
 			}
 			d.snapshots = snapshots
 			d.update(&view)
-		}, err
+		}, nil
 	})
 }
 
@@ -173,7 +182,6 @@ func (d *catalogUI) stopMarketWork() {
 	}
 	d.serial++
 	d.busy.Set(false)
-	d.problem.Set(emptyString)
 }
 
 const marketRefreshTurnDegrees = 360
@@ -201,15 +209,6 @@ func (d *catalogUI) marketHeader() {
 		if view == nil {
 			return emptyString
 		}
-		switch view.Binding.Reason {
-		case github.ErrCatalogIdentity.Error():
-			return v.tr(catIdentity)()
-		case catalog.ErrVersion.Error():
-			return v.tr(catUpgrade)()
-		case emptyString:
-		default:
-			return v.tr(catRetained)()
-		}
 		return fmt.Sprintf(v.tr(keyMarketCount)(), len(view.Items))
 	}).Style(captionStyle, flexible, s.SingleLine(true), s.Margin(dip6, dip0, dip0, dip4)).TooltipTruncated()
 	choiceSelect(v, d.order, []marketOrder{marketByStars, marketByRelease, marketByListing, marketByName}, keySortOrder, func(order marketOrder) string {
@@ -235,11 +234,9 @@ func (d *catalogUI) marketRefreshButton(refresh func(done func(error))) {
 		Disabled(d.busy).OnClick(func() {
 		feedback(emptyString)
 		refresh(func(err error) {
-			if err != nil {
-				feedback(keyMarketRefreshFailed)
-				return
+			if err == nil {
+				feedback(keyMarketRefreshed)
 			}
-			feedback(keyMarketRefreshed)
 		})
 	}).Children(func() {
 		ui.DynamicOn(state, func(key string) {
@@ -252,8 +249,6 @@ func (d *catalogUI) marketRefreshButton(refresh func(done func(error))) {
 					v.marketRefreshIcon(true)
 				case keyMarketRefreshed:
 					ui.Icon(icons.Must(iconCheckboxCircle)).Style(icon, s.TextColor(s.Palette.Success))
-				case keyMarketRefreshFailed:
-					ui.Icon(icons.Must(iconErrorWarning)).Style(icon, s.TextColor(s.Palette.Danger))
 				default:
 					v.marketRefreshIcon(false)
 				}
@@ -355,7 +350,6 @@ func (d *catalogUI) openMarket(i *app.CatalogItem) {
 	if d.busy.Peek() {
 		return
 	}
-	d.problem.Set(emptyString)
 	d.item.Set(i)
 }
 func (d *catalogUI) marketArt(i *app.CatalogItem, owned *library.Card, side float32) {

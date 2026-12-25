@@ -709,7 +709,7 @@ func TestProjectSearchEmptyReleaseToast(t *testing.T) {
 		tt.Frame()
 		history, err := v.app.Recent(t.Context())
 		if err != nil || len(history) != emptyCount || p.detail.Peek() != nil || p.picker.Peek() != nil ||
-			p.notice.Peek().message != emptyString || p.list.buttons[sampleID42].LayoutBounds() != row || !tt.HasText(v.tr(keyProjectOpenHint)()) {
+			p.notice.Peek().failed || p.list.buttons[sampleID42].LayoutBounds() != row || !tt.HasText(v.tr(keyProjectOpenHint)()) {
 			t.Fatal(err, history, tt.Texts())
 		}
 	}
@@ -1211,7 +1211,7 @@ func TestProjectSearchReauthNotice(t *testing.T) {
 			} {
 				v.account.state.Set(state)
 				tt.Frame()
-				if tt.HasText(hint) || p.notice.Peek().message != emptyString {
+				if tt.HasText(hint) || p.notice.Peek().failed {
 					t.Fatal(state, tt.Texts())
 				}
 			}
@@ -1225,7 +1225,7 @@ func TestProjectSearchLimitAndCancellation(t *testing.T) {
 	v.input.Set(testTool)
 	tt.Frame()
 	click(t, tt, v.tr(keyCatSearch)())
-	if !tt.HasText(v.tr(keySearchQuotaExhausted)()) || !tt.HasText(v.tr(keyProjectSearchRetry)()) || tt.HasText(v.tr(keyProjectUnreachable)()) {
+	if !tt.HasText(v.tr(keySearchQuotaExhausted)()) || !tt.HasText(v.tr(keyProjectSearchRetry)()) || tt.HasText(v.tr(keyProjectDiagnostics)()) {
 		t.Fatal(tt.Texts())
 	}
 	var late func()
