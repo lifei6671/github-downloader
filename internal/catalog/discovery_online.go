@@ -163,7 +163,41 @@ func (c *DiscoveryClient) metadata(ctx context.Context, name string) (Repository
 		return RepositorySample{}, ErrInvalid
 	}
 	owner, repo, _ := strings.Cut(v.Full, slash)
-	return RepositorySample{created: v.Created, Repository: Repository{digits(v.ID), owner, repo}, Description: strings.Join(strings.Fields(v.Description), spaceDiscovery), License: v.License.SPDX, Topics: v.Topics, Archive: v.Archived, Fork: v.Fork, Observed: c.Now().UTC().Format(time.RFC3339)}, nil
+	sample := RepositorySample{created: v.Created, Repository: Repository{digits(v.ID), owner, repo}, Description: strings.Join(strings.Fields(v.Description), spaceDiscovery), License: v.License.SPDX, Topics: v.Topics, Archive: v.Archived, Fork: v.Fork, Observed: c.Now().UTC().Format(time.RFC3339)}
+	if !sample.Archive && !sample.Fork {
+		switch sample.License {
+		case discoveryNone, discoveryUnknown, mitncID, mitncVersion:
+			sample.License = discoveryNone
+			var file struct{ Encoding, Content string }
+			if c.get(ctx, network.DiscoveryLicense, []string{name}, &file) == nil && file.Encoding == licenseEncoding {
+				raw, err := base64.StdEncoding.Strict().DecodeString(file.Content)
+				if err == nil && licenseFingerprint(raw) == mitncFingerprint {
+					sample.License, sample.LicenseSHA = mitncID, Digest(raw)
+				}
+			}
+		}
+	}
+	return sample, nil
+}
+
+const (
+	mitncVersion       = "MITNC-1.0"
+	mitncID            = "LicenseRef-" + mitncVersion
+	licenseEncoding    = "base64"
+	licenseCRLF        = "\r\n"
+	mitncCopyright     = "Copyright (c) 2026 The Shop"
+	mitncNoticePattern = `(?m)^Copyright \(c\) [0-9]{4} [^\r\n]{1,160}$`
+	// the-shop/mitnc versions/MITNC-1.0/LICENSE, Git blob 52c7eee9b8e8f71d992f3824ba33809580a2261d.
+	mitncFingerprint = "1b5f8e70a183cbd7065c32693f648c22a644a9cdfc5ae467ded99ab4e3972f67"
+)
+
+var mitncNotice = regexp.MustCompile(mitncNoticePattern)
+
+// Match the frozen terms in full, allowing only attribution and line endings to vary.
+func licenseFingerprint(raw []byte) string {
+	text := strings.ReplaceAll(string(raw), licenseCRLF, discoveryLine)
+	text = strings.TrimSuffix(text, discoveryLine)
+	return Digest([]byte(mitncNotice.ReplaceAllString(text, mitncCopyright)))
 }
 
 const spaceDiscovery = " "

@@ -19,12 +19,14 @@ type DiscoveryResource string
 
 const (
 	DiscoveryRepo         DiscoveryResource = "repo"
+	DiscoveryLicense      DiscoveryResource = "license"
 	DiscoverySearch       DiscoveryResource = "search"
 	DiscoveryReadme       DiscoveryResource = "readme"
 	DiscoveryTree         DiscoveryResource = "tree"
 	DiscoveryBatch        DiscoveryResource = "batch"
 	discoveryHost                           = "https://api.github.com"
 	discoveryRepos                          = "/repos/"
+	discoveryLicense                        = "/license"
 	discoveryReadme                         = "/readme"
 	discoveryTree                           = "/git/trees/HEAD?recursive=1"
 	discoverySearch                         = "/search/repositories?per_page=100&order=desc&"
@@ -91,6 +93,8 @@ func discoveryURL(kind DiscoveryResource, keys []string) (string, []byte, error)
 	switch kind {
 	case DiscoveryRepo:
 		return base, nil, nil
+	case DiscoveryLicense:
+		return base + discoveryLicense, nil, nil
 	case DiscoveryReadme:
 		return base + discoveryReadme, nil, nil
 	case DiscoveryTree:
