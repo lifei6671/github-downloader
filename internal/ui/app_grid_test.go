@@ -22,6 +22,39 @@ func checkAppGrid(t *testing.T, tt *ui.Tester, label string, want int) ui.Rect {
 	return n.Bounds
 }
 
+func TestDefaultWindowAppGrid(t *testing.T) {
+	const fullGridHeight = sampleCount3*appCellPitch - appCellGap
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.cards.Set(sampleCards(cardCount100))
+	view := classPreview(t, false)
+	view.Binding.ID = sampleID1
+	v.market.update(view)
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		v.language.Set(lang)
+		opts := mainWindowOptions(lang, false, false)
+		for _, scale := range []float32{sampleCount1, testRatio1p5} {
+			tt.SetScale(scale)
+			tt.Resize(float32(opts.Width), float32(opts.Height))
+			for _, page := range []string{pageLibrary, pageMarket} {
+				v.page.Set(page)
+				box := checkAppGrid(t, tt, v.tr(page)(), wantCount30)
+				if v.appGridColumns() != sampleCount3 || box.H < fullGridHeight || box.H > sampleCount3*appCellPitch {
+					t.Error(lang, page, scale, opts.Width, opts.Height, v.appGridColumns(), box)
+				}
+				if scale == testRatio1p5 {
+					menuPreview(t, tt, t.Name()+hyphen+page+hyphen+lang)
+				}
+			}
+			tt.Resize(float32(opts.Width), float32(opts.Height)+appCellPitch)
+			box := checkAppGrid(t, tt, v.tr(pageMarket)(), wantCount30)
+			if box.H < fullGridHeight+appCellPitch {
+				t.Error(lang, scale, box)
+			}
+		}
+	}
+}
+
 func TestAppGridPreload(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)

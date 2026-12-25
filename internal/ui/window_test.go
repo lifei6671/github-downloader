@@ -7,6 +7,21 @@ import (
 	"github.com/lifei6671/github-downloader/internal/app"
 )
 
+func TestFirstWindowFitsWorkArea(t *testing.T) {
+	for _, work := range []mygo.Rectangle{
+		{Width: testDIP1280, Height: testDIP800},
+		{Width: testDIP1920, Height: testDIP1080},
+		{Width: testDIP2560, Height: testDIP1440},
+	} {
+		opts := mainWindowOptions(languageChinese, false, false)
+		fitMainWindow(&opts, work)
+		if opts.Width != min(defaultWindowWidth, work.Width) || opts.Height != min(defaultWindowHeight, work.Height) ||
+			opts.MinWidth != minimumWindowWidth || opts.MinHeight != minimumWindowHeight || opts.StateKey != mainWindowKey {
+			t.Fatal(work, opts.Width, opts.Height, opts.StateKey)
+		}
+	}
+}
+
 func TestTraySurvivesPreferenceChanges(t *testing.T) {
 	_, v := shellFixture(t)
 	tray := &mygo.Tray{}

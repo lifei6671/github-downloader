@@ -24,7 +24,7 @@ var (
 	menuTint      = pair(whiteHex, hex212733)
 	menuEdge      = pair(hex15203B24, hexFFFFFF27)
 	menuHighlight = s.Background(pair(hex0000000E, hexFFFFFF16))
-	menuPanel     = s.Of(s.MinWidth(dip172), s.MaxWidth(dip360), s.Padding(dip6), s.Radius(dip17),
+	menuPanel     = s.Of(s.MinWidth(dip172), s.MaxWidth(dip360), s.Padding(menuPadding), s.Radius(menuRadius),
 		hairline, s.BorderColor(menuEdge),
 		s.Shadow(
 			s.BoxShadow{Y: dip2, Blur: dip5, Color: pair(hex0B173111, hex00000034)},
@@ -98,12 +98,18 @@ func menuDelete(m *ui.MenuParts, label string) ui.Element {
 }
 
 func menuDivider(m *ui.MenuParts) {
+	drawMenuDivider(m.Separator())
+}
+
+func drawMenuDivider(el ui.Element) {
 	// Keep the half-DIP stroke visible even when layout snaps to whole pixels.
-	m.Separator().Style(s.Height(dip1), s.Margin(dip5, dip9), s.Shrink(dip0)).Draw(func(p *ui.Painter, r ui.Rect) {
+	el.Style(s.Height(dip1), s.Margin(dip5, dip9), s.Shrink(dip0)).Draw(func(p *ui.Painter, r ui.Rect) {
 		p.StrokePath(new(ui.Path).MoveTo(r.X, r.Y+hairlineWidth).LineTo(r.X+r.W, r.Y+hairlineWidth), hairlineWidth, p.Theme().Resolve(menuEdge))
 	})
 }
 
 const (
-	checkMark = "✓"
+	menuPadding = dip6
+	menuRadius  = dip17
+	checkMark   = "✓"
 )

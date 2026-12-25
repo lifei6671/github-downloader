@@ -35,6 +35,7 @@ type categoryEdit struct {
 }
 
 type categoryUI struct {
+	openMoveFlyout                  moveFlyoutOpener
 	submitting                      *ui.Signal[bool]
 	customOrder                     *ui.Signal[[]int64]
 	sortBy                          *ui.Signal[string]
@@ -69,6 +70,9 @@ func (v *desktopShell) initCategories() {
 		popup: ui.NewSignal(false), organizing: ui.NewSignal(false), busy: ui.NewSignal(false), adding: ui.NewSignal(false),
 		edit: ui.NewSignal[*categoryEdit](nil), removing: ui.NewSignal(store.Category{}), selected: ui.NewSet[int64]()}
 	a := &v.categories
+	if v.win != nil {
+		a.openMoveFlyout = v.showMoveFlyout
+	}
 	a.submitting = ui.NewSignal(false)
 	a.sortBy = ui.NewSignal(keyByAdded)
 	a.customOrder = ui.NewSignalFunc([]int64(nil), nil)
@@ -198,26 +202,29 @@ func (a *categoryUI) choose(id int64) {
 	a.popup.Set(false)
 }
 
-func (a *categoryUI) menu(m *ui.MenuParts, current int64, choose func(int64), create func()) {
+const categoryMenuExtras = 2 // Uncategorized and New Category.
+
+func (a *categoryUI) menu(m *ui.MenuParts, current int64, choose func(int64), create func()) []categoryMenuEntry {
+	entries := make([]categoryMenuEntry, emptyCount, len(a.list.Peek())+categoryMenuExtras)
+	add := func(entry categoryMenuEntry) {
+		entry.row = m.Item()
+		entry.draw(entry.row).OnClick(entry.action)
+		entries = append(entries, entry)
+	}
 	option := func(id int64, name, icon string, ink s.Color) {
-		row := m.Item()
-		if current != allCategories {
-			row.Role(ui.RoleMenuItemRadio).Checked(current == id)
-		}
-		menuRow(row, name, icon, ink).OnClick(func() { choose(id) })
-		if current == id {
-			row.Children(menuCheck)
-		}
+		add(categoryMenuEntry{name: name, icon: icon, ink: ink, radio: current != allCategories,
+			checked: current == id, action: func() { choose(id) }})
 	}
 	option(uncategorizedID, a.name(uncategorizedID), iconBox3, s.Palette.TextMuted)
 	for _, c := range a.list.Peek() {
 		option(c.ID, c.Name, categorySymbol(c.Icon), categoryGlyph(a.v.window.Theme(), categoryInk(c.Color)))
 	}
 	menuDivider(m)
-	menuAction(m, a.v.tr(keyNewCategory)(), iconFolderAdd).OnClick(create)
+	add(categoryMenuEntry{name: a.v.tr(keyNewCategory)(), icon: iconFolderAdd, ink: s.Palette.TextMuted, action: create})
+	return entries
 }
 
-func (a *categoryUI) moveMenu(m *ui.MenuParts, current int64, cards []library.Card) {
+func (a *categoryUI) moveMenu(m *ui.MenuParts, current int64, cards []library.Card) []categoryMenuEntry {
 	move := func(id int64) {
 		if current != allCategories {
 			a.move(cards, id, false)
@@ -240,7 +247,7 @@ func (a *categoryUI) moveMenu(m *ui.MenuParts, current int64, cards []library.Ca
 		}
 		a.move(batch, id, true)
 	}
-	a.menu(m, current, move, func() { a.startEdit(store.Category{}, move) })
+	return a.menu(m, current, move, func() { a.startEdit(store.Category{}, move) })
 }
 
 // Editing in the picker keeps the repository field or app details mounted.
@@ -715,11 +722,16 @@ func (a *categoryUI) cardMenu(m *ui.MenuParts, c library.Card) {
 	menuRow(sub.Trigger, v.tr(keyMoveToCategory)(), iconFolderTransfer, s.Palette.TextMuted).Style(s.When(expanded, menuHighlight)).Children(func() {
 		ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(s.Palette.TextMuted), s.Shrink(dip0))
 	})
-	libraryMenu(sub, func(sub *ui.MenuParts) {
+	sub.Popup(func(panel ui.Element) {
 		expanded.Set(true)
 		ui.OnCleanup(func() { expanded.Set(false) })
-		a.moveMenu(sub, c.CategoryID, []library.Card{c})
-	}, ui.Placement{Side: ui.SideRight, Offset: dip7})
+		scroll := ui.NewScrollState()
+		trackOverlayScroll(glassMenuPanel(panel), ui.Vertical, scroll).Style(s.Overflow(s.Scroll))
+		entries := a.moveMenu(sub, c.CategoryID, []library.Card{c})
+		if a.openMoveFlyout != nil {
+			a.moveFlyout(m, sub.Trigger, panel, scroll, entries)
+		}
+	}, ui.Placement{Side: ui.SideRight, Offset: moveMenuGap})
 	if c.Tracking {
 		toggle(keyStopTracking, keyPause)
 	} else {
