@@ -34,7 +34,7 @@ jobs:
       - if: ${{ !inputs.registry_only }}
         run: go build -o build/github-downloader-cli.exe ./cmd/cli
       - if: ${{ !inputs.registry_only }}
-        run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -skip-installer
+        run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.16 build -skip-installer
       - name: Check Windows in-place update entry point
         if: ${{ !inputs.registry_only }}
         shell: pwsh
@@ -59,7 +59,7 @@ jobs:
       - if: ${{ !inputs.registry_only }}
         run: go build -o build/github-downloader-cli ./cmd/cli
       - if: ${{ !inputs.registry_only }}
-        run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 build -platform darwin/universal -skip-dmg
+        run: go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.16 build -platform darwin/universal -skip-dmg
       - name: Check universal bundle
         if: ${{ !inputs.registry_only }}
         run: |
