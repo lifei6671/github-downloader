@@ -11,6 +11,8 @@
 
 空结果正常退出。单项 manual、existing、deferred、invalid 均不得自动投稿。ready 仍须通过源仓对账。cooldown 为全局下次可尝试的 Unix 时间。只有完整四版并通过逐版集合比较的模板可以自动投稿。category_id 是维护者选定的已有分类。topics 映射缺失时不猜测分类。选填 description 只用于已校验文案。本地指定 asset_ids 或 browse 仅供人工审核。ready 仅说明单包通过，自动投稿还须用发布基线执行 resolve、build 和 diff 校验最终含 display 的容量。不能把上游命令、下载 URL、缓存凭据或 PR 内容传给执行环境。
 
+遇到 GitHub 未识别的许可（`NOASSERTION` 或 `Other`）或 MITNC-1.0 标识时，inspect 和 verify 通过同一请求预算读取仓库的 `/license`。仅当全文匹配[冻结的 MITNC-1.0](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE) 时，标为 `LicenseRef-MITNC-1.0`，将原始文件的 `license_sha256` 纳入复验。仅允许替换单行版权年份及署名、LF/CRLF 和末尾换行。MITNC 是有使用限制的源码可见许可，与 MIT 分开处理。读取失败、其他版本和改写条款均不自动放行。
+
 测试四版样本见 [discovery.json](../../internal/catalog/testdata/discovery.json)。在项目根目录用 `go run ./cmd/registry discover ../github-downloader-registry internal/catalog/testdata/discovery.json build/preview` 离线生成。生产作业只用已验锁的正式二进制。
 
 ## 已发布目录的检查和修复

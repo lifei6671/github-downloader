@@ -81,6 +81,7 @@ type RepositorySample struct {
 	Repository  Repository         `json:"repository"`
 	Description string             `json:"description,omitempty"`
 	License     string             `json:"license,omitempty"`
+	LicenseSHA  string             `json:"license_sha256,omitempty"`
 	Topics      []string           `json:"topics,omitempty"`
 	Archive     bool               `json:"archived,omitempty"`
 	Fork        bool               `json:"fork,omitempty"`
@@ -260,6 +261,9 @@ func location(raw string) (string, bool) {
 	return v, owner.MatchString(o) && repo.MatchString(n) && n != current && n != parent
 }
 func (s RepositorySample) allowed() bool {
+	if s.License == mitncID && s.LicenseSHA == empty {
+		return false
+	}
 	return !s.Fork && !s.Archive && s.License != empty && s.License != discoveryNone && s.License != discoveryUnknown && s.License != discoveryNoLicense
 }
 func (s RepositorySample) definition() Package {
@@ -348,6 +352,9 @@ func (d *DiscoveryRow) evaluate(t Tree, in DiscoveryInput, s RepositorySample) {
 		return
 	}
 	d.Evidence = hash(s.Releases)
+	if s.License == mitncID {
+		d.Evidence = hash([]string{d.Evidence, s.License, s.LicenseSHA})
+	}
 	if in.Candidate != nil && in.Candidate.Hash() != p.Hash() {
 		d.Status, d.Reason = Rejected, discoveryMismatch
 		return
