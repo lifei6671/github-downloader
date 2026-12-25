@@ -128,6 +128,142 @@ func TestMarketStartupSharesMaintenanceBackoff(t *testing.T) {
 	}
 }
 
+func TestMarketResumeSharesFirstSync(t *testing.T) {
+	ctx := t.Context()
+	for _, failure := range []bool{true, false} {
+		a, err := Open(ctx, t.TempDir(), true)
+		mustCatalog(t, err)
+		defer a.Close()
+		now := time.Now().UTC()
+		a.catalog.now = func() time.Time { return now }
+		p := a.Preferences()
+		p.Recommendations = false
+		mustCatalog(t, a.Save(ctx, p))
+		p.Recommendations = true
+		mustCatalog(t, a.Save(ctx, p))
+		if failure {
+			calls := emptyCount
+			a.catalog.reader = fakeAPI(func(*http.Request) (*http.Response, error) {
+				calls++
+				return nil, context.DeadlineExceeded
+			})
+			if err := a.refreshMarket(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+			view, err := a.MarketView(ctx, MarketResume)
+			if err != nil || view.Binding.ID != unsetID || calls != singleItem || !a.catalog.marketRetry.Equal(now.Add(marketFirstRetry)) {
+				t.Error(err, calls, a.catalog.marketRetry)
+			}
+			continue
+		}
+		r := marketReader(t)
+		a.catalog.reader = r
+		mustCatalog(t, a.refreshMarket(ctx))
+		view, err := a.MarketView(ctx, MarketResume)
+		if err != nil || !view.Binding.IsMarket() || r.calls.Load() != marketRequests || a.CatalogChanges() != singleItem {
+			t.Error(err, r.calls.Load(), a.CatalogChanges())
+		}
+		mustCatalog(t, a.ChangeCatalog(ctx, view.Binding, false))
+		r.sha = nextHashChar
+		resumed, err := a.MarketView(ctx, MarketResume)
+		if err != nil || !resumed.Binding.Enabled || resumed.Binding.Commit == view.Binding.Commit {
+			t.Fatal(resumed.Binding, err)
+		}
+	}
+}
+
+func TestMarketResumeHonorsIdentityBackoff(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		ctx := t.Context()
+		a, err := Open(ctx, t.TempDir(), true)
+		mustCatalog(t, err)
+		defer a.Close()
+		r := marketReader(t)
+		a.catalog.reader = r
+		view, err := a.MarketView(ctx, MarketStart)
+		mustCatalog(t, err)
+		p := a.Preferences()
+		p.Recommendations = false
+		mustCatalog(t, a.Save(ctx, p))
+		now := view.Binding.Due.Add(time.Minute)
+		a.catalog.now = func() time.Time { return now }
+		r.parent = sampleParent
+		p.Recommendations = true
+		mustCatalog(t, a.Save(ctx, p))
+		if err := a.refreshMarket(ctx); !errors.Is(err, github.ErrCatalogIdentity) {
+			t.Fatal(err)
+		}
+		calls, changes := r.calls.Load(), a.CatalogChanges()
+		r.parent = marketParent
+		for _, at := range []time.Time{now, now.Add(catalogDelay - time.Second)} {
+			now = at
+			cached, err := a.MarketView(ctx, MarketResume)
+			if err != nil || cached.Binding.Enabled || cached.Binding.Reason != github.ErrCatalogIdentity.Error() ||
+				cached.Binding.Hash != view.Binding.Hash || r.calls.Load() != calls || a.CatalogChanges() != changes {
+				t.Fatal(manual, err, cached.Binding.Enabled, r.calls.Load(), calls, a.CatalogChanges(), changes)
+			}
+		}
+		mode := MarketResume
+		if manual {
+			mode = MarketRefresh
+		} else {
+			now = now.Add(time.Second)
+		}
+		restored, err := a.MarketView(ctx, mode)
+		if err != nil || !restored.Binding.Enabled || restored.Binding.Reason != emptyString || r.calls.Load() == calls {
+			t.Fatal(manual, err, restored.Binding, r.calls.Load())
+		}
+	}
+}
+
+func TestMarketJoinedFailureHasOneReporter(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	defer cancel()
+	entered, release := make(chan struct{}, joined), make(chan struct{})
+	a.catalog.reader = fakeAPI(func(req *http.Request) (*http.Response, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return nil, context.DeadlineExceeded
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	})
+	maintenance, view := make(chan error, singleItem), make(chan error, singleItem)
+	go func() { maintenance <- a.refreshMarket(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(joinWait):
+		t.Fatal(context.DeadlineExceeded)
+	}
+	go func() {
+		_, err := a.MarketView(ctx, MarketStart)
+		view <- err
+	}()
+	until := time.Now().Add(joinWait)
+	for {
+		a.catalog.mu.Lock()
+		run := a.catalog.runs[unsetID]
+		ready := run != nil && run.waiters == joined
+		a.catalog.mu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal(context.DeadlineExceeded)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	backgroundErr, viewErr := <-maintenance, <-view
+	if backgroundErr != nil || !errors.Is(viewErr, context.DeadlineExceeded) || len(entered) != emptyCount {
+		t.Fatal(backgroundErr, viewErr, len(entered))
+	}
+}
+
 func TestMarketMaintenanceRetriesMissingSnapshot(t *testing.T) {
 	ctx := t.Context()
 	a, err := Open(ctx, t.TempDir(), true)

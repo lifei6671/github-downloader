@@ -43,7 +43,7 @@ func (v *desktopShell) marketplace() {
 		if on {
 			mode := app.MarketStart
 			if resume {
-				mode = app.MarketRefresh
+				mode = app.MarketResume
 			}
 			d.loadMarket(mode, nil)
 			return

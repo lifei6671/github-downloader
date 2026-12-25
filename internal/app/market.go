@@ -46,6 +46,7 @@ const (
 	MarketCached MarketLoad = iota
 	MarketStart
 	MarketRefresh
+	MarketResume
 	marketMaintenance
 )
 
@@ -122,7 +123,13 @@ func (a *App) bindMarket(ctx context.Context, mode MarketLoad) error {
 		return err
 	}
 	source := store.CatalogSource{Name: github.ProjectCatalog, Enabled: true}
-	return a.runCatalogLocked(ctx, source, mode == MarketRefresh)
+	run := a.startCatalogLocked(ctx, source, mode == MarketRefresh)
+	err := a.waitCatalog(ctx, run)
+	if mode == marketMaintenance && err != nil && ctx.Err() == nil && run.viewJoined {
+		// A still-attached view owns feedback, including manual refresh.
+		return nil
+	}
+	return err
 }
 
 func (a *App) finishInitialMarket(ctx context.Context, p CatalogPreview, err error) error {
@@ -187,13 +194,26 @@ func (a *App) MarketView(ctx context.Context, mode MarketLoad) (CatalogView, err
 		if id == unsetID {
 			// Maintenance already reported the failure. The next successful
 			// sync will notify the view through CatalogChanges.
-			if mode == MarketStart {
+			if mode != MarketRefresh {
 				return CatalogView{}, nil
 			}
 			return CatalogView{}, store.ErrCatalogStale
 		}
-	} else if mode == MarketRefresh {
-		refreshErr = a.RefreshCatalog(ctx, true, id)
+	} else {
+		// Re-enabling an already active source follows the maintenance
+		// schedule. Only a paused binding needs an explicit identity check.
+		if mode == MarketResume {
+			source, err := a.Store.CatalogSource(ctx, id)
+			if err != nil {
+				return CatalogView{}, err
+			}
+			if !source.Enabled && catalogRefreshReady(source, a.catalogNow()) {
+				mode = MarketRefresh
+			}
+		}
+		if mode == MarketRefresh {
+			refreshErr = a.RefreshCatalog(ctx, true, id)
+		}
 	}
 	view, err := a.CatalogView(ctx, id)
 	if err != nil {

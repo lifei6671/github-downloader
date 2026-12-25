@@ -97,6 +97,7 @@ type catalogSync struct {
 type catalogRun struct {
 	id, generation int64
 	autoMarket     bool
+	viewJoined     bool
 	cancel         context.CancelFunc
 	done           chan struct{}
 	waiters        int
@@ -501,12 +502,20 @@ func (a *App) closeCatalog() {
 }
 
 func catalogRefreshDue(s store.CatalogSource, now time.Time) bool {
-	due := s.Due
-	// Older builds stored a daily deadline. Preserve backoff after failures.
-	if s.IsMarket() && s.Reason == emptyString {
-		due = s.Success.Add(marketPeriod)
+	return s.Enabled && catalogRefreshReady(s, now)
+}
+
+// A paused market can resume before its next periodic check. Failed checks
+// retain their retry deadlines across both maintenance and re-enabling.
+func catalogRefreshReady(s store.CatalogSource, now time.Time) bool {
+	if now.Before(s.Retry) {
+		return false
 	}
-	return s.Enabled && !now.Before(due) && !now.Before(s.Retry)
+	if s.IsMarket() && s.Reason == emptyString {
+		// Older builds stored a daily deadline.
+		return !s.Enabled || !now.Before(s.Success.Add(marketPeriod))
+	}
+	return !now.Before(s.Due)
 }
 
 func (p Preferences) autoRefreshCatalog(s store.CatalogSource) bool {
@@ -562,12 +571,13 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		a.catalog.mu.Unlock()
 		return nil
 	}
-	return a.runCatalogLocked(ctx, s, manual)
+	run := a.startCatalogLocked(ctx, s, manual)
+	return a.waitCatalog(ctx, run)
 }
 
 // Releases catalog.mu before waiting. Only the last departing waiter cancels
 // the work. The first market sync shares the same lifetime under unsetID.
-func (a *App) runCatalogLocked(ctx context.Context, s store.CatalogSource, manual bool) error {
+func (a *App) startCatalogLocked(ctx context.Context, s store.CatalogSource, manual bool) *catalogRun {
 	if a.catalog.runs == nil {
 		a.catalog.runs = make(map[int64]*catalogRun)
 	}
@@ -584,14 +594,18 @@ func (a *App) runCatalogLocked(ctx context.Context, s store.CatalogSource, manua
 	}
 	r.waiters++
 	a.catalog.mu.Unlock()
+	return r
+}
+
+func (a *App) waitCatalog(ctx context.Context, r *catalogRun) error {
 	select {
 	case <-r.done:
 		return r.err
 	case <-ctx.Done():
 		a.catalog.mu.Lock()
 		r.waiters--
-		if r.waiters == emptyCount && a.catalog.runs[s.ID] == r {
-			delete(a.catalog.runs, s.ID)
+		if r.waiters == emptyCount && a.catalog.runs[r.id] == r {
+			delete(a.catalog.runs, r.id)
 			r.cancel()
 		}
 		a.catalog.mu.Unlock()
@@ -626,6 +640,7 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 	}
 	delete(a.catalog.runs, s.ID)
 	if s.ID == unsetID {
+		r.viewJoined = r.waiters > singleItem
 		r.err = a.finishInitialMarket(ctx, p, e)
 		return
 	}
