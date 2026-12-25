@@ -197,6 +197,7 @@ func (c *Client) SearchReleaseProgress(ctx context.Context, items []SearchResult
 	fallback := make(map[int64]ReleasePresence)
 	scope := presenceScope(account)
 	var missing []SearchResult
+	reader := c.presenceReader(ctx, items, scope)
 	for _, item := range items {
 		if ctx.Err() != nil {
 			return ReleaseChecks{}, ctx.Err()
@@ -204,7 +205,7 @@ func (c *Client) SearchReleaseProgress(ctx context.Context, items []SearchResult
 		if !validRepo(item.Owner, item.Repo) || item.ID <= unsetID {
 			continue
 		}
-		cached, fresh := c.cachedPresence(ctx, item, scope)
+		cached, fresh := reader.cachedPresence(ctx, item, scope)
 		if cached.State.Known(assets) {
 			if fresh {
 				out[item.ID] = cached.State

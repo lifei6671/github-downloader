@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"slices"
 	"time"
 
 	auth "github.com/lifei6671/github-downloader/internal/auth/github"
@@ -21,12 +20,13 @@ const (
 // unknown still clears a previous answer after an access or identity denial.
 func (a *App) CachedProjectReleases(ctx context.Context, account auth.Snapshot, rows []github.SearchResult) map[int64]github.ReleasePresence {
 	facts := make(map[int64]github.ReleasePresence, len(rows))
-	for _, item := range rows {
+	cached := a.GitHub.CachedSearchPresences(ctx, rows, account)
+	for i, item := range rows {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if state, fresh := a.GitHub.CachedSearchPresence(ctx, item, account); fresh || state == github.PresenceUnknown {
-			facts[item.ID] = state
+		if hit := cached[i]; hit.Fresh || hit.State == github.PresenceUnknown {
+			facts[item.ID] = hit.State
 		}
 	}
 	return facts
@@ -53,11 +53,12 @@ func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot,
 	// page before waiting for the first uncached repository.
 	if !account.Active && report != nil && assets {
 		var hits, pending []github.SearchResult
-		for _, item := range rows {
+		cached := a.GitHub.CachedSearchPresences(request, rows, account)
+		for i, item := range rows {
 			if err := ctx.Err(); err != nil {
 				return github.ReleaseChecks{}, err
 			}
-			state, fresh := a.GitHub.CachedSearchPresence(request, item, account)
+			state, fresh := cached[i].State, cached[i].Fresh
 			if !fresh || !state.Known(assets) {
 				pending = append(pending, item)
 				continue
@@ -73,7 +74,7 @@ func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot,
 		rows = pending
 	}
 	cacheOnly := false
-	for batch := range slices.Chunk(rows, size) {
+	for len(rows) > emptyCount {
 		if ctx.Err() != nil {
 			return github.ReleaseChecks{}, ctx.Err()
 		}
@@ -81,16 +82,25 @@ func (a *App) ProjectReleaseProgress(ctx context.Context, account auth.Snapshot,
 			checkErr, cacheOnly = err, true
 		}
 		if cacheOnly {
-			for _, item := range batch {
-				if state, fresh := a.GitHub.CachedSearchPresence(ctx, item, account); state != github.PresenceUnknown {
+			// Once network work has stopped, the anonymous one-request
+			// limit does not apply to the remaining local reads.
+			cached := a.GitHub.CachedSearchPresences(ctx, rows, account)
+			if err := ctx.Err(); err != nil {
+				return github.ReleaseChecks{}, err
+			}
+			for i, item := range rows {
+				if state, fresh := cached[i].State, cached[i].Fresh; state != github.PresenceUnknown {
 					facts[item.ID] = state
 					if !fresh {
 						result.Stale = append(result.Stale, item.ID)
 					}
 				}
 			}
-			continue
+			break
 		}
+		n := min(size, len(rows))
+		batch := rows[:n:n]
+		rows = rows[n:]
 		checked, err := a.GitHub.SearchReleaseProgress(request, batch, assets, account, report)
 		if errors.Is(err, auth.ErrChanged) {
 			return github.ReleaseChecks{}, err

@@ -32,7 +32,7 @@ func (c *Client) CheckRepositoryIdentity(ctx context.Context, owner, repo string
 		return nil
 	}
 	var conflict bool
-	err := c.Store.Get(ctx, parentConflictKey(owner, repo, id), &conflict)
+	err := c.cachedValue(ctx, parentConflictKey(owner, repo, id), &conflict)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -95,7 +95,7 @@ func (c *Client) cachedEmptyReleases(ctx context.Context, owner, repo string, id
 	if public.CheckedAt.After(at) && public.State.Known(false) && public.State != NoReleases {
 		return false
 	}
-	bound, err := c.Store.ReleaseCacheID(ctx, previewPath(owner, repo))
+	bound, err := c.releaseCacheID(ctx, previewPath(owner, repo))
 	return err == nil && (bound == unsetID || bound == id)
 }
 
@@ -110,7 +110,7 @@ func (c *Client) CachedRepositoryRelease(ctx context.Context, owner, repo string
 	if c.Store == nil || id <= unsetID || !validRepo(owner, repo) || ctx.Err() != nil {
 		return Release{}, false
 	}
-	bound, err := c.Store.ReleaseCacheID(ctx, previewPath(owner, repo))
+	bound, err := c.releaseCacheID(ctx, previewPath(owner, repo))
 	if err != nil || bound != unsetID && bound != id {
 		return Release{}, false
 	}
@@ -221,7 +221,7 @@ func (c *Client) checkRevocation(ctx context.Context, q Query, r Release) error 
 	key := prefix + releaseRevocationPrefix + path
 	check := func(key string, reason error) error {
 		var revoked time.Time
-		err := c.Store.Get(ctx, key, &revoked)
+		err := c.cachedValue(ctx, key, &revoked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

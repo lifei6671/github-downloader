@@ -45,7 +45,19 @@ func (s *Store) Refresh(ctx context.Context, id int64, kind string) (RefreshStat
 }
 
 func (s *Store) RefreshStates(ctx context.Context) (states map[int64]map[string]RefreshState, returnErr error) {
-	rows, err := s.db.QueryContext(ctx, refreshQuery)
+	return s.RefreshStatesFor(ctx, unsetID)
+}
+
+const sqlRefreshPath = ` WHERE entry_id IN (SELECT e.id FROM active_library_entries e` + sqlCheckPath + `)`
+
+func (s *Store) RefreshStatesFor(ctx context.Context, id int64) (states map[int64]map[string]RefreshState, returnErr error) {
+	query := refreshQuery
+	var args []any
+	if id != unsetID {
+		query += sqlRefreshPath
+		args = append(args, id)
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

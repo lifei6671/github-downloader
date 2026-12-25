@@ -107,7 +107,20 @@ func (l *Library) Record(ctx context.Context, t downloader.Task) error {
 }
 
 func (l *Library) Reconcile(ctx context.Context, tasks []downloader.Task) error {
+	var completed []string
+	for i := range tasks {
+		if tasks[i].State == downloader.StateCompleted {
+			completed = append(completed, tasks[i].ID)
+		}
+	}
+	missing, err := l.db.MissingDownloads(ctx, completed)
+	if err != nil {
+		return err
+	}
 	for _, t := range tasks {
+		if !missing[t.ID] {
+			continue
+		}
 		// Legacy releases can name the old owner after a repository transfer.
 		// Leave ambiguous downloads intact without indexing them under either name.
 		if err := l.Record(ctx, t); err != nil && !errors.Is(err, errDownloadRepositoryMismatch) {
@@ -361,10 +374,15 @@ func key(kind string, id int64) string { return fmt.Sprintf(idPathFormat, kind, 
 // path-only observation to an identity-bound release.
 func (l *Library) newestRelease(ctx context.Context, owner, name string, id int64, mixed bool, tracked github.Release) github.Release {
 	if cache, ok := l.client.(repositoryReleaseCache); ok && id > unsetID {
-		if r, found := cache.CachedRepositoryRelease(ctx, owner, name, id, emptyString, mixed); found &&
-			(tracked.LegacyOrder || tracked.Tag == emptyString || !r.FetchedAt.Before(tracked.FetchedAt)) {
-			return r
-		}
+		r, found := cache.CachedRepositoryRelease(ctx, owner, name, id, emptyString, mixed)
+		return chooseRelease(tracked, r, found)
+	}
+	return tracked
+}
+
+func chooseRelease(tracked, r github.Release, found bool) github.Release {
+	if found && (tracked.LegacyOrder || tracked.Tag == emptyString || !r.FetchedAt.Before(tracked.FetchedAt)) {
+		return r
 	}
 	return tracked
 }
@@ -388,10 +406,14 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 	if err != nil {
 		return nil, err
 	}
-	states, err := l.refreshStates(ctx)
+	states, err := l.refreshStates(ctx, unsetID)
 	if err != nil {
 		return nil, err
 	}
+	return l.buildCards(ctx, policy, entries, states, nil)
+}
+
+func (l *Library) buildCards(ctx context.Context, policy Schedule, entries []store.Entry, states map[int64]map[string]store.RefreshState, skip func(store.Entry) bool) ([]Card, error) {
 	// A path may have been re-used. Only the most recently confirmed
 	// identity may consume path-keyed results when entries disagree.
 	confirmed := map[string]store.Entry{}
@@ -411,18 +433,46 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 			confirmed[p] = e
 		}
 	}
+	// Only filter after resolving path reuse across active entries.
+	if skip != nil {
+		entries = slices.DeleteFunc(entries, skip)
+	}
+	keys := make([]string, emptyCount, len(entries))
+	for _, e := range entries {
+		keys = append(keys, store.RepositoryMetadataKey(e.ID))
+		if !policy.IncludePrereleases && !states[e.ID][tagKind].LastSuccessAt.IsZero() {
+			keys = append(keys, key(candidateTagKey, e.ID))
+		}
+	}
+	data := make(store.Settings, len(keys))
+	if err := l.db.ReadSettings(ctx, keys, data); err != nil {
+		return nil, err
+	}
+	var heads []github.ReleaseHeads
+	if client, ok := l.client.(interface {
+		CachedLibraryReleases(context.Context, []store.Entry, bool) []github.ReleaseHeads
+	}); ok {
+		heads = client.CachedLibraryReleases(ctx, entries, policy.IncludePrereleases)
+	}
 	kind := policy.releaseKind()
 	cards := make([]Card, emptyCount, len(entries))
-	for _, e := range entries {
+	for i, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		c := Card{Entry: e}
-		if err := l.db.Get(ctx, store.RepositoryMetadataKey(e.ID), &c.Metadata); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := data.Get(store.RepositoryMetadataKey(e.ID), &c.Metadata); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
 		owner, name, _ := strings.Cut(e.Repo, slash)
 		path := strings.ToLower(e.Repo)
 		current, known := confirmed[path]
 		unconfirmed := e.RepositoryID == unsetID && known
-		c.Latest, _ = l.client.CachedTrackedLatest(ctx, owner, name, e.RepositoryID, policy.IncludePrereleases)
+		if heads != nil {
+			c.Latest = heads[i].Tracked
+		} else {
+			c.Latest, _ = l.client.CachedTrackedLatest(ctx, owner, name, e.RepositoryID, policy.IncludePrereleases)
+		}
 		status := states[e.ID]
 		// Repository confirmation alone does not establish ownership of a
 		// path-keyed release. Wait for a fresh foreground or scheduled fetch.
@@ -430,11 +480,15 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 			status[kind].LastSuccessAt.IsZero() && c.Latest.FetchedAt.Before(status[repositoryKind].LastSuccessAt)) {
 			c.Latest = github.Release{}
 		}
-		c.Latest = l.newestRelease(ctx, owner, name, e.RepositoryID, policy.IncludePrereleases, c.Latest)
+		if heads != nil {
+			c.Latest = chooseRelease(c.Latest, heads[i].Verified, heads[i].Found)
+		} else {
+			c.Latest = l.newestRelease(ctx, owner, name, e.RepositoryID, policy.IncludePrereleases, c.Latest)
+		}
 		c.Checked = c.Latest.FetchedAt
 		if at := status[tagKind].LastSuccessAt; !policy.IncludePrereleases && at.After(c.Checked) {
 			var candidate string
-			if err := l.db.Get(ctx, key(candidateTagKey, e.ID), &candidate); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if err := data.Get(key(candidateTagKey, e.ID), &candidate); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}
 			if candidate != c.Latest.Tag {
@@ -466,9 +520,11 @@ func (l *Library) Cards(ctx context.Context, policy Schedule) ([]Card, error) {
 		} else if !e.Tracking {
 			c.Problem = keyTrackingPaused
 		}
-		c.State = policy.Version(c.Latest, e.History)
-		if len(e.History) == emptyCount {
-			c.State = keyNotDownloaded
+		if skip == nil {
+			c.State = policy.Version(c.Latest, e.History)
+			if len(e.History) == emptyCount {
+				c.State = keyNotDownloaded
+			}
 		}
 		cards = append(cards, c)
 	}

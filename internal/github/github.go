@@ -153,6 +153,7 @@ type Client struct {
 	Account          Account
 	HTTP             HTTPDoer
 	Store            *store.Store
+	snapshot         store.Settings // Read-only, scoped to a local cache batch.
 	timeout          time.Duration
 	mu               sync.Mutex
 	mixedMu          sync.Mutex // Orders writes from the picker and background tracking.
@@ -226,7 +227,7 @@ func (c *Client) releaseIdentity(ctx context.Context, owner, repo string) (strin
 	if c.Store == nil {
 		return emptyString, previewUnknownID, nil
 	}
-	id, err := c.Store.ReleaseCacheID(ctx, owner+slash+repo)
+	id, err := c.releaseCacheID(ctx, owner+slash+repo)
 	if err != nil || id == unsetID {
 		return emptyString, previewUnknownID, err
 	}
@@ -255,7 +256,7 @@ func normalizedReleaseKey(q Query, prefix string, pageSize int) string {
 
 // A cache read failure must not block a fresh request or expose the cache key.
 func (c *Client) loadCache(ctx context.Context, key string, dst any) bool {
-	err := c.Store.Get(ctx, key, dst)
+	err := c.cachedValue(ctx, key, dst)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, context.Canceled) {
 		slog.Warn(textReleaseCacheReadFailed, fieldErrorType, fmt.Sprintf(typeFormat, err))
 	}

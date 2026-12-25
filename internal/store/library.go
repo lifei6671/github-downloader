@@ -26,15 +26,17 @@ type Entry struct {
 	History                      []History
 }
 
+func ReleaseCacheKey(repo string) string { return pathReleaseRepository + strings.ToLower(repo) }
+
 // BindReleaseCache isolates path-based caches once GitHub confirms path reuse.
 func (s *Store) BindReleaseCache(ctx context.Context, repo string, repositoryID int64) error {
-	return s.Put(ctx, pathReleaseRepository+strings.ToLower(repo), repositoryID)
+	return s.Put(ctx, ReleaseCacheKey(repo), repositoryID)
 }
 
 // ReleaseCacheID returns zero for paths that still use the original cache keys.
 func (s *Store) ReleaseCacheID(ctx context.Context, repo string) (int64, error) {
 	var id int64
-	err := s.Get(ctx, pathReleaseRepository+strings.ToLower(repo), &id)
+	err := s.Get(ctx, ReleaseCacheKey(repo), &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unsetID, nil
 	}
@@ -221,7 +223,7 @@ func addRepository(ctx context.Context, tx *sql.Tx, repo string, repositoryID, c
 		return unsetID, err
 	}
 	if shared {
-		if _, err = tx.ExecContext(ctx, sqlPutInsertSettings, pathReleaseRepository+strings.ToLower(repo), []byte(strconv.FormatInt(repositoryID, decimalBase))); err != nil {
+		if _, err = tx.ExecContext(ctx, sqlPutInsertSettings, ReleaseCacheKey(repo), []byte(strconv.FormatInt(repositoryID, decimalBase))); err != nil {
 			return unsetID, err
 		}
 	}
@@ -241,7 +243,11 @@ func (s *Store) Library(ctx context.Context) (result []Entry, returnErr error) {
 		return nil, err
 	}
 	defer rollback(tx, &returnErr)
-	entries, err := listLibraryEntries(ctx, tx)
+	rows, err := tx.QueryContext(ctx, sqlLibraryEntries)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := scanEntries(rows, false)
 	if err != nil {
 		return nil, err
 	}
@@ -253,19 +259,38 @@ func (s *Store) Library(ctx context.Context) (result []Entry, returnErr error) {
 	return entries, tx.Commit()
 }
 
-func listLibraryEntries(ctx context.Context, tx *sql.Tx) ([]Entry, error) {
-	rows, err := tx.QueryContext(ctx, sqlLibraryEntries)
+// CheckEntries includes other owners of the same path for identity checks.
+func (s *Store) CheckEntries(ctx context.Context, id int64) ([]Entry, error) {
+	query := sqlCheckEntries
+	var args []any
+	if id != unsetID {
+		query += sqlCheckPath
+		args = append(args, id)
+	}
+	rows, err := s.db.QueryContext(ctx, query+sqlEntryOrder, args...)
 	if err != nil {
 		return nil, err
 	}
+	return scanEntries(rows, true)
+}
+
+func scanEntries(rows *sql.Rows, checking bool) ([]Entry, error) {
 	defer rows.Close()
 	var entries []Entry
 	for rows.Next() {
 		var e Entry
 		var added int64
-		if err = rows.Scan(&e.ID, &e.RepositoryID, &e.Repo, &e.Tracking, &e.Pinned,
-			&e.CategoryID, &added, &e.SharedPath, &e.Subscribed); err != nil {
+		fields := []any{&e.ID, &e.RepositoryID, &e.Repo, &e.Tracking, &e.Pinned, &e.CategoryID, &added, &e.SharedPath, &e.Subscribed}
+		var completed sql.NullInt64
+		var origin sql.NullString
+		if checking {
+			fields = append(fields, &completed, &origin)
+		}
+		if err := rows.Scan(fields...); err != nil {
 			return nil, err
+		}
+		if completed.Valid {
+			e.History = []History{{CompletedAt: instant(completed.Int64), CatalogOrigin: origin.String}}
 		}
 		e.AddedAt = instant(added)
 		entries = append(entries, e)

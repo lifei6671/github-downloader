@@ -246,7 +246,7 @@ const (
 	WHERE r.repository_id=?1 AND r.release_id<>?2 AND r.tag=?3 AND a.accepted_fingerprint<>''
 	UNION ALL
 	SELECT 1 FROM library_entries e JOIN download_history h ON h.entry_id=e.id
-	WHERE e.repository_id=?1 AND h.release_id>0 AND h.release_id<>?2 AND h.tag=?3
+	WHERE e.repository_id=?1 AND e.repository_id>0 AND h.release_id>0 AND h.release_id<>?2 AND h.tag=?3
 	)`
 	sqlReleaseNames = `SELECT COALESCE(json_extract(CAST(resource AS TEXT),'$.name'),''),'',asset_id
 	FROM subscription_assets r

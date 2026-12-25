@@ -140,11 +140,21 @@ func (c *Client) saveMixed(ctx context.Context, q Query, r Release) error {
 	return c.Store.Put(ctx, releaseKey(q), r)
 }
 
+func (q Query) menuHead(bound int64) Query {
+	q.repositoryID = bound
+	q.cachePrefix += menuHeadPrefix
+	return q
+}
+
+func (q Query) menuPageKey() string {
+	return releasePageKey(q.cachePrefix, q.Owner, q.Repo, ReleasesPageSize, previewFirstPage)
+}
+
 // Older pickers saved only summaries. The first page proves order, while a
 // matching official tag lookup supplies the missing body and assets.
 func (c *Client) menuDetail(ctx context.Context, q Query, checked time.Time) (Release, bool) {
 	var page ReleaseListPage
-	key := releasePageKey(q.cachePrefix, q.Owner, q.Repo, ReleasesPageSize, previewFirstPage)
+	key := q.menuPageKey()
 	if !c.loadCache(ctx, key, &page) || page.Number != previewFirstPage || page.Size != ReleasesPageSize || !page.FetchedAt.After(checked) {
 		return Release{}, false
 	}
@@ -173,7 +183,7 @@ func (c *Client) trackedRelease(ctx context.Context, q Query, a auth.Snapshot) (
 		etag, modified = previous.ETag, previous.LastModified
 	}
 	src := SubscriptionSource{owner: q.Owner, repo: q.Repo, id: q.repositoryID}
-	key := releasePageKey(q.cachePrefix, q.Owner, q.Repo, ReleasesPageSize, previewFirstPage)
+	key := q.menuPageKey()
 	for page, size := previewFirstPage, ReleasesPageSize; page <= MaxPickerPage; {
 		list, err := c.readList(ctx, q, a, page, size, etag, modified)
 		etag, modified = emptyString, emptyString
@@ -311,7 +321,7 @@ func (c *Client) MenuReleases(ctx context.Context, owner, repo string, page, siz
 	requestedSize := size
 	// A path-only picker may supply unbound downloads but must not overwrite
 	// a card's tracking snapshot.
-	q := Query{Owner: owner, Repo: repo, cachePrefix: prefix + menuHeadPrefix, repositoryID: id, includePrereleases: true}
+	q := Query{Owner: owner, Repo: repo, cachePrefix: prefix, includePrereleases: true}.menuHead(id)
 	for {
 		if cached, ok := c.previewPage(p, page, pickerPageTTL); ok && ctx.Err() == nil && (cached.size == size || page == previewFirstPage && cached.reduced && cached.size < size) {
 			return ReleaseListPage{Items: cached.rows, Number: page, Size: cached.size, More: cached.more, FetchedAt: cached.at}, nil
