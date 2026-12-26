@@ -21,12 +21,12 @@ const (
 	searchFixtureUnknown     = `{"id":2,"name":"sample","owner":{"login":"other"},"full_name":"other/sample"}`
 	searchFixtureMismatch    = `{"id":2,"name":"sample","owner":{"login":"other"},"full_name":"owner/sample","private":false}`
 	searchFixtureHidden      = `{"id":2,"name":"sample","owner":{"login":"other"},"full_name":"other/sample","private":false,"visibility":"private"}`
-	searchFixturePage        = `{"total_count":55,"incomplete_results":false,"items":[%s]}`
+	searchFixturePage        = `{"total_count":155,"incomplete_results":false,"items":[%s]}`
 	searchFixturePartial     = `{"total_count":0,"incomplete_results":true,"items":[]}`
 	searchFixtureMissing     = `{"total_count":2,"items":[]}`
 	searchFixtureID          = 9007199254740993
 	searchFixtureDescription = "one two"
-	searchFixtureNext        = `<https://api.github.com/search/repositories?q=sample%20in%3Aname,description%20is%3Apublic&per_page=20&page=2>; rel="next", <https://api.github.com/>; rel="last"`
+	searchFixtureNext        = `<https://api.github.com/search/repositories?q=sample%20in%3Aname,description%20is%3Apublic&per_page=100&page=2>; rel="next", <https://api.github.com/>; rel="last"`
 	searchFixtureBadNext     = `<https://example.com/>; rel="next"`
 	searchFixtureToken       = "sensitive"
 )
@@ -38,7 +38,7 @@ func TestRepositorySearchPage(t *testing.T) {
 	calls := emptyCount
 	client := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
-		endpoint, err := network.RepositorySearchURL(searchFixtureTerm, firstPage)
+		endpoint, err := network.RepositorySearchURL(searchFixtureTerm)
 		if err != nil || endpoint != req.URL.String() || req.Header.Get(headerXGitHubApiVersion) != githubAPIVersion || req.Method != http.MethodGet {
 			t.Fatal(req.URL, err)
 		}
@@ -49,7 +49,7 @@ func TestRepositorySearchPage(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	fetch := func() (SearchPage, error) {
-		return client.SearchRepositories(t.Context(), searchFixtureTerm, firstPage)
+		return client.SearchRepositories(t.Context(), searchFixtureTerm)
 	}
 	page, err := fetch()
 	if err != nil || calls != sampleCount1 || !page.More || !page.Partial || len(page.Items) != sampleCount1 {
@@ -65,7 +65,7 @@ func TestRepositorySearchPage(t *testing.T) {
 		t.Fatal(page, err)
 	}
 	link = emptyString
-	body = fmt.Sprintf(searchFixturePage, strings.Repeat(searchFixtureValid+linkSeparator, SearchPageSize-pageStep)+searchFixtureValid)
+	body = fmt.Sprintf(searchFixturePage, strings.Repeat(searchFixtureValid+linkSeparator, network.SearchFetchSize-pageStep)+searchFixtureValid)
 	if page, err = fetch(); err != nil || !page.More || page.Partial || len(page.Items) != sampleCount1 {
 		t.Fatal(page, err)
 	}
@@ -74,7 +74,7 @@ func TestRepositorySearchPage(t *testing.T) {
 		t.Fatal(page, err)
 	}
 	for _, invalid := range []string{searchFixtureMissing, fmt.Sprintf(searchFixturePage, searchFixturePrivate),
-		fmt.Sprintf(searchFixturePage, strings.Repeat(searchFixtureValid+linkSeparator, SearchPageSize)+searchFixtureValid),
+		fmt.Sprintf(searchFixturePage, strings.Repeat(searchFixtureValid+linkSeparator, network.SearchFetchSize)+searchFixtureValid),
 		strings.Repeat(linkSeparator, int(network.MetadataResponseLimit)+responseOverflowByte)} {
 		body = invalid
 		if _, err = fetch(); !errors.Is(err, ErrSearchResponse) {
@@ -104,10 +104,10 @@ func TestRepositorySearchAccountGenerationAndPrivacy(t *testing.T) {
 		return nil, &url.Error{URL: req.URL.String(), Err: context.DeadlineExceeded}
 	})}
 	fetch := func() error {
-		_, err := client.SearchRepositories(t.Context(), searchFixtureToken, firstPage)
+		_, err := client.SearchRepositories(t.Context(), searchFixtureToken)
 		return err
 	}
-	if _, err := client.SearchRepositoriesFor(t.Context(), searchFixtureToken, firstPage, auth.Snapshot{}); !errors.Is(err, auth.ErrChanged) || calls != emptyCount {
+	if _, err := client.SearchRepositoriesFor(t.Context(), searchFixtureToken, auth.Snapshot{}); !errors.Is(err, auth.ErrChanged) || calls != emptyCount {
 		t.Fatal(err, calls)
 	}
 	if err := fetch(); !errors.Is(err, auth.ErrChanged) {

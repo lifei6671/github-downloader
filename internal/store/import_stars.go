@@ -51,15 +51,17 @@ var ErrImportCategory = errors.New(errMsgCategoryMissing)
 // ImportBatch rechecks identity and category in the same write transaction.
 // Existing subscriptions are read-only even when a repository has moved.
 func (s *Store) ImportBatch(ctx context.Context, items []StarEntry, category int64, valid func() bool) (result ImportResult, returnErr error) {
-	return s.importEntries(ctx, items, category, valid, initialReleaseKey)
+	return s.importEntries(ctx, items, category, valid, nil)
 }
 
 const MarketImport = "market_import"
 
-func (s *Store) ImportMarket(ctx context.Context, item StarEntry) (ImportResult, error) {
-	return s.importEntries(ctx, []StarEntry{item}, unsetID, func() bool { return ctx.Err() == nil }, MarketImport)
+type MarketCategory struct{ Name, Alternate string }
+
+func (s *Store) ImportMarket(ctx context.Context, item StarEntry, names MarketCategory) (ImportResult, error) {
+	return s.importEntries(ctx, []StarEntry{item}, unsetID, func() bool { return ctx.Err() == nil }, &names)
 }
-func (s *Store) importEntries(ctx context.Context, items []StarEntry, category int64, valid func() bool, kind string) (result ImportResult, returnErr error) {
+func (s *Store) importEntries(ctx context.Context, items []StarEntry, category int64, valid func() bool, market *MarketCategory) (result ImportResult, returnErr error) {
 	if len(items) > MaxImportBatch {
 		return result, errors.New(errMsgBatchSize)
 	}
@@ -76,6 +78,10 @@ func (s *Store) importEntries(ctx context.Context, items []StarEntry, category i
 		if !exists {
 			return result, ErrImportCategory
 		}
+	}
+	kind := initialReleaseKey
+	if market != nil {
+		kind = MarketImport
 	}
 	now := time.Now()
 	var batch ImportResult
@@ -105,10 +111,16 @@ func (s *Store) importEntries(ctx context.Context, items []StarEntry, category i
 		if err != nil {
 			return result, err
 		}
-		// A restored bookmark keeps the user's category. Star imports use the explicit destination.
+		// Resolve names in this transaction so a rename or deletion cannot
+		// leave a stale destination. Never replace a saved personal category.
 		destination := category
-		if kind == MarketImport && existing {
+		if market != nil {
 			destination = personal
+			if personal == unsetID && market.Name != emptyString {
+				if err = tx.QueryRowContext(ctx, sqlMarketCategory, market.Name, market.Alternate).Scan(&destination); err != nil {
+					return result, err
+				}
+			}
 		}
 		// The import identifies today's repository, not past downloads at
 		// the same path. Let addRepository match only the numeric ID.
@@ -138,14 +150,17 @@ func (s *Store) importEntries(ctx context.Context, items []StarEntry, category i
 }
 
 const (
-	errMsgBatchSize         = "oversized import batch"
-	errMsgCategoryMissing   = "import category no longer exists"
-	initialDelayMinutes     = 5
-	initialReleaseKey       = "initial_release"
-	MaxImportBatch          = 100
-	scheduleMultiplier      = 7919
-	secondsPerDay           = 86400
-	sqlImportAlreadyAdded   = "SELECT EXISTS(SELECT 1 FROM library_entries WHERE repo=? AND repository_id>0 AND repository_id<>?)"
+	errMsgBatchSize       = "oversized import batch"
+	errMsgCategoryMissing = "import category no longer exists"
+	initialDelayMinutes   = 5
+	initialReleaseKey     = "initial_release"
+	MaxImportBatch        = 100
+	scheduleMultiplier    = 7919
+	secondsPerDay         = 86400
+	sqlImportAlreadyAdded = "SELECT EXISTS(SELECT 1 FROM library_entries WHERE repo=? AND repository_id>0 AND repository_id<>?)"
+	sqlMarketCategory     = `SELECT COALESCE(
+ (SELECT id FROM library_categories WHERE id>0 AND name=?),
+ (SELECT id FROM library_categories WHERE id>0 AND name=?),0)`
 	sqlImportCategoryExists = "SELECT EXISTS(SELECT 1 FROM library_categories WHERE id=?)"
 	sqlImportPrevious       = "SELECT removed_at,category_id FROM library_entries WHERE repository_id=? AND repository_id>0"
 	sqlImportRemovedAt      = "SELECT removed_at FROM library_entries WHERE repository_id=? AND repository_id>0"

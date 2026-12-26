@@ -24,7 +24,7 @@ const (
 	fixtureCategorySubscriptionFilterPreviewFile = "auto-download-filter.png"
 )
 
-func categoryFixture(t *testing.T, dark bool) (*ui.Tester, *desktopShell) {
+func categoryFixture(t testing.TB, dark bool) (*ui.Tester, *desktopShell) {
 	tt, v := shellWithTheme(t, dark)
 	tt.SetReduceMotion(true)
 	v.ctx = t.Context()
@@ -664,7 +664,7 @@ func TestCategoryFlightInterruption(t *testing.T) {
 	}
 }
 
-func categoryPoint(t *testing.T, tt *ui.Tester, name string) ui.Point {
+func categoryPoint(t testing.TB, tt *ui.Tester, name string) ui.Point {
 	t.Helper()
 	r, ok := tt.Find(name)
 	if !ok {
@@ -1301,6 +1301,122 @@ func TestCategoryCardSubmenu(t *testing.T) {
 	}
 }
 
+const (
+	msgMoveFlyoutSize  = "expected one full-height category flyout anchored to the move item"
+	msgMoveFlyoutClose = "category flyout outlived its submenu"
+	msgMoveFlyoutFits  = "a fitting category submenu must stay in the parent"
+)
+
+func TestCategoryMoveFlyout(t *testing.T) {
+	tt, v, _, run := categoryDBFixture(t)
+	a := &v.categories
+	tt.SetScale(testRatio1p5)
+	list := app.DefaultCategories(languageChinese)
+	for i := range list {
+		list[i].ID = int64(i + singleItem)
+	}
+	a.list.Set(list)
+	var draw func()
+	var anchor ui.Rect
+	var size ui.Size
+	opened, closed := emptyCount, emptyCount
+	a.openMoveFlyout = func(at ui.Rect, full ui.Size, _ mygo.Placement, content func()) func() {
+		opened++
+		anchor, size, draw = at, full, content
+		return func() { closed++ }
+	}
+	move := v.tr(keyMoveToCategory)()
+	open := func(h float32) ui.Point {
+		tt.Resize(testDIP1180, h)
+		tt.Frame()
+		tt.RightClickAt(categoryPoint(t, tt, testMotrix))
+		pt := categoryPoint(t, tt, move)
+		tt.MoveTo(pt)
+		tt.Advance(testMilliseconds400 * time.Millisecond)
+		tt.Frame()
+		return pt
+	}
+	open(testDIP1000)
+	if opened != emptyCount || !tt.HasText(v.tr(keyNewCategory)()) {
+		t.Fatal(msgMoveFlyoutFits)
+	}
+	tt.Key(noModifiers, ui.KeyLeft)
+	tt.Key(noModifiers, ui.KeyEscape)
+	pt := open(testDIP600)
+	if opened != singleItem || size.Height <= testDIP600 || size.Width < dip172 || anchor.Center() != pt {
+		t.Fatal(msgMoveFlyoutSize, opened, size, anchor, pt)
+	}
+	tt.Key(noModifiers, ui.KeyRight)
+	tt.Key(noModifiers, ui.KeyLeft)
+	if closed != singleItem || !tt.Focused(move) {
+		t.Fatal(msgMoveFlyoutClose, closed)
+	}
+	tt.Key(noModifiers, ui.KeyEscape)
+	open(testDIP600)
+	if opened != sampleCount2 {
+		t.Fatal(msgMoveFlyoutSize, opened)
+	}
+	child := ui.NewTester(draw, size.Width, size.Height)
+	defer child.Close()
+	child.Frame()
+	if !child.HasExactText(checkMark) || !child.HasText(v.tr(keyNewCategory)()) {
+		t.Fatal(child.Texts())
+	}
+	// A display work area can be shorter than the measured menu too.
+	child.Resize(size.Width, testDIP600)
+	child.Frame()
+	tt.Key(noModifiers, ui.KeyRight)
+	tt.Key(noModifiers, ui.KeyEnd)
+	child.Frame()
+	last, ok := child.Find(v.tr(keyNewCategory)())
+	if !ok || last.Y < dip0 || last.Y+last.H > testDIP600 {
+		t.Fatal(msgMoveFlyoutSize, last)
+	}
+	tt.Key(noModifiers, ui.KeyHome)
+	child.Frame()
+	click(t, child, list[secondIndex].Name)
+	tt.Frame()
+	run()
+	if closed != opened || tt.HasText(move) || v.cards.Peek()[firstIndex].CategoryID != sampleID2 {
+		t.Fatal(msgSubmenuMoveFailed, opened, closed)
+	}
+}
+
+func TestMoveFlyoutDismissal(t *testing.T) {
+	tt, v := categoryFixture(t, true)
+	a := &v.categories
+	list := app.DefaultCategories(languageEnglish)
+	for i := range list {
+		list[i].ID = int64(i + singleItem)
+	}
+	a.list.Set(list)
+	tt.Resize(testDIP1180, testDIP600)
+	tt.Frame()
+	visible := false
+	a.openMoveFlyout = func(_ ui.Rect, _ ui.Size, _ mygo.Placement, _ func()) func() {
+		visible = true
+		return func() { visible = false }
+	}
+	move := v.tr(keyMoveToCategory)()
+	for _, dismiss := range []func(){
+		func() { tt.SetWindowActive(false) },
+		func() { tt.Resize(testDIP1180, testDIP1000) },
+	} {
+		tt.SetWindowActive(true)
+		click(t, tt, fmt.Sprintf(v.tr(keyCategoryMore)(), testMotrix))
+		tt.MoveTo(categoryPoint(t, tt, move))
+		tt.Advance(testMilliseconds400 * time.Millisecond)
+		if !visible {
+			t.Fatal(msgMoveFlyoutSize)
+		}
+		dismiss()
+		tt.Frame()
+		if visible || tt.HasText(move) {
+			t.Fatal(msgMoveFlyoutClose)
+		}
+	}
+}
+
 func TestCategoryMenuKeyboard(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	tt.SetPreferences(ui.Preferences{ReduceTransparency: true, ReduceMotion: true})
@@ -1571,3 +1687,60 @@ const (
 	text效率工具                                        = "效率工具"
 	text测                                           = "测"
 )
+
+func moveAimFixture(t testing.TB, width float32) func() {
+	t.Helper()
+	tt, v := categoryFixture(t, false)
+	list := app.DefaultCategories(languageChinese)
+	for i := range list {
+		list[i].ID = int64(i + singleItem)
+	}
+	v.categories.list.Set(list)
+	var side mygo.Placement
+	visible := false
+	v.categories.openMoveFlyout = func(_ ui.Rect, _ ui.Size, placement mygo.Placement, _ func()) func() {
+		side, visible = placement, true
+		return func() { visible = false }
+	}
+	tt.Resize(width, testDIP600)
+	tt.Frame()
+	tt.Frame()
+	more, move := fmt.Sprintf(v.tr(keyCategoryMore)(), testMotrix), v.tr(keyMoveToCategory)()
+	return func() {
+		click(t, tt, more)
+		start := categoryPoint(t, tt, move)
+		tt.MoveTo(start)
+		tt.Advance(testMilliseconds400 * time.Millisecond)
+		dx := float32(dip8)
+		if side == mygo.PlacementLeftStart {
+			dx = -dx
+		}
+		for step := range sampleCount10 {
+			n := float32(step + singleItem)
+			tt.MoveTo(ui.Point{X: start.X + n*dx, Y: start.Y - n*dip6})
+			tt.Advance(testMilliseconds12 * time.Millisecond)
+			if !visible {
+				t.Fatal(msgMoveFlyoutClose, width, side, step)
+			}
+		}
+		tt.Key(noModifiers, ui.KeyEscape)
+		if tt.HasText(move) {
+			tt.Key(noModifiers, ui.KeyEscape)
+		}
+		tt.Frame()
+	}
+}
+
+func TestMoveFlyoutDiagonal(t *testing.T) {
+	for _, width := range []float32{testDIP820, testDIP1180} {
+		moveAimFixture(t, width)()
+	}
+}
+
+func BenchmarkMoveFlyoutDiagonal(b *testing.B) {
+	aim := moveAimFixture(b, testDIP820)
+	b.ReportAllocs()
+	for b.Loop() {
+		aim()
+	}
+}

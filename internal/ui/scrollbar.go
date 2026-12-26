@@ -87,8 +87,11 @@ func (b bottomBar) Place(_, _ float32) {
 }
 
 func overlayScroll(el ui.Element, axis ui.Orientation) ui.Element {
+	return trackOverlayScroll(el, axis, ui.NewScrollState())
+}
+
+func trackOverlayScroll(el ui.Element, axis ui.Orientation, state *ui.ScrollState) ui.Element {
 	c := ui.Current()
-	state := ui.NewScrollState()
 	inside := ui.NewSignal(false)
 	el.TrackScroll(state).Scrollbars(false).OnHover(inside.Set)
 	offset, reach := state.Y, state.MaxY

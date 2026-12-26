@@ -27,7 +27,7 @@ const (
 
 type AssetOrder [assetRouteCount]AssetRoute
 
-func DefaultAssetOrder() AssetOrder { return AssetOrder{PreferredIP, SystemDNS, ThirdParty} }
+func DefaultAssetOrder() AssetOrder { return AssetOrder{ThirdParty, PreferredIP, SystemDNS} }
 
 // ProxyRoutes keeps the first official position without changing saved preferences.
 func (order AssetOrder) ProxyRoutes() []AssetRoute {
@@ -344,6 +344,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			if errors.Is(err, errNoAvailableRelay) && (lastErr != nil || policy.AfterBodyFailure && !IsRelay(policy.FailedSource)) {
 				continue
 			}
+			RouteFallback(req.Context(), err)
 			source, lastErr = id, err
 			continue
 		}
@@ -363,6 +364,12 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			return nil, source, err
 		}
 		if err != nil {
+			// A DNS answer that only repeated an already failed IP made no
+			// new connection. Keep the actual handshake failure.
+			if errors.Is(err, errNoUsableDNSCandidates) && TLSReason(lastErr) != emptyString {
+				continue
+			}
+			RouteFallback(req.Context(), err)
 			lastErr = err
 			continue
 		}
@@ -370,6 +377,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			if err := res.Body.Close(); err != nil {
 				return nil, source, err
 			}
+			RouteFallback(req.Context(), ErrNoRange)
 			lastErr = ErrNoRange
 			continue
 		}
@@ -383,11 +391,15 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		// Both official routes address the same service. Its 5xx retry has
 		// already run in do, but a later eligible relay may still be usable.
 		officialExhausted = true
+		RouteFallback(req.Context(), status)
 		lastErr = status
 	}
 	if lastErr == nil {
 		// No usable subsequent path (e.g. relay disabled or no mapped address).
 		// Let the engine's bounded retry resume on the same official path.
+		if l := logFor(req.Context()); l != nil && policy.AfterBodyFailure {
+			l.retry, l.next = l.next, emptyString
+		}
 		path := assetPath{route: policy.FailedRoute, entryHost: req.URL.Hostname()}
 		res, err := s.do(officialReq.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path)), nil)
 		if err == nil && skipWholeFile(req, res, policy.SHA256) {

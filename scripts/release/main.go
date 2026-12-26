@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/lifei6671/github-downloader/internal/app"
 )
 
 const updaterPrivateKeyEnv = "MYGO_UPDATER_PRIVATE_KEY"
@@ -40,13 +42,21 @@ func main() {
 	out := flag.String(outFlag, defaultOutput, outHelp)
 	signed := flag.Bool(signedFlag, false, signedHelp)
 	tag := flag.String(tagFlag, emptyString, tagHelp)
+	prepare := flag.String(prepareMarketFlag, emptyString, prepareMarketHelp)
+	market := flag.String(marketFlag, emptyString, marketHelp)
 	flag.Parse()
-	if err := build(*out, *signed || *tag != emptyString, *tag); err != nil {
+	if *prepare != emptyString {
+		if err := prepareMarket(*prepare); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if err := build(*out, *signed || *tag != emptyString, *tag, *market); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func build(out string, signed bool, tag string) error {
+func build(out string, signed bool, tag, market string) error {
 	var c config
 	data, err := os.ReadFile(configFile)
 	if err != nil {
@@ -113,19 +123,30 @@ func build(out string, signed bool, tag string) error {
 		cmd.Env = append(cmd.Env, ldflagsPrefix+flags)
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	seed, err := marketSnapshot(market)
+	if err != nil {
+		return err
+	}
+	staged := filepath.Join(commandDir, desktopDir, app.MarketSeedFile)
+	if err = writeSnapshot(staged, seed); err != nil {
+		return err
+	}
+	if err = errors.Join(cmd.Run(), os.Remove(staged)); err != nil {
 		return err
 	}
 	dir := filepath.Join(work, target)
+	exe := filepath.Join(dir, c.Name+exeSuffix)
+	if target == macTarget {
+		exe = filepath.Join(dir, c.Name+appSuffix, contentsDir, macOSDir, c.Name)
+	}
+	binary, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(binary, seed) {
+		return errors.New(errMissingMarket)
+	}
 	if flags != emptyString {
-		exe := filepath.Join(dir, c.Name+exeSuffix)
-		if target == macTarget {
-			exe = filepath.Join(dir, c.Name+appSuffix, contentsDir, macOSDir, c.Name)
-		}
-		binary, err := os.ReadFile(exe)
-		if err != nil {
-			return err
-		}
 		if !bytes.Contains(binary, []byte(id)) || !bytes.Contains(binary, []byte(oauthSecret)) || bytes.Contains(binary, []byte(localOAuthFile)) {
 			return errors.New(errDesktopOAuth)
 		}

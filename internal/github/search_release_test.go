@@ -119,10 +119,11 @@ func TestSearchReleaseReplacesEmptyCache(t *testing.T) {
 	ctx := t.Context()
 	c, r := searchCacheClient(t, time.Minute)
 	key := emptyReleaseKey(r.Owner, r.Repo, r.RepositoryID)
-	if err := c.Store.Put(ctx, key, time.Now()); err != nil {
+	// A replacement must be strictly newer even on a coarse system clock.
+	r.FetchedAt = time.Now()
+	if err := c.Store.Put(ctx, key, r.FetchedAt.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	r.FetchedAt = time.Now()
 	if err := c.SaveRepositoryRelease(ctx, r.RepositoryID, r, r.Tag, false); err != nil ||
 		c.cachedEmptyReleases(ctx, r.Owner, r.Repo, r.RepositoryID) {
 		t.Fatal(err, r)

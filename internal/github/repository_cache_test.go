@@ -31,6 +31,36 @@ func TestEmptyListCutoffOutlivesSearchCache(t *testing.T) {
 	}
 }
 
+func TestRecentlyMissingReleaseFollowsPolicy(t *testing.T) {
+	ctx := t.Context()
+	c, r := searchCacheClient(t, time.Minute)
+	id := r.RepositoryID
+	missing := func(tag string, mixed bool) bool {
+		return c.RecentlyMissingRelease(ctx, r.Owner, r.Repo, id, tag, mixed)
+	}
+	if err := c.WithdrawRelease(ctx, r.Owner, r.Repo, id, emptyString); err != nil {
+		t.Fatal(err)
+	}
+	if !missing(emptyString, false) || missing(emptyString, true) || missing(r.Tag, false) {
+		t.Fatal(r.Tag)
+	}
+	if err := c.InvalidateReleasePreview(ctx, r.Owner, r.Repo); err != nil {
+		t.Fatal(err)
+	}
+	if missing(emptyString, false) {
+		t.Fatal(r.Tag)
+	}
+	if err := c.CheckRepositoryRelease(ctx, r, emptyString, false); !errors.Is(err, ErrReleaseWithdrawn) {
+		t.Fatal(err)
+	}
+	if err := c.RecordEmptyReleases(ctx, r.Owner, r.Repo, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !missing(emptyString, false) || !missing(emptyString, true) || !missing(r.Tag, false) {
+		t.Fatal(r.Tag)
+	}
+}
+
 func TestRepositoryReleasePolicyAndAge(t *testing.T) {
 	ctx := t.Context()
 	c, stable := searchCacheClient(t, expectedReleaseLifetime-time.Minute)

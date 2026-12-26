@@ -648,6 +648,11 @@ func (v *desktopShell) taskError(reason string) string {
 }
 
 func (v *desktopShell) failureReason(reason, fallback string) string {
+	switch network.TLSFailure(reason) {
+	case network.TLSTimeout, network.TLSInterrupted, network.TLSHostname, network.TLSValidity,
+		network.TLSAuthority, network.TLSCertificate, network.TLSProtocol, network.TLSHandshake:
+		return v.tr(reason)()
+	}
 	if reason == network.ErrNoRange.Error() {
 		return v.tr(keyNoRange)()
 	}
@@ -655,7 +660,7 @@ func (v *desktopShell) failureReason(reason, fallback string) string {
 		return v.tr(keyNoSpace)()
 	}
 	if reason == network.ErrBudget.Error() {
-		return v.tr(keyCheckLimited)()
+		return v.tr(keyQuotaExhausted)()
 	}
 	if reason == network.ErrSyntheticDNS.Error() {
 		return v.tr(keySyntheticDns)()
@@ -690,6 +695,9 @@ func (v *desktopShell) failureReason(reason, fallback string) string {
 	}
 	var code int
 	if _, err := fmt.Sscanf(reason, httpStatusFormat, &code); err == nil && code >= http.StatusBadRequest && code <= maxHTTPErrorStatus && reason == fmt.Sprintf(httpStatusFormat, code) {
+		if fallback == keyTaskRecovery && code == http.StatusNotFound {
+			return v.tr(keyTaskMissing)()
+		}
 		return errorText(v.language.Get(), &network.StatusError{Status: code}, false)
 	}
 	if reason == reasonHashMismatch {

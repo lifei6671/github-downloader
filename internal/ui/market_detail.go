@@ -98,6 +98,10 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 		})
 	}
 	if view := d.view.Peek(); view != nil && view.Binding.IsMarket() {
+		// Do not announce an empty file list before the official lookup finishes.
+		if v.app != nil && current.Peek() == snapshot && len(snapshot.files) == emptyCount {
+			current.Set(unavailable)
+		}
 		fetch(unsetID, emptyString, false)
 	}
 	page := func(n int) {
@@ -191,7 +195,7 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 							ui.Button(v.tr(catNext)).Style(marketSmall).Disabled(func() bool { return d.busy.Get() || !h.more }).OnClick(func() { page(h.page + singleItem) })
 						})
 						if len(h.rows) == emptyCount {
-							ui.Text(v.tr(catNoRelease)).Style(captionStyle)
+							ui.Text(v.tr(catHistoryEmpty)).Style(captionStyle)
 						}
 					})
 					ui.DynamicOn(current.Get, func(r *marketRelease) {

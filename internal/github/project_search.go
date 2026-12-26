@@ -17,8 +17,6 @@ import (
 )
 
 const (
-	SearchPageSize     = network.SearchPageSize
-	SearchMaxPage      = network.SearchMaxPage
 	SearchStarsUnknown = -1
 
 	searchDescriptionLimit = 500
@@ -48,14 +46,14 @@ type SearchPage struct {
 }
 
 // SearchRepositories fetches one page and never follows a link from the server.
-func (c *Client) SearchRepositories(ctx context.Context, term string, page int) (SearchPage, error) {
-	return c.SearchRepositoriesFor(ctx, term, page, c.account())
+func (c *Client) SearchRepositories(ctx context.Context, term string) (SearchPage, error) {
+	return c.SearchRepositoriesFor(ctx, term, c.account())
 }
 
 // SearchRepositoriesFor keeps the account used to create a queued search's
 // cache key all the way through transport dispatch and result acceptance.
-func (c *Client) SearchRepositoriesFor(ctx context.Context, term string, page int, account auth.Snapshot) (result SearchPage, err error) {
-	endpoint, err := network.RepositorySearchURL(term, page)
+func (c *Client) SearchRepositoriesFor(ctx context.Context, term string, account auth.Snapshot) (result SearchPage, err error) {
+	endpoint, err := network.RepositorySearchURL(term)
 	if err != nil {
 		return SearchPage{}, err
 	}
@@ -103,7 +101,7 @@ func (c *Client) SearchRepositoriesFor(ctx context.Context, term string, page in
 	if len(data) > int(network.MetadataResponseLimit) {
 		return SearchPage{}, ErrSearchResponse
 	}
-	result, err = decodeSearch(data, req.URL, res.Header.Values(previewLinkHeader), page)
+	result, err = decodeSearch(data, req.URL, res.Header.Values(previewLinkHeader))
 	if !current() {
 		return SearchPage{}, auth.ErrChanged
 	}
@@ -113,14 +111,14 @@ func (c *Client) SearchRepositoriesFor(ctx context.Context, term string, page in
 	return result, err
 }
 
-func decodeSearch(data []byte, endpoint *url.URL, links []string, page int) (SearchPage, error) {
+func decodeSearch(data []byte, endpoint *url.URL, links []string) (SearchPage, error) {
 	var list struct {
 		Total      *int              `json:"total_count"`
 		Incomplete *bool             `json:"incomplete_results"`
 		Items      []json.RawMessage `json:"items"`
 	}
 	if json.Unmarshal(data, &list) != nil || list.Total == nil || *list.Total < emptyCount ||
-		list.Incomplete == nil || list.Items == nil || len(list.Items) > SearchPageSize {
+		list.Incomplete == nil || list.Items == nil || len(list.Items) > network.SearchFetchSize {
 		return SearchPage{}, ErrSearchResponse
 	}
 	result := SearchPage{Total: *list.Total, Partial: *list.Incomplete}
@@ -158,9 +156,9 @@ func decodeSearch(data []byte, endpoint *url.URL, links []string, page int) (Sea
 		return SearchPage{}, ErrSearchResponse
 	}
 	if len(links) == emptyCount {
-		result.More = len(list.Items) == SearchPageSize && result.Total > page*SearchPageSize
+		result.More = len(list.Items) == network.SearchFetchSize && result.Total > network.SearchFetchSize
 	} else {
-		result.More = searchNext(endpoint, links, page)
+		result.More = searchNext(endpoint, links)
 	}
 	return result, nil
 }
@@ -182,10 +180,10 @@ func searchText(s string, limit int) string {
 
 // Match the next page of this exact search. GitHub can reorder parameters
 // and use a different percent encoding in its pagination headers.
-func searchNext(endpoint *url.URL, links []string, page int) bool {
+func searchNext(endpoint *url.URL, links []string) bool {
 	next := *endpoint
 	query := next.Query()
-	query.Set(searchPageKey, strconv.Itoa(page+pageStep))
+	query.Set(searchPageKey, strconv.Itoa(firstPage+pageStep))
 	next.RawQuery = query.Encode()
 	for _, header := range links {
 		for _, part := range strings.Split(header, linkStart) {

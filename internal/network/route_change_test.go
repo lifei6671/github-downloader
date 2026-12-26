@@ -294,7 +294,7 @@ func TestDirectDialBudgetUsesTaskRelayOrder(t *testing.T) {
 		s.SetFallbackEnabled(true)
 		c := customChoice(t, mirrorPrefix)
 		s.SetRelayChoices(mirrorChoices(c))
-		policy := AssetPolicy{Order: DefaultAssetOrder(), RelayOrder: s.RelayOrder(), SHA256: testSHA}
+		policy := AssetPolicy{Order: officialFirstOrder(), RelayOrder: s.RelayOrder(), SHA256: testSHA}
 		s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr(test8888)}, nil
 		}
@@ -334,7 +334,7 @@ func TestProxyResumeWithoutAvailableRelay(t *testing.T) {
 		s.SetFallbackEnabled(true)
 		c := customChoice(t, mirrorPrefix)
 		s.SetRelayChoices(mirrorChoices(c))
-		policy := AssetPolicy{Order: DefaultAssetOrder(), RelayOrder: s.RelayOrder(), SHA256: testSHA}
+		policy := AssetPolicy{Order: officialFirstOrder(), RelayOrder: s.RelayOrder(), SHA256: testSHA}
 		var official int
 		s.proxyExit().official.RegisterProtocol(httpsScheme, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			official++

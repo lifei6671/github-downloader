@@ -97,6 +97,7 @@ func Run(a *app.App) error {
 		}
 		controls.applyTrayPreferences(p)
 		opts := mainWindowOptions(p.Language, mygo.App.WasOpenedAtLogin(), controls.canHideToTray())
+		fitMainWindow(&opts, mygo.Screen.PrimaryDisplay().WorkArea)
 		opts.Content = ui.View(func() { view(ctx, a, &win, &workers, controls, initialChecks, &workspace) })
 		win = mygo.NewWindow(opts)
 		controls.bind(win, a.Downloads.HasWork)

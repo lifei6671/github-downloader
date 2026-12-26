@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"embed"
 	"log"
 
 	"github.com/egoist/mygo"
@@ -9,6 +10,11 @@ import (
 	"github.com/lifei6671/github-downloader/internal/ui"
 	"github.com/lifei6671/github-downloader/locales"
 )
+
+// The license keeps the pattern valid in development builds without a ZIP.
+//
+//go:embed registry-snapshot.*
+var desktopMarket embed.FS
 
 func main() {
 	// Hand off a second launch before opening the shared download database.
@@ -26,6 +32,7 @@ func main() {
 		}
 		return
 	}
+	a.SetMarketSeed(desktopMarket)
 	a.EnableAccount(context.Background())
 	err = ui.Run(a)
 	closeErr := a.Close()

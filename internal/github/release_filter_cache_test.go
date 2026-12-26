@@ -232,7 +232,7 @@ func TestSearchReleasePresencePartialAndIdentity(t *testing.T) {
 	a.replies = []string{filterGraphMoved}
 	got, err = c.SearchReleasePresence(ctx, rows, true, a.Snapshot())
 	state, fresh = c.CachedSearchPresence(ctx, first, a.Snapshot())
-	if err != nil || got[first.ID] != PresenceUnknown || state != PresenceUnknown || fresh {
+	if !errors.Is(err, ErrReleaseFilterIncomplete) || got[first.ID] != PresenceUnknown || state != PresenceUnknown || fresh {
 		t.Fatal(got, err)
 	}
 	afterConflict := c.readPresence(ctx, key)
@@ -256,14 +256,15 @@ func TestSearchReleasePresenceIncompleteWithFallback(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		got, err := c.SearchReleasePresence(ctx, []SearchResult{first, second}, true, a.Snapshot())
-		if !errors.Is(err, ErrReleaseFilterIncomplete) || got[first.ID] != old.State || got[second.ID] != NoReleases ||
+		got, err := c.SearchReleaseProgress(ctx, []SearchResult{first, second}, true, a.Snapshot(), nil)
+		if !errors.Is(err, ErrReleaseFilterIncomplete) || got.Facts[first.ID] != old.State || got.Facts[second.ID] != NoReleases ||
+			len(got.Stale) != singleItem || got.Stale[firstIndex] != first.ID ||
 			c.readPresence(ctx, key) != old || len(a.replies) != emptyCount {
 			t.Error(got, err, c.readPresence(ctx, key), len(a.replies))
 		}
 	}
 	check()
-	for page := range filterPageLimit {
+	for page := range network.ReleaseFilterLastStep {
 		reply := strings.ReplaceAll(filterGraphFirst, filterGraphCursor, filterGraphOtherCursor)
 		if page%wantCount2 == emptyCount {
 			reply = filterGraphFirst

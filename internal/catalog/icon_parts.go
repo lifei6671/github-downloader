@@ -18,7 +18,7 @@ type iconIndex struct {
 
 // JoinIconParts accepts only the canonical partition of one snapshot. Every
 // part except the last has a fixed length, including for multibyte JSON.
-func JoinIconParts(data []byte, id, snapshot string, cached []byte, read func(int) ([]byte, error)) ([]byte, error) {
+func JoinIconParts(data []byte, id, snapshot string, cached []byte, read func(int, string) ([]byte, error)) ([]byte, error) {
 	var index iconIndex
 	if len(data) > IconPartBytes || decode(data, &index) != nil ||
 		index.Version != iconIndexVersion || index.ID != id || index.Snapshot != snapshot ||
@@ -42,7 +42,7 @@ func JoinIconParts(data []byte, id, snapshot string, cached []byte, read func(in
 			result = append(result, cached[start:end]...)
 			continue
 		}
-		part, err := read(n)
+		part, err := read(n, hash)
 		if err != nil {
 			return nil, err
 		}

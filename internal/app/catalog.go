@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"sync"
@@ -40,17 +41,18 @@ var (
 )
 
 type CatalogPreview struct {
-	epoch      uint64
-	replace    []store.CatalogSource
-	ExistingID int64
-	Digest     string
-	Local      bool
-	Source     catalog.Source
-	Revision   int32
-	Packages   []catalog.Package
-	Delta      catalog.Delta
-	binding    store.CatalogSource
-	items      []store.CatalogPackage
+	epoch       uint64
+	replace     []store.CatalogSource
+	ExistingID  int64
+	Digest      string
+	Local       bool
+	Source      catalog.Source
+	Revision    int32
+	Packages    []catalog.Package
+	Delta       catalog.Delta
+	binding     store.CatalogSource
+	items       []store.CatalogPackage
+	seedArtwork *bundledArtwork
 }
 
 const previewIdentity = "%s   r%d   v%d/%d   #%d / #%d"
@@ -80,7 +82,9 @@ type CatalogView struct {
 }
 
 type catalogSync struct {
+	marketRetry  time.Time
 	marketCommit string
+	artwork      *artworkSnapshot
 	market       map[string]marketRecord
 	export       sync.Mutex
 	maintenance  sync.Mutex
@@ -92,10 +96,12 @@ type catalogSync struct {
 	wg           sync.WaitGroup
 	now          func() time.Time
 	reader       github.HTTPDoer
+	seed         fs.FS
 }
 type catalogRun struct {
 	id, generation int64
 	autoMarket     bool
+	viewJoined     bool
 	cancel         context.CancelFunc
 	done           chan struct{}
 	waiters        int
@@ -113,6 +119,12 @@ func (a *App) catalogReader() github.CatalogReader {
 		return github.CatalogReader{HTTP: a.catalog.reader}
 	}
 	return github.CatalogReader{HTTP: a.Network}
+}
+
+func (a *App) marketReader() github.CatalogReader {
+	reader := a.catalogReader()
+	reader.Market = a.Network.MarketRoutes()
+	return reader
 }
 func readSnapshot(s store.CatalogSource) (catalog.Catalog, error) {
 	if catalog.Digest(s.Snapshot) != s.Hash {
@@ -148,6 +160,10 @@ func indexSource(c catalog.Catalog) ([]store.CatalogPackage, error) {
 	return items, nil
 }
 func (a *App) previewSource(ctx context.Context, name string, s store.CatalogSource) (CatalogPreview, error) {
+	return a.readSource(ctx, name, s, a.catalogReader())
+}
+
+func (a *App) readSource(ctx context.Context, name string, s store.CatalogSource, reader github.CatalogReader) (CatalogPreview, error) {
 	var old catalog.Catalog
 	var prior github.CatalogBinding
 	if s.ID != unsetID {
@@ -160,7 +176,7 @@ func (a *App) previewSource(ctx context.Context, name string, s store.CatalogSou
 			prior.Modified = emptyString
 		}
 	}
-	f, e := a.catalogReader().Fetch(ctx, name, prior)
+	f, e := reader.Fetch(ctx, name, prior)
 	if e != nil {
 		return CatalogPreview{}, e
 	}
@@ -189,6 +205,10 @@ func catalogPreview(s store.CatalogSource, old catalog.Catalog, data []byte) (Ca
 	if e != nil {
 		return CatalogPreview{}, e
 	}
+	return parsedCatalogPreview(s, old, data, next)
+}
+
+func parsedCatalogPreview(s store.CatalogSource, old catalog.Catalog, data []byte, next catalog.Catalog) (CatalogPreview, error) {
 	digest := catalog.Digest(data)
 	if s.ID != unsetID {
 		if s.UUID != next.ID {
@@ -500,12 +520,20 @@ func (a *App) closeCatalog() {
 }
 
 func catalogRefreshDue(s store.CatalogSource, now time.Time) bool {
-	due := s.Due
-	// Older builds stored a daily deadline. Preserve backoff after failures.
-	if s.IsMarket() && s.Reason == emptyString {
-		due = s.Success.Add(marketPeriod)
+	return s.Enabled && catalogRefreshReady(s, now)
+}
+
+// A paused market can resume before its next periodic check. Failed checks
+// retain their retry deadlines across both maintenance and re-enabling.
+func catalogRefreshReady(s store.CatalogSource, now time.Time) bool {
+	if now.Before(s.Retry) {
+		return false
 	}
-	return s.Enabled && !now.Before(due) && !now.Before(s.Retry)
+	if s.IsMarket() && s.Reason == emptyString {
+		// Older builds stored a daily deadline.
+		return !s.Enabled || !now.Before(s.Success.Add(marketPeriod))
+	}
+	return !now.Before(s.Due)
 }
 
 func (p Preferences) autoRefreshCatalog(s store.CatalogSource) bool {
@@ -553,7 +581,6 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		return ErrCatalogPaused
 	}
 	a.catalog.mu.Lock()
-	autoMarket := !manual && s.RepoID == store.MarketRepository
 	if a.catalog.closed {
 		a.catalog.mu.Unlock()
 		return context.Canceled
@@ -562,6 +589,13 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		a.catalog.mu.Unlock()
 		return nil
 	}
+	run := a.startCatalogLocked(ctx, s, manual)
+	return a.waitCatalog(ctx, run)
+}
+
+// Releases catalog.mu before waiting. Only the last departing waiter cancels
+// the work. The first market sync shares the same lifetime under unsetID.
+func (a *App) startCatalogLocked(ctx context.Context, s store.CatalogSource, manual bool) *catalogRun {
 	if a.catalog.runs == nil {
 		a.catalog.runs = make(map[int64]*catalogRun)
 	}
@@ -571,28 +605,38 @@ func (a *App) RefreshCatalog(ctx context.Context, manual bool, ids ...int64) err
 		if !manual {
 			work = network.Background(work)
 		}
+		autoMarket := !manual && s.RepoID == store.MarketRepository
 		r = &catalogRun{autoMarket: autoMarket, id: s.ID, generation: s.Generation, cancel: cancel, done: make(chan struct{})}
 		a.catalog.runs[s.ID] = r
 		a.catalog.wg.Go(func() { a.syncCatalog(work, s, r, manual) })
 	}
 	r.waiters++
 	a.catalog.mu.Unlock()
+	return r
+}
+
+func (a *App) waitCatalog(ctx context.Context, r *catalogRun) error {
 	select {
 	case <-r.done:
 		return r.err
 	case <-ctx.Done():
 		a.catalog.mu.Lock()
 		r.waiters--
-		if r.waiters == emptyCount && a.catalog.runs[s.ID] == r {
-			delete(a.catalog.runs, s.ID)
+		if r.waiters == emptyCount && a.catalog.runs[r.id] == r {
+			delete(a.catalog.runs, r.id)
 			r.cancel()
 		}
 		a.catalog.mu.Unlock()
 		return ctx.Err()
 	}
 }
+
 func (a *App) CatalogChanges() uint64 { return a.catalog.changes.Load() }
 func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalogRun, manual bool) {
+	market := s.Name == github.ProjectCatalog && (s.ID == unsetID || s.IsMarket())
+	if market {
+		ctx = network.WithRouteLog(ctx, emptyString, a.recordRoute)
+	}
 	marketRefresh := manual && s.IsMarket() && s.Name == github.ProjectCatalog
 	reverify := marketRefresh && s.Reason == github.ErrCatalogIdentity.Error()
 	prior := s
@@ -600,7 +644,15 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 		// Force a complete read and verify the pinned identity and revision again.
 		prior.Commit, prior.ETag, prior.Modified = emptyString, emptyString, emptyString
 	}
-	p, e := a.previewSource(ctx, s.Name, prior)
+	var p CatalogPreview
+	var e error
+	if s.ID == unsetID && !manual && a.catalog.seed != nil {
+		p, e = a.initialMarket(ctx, s)
+	} else if market {
+		p, e = a.readSource(ctx, s.Name, prior, a.marketReader())
+	} else {
+		p, e = a.previewSource(ctx, s.Name, prior)
+	}
 	if e == nil && marketRefresh {
 		if !p.binding.IsMarket() || p.binding.Name != github.ProjectCatalog {
 			e = github.ErrCatalogIdentity
@@ -608,15 +660,29 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 			p.binding.Enabled = true
 		}
 	}
+	defer close(r.done)
+	if market {
+		defer func() {
+			stage := network.MarketDone
+			if r.err == nil && p.items == nil {
+				stage = network.MarketCache
+			}
+			network.RouteResult(ctx, stage, r.err)
+		}()
+	}
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
-	defer close(r.done)
 	defer r.cancel()
 	if a.catalog.runs[s.ID] != r || a.catalog.closed {
 		r.err = context.Canceled
 		return
 	}
 	delete(a.catalog.runs, s.ID)
+	if s.ID == unsetID {
+		r.viewJoined = r.waiters > singleItem
+		r.err = a.finishInitialMarket(ctx, p, e)
+		return
+	}
 	if errors.Is(ctx.Err(), context.Canceled) || !manual && !a.Preferences().autoRefreshCatalog(s) {
 		r.err = context.Canceled
 		return
@@ -631,6 +697,8 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 	if e != nil {
 		if errors.Is(e, catalog.ErrVersion) || s.Reason == catalog.ErrVersion.Error() {
 			s.Reason = catalog.ErrVersion.Error()
+		} else if reason := network.TLSReason(e); reason != emptyString {
+			s.Reason = string(reason)
 		} else {
 			s.Reason = e.Error()
 		}

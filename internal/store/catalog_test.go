@@ -18,6 +18,48 @@ const (
 	noSourceTable       = `SELECT count(*) FROM sqlite_schema WHERE name='catalog_sources'`
 )
 
+const (
+	failMarketArtwork = `CREATE TRIGGER fail_artwork BEFORE INSERT ON settings WHEN NEW.key='` + MarketArtworkKey + `'
+ BEGIN SELECT RAISE(ABORT,'cannot save artwork'); END`
+	allowMarketArtwork = "DROP TRIGGER fail_artwork"
+	countSeedPackages  = "SELECT count(*) FROM catalog_packages"
+)
+
+func TestSeedMarketAtomicCommit(t *testing.T) {
+	ctx := t.Context()
+	db := openLibrary(t, filepath.Join(t.TempDir(), sampleTestDb))
+	c := CatalogSource{RepoID: MarketRepository, OwnerID: MarketOwner, UUID: MarketCatalog, Hash: catalogHashA, Snapshot: []byte(catalogHashA)}
+	items := []CatalogPackage{{ID: sampleCatalog, Definition: []byte(sampleEmptyObject), Display: []byte(sampleEmptyObject)}}
+	before := db.ArtworkRevision()
+	_, err := db.db.Exec(failMarketArtwork)
+	requireOK(t, err)
+	if err = db.SeedMarket(ctx, c, items, []byte(sampleEmptyObject)); err == nil {
+		t.Fatal(ErrCatalogStale)
+	}
+	if _, err = db.CatalogSource(ctx); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	var count int
+	requireOK(t, db.db.QueryRow(countSeedPackages).Scan(&count))
+	if count != emptyCount || db.ArtworkRevision() != before {
+		t.Fatal(count, db.ArtworkRevision())
+	}
+	_, err = db.db.Exec(allowMarketArtwork)
+	requireOK(t, err)
+	requireOK(t, db.SeedMarket(ctx, c, items, []byte(sampleEmptyObject)))
+	c.Hash = catalogHashB
+	if err = db.SeedMarket(ctx, c, items, []byte(catalogHashB)); err == nil {
+		t.Fatal(ErrCatalogStale)
+	}
+	current, err := db.CatalogSource(ctx)
+	requireOK(t, err)
+	var saved map[string]any
+	requireOK(t, db.Get(ctx, MarketArtworkKey, &saved))
+	if current.Hash != catalogHashA || db.ArtworkRevision() != before+oneRow {
+		t.Fatal(current.Hash, db.ArtworkRevision())
+	}
+}
+
 func TestCatalogCommit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), sampleTestDb)
 	db, e := Open(path)

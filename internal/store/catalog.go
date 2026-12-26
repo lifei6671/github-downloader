@@ -145,7 +145,24 @@ func (s *Store) RemoveCatalog(ctx context.Context, c CatalogSource) error {
 
 // ReplaceCatalog commits the raw snapshot and its complete ID index together.
 // The caller has already parsed and serialized every package outside the transaction.
-func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage, replace ...CatalogSource) (err error) {
+func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage, replace ...CatalogSource) error {
+	return s.replaceCatalog(ctx, c, items, nil, replace...)
+}
+
+// SeedMarket publishes the initial binding, package index and artwork together.
+// A concurrent binding must win over the bundled snapshot.
+func (s *Store) SeedMarket(ctx context.Context, c CatalogSource, items []CatalogPackage, artwork []byte) error {
+	if c.ID != newSource || !c.IsMarket() || len(artwork) == emptyCount {
+		return ErrCatalogStale
+	}
+	if err := s.replaceCatalog(ctx, c, items, artwork); err != nil {
+		return err
+	}
+	s.artworkRevision.Add(oneRow)
+	return nil
+}
+
+func (s *Store) replaceCatalog(ctx context.Context, c CatalogSource, items []CatalogPackage, artwork []byte, replace ...CatalogSource) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -213,6 +230,11 @@ func (s *Store) ReplaceCatalog(ctx context.Context, c CatalogSource, items []Cat
 			return err
 		}
 	}
+	if artwork != nil {
+		if _, err = tx.ExecContext(ctx, sqlPutInsertSettings, MarketArtworkKey, artwork); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 func (s *Store) CatalogPage(ctx context.Context, id int64, after string, limit int) ([]CatalogPackage, error) {
@@ -246,7 +268,10 @@ const CatalogIdentityConflict int64 = -1
 
 const sqlMarketIdentity = `SELECT e.repository_id, e.repo, coalesce(r.last_error,'')
  FROM library_entries e LEFT JOIN refresh_state r ON r.entry_id=e.id AND r.kind=?
- WHERE e.repository_id>0 AND (e.repo=? OR e.repository_id=?) AND (e.removed_at=? OR r.last_error=?)
+ WHERE e.id IN (
+   SELECT id FROM library_entries WHERE repo=? AND repository_id>0
+   UNION ALL SELECT id FROM library_entries WHERE repository_id=? AND repository_id>0
+ ) AND (e.removed_at=? OR r.last_error=?)
  ORDER BY r.last_success_at DESC, e.id DESC LIMIT 1`
 
 // MarketIdentity returns the most recently confirmed identity for the path or ID.
@@ -262,7 +287,7 @@ func (s *Store) MarketIdentity(ctx context.Context, repo string, id int64, confl
 
 const sqlResolveRemovedConflict = `UPDATE refresh_state SET last_error=?
  WHERE kind=? AND last_error=? AND entry_id IN (
- SELECT id FROM library_entries WHERE repository_id=? AND removed_at<>?)`
+ SELECT id FROM library_entries WHERE repository_id=? AND repository_id>0 AND removed_at<>?)`
 
 // ResolveRemovedConflict follows the officially verified ID across renames.
 // Active entries still require the library's own refresh to reconcile their data.

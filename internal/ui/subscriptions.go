@@ -120,7 +120,7 @@ func (e *subEditor) rules() []assetmatch.Rule {
 func (e *subEditor) addSelection(v *desktopShell, release github.Release, rules []assetmatch.Rule) bool {
 	bound, err := assetmatch.Capture(release, rules)
 	if err != nil {
-		v.subscriptionError(keyInvalidSelection)
+		v.subscriptionError(keySubInferSelection)
 		return false
 	}
 	return e.add(v, bound...)
@@ -134,7 +134,7 @@ func (v *desktopShell) subscriptionError(key string) {
 
 func (e *subEditor) add(v *desktopShell, rules ...assetmatch.Rule) bool {
 	if len(e.fields.Peek())+len(rules) > assetmatch.MaxRules {
-		v.subscriptionError(keyInvalidSelection)
+		v.subscriptionError(keySubRuleLimit)
 		return false
 	}
 	e.message.Set(emptyString)
@@ -271,14 +271,14 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 		cfg.Channel, cfg.Mode, cfg.Start, cfg.Layout, cfg.Directory = e.channel.Peek(), e.mode.Peek(), e.start.Peek(), e.layout.Peek(), strings.TrimSpace(e.dir.Peek())
 		count, err1 := strconv.Atoi(e.count.Peek())
 		if err1 != nil || count < minFiles {
-			v.subscriptionError(keyInvalidSelection)
+			v.toastError(keySubError, fmt.Sprintf(v.tr(keySubInvalidCount)(), minFiles))
 			return
 		}
 		cfg.MaxFiles = count
 		if e.mib.Peek() != strconv.FormatInt(cfg.MaxBytes>>mibShift, decimalBase) {
 			mib, err := strconv.ParseInt(e.mib.Peek(), decimalBase, subscriptionMiBBits)
 			if err != nil || mib < minMiB {
-				v.subscriptionError(keyInvalidSelection)
+				v.toastError(keySubError, fmt.Sprintf(v.tr(keySubInvalidSize)(), minMiB))
 				return
 			}
 			cfg.MaxBytes = mib << mibShift
@@ -287,7 +287,7 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 		snapshot := release()
 		origin := source()
 		if !disableOnly && origin.RepositoryID != unsetID && origin.RepositoryID != cfg.RepositoryID {
-			v.subscriptionError(keyIdentityChanged)
+			v.subscriptionError(keySubIdentity)
 			return
 		}
 		capture := verified() || snapshot.Provider == sourceOfficialAPI
@@ -324,11 +324,11 @@ func (v *desktopShell) subscriptionForm(ctx context.Context, e *subEditor, sourc
 				e.busy.Set(false)
 				if err != nil {
 					if quotaLimited(err) {
-						v.subscriptionError(keyCheckLimited)
+						v.subscriptionError(keyQuotaExhausted)
 						return
 					}
 					if errors.Is(err, github.ErrSubscriptionIdentity) {
-						v.subscriptionError(keyIdentityChanged)
+						v.subscriptionError(keySubIdentity)
 						return
 					}
 					v.subscriptionError(keyInvalidSelection)

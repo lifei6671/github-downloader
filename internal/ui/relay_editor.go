@@ -157,10 +157,10 @@ func (v *desktopShell) relayEditor() func(network.RelayChoice) {
 						message.Set(keyRelayPassed)
 					case errors.Is(err, network.ErrRelayRange):
 						message.Set(keyRelayUnsupported)
-					case network.IsProxyFailure(err):
+					case network.IsProxyFailure(err), network.TLSReason(err) != emptyString:
 						v.toastError(keyCheckFailed, errorText(v.language.Peek(), err, false))
 					default:
-						v.toastError(keyCheckFailed, v.tr(keyCheckFailed)())
+						v.toastError(keyCheckFailed, v.tr(keyRelayTestFailed)())
 					}
 				})
 			})

@@ -280,9 +280,14 @@ func (v *desktopShell) projectMetadata(current func() app.Project) {
 				return false
 			}
 			f := &v.projects.filter
-			return f.unknown.Get() && !f.busy.Get() && !f.presence(item).Known(f.scope() == scopeAssets)
+			return f.unknown.Get() && !f.busy.Get() && f.match(item, f.scope()) == matchUnverified
 		}, func() {
-			ui.Text(v.tr(keyFilterUnverified)).Style(meta)
+			ui.Text(func() string {
+				if v.projects.filter.scope() == scopeAssets {
+					return v.tr(keyAssetStatusUnknown)()
+				}
+				return v.tr(keyFilterUnverified)()
+			}).Style(meta)
 		})
 		ui.Show(func() bool { return current().Stars != github.SearchStarsUnknown }, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(dip5), s.Shrink(dip0)).Children(func() {

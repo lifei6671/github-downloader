@@ -20,10 +20,24 @@ func mainWindowOptions(lang string, openedAtLogin, canHideToTray bool) mygo.Wind
 		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: titleBarHeight,
 		Hidden: openedAtLogin && canHideToTray,
 	}
+	if lang == languageEnglish {
+		// Keep the longer English library filters on one line.
+		opts.Width = defaultEnglishWindowWidth
+	}
 	if runtime.GOOS == systemDarwin {
 		opts.TrafficLightPosition = &mygo.Point{X: trafficLightX, Y: trafficLightY}
 	}
 	return opts
+}
+
+// MyGo applies a saved window state after these first-launch defaults.
+func fitMainWindow(opts *mygo.WindowOptions, work mygo.Rectangle) {
+	if work.Width > dip0 {
+		opts.Width = max(opts.MinWidth, min(opts.Width, work.Width))
+	}
+	if work.Height > dip0 {
+		opts.Height = max(opts.MinHeight, min(opts.Height, work.Height))
+	}
 }
 
 // Keep the standard macOS menus and route Settings to the existing window.
@@ -228,17 +242,23 @@ func (v *desktopShell) setLogin(want bool) {
 }
 
 const (
-	compactWindowWidth  = 400
-	defaultWindowHeight = 840
-	defaultWindowWidth  = 1180
-	mainWindowKey       = "main"
-	minimumWindowHeight = 600
-	minimumWindowWidth  = 820
-	settingsShortcut    = "Cmd+,"
-	titleBarHeight      = 36
-	trafficLightX       = 18
-	trafficLightY       = 25
-	windowGap           = 14
-	windowInset         = 22
-	windowPadding       = 20
+	compactWindowWidth = 400
+	defaultAppColumns  = 3
+	defaultAppRows     = 3
+	defaultGridHeight  = defaultAppRows*appCellPitch - appCellGap
+	// Includes title, page heading, library summary, filters and margins.
+	defaultWindowChrome       = 272
+	defaultWindowHeight       = defaultGridHeight + defaultWindowChrome
+	defaultWindowWidth        = 1360
+	defaultEnglishWindowWidth = 1400
+	mainWindowKey             = "main"
+	minimumWindowHeight       = 600
+	minimumWindowWidth        = 820
+	settingsShortcut          = "Cmd+,"
+	titleBarHeight            = 36
+	trafficLightX             = 18
+	trafficLightY             = 25
+	windowGap                 = 14
+	windowInset               = 22
+	windowPadding             = 20
 )

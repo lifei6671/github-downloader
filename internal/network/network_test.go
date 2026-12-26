@@ -135,7 +135,7 @@ func testAssetRedirect(t *testing.T, entryRoute AssetRoute, cdnIPs []string) {
 		}
 		return redirectTestConn{conn, net.TCPAddrFromAddrPort(netip.MustParseAddrPort(address))}, nil
 	}
-	for _, order := range []AssetOrder{DefaultAssetOrder(), {PreferredIP, ThirdParty, SystemDNS}, {SystemDNS, PreferredIP, ThirdParty}} {
+	for _, order := range []AssetOrder{DefaultAssetOrder(), officialFirstOrder(), {PreferredIP, ThirdParty, SystemDNS}, {SystemDNS, PreferredIP, ThirdParty}} {
 		for _, want := range []string{testAbcdef, testDef} {
 			entryIP := test1111
 			if entryRoute == PreferredIP {
@@ -148,7 +148,8 @@ func testAssetRedirect(t *testing.T, entryRoute AssetRoute, cdnIPs []string) {
 			}
 			s.local.failures[key] = ipFailure{delay: time.Minute, until: time.Now().Add(-time.Second)}
 			s.local.mu.Unlock()
-			req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+			ctx, events := captureRoutes(t, DownloadRequest)
+			req, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, assetTestURL, nil)
 			if requestErr != nil {
 				t.Fatal(requestErr)
 			}
@@ -163,6 +164,26 @@ func testAssetRedirect(t *testing.T, entryRoute AssetRoute, cdnIPs []string) {
 			data, err := io.ReadAll(res.Body)
 			if err := res.Body.Close(); err != nil {
 				t.Error(err)
+			}
+			var entry, cdn RouteEvent
+			for _, event := range *events {
+				switch event.Host {
+				case githubHost:
+					if event.Status == http.StatusFound {
+						entry = event
+					}
+				case releaseAssetsHost:
+					cdn = event
+				}
+			}
+			if entry.Channel != entryRoute || entry.IP != entryIP || cdn.ID != entry.ID || cdn.IP == emptyString {
+				t.Fatal(*events)
+			}
+			if entryRoute == SystemDNS && (cdn.IP != test8888 || cdn.Channel != PreferredIP || cdn.Fallback) {
+				t.Fatal(*events)
+			}
+			if entryRoute == PreferredIP && (cdn.IP != test1111 || cdn.Channel != SystemDNS) {
+				t.Fatal(*events)
 			}
 			if err != nil || string(data) != want || source != sourceOfficial || AssetResponseRoute(res) != entryRoute {
 				t.Errorf(msgDataSourceErr, order, data, source, err)
@@ -271,6 +292,7 @@ func TestOfficialHostAndTLSArePreserved(t *testing.T) {
 		tun := New(nil, true)
 		defer tun.Close()
 		tun.SetFallbackEnabled(true)
+		tun.SetAssetOrder(officialFirstOrder())
 		// Each simulated route change must force a fresh dial.
 		tun.transport.DisableKeepAlives = true
 		tun.transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}

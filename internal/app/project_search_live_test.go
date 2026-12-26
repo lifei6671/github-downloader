@@ -27,7 +27,7 @@ func TestProjectReleaseFilterPublic(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	page, err := a.SearchProjects(ctx, projectLiveTerm, singleItem)
+	page, err := a.SearchProjects(ctx, projectLiveTerm)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestProjectSearchPublicDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	page, err := a.SearchProjects(ctx, projectLiveTerm, singleItem)
+	page, err := a.SearchProjects(ctx, projectLiveTerm)
 	if err != nil {
 		t.Fatal(err)
 	}

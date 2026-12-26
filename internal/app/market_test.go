@@ -18,15 +18,17 @@ import (
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
 const (
-	sampleIconsTail = "/contents/icons.json"
-	sampleIconIndex = "/contents/icons-index.json"
-	marketRefQuery  = "ref="
-	marketAccept    = "Accept"
-	marketRequests  = sourceRequests + singleItem + singleItem
+	sampleIconsTail        = "/contents/icons.json"
+	sampleIconIndex        = "/contents/icons-index.json"
+	marketRefQuery         = "ref="
+	marketAccept           = "Accept"
+	marketRequests         = sourceRequests + singleItem + singleItem
+	marketIdentityAttempts = 2
 )
 
 const (
@@ -36,7 +38,7 @@ const (
 
 const marketParent = `{"id":1500376503,"owner":{"id":3665700},"full_name":"lifei6671/github-downloader-registry","private":false}`
 
-func marketReader(t *testing.T) *catalogHTTP {
+func marketReader(t testing.TB) *catalogHTTP {
 	t.Helper()
 	raw, err := os.ReadFile(sampleSourcePath)
 	mustCatalog(t, err)
@@ -46,6 +48,310 @@ func marketReader(t *testing.T) *catalogHTTP {
 	raw, err = json.Marshal(c)
 	mustCatalog(t, err)
 	return &catalogHTTP{data: raw, parent: marketParent, sha: sourceHashChar}
+}
+
+type marketStartupReader struct {
+	*catalogHTTP
+}
+
+func (r marketStartupReader) Do(req *http.Request) (*http.Response, error) {
+	if !network.IsBackground(req.Context()) {
+		return nil, github.ErrCatalog
+	}
+	return r.catalogHTTP.Do(req)
+}
+
+func TestMarketMaintenanceFirstLaunch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	p := a.Preferences()
+	p.Library.Auto = false
+	mustCatalog(t, a.Save(ctx, p))
+	r := marketReader(t)
+	a.catalog.reader = marketStartupReader{r}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		a.RunMaintenance(ctx, func(err error) { t.Error(err) }, SubscriptionRunner{})
+	}()
+	until := time.Now().Add(joinWait)
+	for a.CatalogChanges() == emptyCount && time.Now().Before(until) {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-stopped
+	if a.CatalogChanges() != singleItem || r.calls.Load() != sourceRequests {
+		t.Fatal(a.CatalogChanges(), r.calls.Load())
+	}
+	mustCatalog(t, a.refreshMarket(t.Context()))
+	view, err := a.MarketView(t.Context(), MarketCached)
+	mustCatalog(t, err)
+	if !view.Binding.IsMarket() || len(view.Items) != singleItem || r.calls.Load() != marketRequests {
+		t.Fatal(view.Binding, len(view.Items), r.calls.Load())
+	}
+}
+
+func TestMarketStartupSharesMaintenanceBackoff(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		ctx := t.Context()
+		a, err := Open(ctx, t.TempDir(), true)
+		mustCatalog(t, err)
+		defer a.Close()
+		now := time.Now().UTC()
+		a.catalog.now = func() time.Time { return now }
+		calls := emptyCount
+		a.catalog.reader = fakeAPI(func(*http.Request) (*http.Response, error) {
+			calls++
+			return nil, context.DeadlineExceeded
+		})
+		if err := a.refreshMarket(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		view, err := a.MarketView(ctx, MarketStart)
+		if err != nil || view.Binding.ID != unsetID || calls != singleItem || a.CatalogChanges() != emptyCount {
+			t.Fatal(err, view.Binding.ID, calls, a.CatalogChanges())
+		}
+		r := marketReader(t)
+		a.catalog.reader = r
+		mode := MarketRefresh
+		if !manual {
+			now = now.Add(marketFirstRetry)
+			mustCatalog(t, a.refreshMarket(ctx))
+			mode = MarketStart
+		}
+		view, err = a.MarketView(ctx, mode)
+		if err != nil || !view.Binding.IsMarket() || r.calls.Load() != marketRequests || a.CatalogChanges() != singleItem {
+			t.Fatal(manual, err, view.Binding.ID, r.calls.Load(), a.CatalogChanges())
+		}
+	}
+}
+
+func TestMarketResumeSharesFirstSync(t *testing.T) {
+	ctx := t.Context()
+	for _, failure := range []bool{true, false} {
+		a, err := Open(ctx, t.TempDir(), true)
+		mustCatalog(t, err)
+		defer a.Close()
+		now := time.Now().UTC()
+		a.catalog.now = func() time.Time { return now }
+		p := a.Preferences()
+		p.Recommendations = false
+		mustCatalog(t, a.Save(ctx, p))
+		p.Recommendations = true
+		mustCatalog(t, a.Save(ctx, p))
+		if failure {
+			calls := emptyCount
+			a.catalog.reader = fakeAPI(func(*http.Request) (*http.Response, error) {
+				calls++
+				return nil, context.DeadlineExceeded
+			})
+			if err := a.refreshMarket(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+			view, err := a.MarketView(ctx, MarketResume)
+			if err != nil || view.Binding.ID != unsetID || calls != singleItem || !a.catalog.marketRetry.Equal(now.Add(marketFirstRetry)) {
+				t.Error(err, calls, a.catalog.marketRetry)
+			}
+			continue
+		}
+		r := marketReader(t)
+		a.catalog.reader = r
+		mustCatalog(t, a.refreshMarket(ctx))
+		view, err := a.MarketView(ctx, MarketResume)
+		if err != nil || !view.Binding.IsMarket() || r.calls.Load() != marketRequests || a.CatalogChanges() != singleItem {
+			t.Error(err, r.calls.Load(), a.CatalogChanges())
+		}
+		mustCatalog(t, a.ChangeCatalog(ctx, view.Binding, false))
+		r.sha = nextHashChar
+		resumed, err := a.MarketView(ctx, MarketResume)
+		if err != nil || !resumed.Binding.Enabled || resumed.Binding.Commit == view.Binding.Commit {
+			t.Fatal(resumed.Binding, err)
+		}
+	}
+}
+
+func TestMarketResumeHonorsIdentityBackoff(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		ctx := t.Context()
+		a, err := Open(ctx, t.TempDir(), true)
+		mustCatalog(t, err)
+		defer a.Close()
+		r := marketReader(t)
+		a.catalog.reader = r
+		view, err := a.MarketView(ctx, MarketStart)
+		mustCatalog(t, err)
+		p := a.Preferences()
+		p.Recommendations = false
+		mustCatalog(t, a.Save(ctx, p))
+		now := view.Binding.Due.Add(time.Minute)
+		a.catalog.now = func() time.Time { return now }
+		r.parent = sampleParent
+		p.Recommendations = true
+		mustCatalog(t, a.Save(ctx, p))
+		if err := a.refreshMarket(ctx); !errors.Is(err, github.ErrCatalogIdentity) {
+			t.Fatal(err)
+		}
+		calls, changes := r.calls.Load(), a.CatalogChanges()
+		r.parent = marketParent
+		for _, at := range []time.Time{now, now.Add(catalogDelay - time.Second)} {
+			now = at
+			cached, err := a.MarketView(ctx, MarketResume)
+			if err != nil || cached.Binding.Enabled || cached.Binding.Reason != github.ErrCatalogIdentity.Error() ||
+				cached.Binding.Hash != view.Binding.Hash || r.calls.Load() != calls || a.CatalogChanges() != changes {
+				t.Fatal(manual, err, cached.Binding.Enabled, r.calls.Load(), calls, a.CatalogChanges(), changes)
+			}
+		}
+		mode := MarketResume
+		if manual {
+			mode = MarketRefresh
+		} else {
+			now = now.Add(time.Second)
+		}
+		restored, err := a.MarketView(ctx, mode)
+		if err != nil || !restored.Binding.Enabled || restored.Binding.Reason != emptyString || r.calls.Load() == calls {
+			t.Fatal(manual, err, restored.Binding, r.calls.Load())
+		}
+	}
+}
+
+func TestMarketJoinedFailureHasOneReporter(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	defer cancel()
+	entered, release := make(chan struct{}, joined), make(chan struct{})
+	a.catalog.reader = fakeAPI(func(req *http.Request) (*http.Response, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return nil, context.DeadlineExceeded
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	})
+	maintenance, view := make(chan error, singleItem), make(chan error, singleItem)
+	go func() { maintenance <- a.refreshMarket(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(joinWait):
+		t.Fatal(context.DeadlineExceeded)
+	}
+	go func() {
+		_, err := a.MarketView(ctx, MarketStart)
+		view <- err
+	}()
+	until := time.Now().Add(joinWait)
+	for {
+		a.catalog.mu.Lock()
+		run := a.catalog.runs[unsetID]
+		ready := run != nil && run.waiters == joined
+		a.catalog.mu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal(context.DeadlineExceeded)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	backgroundErr, viewErr := <-maintenance, <-view
+	if backgroundErr != nil || !errors.Is(viewErr, context.DeadlineExceeded) || len(entered) != emptyCount {
+		t.Fatal(backgroundErr, viewErr, len(entered))
+	}
+}
+
+func TestMarketMaintenanceRetriesMissingSnapshot(t *testing.T) {
+	ctx := t.Context()
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	r := marketReader(t)
+	a.catalog.reader = r
+	now := time.Now().UTC()
+	a.catalog.now = func() time.Time { return now }
+	r.parent = sampleParent
+	if _, err := a.MarketView(ctx, MarketStart); !errors.Is(err, github.ErrCatalogIdentity) {
+		t.Fatal(err)
+	}
+	before := r.calls.Load()
+	mustCatalog(t, a.refreshMarket(ctx))
+	if a.CatalogChanges() != emptyCount || r.calls.Load() != before {
+		t.Fatal(a.CatalogChanges(), r.calls.Load())
+	}
+	now = now.Add(marketFirstRetry)
+	if err := a.refreshMarket(ctx); !errors.Is(err, github.ErrCatalogIdentity) {
+		t.Fatal(err)
+	}
+	r.parent = marketParent
+	before = r.calls.Load()
+	now = now.Add(catalogDelay - time.Second)
+	mustCatalog(t, a.refreshMarket(ctx))
+	if r.calls.Load() != before || a.CatalogChanges() != emptyCount {
+		t.Fatal(r.calls.Load(), a.CatalogChanges())
+	}
+	now = now.Add(time.Second)
+	mustCatalog(t, a.refreshMarket(ctx))
+	view, err := a.MarketView(ctx, MarketCached)
+	mustCatalog(t, err)
+	if !view.Binding.IsMarket() || len(view.Items) != singleItem || r.calls.Load() != before+marketRequests {
+		t.Fatal(view.Binding, len(view.Items), r.calls.Load())
+	}
+}
+
+func TestMarketMaintenanceSharesFirstLoadAndStopsOnDisable(t *testing.T) {
+	ctx := t.Context()
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	r := marketReader(t)
+	r.entered = make(chan struct{}, singleItem)
+	r.release = make(chan struct{})
+	a.catalog.reader = r
+	done := make(chan error, singleItem)
+	go func() { done <- a.refreshMarket(ctx) }()
+	select {
+	case <-r.entered:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	mustCatalog(t, a.refreshMarket(ctx))
+	p := a.Preferences()
+	p.Recommendations = false
+	mustCatalog(t, a.Save(ctx, p))
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(joinWait):
+		t.Fatal(context.DeadlineExceeded)
+	}
+	mustCatalog(t, a.refreshMarket(ctx))
+	if a.CatalogChanges() != emptyCount || r.calls.Load() != singleItem {
+		t.Fatal(a.CatalogChanges(), r.calls.Load())
+	}
+	p.Recommendations = true
+	mustCatalog(t, a.Save(ctx, p))
+	go func() {
+		_, err := a.MarketView(ctx, MarketStart)
+		done <- err
+	}()
+	select {
+	case <-r.entered:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	mustCatalog(t, a.refreshMarket(ctx))
+	close(r.release)
+	mustCatalog(t, <-done)
+	if a.CatalogChanges() != singleItem || r.calls.Load() != singleItem+marketRequests {
+		t.Fatal(a.CatalogChanges(), r.calls.Load())
+	}
 }
 
 func TestMarketFirstLoadAndOptOut(t *testing.T) {
@@ -182,6 +488,28 @@ func TestMarketStartupWithDailySchedule(t *testing.T) {
 	}
 }
 
+func TestMarketTLSFailuresRetainSnapshot(t *testing.T) {
+	ctx := t.Context()
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	a.catalog.reader = marketReader(t)
+	original, err := a.MarketView(ctx, MarketStart)
+	mustCatalog(t, err)
+	a.Network.SetFallbackEnabled(true)
+	calls := emptyCount
+	a.catalog.reader = fakeAPI(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.Join(network.ErrProxyTargetTLS, network.TLSAuthority)
+	})
+	view, err := a.MarketView(ctx, MarketRefresh)
+	if network.TLSReason(err) != network.TLSAuthority || calls != marketIdentityAttempts ||
+		view.Binding.Reason != string(network.TLSAuthority) || !view.Binding.Enabled ||
+		view.Binding.Hash != original.Binding.Hash || view.Binding.Commit != original.Binding.Commit || len(view.Items) != len(original.Items) {
+		t.Fatal(err, calls, view.Binding.Reason, len(view.Items))
+	}
+}
+
 func TestMarketIdentityAndIndependentSources(t *testing.T) {
 	a, custom, _ := setupCatalog(t)
 	defer a.Close()
@@ -190,23 +518,30 @@ func TestMarketIdentityAndIndependentSources(t *testing.T) {
 	legacy, err := a.Store.CatalogSource(ctx)
 	mustCatalog(t, err)
 	a.catalog.now = func() time.Time { return legacy.Due.Add(time.Second) }
-	before := custom.calls.Load()
-	mustCatalog(t, a.refreshMarket(ctx))
-	if custom.calls.Load() != before {
-		t.Fatal(custom.calls.Load())
-	}
 	if _, err := a.MarketView(ctx, MarketStart); !errors.Is(err, github.ErrCatalogIdentity) {
 		t.Fatal(err)
 	}
 	r := marketReader(t)
 	a.catalog.reader = r
+	a.catalog.now = func() time.Time { return legacy.Due.Add(catalogDelay) }
+	mustCatalog(t, a.refreshMarket(ctx))
+	unchanged, err := a.Store.CatalogSource(ctx, legacy.ID)
+	mustCatalog(t, err)
+	if !unchanged.Success.Equal(legacy.Success) || !unchanged.Due.Equal(legacy.Due) || r.calls.Load() != sourceRequests {
+		t.Fatal(unchanged.Success, unchanged.Due, r.calls.Load())
+	}
 	view, err := a.MarketView(ctx, MarketStart)
 	mustCatalog(t, err)
+	a.catalog.reader = custom
+	before := custom.calls.Load()
+	mustCatalog(t, a.refreshMarket(ctx))
+	if custom.calls.Load() != before {
+		t.Fatal(custom.calls.Load())
+	}
 	p := a.Preferences()
 	p.Recommendations = false
 	mustCatalog(t, a.Save(ctx, p))
 	a.catalog.now = func() time.Time { return view.Binding.Due.Add(catalogPeriod) }
-	a.catalog.reader = custom
 	before = custom.calls.Load()
 	mustCatalog(t, a.refreshMarket(ctx))
 	if custom.calls.Load() != before {
@@ -521,7 +856,7 @@ const (
 	testMarketBranch  = "main"
 )
 
-func openMarketCase(t *testing.T, reader *catalogHTTP) (*App, catalog.Package, CatalogChoice) {
+func openMarketCase(t testing.TB, reader *catalogHTTP) (*App, catalog.Package, CatalogChoice) {
 	t.Helper()
 	a, err := Open(t.Context(), t.TempDir(), true)
 	mustCatalog(t, err)
@@ -855,6 +1190,72 @@ func TestMarketResumeRequiresValidSource(t *testing.T) {
 	}
 }
 
+func bookmarkCategory(t *testing.T, a *App, name string) store.Category {
+	t.Helper()
+	list, err := a.Library.Categories(t.Context())
+	mustCatalog(t, err)
+	for _, c := range list {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatal(name)
+	return store.Category{}
+}
+
+func TestBookmarkCategoryNames(t *testing.T) {
+	selected := selectedCatalog{categories: []catalog.Category{{ID: submitNetworkID, Name: submitNetworkName}}}
+	if names := selected.bookmarkCategory(submitNetworkID, languageEnglish); names.Name != submitNetworkEN || names.Alternate != submitNetworkName {
+		t.Fatal(names)
+	}
+	selected.categories[firstIndex].Name = samplePersonal
+	if names := selected.bookmarkCategory(submitNetworkID, languageEnglish); names.Name != samplePersonal || names.Alternate != emptyString {
+		t.Fatal(names)
+	}
+	if names := selected.bookmarkCategory(emptyString, languageChinese); names != (store.MarketCategory{}) {
+		t.Fatal(names)
+	}
+}
+
+func TestMarketBookmarkCategory(t *testing.T) {
+	ctx := t.Context()
+	a, _, choice := openMarketCase(t, marketReader(t))
+	local := bookmarkCategory(t, a, submitNetworkName)
+	english, err := a.Store.SaveCategory(ctx, store.Category{Name: strings.ToUpper(submitNetworkEN)})
+	mustCatalog(t, err)
+	// Prefer the displayed category when both languages are present.
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	check := func(want int64) int64 {
+		t.Helper()
+		cards, err := a.Library.Cards(ctx, a.Preferences().Library)
+		mustCatalog(t, err)
+		if len(cards) != singleItem || cards[firstIndex].CategoryID != want {
+			t.Fatal(want, cards)
+		}
+		return cards[firstIndex].ID
+	}
+	id := check(local.ID)
+	// Explicitly moving an active entry to Uncategorized survives a duplicate click.
+	mustCatalog(t, a.Store.MoveApps(ctx, []store.CategoryMove{{EntryID: id, From: local.ID, To: unsetID}}))
+	if err = a.AddMarketApp(ctx, choice); !errors.Is(err, library.ErrAlreadyAdded) {
+		t.Fatal(err)
+	}
+	check(unsetID)
+	mustCatalog(t, a.Store.RemoveEntry(ctx, id))
+	_, err = a.Library.DeleteCategory(ctx, local.ID)
+	mustCatalog(t, err)
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	check(english.ID)
+	// A similarly named category must not count as a match.
+	mustCatalog(t, a.Store.RemoveEntry(ctx, id))
+	_, err = a.Library.DeleteCategory(ctx, english.ID)
+	mustCatalog(t, err)
+	_, err = a.Store.SaveCategory(ctx, store.Category{Name: submitNetworkName + samplePersonal})
+	mustCatalog(t, err)
+	mustCatalog(t, a.AddMarketApp(ctx, choice))
+	check(unsetID)
+}
+
 func TestMarketProvisionalBookmark(t *testing.T) {
 	ctx := t.Context()
 	a, err := Open(ctx, t.TempDir(), true)
@@ -889,7 +1290,7 @@ func TestMarketProvisionalBookmark(t *testing.T) {
 	if old.ID != id || old.RepositoryID != unsetID || old.Tracking || old.CategoryID != personal.ID ||
 		len(old.History) != singleItem || old.History[firstIndex].TaskID != catalogAssetKey ||
 		added.ID == id || added.RepositoryID != p.Repository.NumericID() || !added.Tracking ||
-		added.CategoryID != unsetID || len(added.History) != emptyCount {
+		added.CategoryID != bookmarkCategory(t, a, submitNetworkName).ID || len(added.History) != emptyCount {
 		t.Fatal(entries)
 	}
 	var meta github.Repository

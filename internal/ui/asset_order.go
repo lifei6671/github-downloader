@@ -17,11 +17,6 @@ type routeStep struct {
 	pos   int
 }
 
-func (step routeStep) index() int {
-	order := network.DefaultAssetOrder()
-	return slices.Index(order[:], step.route)
-}
-
 func routeSteps(current func() network.AssetOrder, render func(routeStep)) {
 	ui.For(func() []routeStep {
 		order := current()

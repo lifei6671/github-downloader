@@ -888,7 +888,7 @@ func TestSubscriptionReenableUsesBoundRepository(t *testing.T) {
 		if disabled.Enabled || calls != emptyCount {
 			t.Fatal(disabled, calls)
 		}
-		if blocked := toggle(); blocked.Enabled || blocked.Revision != disabled.Revision || calls != singleItem || !tt.HasText(v.tr(keyIdentityChanged)()) {
+		if blocked := toggle(); blocked.Enabled || blocked.Revision != disabled.Revision || calls != singleItem || !tt.HasText(v.tr(keySubIdentity)()) {
 			t.Fatal(latest, blocked, calls, tt.Texts())
 		}
 		v.app.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) {
@@ -938,7 +938,7 @@ func TestSubscriptionSaveRechecksCachedRepository(t *testing.T) {
 	click(t, tt, v.tr(keySubSave)())
 	tt.Frame()
 	cfg, err := v.app.Subscription(ctx, id, r.RepositoryID)
-	if err != nil || calls != singleItem || len(cfg.Rules()) != emptyCount || !tt.HasText(v.tr(keyIdentityChanged)()) || !tt.HasText(v.tr(keySubDirty)()) {
+	if err != nil || calls != singleItem || len(cfg.Rules()) != emptyCount || !tt.HasText(v.tr(keySubIdentity)()) || !tt.HasText(v.tr(keySubDirty)()) {
 		t.Fatal(err, calls, cfg.Rules(), tt.Texts())
 	}
 	tt.Advance(testMilliseconds300 * time.Millisecond)
@@ -950,7 +950,7 @@ func TestSubscriptionSaveRechecksCachedRepository(t *testing.T) {
 	click(t, tt, v.tr(keySubSave)())
 	tt.Frame()
 	cfg, err = v.app.Subscription(ctx, id, r.RepositoryID)
-	if err != nil || calls != wantCount2 || len(cfg.Rules()) != singleItem || tt.HasText(v.tr(keyIdentityChanged)()) {
+	if err != nil || calls != wantCount2 || len(cfg.Rules()) != singleItem || tt.HasText(v.tr(keySubIdentity)()) {
 		t.Fatal(err, calls, cfg.Rules())
 	}
 	applyToggle := func() app.Subscription {

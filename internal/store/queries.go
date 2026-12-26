@@ -14,13 +14,20 @@ const (
 	)`
 
 	// A removed repository still matters when a path is reused.
-	sqlLibraryEntries = `SELECT e.id,e.repository_id,e.repo,e.tracking,e.pinned,e.category_id,e.added_at,
+	sqlEntryFields = `SELECT e.id,e.repository_id,e.repo,e.tracking,e.pinned,e.category_id,e.added_at,
 		EXISTS(SELECT 1 FROM library_entries other
 		       WHERE other.repo=e.repo AND other.repository_id>0 AND other.id<>e.id),
-		COALESCE(s.enabled,0)
-	FROM active_library_entries e
-	LEFT JOIN release_subscriptions s ON s.entry_id=e.id AND s.repository_id=e.repository_id
-	ORDER BY e.id`
+		COALESCE(s.enabled,0)`
+	sqlEntryTables = ` FROM active_library_entries e
+	LEFT JOIN release_subscriptions s ON s.entry_id=e.id AND s.repository_id=e.repository_id`
+	sqlEntryOrder     = ` ORDER BY e.id`
+	sqlLibraryEntries = sqlEntryFields + sqlEntryTables + sqlEntryOrder
+	// Only Last() is needed by maintenance. Preserve the history tie break.
+	sqlCheckEntries = sqlEntryFields + `,h.completed_at,h.catalog_origin` + sqlEntryTables + `
+ LEFT JOIN download_history h ON h.task_id=(
+ SELECT task_id FROM download_history WHERE entry_id=e.id
+ ORDER BY completed_at DESC,task_id LIMIT 1)`
+	sqlCheckPath      = ` WHERE e.repo=(SELECT repo FROM active_library_entries WHERE id=?)`
 	sqlLibraryHistory = `SELECT e.id,h.task_id,h.path,h.tag,h.source,h.asset_id,h.release_id,
 		h.size,h.completed_at,h.verified,h.updated_at,h.sha256,h.digest_source,h.final_sha256,h.prerelease,h.catalog_origin,h.expected_sha256
 	FROM active_library_entries e JOIN download_history h ON h.entry_id=e.id

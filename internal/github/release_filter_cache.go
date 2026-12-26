@@ -133,7 +133,7 @@ func (c *Client) cachedPresence(ctx context.Context, item SearchResult, scope st
 		return presenceRecord{}, false
 	}
 	path := previewPath(item.Owner, item.Repo)
-	bound, err := c.Store.ReleaseCacheID(ctx, path)
+	bound, err := c.releaseCacheID(ctx, path)
 	if err != nil || bound != unsetID && bound != item.ID {
 		return presenceRecord{}, false
 	}

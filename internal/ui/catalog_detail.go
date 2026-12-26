@@ -19,7 +19,10 @@ type catalogHistory struct {
 const catalogSeparator = ", "
 
 func differs(display catalog.Display, plan app.CatalogPlan) bool {
-	if display.Release == nil || display.Release.Tag != plan.Tag || display.Release.ID != fmt.Sprint(plan.ReleaseID) {
+	if display.Release == nil {
+		return false
+	}
+	if display.Release.Tag != plan.Tag || display.Release.ID != fmt.Sprint(plan.ReleaseID) {
 		return true
 	}
 	if plan.Choice.Profile == emptyString {

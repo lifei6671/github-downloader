@@ -14,8 +14,7 @@ type searchRequest struct{}
 
 const (
 	SearchTermLimit = 128
-	SearchPageSize  = 20
-	SearchMaxPage   = 5
+	SearchFetchSize = 100
 	searchRoot      = "/search/"
 	searchPath      = searchRoot + "repositories"
 	searchBase      = httpsPrefix + apiHost + searchPath + "?"
@@ -57,14 +56,14 @@ func ValidSearchTerm(term string) bool {
 }
 
 // RepositorySearchURL is shared by the anonymous and authenticated transports.
-func RepositorySearchURL(term string, page int) (string, error) {
-	if !ValidSearchTerm(term) || page < firstPage || page > SearchMaxPage {
+func RepositorySearchURL(term string) (string, error) {
+	if !ValidSearchTerm(term) {
 		return emptyString, ErrAccountEndpoint
 	}
 	query := url.Values{
 		searchTermKey: {term + searchScope},
-		pageParam:     {strconv.Itoa(page)},
-		pageSizeParam: {strconv.Itoa(SearchPageSize)},
+		pageParam:     {strconv.Itoa(firstPage)},
+		pageSizeParam: {strconv.Itoa(SearchFetchSize)},
 	}
 	return searchBase + query.Encode(), nil
 }
@@ -77,10 +76,9 @@ func allowedSearchURL(u *url.URL) bool {
 		return false
 	}
 	term, ok := strings.CutSuffix(query.Get(searchTermKey), searchScope)
-	page, err := strconv.Atoi(query.Get(pageParam))
-	if !ok || err != nil {
+	if !ok {
 		return false
 	}
-	want, err := RepositorySearchURL(term, page)
+	want, err := RepositorySearchURL(term)
 	return err == nil && u.String() == want
 }

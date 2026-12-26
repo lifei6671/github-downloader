@@ -17,6 +17,114 @@ import (
 	"time"
 )
 
+type staleReadConn struct {
+	net.Conn
+	failWrite *atomic.Bool
+}
+
+func (c staleReadConn) Write(b []byte) (int, error) {
+	if c.failWrite.Swap(false) {
+		return emptyCount, net.ErrClosed
+	}
+	return c.Conn.Write(b)
+}
+
+func TestAccountReadsReuseOnlyWithinPrincipalAndRoute(t *testing.T) {
+	cert, roots := testCertificate(t, githubHost, apiHost)
+	var graphRequests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS.ServerName != r.Host || (r.Host == apiHost) != (r.Header.Get(headerAuthorization) == bearerPrefix+testListCredential) {
+			t.Error(msgAPIContract)
+		}
+		if r.Host == apiHost && r.Method == http.MethodPost {
+			graphRequests.Add(singleIncrement)
+			body, err := io.ReadAll(r.Body)
+			if err != nil || !strings.Contains(string(body), filterTestAssets) {
+				t.Error(msgAPIContract, err)
+			}
+		}
+		w.Header().Set(headerSelectedVersion, githubAPIVersion)
+		w.WriteHeader(http.StatusOK)
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	server.StartTLS()
+	defer server.Close()
+	s := New(nil, true)
+	defer s.Close()
+	s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr(test1111)}, nil
+	}
+	var dials atomic.Int32
+	var failWrite atomic.Bool
+	s.dialSocket = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		dials.Add(singleIncrement)
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		return staleReadConn{conn, &failWrite}, nil
+	}
+	p := s.NewAccountTransport()
+	p.transport.TLSClientConfig.RootCAs = roots
+	read := func(ctx context.Context, id int64, endpoint string, want int32) {
+		t.Helper()
+		res, err := p.API(ctx, id, endpoint, testListCredential)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if dials.Load() != want {
+			t.Fatal(dials.Load(), want)
+		}
+	}
+	ctx := t.Context()
+	read(ctx, testListAccountID, searchTestURL, singleItem)
+	graph, endpoint, err := ReleaseFilterRequest(ctx, []ReleaseFilterTarget{{Path: filterTestPath}}, firstPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(graph, testListAccountID, endpoint, singleItem)
+	read(ctx, sampleCount77, searchTestURL, wantCount2)
+	s.RefreshRoutes()
+	read(ctx, sampleCount77, searchTestURL, wantCount3)
+	s.SetProxy(ProxyEndpoint{ProxyHTTP, proxyLoopback, proxyTestPort}, ProxyLogin{}, true)
+	if _, err := p.API(ctx, sampleCount77, searchTestURL, testListCredential); !errors.Is(err, ErrOAuthTransport) || dials.Load() != wantCount3 {
+		t.Fatal(err, dials.Load())
+	}
+	s.SetProxy(ProxyEndpoint{}, ProxyLogin{}, false)
+	read(ctx, sampleCount77, searchTestURL, wantCount3+singleItem)
+	// The reused socket fails before any bytes of this query are sent.
+	failWrite.Store(true)
+	read(graph, sampleCount77, endpoint, dials.Load()+singleItem)
+	if graphRequests.Load() != wantCount2 {
+		t.Fatal(graphRequests.Load())
+	}
+	before := dials.Load()
+	for range wantCount2 {
+		if _, _, err := p.Token(ctx, url.Values{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if dials.Load() != before+wantCount2 {
+		t.Fatal(dials.Load())
+	}
+}
+
+func TestAccountTokenFormCannotRewind(t *testing.T) {
+	s := New(nil, false)
+	defer s.Close()
+	p := s.NewAccountTransport()
+	p.transport.RegisterProtocol(httpsScheme, diagnosticTransport(func(req *http.Request) (*http.Response, error) {
+		if req.GetBody != nil || req.Method != http.MethodPost || req.URL.String() != tokenURL {
+			t.Fatal(msgOAuthContract)
+		}
+		return budgetResponse(req, http.StatusOK), nil
+	}))
+	if _, _, err := p.Token(t.Context(), url.Values{sampleCode: {formatFixture}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAccountFailsOverBeforeSendingToken(t *testing.T) {
 	cert, roots := testCertificate(t, githubHost, apiHost)
 	var posts, gets atomic.Int32

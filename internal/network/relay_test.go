@@ -43,6 +43,7 @@ func TestRelayUsesOnlyEligibleFailureAndExplicitConsent(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			s, calls := relayFixture(t, status, nil)
+			s.SetAssetOrder(officialFirstOrder())
 			req, requestErr := http.NewRequest(http.MethodGet, assetTestURL, nil)
 			if requestErr != nil {
 				t.Fatal(requestErr)

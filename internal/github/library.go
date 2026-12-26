@@ -252,9 +252,7 @@ func (c *Client) CachedRelease(ctx context.Context, q Query) (Release, bool) {
 	ok = ok && r.Provider == sourceOfficialAPI
 	if q.includePrereleases && c.Store != nil && q.repositoryID == unsetID {
 		// Only path-only consumers may restore an unverified menu head.
-		menu := q
-		menu.repositoryID = bound
-		menu.cachePrefix += menuHeadPrefix
+		menu := q.menuHead(bound)
 		if head, found := c.readRelease(ctx, menu, emptyString); found && head.Provider == sourceOfficialAPI && head.FetchedAt.After(r.FetchedAt) {
 			r, ok = head, true
 		}

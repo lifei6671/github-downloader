@@ -63,8 +63,6 @@ const (
 	testSearchPartial          = `{"total_count":1,"incomplete_results":true,"items":[]}`
 	testSearchMarketplace      = "exampleapp"
 	testSearchMarketplaceSplit = "example app"
-	testSearchPage             = 1
-	testSearchOtherPage        = 2
 	testSearchWord             = "tool"
 	testSearchWait             = 3 * time.Second
 	testSearchMaxItems         = 20000
@@ -133,7 +131,7 @@ func TestProjectSearchLocalSources(t *testing.T) {
 func TestProjectSearchMerge(t *testing.T) {
 	a := &App{}
 	cards := []library.Card{{Entry: store.Entry{RepositoryID: testSearchProjectID, Repo: testSearchOwner + slash + testSearchRepo}}}
-	for i := range github.SearchPageSize + singleItem {
+	for i := range SearchDisplaySize + singleItem {
 		cards = append(cards, library.Card{Entry: store.Entry{Repo: fmt.Sprintf(testSearchWeak, i), RepositoryID: int64(i + indexStep)}, Metadata: github.Repository{ID: int64(i + indexStep), Description: testSearchName}})
 	}
 	local, err := a.LocalProjects(t.Context(), cards)
@@ -142,7 +140,7 @@ func TestProjectSearchMerge(t *testing.T) {
 	pages := []github.SearchPage{{Items: []github.SearchResult{{ID: testSearchAltID, Owner: testSearchOwner, Repo: testSearchName}, {ID: testSearchProjectID, Owner: testSearchOwner, Repo: testSearchRepo}}}}
 	pages = append(pages, pages[firstIndex])
 	got := local.Match(term, pages, false)
-	if got.Suggestion != testSearchSplit || !got.MoreLocal || len(got.Items) != github.SearchPageSize+testSearchCount || got.Items[firstIndex].ID != testSearchAltID || got.Items[firstIndex].Owned || !got.Items[indexStep].Owned {
+	if got.Suggestion != testSearchSplit || !got.MoreLocal || len(got.Items) != SearchDisplaySize+testSearchCount || got.Items[firstIndex].ID != testSearchAltID || got.Items[firstIndex].Owned || !got.Items[indexStep].Owned {
 		t.Fatal(got)
 	}
 	local.add(Project{SearchResult: github.SearchResult{Repo: testSearchAmbiguous}}, nil)
@@ -185,24 +183,105 @@ func (s *testSearchServer) Do(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
+const (
+	batchSearchURL    = "https://api.github.com/search/repositories?page=1&per_page=100&q=tool+in%3Aname%2Cdescription+is%3Apublic"
+	batchGraphURL     = "https://api.github.com/graphql"
+	batchSearchRow    = `{"id":%[1]d,"name":"tool%[1]d","owner":{"login":"team"},"full_name":"team/tool%[1]d","private":false}`
+	batchSearchBody   = `{"total_count":101,"incomplete_results":false,"items":[%s]}`
+	batchGraphRow     = `"r%[1]d":{"databaseId":%[2]d,"nameWithOwner":"team/tool%[2]d","visibility":"PUBLIC","releases":{"nodes":[],"pageInfo":{"hasNextPage":false}}}`
+	batchGraphBody    = `{"data":{%s}}`
+	batchGraphPartial = `{"errors":[{"type":"NOT_FOUND","path":["r0"]}],"data":{%s}}`
+	batchGraphMissing = `"r0":null`
+	batchSeparator    = ","
+)
+
+type batchSearchAccount struct {
+	testSearchServer
+	searches, graphs int
+	missingFirst     bool
+}
+
+func (a *batchSearchAccount) Snapshot() auth.Snapshot {
+	return auth.Snapshot{Active: true, ID: sampleID1, Generation: singleItem}
+}
+
+func (a *batchSearchAccount) Get(ctx context.Context, generation uint64, endpoint string) (*http.Response, error) {
+	var rows []string
+	var format string
+	switch endpoint {
+	case batchSearchURL:
+		a.searches++
+		format = batchSearchBody
+		for i := range network.SearchFetchSize {
+			rows = append(rows, fmt.Sprintf(batchSearchRow, i+indexStep))
+		}
+	case batchGraphURL:
+		format = batchGraphBody
+		for i := range network.ReleaseFilterBatchSize {
+			rows = append(rows, fmt.Sprintf(batchGraphRow, i, a.graphs*network.ReleaseFilterBatchSize+i+indexStep))
+		}
+		if a.missingFirst && a.graphs == emptyCount {
+			format = batchGraphPartial
+			rows[firstIndex] = batchGraphMissing
+		}
+		a.graphs++
+	default:
+		return nil, network.ErrAccountEndpoint
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fmt.Sprintf(format, strings.Join(rows, batchSeparator))))}, nil
+}
+
+func TestProjectSearchAuthenticatedBatches(t *testing.T) {
+	account := &batchSearchAccount{}
+	a := &App{GitHub: &github.Client{Account: account}}
+	page, err := a.SearchProjects(t.Context(), testSearchWord)
+	if err != nil || !page.More || len(page.Items) != network.SearchFetchSize || account.searches != singleItem || account.graphs != emptyCount {
+		t.Fatal(err, len(page.Items), account.searches, account.graphs)
+	}
+	facts, err := a.ProjectReleases(t.Context(), account.Snapshot(), page.Items, true)
+	if err != nil || len(facts) != network.SearchFetchSize || account.graphs != wantCount5 || account.searches != singleItem {
+		t.Fatal(err, len(facts), account.searches, account.graphs)
+	}
+	for _, item := range page.Items {
+		if facts[item.ID] != github.NoReleases {
+			t.Fatal(item.ID, facts[item.ID])
+		}
+	}
+}
+
+func TestProjectSearchPartialGraphStopsPreloadedBatches(t *testing.T) {
+	for _, assets := range []bool{false, true} {
+		account := &batchSearchAccount{missingFirst: true}
+		a := &App{GitHub: &github.Client{Account: account}}
+		page, err := a.SearchProjects(t.Context(), testSearchWord)
+		mustCatalog(t, err)
+		facts, err := a.ProjectReleases(t.Context(), account.Snapshot(), page.Items, assets)
+		if !errors.Is(err, github.ErrReleaseFilterIncomplete) || account.graphs != singleItem ||
+			len(facts) != network.ReleaseFilterBatchSize-singleItem || facts[sampleID1] != github.PresenceUnknown ||
+			facts[sampleID2] != github.NoReleases {
+			t.Fatal(assets, err, account.graphs, facts)
+		}
+	}
+}
+
 func TestProjectSearchCache(t *testing.T) {
 	s := &testSearchServer{}
 	a := &App{GitHub: &github.Client{HTTP: s, Account: s}}
-	read := func(term string, page int) github.SearchPage {
-		got, err := a.SearchProjects(t.Context(), term, page)
+	read := func(term string) github.SearchPage {
+		got, err := a.SearchProjects(t.Context(), term)
 		mustCatalog(t, err)
 		return got
 	}
-	got := read(testSearchWord, testSearchPage)
+	got := read(testSearchWord)
 	got.Items[firstIndex].Repo = emptyString
-	read(testSearchWord, testSearchOtherPage)
-	got = read(testSearchWord, testSearchPage)
+	read(testSearchPlayer)
+	got = read(testSearchWord)
 	if got.Items[firstIndex].Repo != testSearchWord || s.calls.Load() != testSearchCount {
 		t.Fatal(got, s.calls.Load())
 	}
 	s.generation.Add(singleItem)
 	before := s.calls.Load()
-	read(testSearchWord, testSearchPage)
+	read(testSearchWord)
 	if s.calls.Load() != before+singleItem {
 		t.Fatal(s.calls.Load())
 	}
@@ -211,8 +290,8 @@ func TestProjectSearchCache(t *testing.T) {
 		t.Fatal(a.search.pages)
 	}
 	before = s.calls.Load()
-	read(testSearchName, testSearchPage)
-	read(testSearchName, testSearchPage)
+	read(testSearchName)
+	read(testSearchName)
 	if s.calls.Load() != before+testSearchCount || len(a.search.pages) != emptyCount {
 		t.Fatal(s.calls.Load())
 	}
@@ -226,14 +305,14 @@ func TestProjectSearchCancellation(t *testing.T) {
 	first, stop := context.WithCancel(ctx)
 	defer stop()
 	done := make(chan error, singleItem)
-	go func() { _, err := a.SearchProjects(first, testSearchWord, testSearchPage); done <- err }()
+	go func() { _, err := a.SearchProjects(first, testSearchWord); done <- err }()
 	select {
 	case <-s.started:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
 	stop()
-	_, err := a.SearchProjects(ctx, testSearchWord, testSearchPage)
+	_, err := a.SearchProjects(ctx, testSearchWord)
 	if firstErr := <-done; !errors.Is(firstErr, context.Canceled) || err != nil || s.calls.Load() != testSearchCount {
 		t.Fatal(firstErr, err, s.calls.Load())
 	}
@@ -247,7 +326,7 @@ func TestProjectSearchSingleFlight(t *testing.T) {
 		defer cancel()
 		done := make(chan error, testSearchCount)
 		run := func(ctx context.Context) {
-			_, err := a.SearchProjects(ctx, testSearchWord, testSearchPage)
+			_, err := a.SearchProjects(ctx, testSearchWord)
 			done <- err
 		}
 		go run(first)

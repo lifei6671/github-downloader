@@ -120,6 +120,11 @@ func registryFailure(stage DialStage, err error, res *http.Response) error {
 			}
 		}
 	}
+	f.classify(err)
+	return f
+}
+
+func (f *RegistryFailure) classify(err error) {
 	var cert *tls.CertificateVerificationError
 	var dns *net.DNSError
 	var n net.Error
@@ -158,7 +163,6 @@ func registryFailure(stage DialStage, err error, res *http.Response) error {
 	case errors.Is(err, ErrSubscriptionPageSize):
 		f.Cause = registryOversize
 	}
-	return f
 }
 
 // Read the whole bounded response before a retry can expose partial data.

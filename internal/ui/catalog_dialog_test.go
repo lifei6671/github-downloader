@@ -25,22 +25,13 @@ import (
 )
 
 const (
-	fixtureRepo          = `{"id":123456,"private":false,"full_name":"example-owner/example-app"}`
-	fixtureTag           = `{"id":234567,"tag_name":"v1.2.3","published_at":"2026-12-14T10:00:00Z"}`
-	fixtureTagName       = "v1.2.3"
-	fixtureLivePublished = "2026-12-16T09:15:00Z"
-	fixtureLiveRelease   = `{"id":234568,"tag_name":"v1.2.4","published_at":"` + fixtureLivePublished + `"}`
-	fixtureLiveFiles     = `[{"id":345679,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.4/windows-x64.zip"}]`
-	fixtureReleases      = "[" + fixtureTag + "]"
-	fixtureBinary        = "windows-x64.zip"
-	fixtureFiles         = `[{"id":345678,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.3/windows-x64.zip"}]`
-	fixtureBytes         = "x"
-	fixtureRoot          = "/repos/example-owner/example-app"
-	fixtureHistory       = fixtureRoot + "/releases"
-	fixtureLatest        = fixtureHistory + "/latest"
-	fixtureSingle        = fixtureHistory + "/234567"
-	fixtureAssets        = fixtureSingle + "/assets"
-	fixtureLiveAssets    = fixtureHistory + "/234568/assets"
+	fixtureTag      = `{"id":234567,"tag_name":"v1.2.3","published_at":"2026-12-14T10:00:00Z"}`
+	fixtureTagName  = "v1.2.3"
+	fixtureReleases = "[" + fixtureTag + "]"
+	fixtureFiles    = `[{"id":345678,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.3/windows-x64.zip"}]`
+	fixtureBytes    = "x"
+	fixtureSingle   = fixtureHistory + "/234567"
+	fixtureAssets   = fixtureSingle + "/assets"
 )
 
 func TestMain(m *testing.M) { os.Exit(apptest.Run(m)) }

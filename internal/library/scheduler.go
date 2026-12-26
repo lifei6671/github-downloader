@@ -183,15 +183,15 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 	if !manual && time.Now().Before(l.retry.at) {
 		return nil
 	}
-	cards, err := l.Cards(ctx, policy)
+	entries, err := l.db.CheckEntries(ctx, id)
 	if err != nil {
 		return err
 	}
-	states, err := l.refreshStates(ctx)
+	states, err := l.refreshStates(ctx, id)
 	if err != nil {
 		return err
 	}
-	cards = slices.DeleteFunc(cards, func(c Card) bool {
+	cards, err := l.buildCards(ctx, policy, entries, states, func(c store.Entry) bool {
 		if id != unsetID {
 			return c.ID != id
 		}
@@ -200,6 +200,9 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 		}
 		return !c.Tracking || !manual && !policy.Auto
 	})
+	if err != nil {
+		return err
+	}
 	kind := policy.releaseKind()
 	slices.SortStableFunc(cards, func(a, b Card) int {
 		if !manual && a.Checked.IsZero() && b.Checked.IsZero() {
@@ -294,8 +297,8 @@ func (l *Library) CheckWithSubscriptions(ctx context.Context, policy Schedule, r
 // A saved REST limit describes the principal used at the time of the
 // failure. Re-evaluate it for the current session, including pre-login rows.
 // Keep LastError until the retry so even a recent manual failure is due.
-func (l *Library) refreshStates(ctx context.Context) (map[int64]map[string]store.RefreshState, error) {
-	states, err := l.db.RefreshStates(ctx)
+func (l *Library) refreshStates(ctx context.Context, id int64) (map[int64]map[string]store.RefreshState, error) {
+	states, err := l.db.RefreshStatesFor(ctx, id)
 	if err != nil || l.client == nil {
 		return states, err
 	}

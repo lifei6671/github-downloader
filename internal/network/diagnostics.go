@@ -204,7 +204,12 @@ func (s *Service) SetMappingEnabled(enabled bool) {
 func (s *Service) RefreshRoutes() {
 	s.mu.Lock()
 	s.recentAPIProbe = Check{}
+	reads := s.accountReads
+	s.accountReads = accountReadPool{}
 	s.mu.Unlock()
+	if reads.transport != nil {
+		reads.transport.CloseIdleConnections()
+	}
 	s.transport.CloseIdleConnections()
 }
 

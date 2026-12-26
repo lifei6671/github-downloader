@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -155,6 +156,7 @@ func (s *Service) SetProxy(ep ProxyEndpoint, login ProxyLogin, unavailable bool)
 	for _, state := range s.relays {
 		// Operator restrictions live on relayGroup and survive exit changes.
 		state.status = RelayStatus{RelaySource: state.status.RelaySource}
+		state.marketUntil = time.Time{}
 	}
 	s.relayPreferred = emptyString
 	s.recent = nil
@@ -189,6 +191,7 @@ func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, se
 		ctx, cancel := context.WithCancelCause(req.Context())
 		opening := &routeOpen{relay, probe, cancel}
 		s.opening[opening] = struct{}{}
+		dial, hop := beginHop(ctx, req, relay, exit != nil)
 		s.mu.Unlock()
 		release := func() {
 			s.mu.Lock()
@@ -210,13 +213,14 @@ func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, se
 				}
 			},
 			GotConn: func(info httptrace.GotConnInfo) {
+				hop.got(info)
 				if exit == nil {
 					handshakeReady(info.Conn)
 				}
 				release()
 			},
 		}
-		dial := context.WithValue(ctx, routeContextKey{}, ctx)
+		dial = context.WithValue(dial, routeContextKey{}, ctx)
 		res, err := send(req.WithContext(httptrace.WithClientTrace(dial, trace)), exit, version)
 		release()
 		if setup, ok := ctx.Value(setupKey{}).(*assetSetup); ok {
@@ -224,15 +228,18 @@ func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, se
 		}
 		cause := context.Cause(ctx)
 		if cause == errExitChanged || cause == errNoAvailableRelay {
+			hop.finish(ctx, res, cause)
 			if res != nil {
 				res.Body.Close()
 			}
 			cancel(nil)
 			if cause == errExitChanged && attempt == firstIndex && req.Context().Err() == nil && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+				RouteFallback(ctx, cause)
 				continue
 			}
 			return nil, cause
 		}
+		hop.finish(ctx, res, err)
 		if err != nil || res.Body == nil {
 			cancel(nil)
 		} else {
@@ -340,7 +347,9 @@ func (s *Service) dialProxy(ctx context.Context, network string, ep ProxyEndpoin
 		if ep.Host == proxyLocalhost {
 			ip = netip.MustParseAddr(proxyLoopback)
 		}
-		return s.dialSocket(ctx, network, net.JoinHostPort(ip.String(), ep.Port))
+		conn, err := s.dialSocket(ctx, network, net.JoinHostPort(ip.String(), ep.Port))
+		recordDial(ctx, ip.String(), OfficialProxy, false, err)
+		return conn, err
 	}
 	setup, _ := ctx.Value(setupKey{}).(*assetSetup)
 	ips := s.dns.cached(ep.Host)
@@ -357,6 +366,7 @@ func (s *Service) dialProxy(ctx context.Context, network string, ep ProxyEndpoin
 		more := setup != nil && slices.ContainsFunc(ips[i+indexStep:], publicIP)
 		attempt, finish := setup.dialContext(ctx, more)
 		conn, err := s.dialSocket(attempt, network, net.JoinHostPort(ip.String(), ep.Port))
+		recordDial(ctx, ip.String(), OfficialProxy, false, err)
 		finish()
 		if err == nil {
 			return conn, nil
@@ -406,7 +416,7 @@ func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	case connected.Load():
 		return nil, ErrProxyResponse
 	case targetTLS.Load():
-		return nil, ErrProxyTargetTLS
+		return nil, fmt.Errorf(wrappedErrorFormat, ErrProxyTargetTLS, handshakeFailure(err))
 	case errors.As(err, &op) && op.Op == proxyConnectOp:
 		return nil, ErrProxyConnect
 	case errors.Is(err, ErrProxyAuth) || t.exit.endpoint.Scheme == ProxySOCKS5 && strings.Contains(err.Error(), socksAuthError):
@@ -416,8 +426,49 @@ func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
+type accountReadPool struct {
+	owner     *AccountTransport
+	id        int64
+	exit      *proxyExit
+	transport interface {
+		http.RoundTripper
+		CloseIdleConnections()
+	}
+}
+
+// Only one verified principal and exit can own the reusable API pool.
+// Detach the entire pool so a late response cannot repopulate its successor.
+func (p *AccountTransport) readTransport(id int64, exit *proxyExit) http.RoundTripper {
+	s := p.service
+	s.mu.Lock()
+	old := s.accountReads
+	if old.owner == p && old.id == id && old.exit == exit {
+		s.mu.Unlock()
+		return old.transport
+	}
+	t := p.transport.Clone()
+	t.DisableKeepAlives = false
+	t.IdleConnTimeout = s.transport.IdleConnTimeout
+	t.MaxConnsPerHost = maxHostRequests
+	next := accountReadPool{owner: p, id: id, exit: exit, transport: t}
+	if exit != nil {
+		next.transport = exit.transport(s, t)
+	}
+	s.accountReads = next
+	s.mu.Unlock()
+	if old.transport != nil {
+		old.transport.CloseIdleConnections()
+	}
+	return next.transport
+}
+
 func (p *AccountTransport) outbound(req *http.Request) (*http.Response, error) {
 	return p.service.openRoute(req, nil, false, func(r *http.Request, exit *proxyExit, _ uint64) (*http.Response, error) {
+		// Token exchange, refresh and pre-login identity probes stay single-use.
+		id := principal(r.Context())
+		if !p.registryOnly && id > unsetID && r.URL.Host == apiHost && (r.Method == http.MethodGet || r.Context().Value(graphRequest{}) != nil) {
+			return p.readTransport(id, exit).RoundTrip(r)
+		}
 		if exit != nil {
 			return exit.transport(p.service, p.transport).RoundTrip(r)
 		}

@@ -85,7 +85,7 @@ func (p *projectSearch) startPanel() {
 					Style(quietButtonStyle, hairline, s.Background(insetColor), s.Font(monospaceFont), s.FontSize(fontSize12),
 						s.Height(dip28), s.Radius(dip14), s.Padding(dip0, dip12), s.Shrink(dip0),
 						s.Hover(s.Background(projectBadgeFill), s.TextColor(accentText))).
-					Disabled(func() bool { return v.querying.Get() || p.loading.Get() != emptyCount })
+					Disabled(func() bool { return v.querying.Get() || p.loading.Get() })
 			}
 		})
 	})
@@ -127,8 +127,8 @@ func (p *projectSearch) failurePanel() {
 		projectStateIcon(iconSearch, accentText, projectBadgeFill)
 		ui.Text(v.tr(keyProjectUnavailable)).Style(s.FontSize(fontSize16Project), s.Margin(dip16, dip0, dip0))
 		projectStateActions(func(button s.Attr) {
-			v.ioAction(keyRefresh, v.tr(keyProjectSearchRetry), func() { p.fetch(firstMenuPage) }).
-				Style(primaryStyle, releaseAction, button).Disabled(func() bool { return p.loading.Get() != emptyCount })
+			v.ioAction(keyRefresh, v.tr(keyProjectSearchRetry), func() { p.fetch() }).
+				Style(primaryStyle, releaseAction, button).Disabled(func() bool { return p.loading.Get() })
 			ui.Show(func() bool { return p.notice.Get().diagnostics }, func() {
 				ui.Button(v.tr(keyProjectDiagnostics)).Style(controlStyle, button).OnClick(func() { v.page.Set(pageDiagnostics) })
 			})

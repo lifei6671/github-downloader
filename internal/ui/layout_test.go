@@ -350,7 +350,7 @@ func TestOverviewKeepsThreeRouteColumns(t *testing.T) {
 		ip, foundIP := tt.Find(v.tr(keyRoutePreferred)())
 		dns, foundDNS := tt.Find(v.tr(keyRouteDirect)())
 		relay, foundRelay := tt.Find(v.tr(keyDiagRelays)())
-		if !foundIP || !foundDNS || !foundRelay || ip.X >= dns.X || dns.X >= relay.X || ip.Y != dns.Y || dns.Y != relay.Y {
+		if !foundIP || !foundDNS || !foundRelay || relay.X >= ip.X || ip.X >= dns.X || ip.Y != dns.Y || dns.Y != relay.Y {
 			t.Fatalf(msgUnexpectedRouteGroupPlacementAt, wh, dns, relay)
 		}
 	}

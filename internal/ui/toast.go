@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -15,40 +14,52 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
 	"github.com/lifei6671/github-downloader/locales"
 )
 
+func (v *desktopShell) toastTop() float32 {
+	if v.account.dialog.Get() != nil || v.inspecting.Get().id != unsetID ||
+		v.market != nil && (v.market.item.Get() != nil || v.market.quick.Get() != nil) {
+		return dip6
+	}
+	top := titleExtent(v.viewport.Get(), v.window.TitleBar().Get().Height)
+	if v.page.Get() == pageLibrary && (v.categories.adding.Get() || v.account.choosing(pageLibrary)) {
+		return top + v.layout.Get().top + libraryFormHeight + dip8
+	}
+	return top + dip4
+}
+
 func (v *desktopShell) toastViewport() {
 	mainWindow := ui.Current() == v.window
-	bar := ui.Current().TitleBar()
+	top := ui.NewSignal[float32](dip12)
+	visible := emptyCount
 	ui.ToastViewportBase(func(box ui.Element) {
 		if mainWindow {
 			v.toastBox = box
 		}
-		box.Style(s.Attach(s.AnchorTop, s.AnchorTop), s.Top(func() float32 {
-			if !mainWindow {
-				return dip12
-			}
-			// Keep the active dialog's title and controls accessible.
-			if v.account.dialog.Get() != nil || v.inspecting.Get().id != unsetID ||
-				v.market != nil && (v.market.item.Get() != nil || v.market.quick.Get() != nil) {
-				return dip6
-			}
-			top := titleExtent(v.viewport.Get(), bar.Get().Height)
-			if v.page.Get() == pageLibrary && (v.categories.adding.Get() || v.account.choosing(pageLibrary)) {
-				return top + v.layout.Get().top + libraryFormHeight + dip8
-			}
-			return top + dip4
-		}), s.Gap(dip10), s.Align(s.Center))
+		// MyGo removes an exiting toast from layout before its last paint.
+		// Keep the column centered independently of the remaining children.
+		box.PassThrough(true).Style(s.Attach(s.AnchorTop, s.AnchorTop), s.Top(top.Get),
+			s.Width(dip440), s.MaxWidth(s.Fill), s.Gap(dip10), s.Align(s.Center))
 	}, func(t ui.ToastParts) {
+		// Anchor the stack once. Opening or dismissing a dialog must not
+		// move an existing notice or its close button under the pointer.
+		if mainWindow {
+			if visible == emptyCount {
+				top.Set(ui.Untrack(v.toastTop))
+			}
+			visible++
+			ui.OnCleanup(func() { visible-- })
+		}
 		t.Root.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(dip10), s.Padding(dip9, dip10, dip9, dip12), s.MaxWidth(dip440), s.Radius(dip16),
 			s.Background(pair(hexFFFFFFFA, hex242B3AFC)), hairline,
 			s.Shadow(s.BoxShadow{Y: dip6, Blur: dip22, Spread: -dip4, Color: pair(hex17295336, hex00000066)}),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionMillis180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: motionMillis140 * time.Millisecond}),
-			s.Enter(s.Opacity(dip0), s.Y(-dip8)), s.Exit(s.Opacity(dip0), s.Y(-dip4)))
+			s.Enter(s.Opacity(dip0)), s.Exit(s.Opacity(dip0)))
 		fill, ink := navSelectionColor, accentText
 		symbol := iconInformation
 		switch t.Type {
@@ -74,7 +85,7 @@ func (v *desktopShell) toastViewport() {
 	})
 }
 func (v *desktopShell) notice(key string) {
-	v.window.AddToast(ui.Toast{ID: key, Title: v.tr(key)(), Type: statusSuccess})
+	v.window.AddToast(ui.Toast{ID: key, Title: v.tr(key)(), Type: statusSuccess, Timeout: noticeToastTimeout})
 }
 func (v *desktopShell) alert(text string) {
 	v.toastError(operationErrorEvent, text)
@@ -99,7 +110,9 @@ func errorText(lang string, err error, update bool) string {
 	var transport *url.Error
 	var path *os.PathError
 	var dns *net.DNSError
-	var certificate *tls.CertificateVerificationError
+	if reason := network.TLSReason(err); reason != emptyString {
+		return tr(string(reason))
+	}
 	switch {
 	case errors.Is(err, network.ErrRelayRange):
 		return tr(keyRelayUnsupported)
@@ -120,7 +133,7 @@ func errorText(lang string, err error, update bool) string {
 	case errors.Is(err, network.ErrProxyResponse):
 		return tr(keyProxyResponse)
 	case errors.Is(err, network.ErrProxyActive):
-		return tr(keyProxyActive)
+		return tr(keyProxyActiveHint)
 	case errors.Is(err, downloader.ErrCancelCleanup):
 		return tr(keyCancelCleanupFailed)
 	case errors.Is(err, network.ErrSyntheticDNS):
@@ -128,13 +141,15 @@ func errorText(lang string, err error, update bool) string {
 	case errors.Is(err, library.ErrInvalidIcon):
 		return tr(keyIconError)
 	case quotaLimited(err):
-		return tr(keyCheckLimited)
+		return tr(keyQuotaExhausted)
 	case errors.Is(err, downloader.ErrDiskSpace):
 		return tr(keyNoSpace)
 	case errors.Is(err, downloader.ErrAssetChanged):
 		return tr(keyPendingAssetChanged)
 	case errors.Is(err, network.ErrNoRange):
 		return tr(keyNoRange)
+	case errors.Is(err, github.ErrReleaseWithdrawn):
+		return tr(catNoRelease)
 	case errors.As(err, &status):
 		if status.Status == http.StatusNotFound {
 			if update {
@@ -142,7 +157,7 @@ func errorText(lang string, err error, update bool) string {
 			}
 			return tr(keyResourceMissing)
 		}
-		key := fieldError
+		key := keyRequestRejected
 		switch {
 		case status.Status == http.StatusUnauthorized || status.Status == http.StatusForbidden:
 			key = keyPermissionDenied
@@ -154,8 +169,6 @@ func errorText(lang string, err error, update bool) string {
 		return fmt.Sprintf(httpErrorFormat, tr(key), status.Status)
 	case errors.As(err, &dns):
 		return tr(keyCheckDns)
-	case errors.As(err, &certificate):
-		return tr(keyCheckCertificate)
 	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
 		return tr(keyTransferInterrupted)
 	case errors.Is(err, context.DeadlineExceeded):
@@ -166,7 +179,7 @@ func errorText(lang string, err error, update bool) string {
 		return tr(keyFileFailed)
 	default:
 		switch key := catalogProblem(err); key {
-		case catStale, catNoRelease, catRepo:
+		case catStale, catRepo:
 			return tr(key)
 		}
 		return tr(keyErrorUnknown)
@@ -181,13 +194,15 @@ func checkMessage(lang string, p library.Progress) string {
 	var op *net.OpError
 	var transport *url.Error
 	switch {
+	case issue.Reason == keyCheckLimited && issue.RetryAt.IsZero():
+		reason = tr(keyQuotaExhausted)
 	case issue.Reason != keyRefreshFailed:
 	case issue.Cause == nil:
 		reason = tr(keyLibraryBackoff)
-	case errors.As(issue.Cause, &status):
-		reason = fmt.Sprintf(httpErrorFormat, reason, status.Status)
+	case network.TLSReason(issue.Cause) != emptyString, network.IsProxyFailure(issue.Cause), errors.As(issue.Cause, &status):
+		reason = errorText(lang, issue.Cause, false)
 	case errors.Is(issue.Cause, context.DeadlineExceeded):
-		reason = tr(keyDiagTimedOut)
+		reason = tr(keyTimeout)
 	case errors.Is(issue.Cause, network.ErrSyntheticDNS):
 		reason = errorText(lang, issue.Cause, false)
 	case errors.As(issue.Cause, &op), errors.As(issue.Cause, &transport), errors.Is(issue.Cause, io.EOF), errors.Is(issue.Cause, io.ErrUnexpectedEOF):
@@ -203,6 +218,8 @@ func checkMessage(lang string, p library.Progress) string {
 }
 
 const (
-	toastSeconds6     = 6
-	errorToastTimeout = 8 * time.Second
+	toastSeconds6       = 6
+	noticeToastTimeout  = 2 * time.Second
+	errorToastTimeout   = 3 * time.Second
+	accountToastTimeout = 8 * time.Second
 )

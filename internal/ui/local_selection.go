@@ -283,7 +283,7 @@ func (v *desktopShell) runSelection(selected network.DoHSelection, stopped func(
 			case failed:
 				v.alert(v.tr(keyLocalError)())
 			default:
-				v.window.AddToast(ui.Toast{ID: keyLocalFinish, Type: statusSuccess, Title: fmt.Sprintf(v.tr(keyLocalFinish)(), len(choices))})
+				v.window.AddToast(ui.Toast{ID: keyLocalFinish, Type: statusSuccess, Title: fmt.Sprintf(v.tr(keyLocalFinish)(), len(choices)), Timeout: noticeToastTimeout})
 			}
 		})
 	})

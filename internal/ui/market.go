@@ -43,7 +43,7 @@ func (v *desktopShell) marketplace() {
 		if on {
 			mode := app.MarketStart
 			if resume {
-				mode = app.MarketRefresh
+				mode = app.MarketResume
 			}
 			d.loadMarket(mode, nil)
 			return
@@ -295,7 +295,7 @@ func (d *catalogUI) marketGrid(items func() []*app.CatalogItem, owned func() map
 			panel.Style(panelStyle, s.Height(s.Fill), s.Radius(dip16), s.Padding(dip15, dip16), s.Gap(dip10), s.When(active, s.BorderColor(marketActionInk)))
 			panel.Children(func() { d.marketCard(i, card.Get, panel, active) })
 		})
-	}).CellSize(appCellWidth, appCellHeight).ItemLabel(func(i *app.CatalogItem) string { return marketRepo(i.Package) }).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr { return v.layout.Get().edgeScroll(v.appGridWidth(), dip0, dip0) }))
+	}).CellSize(appCellWidth, appCellHeight).ItemLabel(func(i *app.CatalogItem) string { return marketRepo(i.Package) }).Style(v.appGridArea())
 	pages.track(grid.Element, v)
 	grid.Label(v.tr(pageMarket))
 }

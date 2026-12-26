@@ -170,7 +170,7 @@ func (d *starDialog) feedback(key string) {
 	}
 	text := v.tr(key)()
 	if key == keyStarsStopped || key == keyStarsMax {
-		v.window.AddToast(ui.Toast{ID: keyStarsFailed, Title: text})
+		v.window.AddToast(ui.Toast{ID: keyStarsFailed, Title: text, Timeout: errorToastTimeout})
 		return
 	}
 	if key != keyStarsWriteFailed && key != keyStarsCategoryLost && d.retry.After(time.Now()) {

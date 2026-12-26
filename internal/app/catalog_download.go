@@ -25,6 +25,16 @@ const (
 
 var ErrSelectAsset = errors.New(noCatalogFiles)
 
+// CatalogRefreshError keeps both failures for invalidation while letting the UI
+// explain why the online check failed, even when no local release exists.
+type CatalogRefreshError struct {
+	Cause error
+	local error
+}
+
+func (e *CatalogRefreshError) Error() string   { return errors.Join(e.Cause, e.local).Error() }
+func (e *CatalogRefreshError) Unwrap() []error { return []error{e.Cause, e.local} }
+
 type CatalogChoice struct {
 	SourceID         int64
 	PackageID, Hash  string
@@ -67,36 +77,46 @@ type CatalogPlan struct {
 	observed  time.Time
 }
 
-func (a *App) catalogTarget(ctx context.Context, c CatalogChoice) (store.CatalogSource, store.CatalogPackage, catalog.Package, error) {
+// Keep the classification from the same validated snapshot as the package.
+type selectedCatalog struct {
+	binding    store.CatalogSource
+	categories []catalog.Category
+}
+
+func (a *App) catalogTarget(ctx context.Context, c CatalogChoice) (selectedCatalog, store.CatalogPackage, catalog.Package, error) {
 	s, err := a.Store.CatalogSource(ctx, c.SourceID)
+	selected := selectedCatalog{binding: s}
 	var row store.CatalogPackage
 	var p catalog.Package
 	if err != nil {
-		return s, row, p, err
+		return selected, row, p, err
 	}
 	if s.ID != c.SourceID || s.Reason == github.ErrCatalogIdentity.Error() || c.Snapshot != emptyString && (s.Hash != c.Snapshot || s.Commit != c.Commit) {
-		return s, row, p, store.ErrCatalogStale
+		return selected, row, p, store.ErrCatalogStale
 	}
 	if s.Reason == catalog.ErrVersion.Error() {
-		return s, row, p, catalog.ErrVersion
+		return selected, row, p, catalog.ErrVersion
 	}
-	if _, err = readSnapshot(s); err != nil {
-		return s, row, p, err
+	snapshot, err := readSnapshot(s)
+	if err != nil {
+		return selected, row, p, err
 	}
+	selected.categories = snapshot.Categories
 	row, err = a.Store.CatalogItem(ctx, c.SourceID, c.PackageID)
 	if err != nil {
-		return s, row, p, err
+		return selected, row, p, err
 	}
 	if err = json.Unmarshal(row.Definition, &p); err != nil {
-		return s, row, p, err
+		return selected, row, p, err
 	}
 	if p.ID != c.PackageID || row.Hash != c.Hash || p.Hash() != c.Hash {
-		return s, row, p, store.ErrCatalogStale
+		return selected, row, p, store.ErrCatalogStale
 	}
-	return s, row, p, nil
+	return selected, row, p, nil
 }
 func (a *App) catalogUpstream(ctx context.Context, c CatalogChoice) (store.CatalogSource, catalog.Package, *github.SubscriptionSource, github.Repository, error) {
-	s, row, p, err := a.catalogTarget(ctx, c)
+	selected, row, p, err := a.catalogTarget(ctx, c)
+	s := selected.binding
 	if err != nil {
 		return s, p, nil, github.Repository{}, err
 	}
@@ -214,7 +234,7 @@ func (a *App) PreviewCatalogDownload(ctx context.Context, c CatalogChoice) (Cata
 			if readErr == nil {
 				return plan, err
 			}
-			return CatalogPlan{}, errors.Join(err, readErr)
+			return CatalogPlan{}, &CatalogRefreshError{Cause: err, local: readErr}
 		}
 		return CatalogPlan{}, err
 	}
@@ -341,8 +361,20 @@ func (plan CatalogPlan) bindProfile(pkg catalog.Package, r github.Release, id st
 	return plan, nil
 }
 
+type MarketDownloadResult struct {
+	downloader.BatchResult
+	BookmarkErr error
+}
+
 func (a *App) EnqueueCatalog(ctx context.Context, p CatalogPlan, ids []int64, dir string) (downloader.BatchResult, error) {
-	var result downloader.BatchResult
+	result, err := a.EnqueueMarket(ctx, p, ids, dir, false)
+	return result.BatchResult, err
+}
+
+// EnqueueMarket finishes an optional bookmark before the caller can start
+// any new task. A bookmark failure does not invalidate admitted downloads.
+func (a *App) EnqueueMarket(ctx context.Context, p CatalogPlan, ids []int64, dir string, bookmark bool) (MarketDownloadResult, error) {
+	var result MarketDownloadResult
 	if len(ids) == emptyCount {
 		return result, ErrSelectAsset
 	}
@@ -372,7 +404,13 @@ func (a *App) EnqueueCatalog(ctx context.Context, p CatalogPlan, ids []int64, di
 	if err != nil {
 		return result, err
 	}
-	return a.Downloads.EnqueueBatch(ctx, dir, items)
+	result.BatchResult, err = a.Downloads.EnqueueBatch(ctx, dir, items)
+	if bookmark && current.market && len(result.Added) > emptyCount {
+		// Admission is durable. Finish the local write under the same catalog
+		// lock even if the dialog closes or a later file fails admission.
+		result.BookmarkErr = a.addMarketAppLocked(context.WithoutCancel(ctx), current.Choice)
+	}
+	return result, err
 }
 
 // Caller holds catalog.mu through admission or the pending-task check.
@@ -423,7 +461,8 @@ func (a *App) validateCatalogSelection(ctx context.Context, p CatalogPlan, items
 	if a.catalog.closed {
 		return store.ErrCatalogStale
 	}
-	s, row, pkg, err := a.catalogTarget(ctx, p.Choice)
+	selected, row, pkg, err := a.catalogTarget(ctx, p.Choice)
+	s := selected.binding
 	if err != nil || !p.market {
 		return err
 	}

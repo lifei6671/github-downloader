@@ -41,24 +41,25 @@ func (a *App) checkMarketIdentity(ctx context.Context, row store.CatalogPackage,
 
 // Called under catalog.mu. Only the pinned project catalog can substitute
 // its published observation for an interactive repository lookup.
-func (a *App) marketItem(ctx context.Context, c CatalogChoice) (store.CatalogSource, CatalogItem, error) {
-	s, row, p, err := a.catalogTarget(ctx, c)
+func (a *App) marketItem(ctx context.Context, c CatalogChoice) (selectedCatalog, CatalogItem, error) {
+	selected, row, p, err := a.catalogTarget(ctx, c)
+	s := selected.binding
 	if err != nil {
-		return s, CatalogItem{}, err
+		return selected, CatalogItem{}, err
 	}
 	if a.catalog.closed || !s.IsMarket() || s.Name != github.ProjectCatalog {
-		return s, CatalogItem{}, store.ErrCatalogStale
+		return selected, CatalogItem{}, store.ErrCatalogStale
 	}
 	if err := a.checkMarketIdentity(ctx, row, p); err != nil {
-		return s, CatalogItem{}, err
+		return selected, CatalogItem{}, err
 	}
 	item, err := decodeCatalogItem(row)
 	if err != nil || item.Display.Hash() != row.DisplayHash {
-		return s, CatalogItem{}, ErrCatalogRevision
+		return selected, CatalogItem{}, ErrCatalogRevision
 	}
 	record := a.marketRecord(s, p.ID)
 	item.Market, item.assetConflict = record.info, record.assetConflict
-	return s, item, nil
+	return selected, item, nil
 }
 
 // Caller holds catalog.mu. Records are immutable and validated against the
@@ -106,7 +107,11 @@ func (files marketAssetChecksums) expected(id, name string, size int64, official
 func (a *App) AddMarketApp(ctx context.Context, c CatalogChoice) error {
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
-	_, item, err := a.marketItem(ctx, c)
+	return a.addMarketAppLocked(ctx, c)
+}
+
+func (a *App) addMarketAppLocked(ctx context.Context, c CatalogChoice) error {
+	selected, item, err := a.marketItem(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -135,7 +140,8 @@ func (a *App) AddMarketApp(ctx context.Context, c CatalogChoice) error {
 	}
 	meta = marketMetadata(meta, info, checked)
 	entry := store.StarEntry{ID: id, Repo: name, Metadata: meta, Fetched: meta.FetchedAt}
-	result, err := a.Store.ImportMarket(ctx, entry)
+	category := selected.bookmarkCategory(p.Category, a.Preferences().Language)
+	result, err := a.Store.ImportMarket(ctx, entry, category)
 	if err != nil {
 		return err
 	}
@@ -205,8 +211,8 @@ func marketReleaseKey(policy catalog.Policy, c CatalogChoice) (string, bool) {
 	return emptyString, policy.Channel == catalog.Mixed
 }
 
-// Opening a market item never requires an initial upstream lookup. A prior
-// official result takes precedence over the catalog's offline snapshot.
+// Use a verified release or the offline snapshot first. A cache miss requests
+// one official lookup, shared by the details and quick download dialogs.
 func (a *App) PreviewMarketDownload(ctx context.Context, c CatalogChoice) (CatalogPlan, error) {
 	plan, err := a.localMarketDownload(ctx, c, false)
 	if err != nil || plan.ReleaseID != unsetID {
@@ -275,7 +281,8 @@ func (a *App) librarySnapshotSelections(ctx context.Context, view *CatalogView, 
 	if choice.PackageID == emptyString {
 		return nil, store.ErrCatalogStale
 	}
-	s, item, err := a.marketItem(ctx, choice)
+	selected, item, err := a.marketItem(ctx, choice)
+	s := selected.binding
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +323,8 @@ func (a *App) librarySnapshotSelections(ctx context.Context, view *CatalogView, 
 // transient failure, read only local data and retain the original check time.
 func (a *App) localMarketDownload(ctx context.Context, c CatalogChoice, allowExpired bool) (CatalogPlan, error) {
 	a.catalog.mu.Lock()
-	s, item, err := a.marketItem(ctx, c)
+	selected, item, err := a.marketItem(ctx, c)
+	s := selected.binding
 	a.catalog.mu.Unlock()
 	if err != nil {
 		return CatalogPlan{}, err
@@ -343,10 +351,17 @@ func (a *App) localMarketDownload(ctx context.Context, c CatalogChoice, allowExp
 		return CatalogPlan{}, nil
 	}
 	plan, err := marketSnapshotPlan(s, item, c)
-	if err != nil {
-		return CatalogPlan{}, err
+	if err == nil {
+		err = a.checkMarketRelease(ctx, plan, p.Policy)
 	}
-	if err := a.checkMarketRelease(ctx, plan, p.Policy); err != nil {
+	// A catalog observation may lack the entire release or all its files.
+	// Only the initial preview can go online, never a fallback after failure.
+	if !allowExpired && (errors.Is(err, github.ErrReleaseWithdrawn) || err == nil && len(plan.Files) == emptyCount) {
+		if !a.GitHub.RecentlyMissingRelease(ctx, repo.Owner, repo.Name, repo.NumericID(), tag, mixed) {
+			return CatalogPlan{}, nil
+		}
+	}
+	if err != nil {
 		return CatalogPlan{}, err
 	}
 	return plan, nil

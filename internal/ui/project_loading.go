@@ -64,18 +64,17 @@ func (p *projectSearch) startWait(centered bool, phase *ui.Signal[searchPhase], 
 func (p *projectSearch) waitingLong() bool { return p.phase.Get() == searchSlow }
 
 func (p *projectSearch) showSearchMotion() bool {
-	return p.loading.Get() == firstMenuPage && p.phase.Get() != searchQuiet
+	return p.loading.Get() && p.phase.Get() != searchQuiet
 }
 
 func (p *projectSearch) showResultsMotion() bool {
-	if p.loading.Get() != emptyCount {
+	if p.loading.Get() {
 		return p.showSearchMotion()
 	}
 	return !p.filter.appending() && p.filter.phase.Get() != searchQuiet
 }
 
-// Keep the orbit mounted when the first search page needs a second
-// request for release information. Only fade in the final result set.
+// Keep the orbit mounted until the first useful result is available.
 func (p *projectSearch) revealResults() {
 	if p.filter.busy.Peek() {
 		if p.filter.phase.Peek() == searchQuiet {
@@ -88,12 +87,14 @@ func (p *projectSearch) revealResults() {
 }
 
 func (p *projectSearch) cancelWait() {
-	if p.loading.Peek() != emptyCount {
+	switch {
+	case p.loading.Peek():
 		p.cancelPage()
-		return
-	}
-	if p.filter.busy.Peek() {
+	case p.filter.busy.Peek():
 		p.filter.tab.Set(keyLibraryAll)
+	default:
+		// Preserve Escape in the input outside a search or filter wait.
+		p.cancel()
 	}
 }
 
@@ -101,7 +102,7 @@ func (p *projectSearch) cancelWait() {
 // matching, pagination or history.
 func (p *projectSearch) displayedItems() []app.Project {
 	items := p.matches.Get().Items
-	if p.loading.Get() == firstMenuPage && len(items) == emptyCount {
+	if p.loading.Get() && len(items) == emptyCount {
 		return p.previous
 	}
 	return items
@@ -137,13 +138,13 @@ func (p *projectSearch) searchOrbit() {
 			}
 		})
 		ui.Text(func() string {
-			if p.loading.Get() == emptyCount {
+			if !p.loading.Get() {
 				return p.filterLabel()
 			}
 			return v.tr(keyProjectWorking)()
 		}).Style(s.FontSize(fontSize16Project), s.Margin(dip10, dip0, dip6))
 		ui.Text(func() string {
-			if p.loading.Get() == emptyCount {
+			if !p.loading.Get() {
 				if p.filter.scope() == scopeAssets {
 					return v.tr(keyFilterAssetHint)()
 				}
@@ -155,7 +156,7 @@ func (p *projectSearch) searchOrbit() {
 		// Reserve the slow response row so the orbit does not move at five seconds.
 		ui.Column().Style(s.Height(dip50), s.Margin(dip22, dip0, dip0)).Children(func() {
 			ui.Show(func() bool {
-				if p.loading.Get() == emptyCount {
+				if !p.loading.Get() {
 					return p.filter.phase.Get() == searchSlow
 				}
 				return p.waitingLong()
@@ -189,7 +190,7 @@ func (p *projectSearch) slowSearchStrip() {
 		ui.Box().Style(s.Width(dip8), s.Height(dip8), s.Radius(dip4), s.Background(accentText))
 		ui.Text(v.tr(keyProjectWaiting)).Style(captionStyle)
 		ui.Button(func() string {
-			if p.loading.Get() == emptyCount {
+			if !p.loading.Get() {
 				return v.tr(keyFilterCancel)()
 			}
 			return v.tr(keyProjectCancel)()

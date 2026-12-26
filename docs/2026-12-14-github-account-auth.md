@@ -226,7 +226,7 @@ OAuth 授权码交换、令牌刷新和账号 API 在开启 IP 优选时按域�
 | 官方网页、Raw 图标、下载及 CDN | 现有公开资源合同 | 永不携带 OAuth 凭据 |
 | 第三方通道 | 现有批准公开资源合同 | 禁止凭据、Cookie、账号专属 URL 和响应、私有数据 |
 
-认证 REST 白名单至少含 /user、/user/starred、/rate_limit、/search/repositories、现有公开仓库及 releases 查询路径。验证 HTTPS、精确主机（非后缀判断）、端口 443 或默认、无 userinfo/fragment/opaque、请求路径编码、Host 与 URL 一致、受控查询参数。认证路径和匿名/第三方采用独立 client/连接池（可复用已审计拨号及预算逻辑）。不直接接收 API 返回的任意 URL 为后续认证请求；分页 Link 需验证路径、参数、主体，优先根据已知页号构造后续 URL。禁止通过通用客户端的 cookie jar、自动重定向或用户提供的 header 传播凭据。
+认证 REST 白名单至少含 /user、/user/starred、/rate_limit、/search/repositories、现有公开仓库及 releases 查询路径。验证 HTTPS、精确主机（非后缀判断）、端口 443 或默认、无 userinfo/fragment/opaque、请求路径编码、Host 与 URL 一致、受控查询参数。认证路径和匿名/第三方采用独立 client/连接池。已核验账号的只读 REST GET 与固定的发行筛选 GraphQL 查询可在同一账号、同一代理出口内复用 HTTPS 连接。账号 ID 或出口变更、网络路由刷新及服务关闭时丢弃旧池。令牌交换、刷新和登录前身份探测仍使用单次连接。不直接接收 API 返回的任意 URL 为后续认证请求；分页 Link 需验证路径、参数、主体，优先根据已知页号构造后续 URL。禁止通过通用客户端的 cookie jar、自动重定向或用户提供的 header 传播凭据。
 
 对普通 Do、DoIcon、第三方和下载入口增加凭据拒绝/剥离回归测试。日志、诊断、HTTP trace 只保留允许的域名、用途、状态、耗时、分类错误；不得记录认证路径中可能含个人信息的查询、响应正文、Authorization、表单或原始 url.Error。测试使用可注入 DNS/拨号与测试 CA；禁止生产 InsecureSkipVerify。
 

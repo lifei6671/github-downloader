@@ -119,6 +119,7 @@ func (v *desktopShell) libraryQuota(start auth.Snapshot, message string) {
 	v.acknowledgeProjectQuota(false)
 	toast := ui.Toast{ID: libraryQuotaEvent, Type: fieldError, Title: message, Timeout: errorToastTimeout}
 	if !now.Active {
+		toast.Timeout = accountToastTimeout
 		toast.Title += lineBreak + v.tr(keyQuotaLogin)()
 		toast.Action = v.tr(keyQuotaSettings)()
 		toast.OnAction = func() { v.openSettings(accountTab) }
@@ -576,7 +577,7 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 						}
 						busy.Set(false)
 						if errors.Is(err, library.ErrAlreadyAdded) {
-							v.window.AddToast(ui.Toast{ID: keyAddRepo, Title: v.tr(keyAppExists)()})
+							v.window.AddToast(ui.Toast{ID: keyAddRepo, Title: v.tr(keyAppExists)(), Timeout: noticeToastTimeout})
 						} else if quotaLimited(err) {
 							text := v.tr(keyQuotaExhausted)()
 							if retry := network.RetryAt(err); !retry.IsZero() {
@@ -1079,9 +1080,7 @@ func (v *desktopShell) applicationGrid() {
 						return
 					}
 					v.inspecting.Set(appInspection{id: c.ID})
-				}).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr {
-					return v.layout.Get().edgeScroll(v.appGridWidth(), dip0, dip0)
-				}))
+				}).Style(v.appGridArea())
 				a.grid = grid.Element
 				a.bindCardOrder(preview, scroll, columns, func(ids []int64) {
 					keepDropPosition = true

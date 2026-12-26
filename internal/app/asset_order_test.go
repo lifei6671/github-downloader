@@ -12,16 +12,20 @@ func TestDownloadOrderPreference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := Defaults()
+	want := network.AssetOrder{network.ThirdParty, network.PreferredIP, network.SystemDNS}
+	if a.Preferences().AssetOrder != want || a.Network.AssetOrder() != want || a.Network.FallbackEnabled() {
+		t.Error(a.Preferences().AssetOrder, a.Network.AssetOrder(), a.Network.FallbackEnabled())
+	}
 	// Store a pre-order preferences object.
 	if err = a.Store.Put(ctx, preferencesKey, map[string]any{wantLanguageLabel: languageEnglish}); err != nil {
 		t.Fatal(err)
 	}
-	if err = a.load(ctx); err != nil || a.Preferences().AssetOrder != legacy.AssetOrder || a.Preferences().Language != languageEnglish {
+	if err = a.load(ctx); err != nil || a.Preferences().AssetOrder != want || a.Preferences().Language != languageEnglish {
 		t.Fatal(a.Preferences(), err)
 	}
 	p := a.Preferences()
-	p.AssetOrder = network.AssetOrder{network.ThirdParty, network.SystemDNS, network.PreferredIP}
+	// An explicitly saved previous default is a user choice on upgrade.
+	p.AssetOrder = network.AssetOrder{network.PreferredIP, network.SystemDNS, network.ThirdParty}
 	if err = a.Save(ctx, p); err != nil {
 		t.Fatal(err)
 	}

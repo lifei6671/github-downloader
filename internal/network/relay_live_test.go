@@ -83,6 +83,7 @@ func liveRelayResume(t *testing.T, source RelaySource) {
 	}
 
 	// Failure injection stays inside this test client, never in user configuration.
+	s.SetAssetOrder(officialFirstOrder())
 	s.client.Transport = diagnosticTransport(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New(testTestOfficialConnectionFailure)
 	})

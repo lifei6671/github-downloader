@@ -163,7 +163,7 @@ func TestTaskSearchAndExpandedDetailsSurviveUpdates(t *testing.T) {
 	}
 }
 
-func shellWithTheme(t *testing.T, night bool) (*ui.Tester, *desktopShell) {
+func shellWithTheme(t testing.TB, night bool) (*ui.Tester, *desktopShell) {
 	t.Helper()
 	var v *desktopShell
 	tt := ui.NewTester(func() { v = renderFixture(night) }, testDIP1180, testDIP840)
@@ -219,7 +219,7 @@ func renderFixtureAt(night bool, page string) *desktopShell {
 	return v
 }
 
-func click(t *testing.T, tt *ui.Tester, label string) {
+func click(t testing.TB, tt *ui.Tester, label string) {
 	t.Helper()
 	if err := tt.Click(label); err != nil {
 		t.Fatal(err)

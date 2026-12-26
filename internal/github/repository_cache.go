@@ -32,7 +32,7 @@ func (c *Client) CheckRepositoryIdentity(ctx context.Context, owner, repo string
 		return nil
 	}
 	var conflict bool
-	err := c.Store.Get(ctx, parentConflictKey(owner, repo, id), &conflict)
+	err := c.cachedValue(ctx, parentConflictKey(owner, repo, id), &conflict)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -95,7 +95,7 @@ func (c *Client) cachedEmptyReleases(ctx context.Context, owner, repo string, id
 	if public.CheckedAt.After(at) && public.State.Known(false) && public.State != NoReleases {
 		return false
 	}
-	bound, err := c.Store.ReleaseCacheID(ctx, previewPath(owner, repo))
+	bound, err := c.releaseCacheID(ctx, previewPath(owner, repo))
 	return err == nil && (bound == unsetID || bound == id)
 }
 
@@ -110,7 +110,7 @@ func (c *Client) CachedRepositoryRelease(ctx context.Context, owner, repo string
 	if c.Store == nil || id <= unsetID || !validRepo(owner, repo) || ctx.Err() != nil {
 		return Release{}, false
 	}
-	bound, err := c.Store.ReleaseCacheID(ctx, previewPath(owner, repo))
+	bound, err := c.releaseCacheID(ctx, previewPath(owner, repo))
 	if err != nil || bound != unsetID && bound != id {
 		return Release{}, false
 	}
@@ -194,13 +194,28 @@ func (c *Client) WithdrawRelease(ctx context.Context, owner, repo string, id int
 	if c.Store == nil {
 		return nil
 	}
-	key := repositoryPrefix(id) + releaseRevocationPrefix + previewPath(owner, repo) + slash
+	return c.Store.Put(ctx, withdrawnReleaseKey(owner, repo, id, tag), time.Now().UTC())
+}
+
+func withdrawnReleaseKey(owner, repo string, id int64, tag string) string {
+	prefix := repositoryPrefix(id) + releaseRevocationPrefix + previewPath(owner, repo) + slash
 	if tag == emptyString {
-		key += latestRef
-	} else {
-		key += pathTags + tag
+		return prefix + latestRef
 	}
-	return c.Store.Put(ctx, key, time.Now().UTC())
+	return prefix + pathTags + tag
+}
+
+// RecentlyMissingRelease limits automatic lookups only. A missing stable
+// release says nothing about prereleases. The revocation itself never expires.
+func (c *Client) RecentlyMissingRelease(ctx context.Context, owner, repo string, id int64, tag string, mixed bool) bool {
+	if c.cachedEmptyReleases(ctx, owner, repo, id) {
+		return true
+	}
+	if c.Store == nil || mixed {
+		return false
+	}
+	var at time.Time
+	return c.loadCache(ctx, withdrawnReleaseKey(owner, repo, id, tag), &at) && c.PreviewFresh(ctx, owner, repo, at)
 }
 
 // CheckRepositoryRelease also applies persisted revocations to marketplace
@@ -221,7 +236,7 @@ func (c *Client) checkRevocation(ctx context.Context, q Query, r Release) error 
 	key := prefix + releaseRevocationPrefix + path
 	check := func(key string, reason error) error {
 		var revoked time.Time
-		err := c.Store.Get(ctx, key, &revoked)
+		err := c.cachedValue(ctx, key, &revoked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

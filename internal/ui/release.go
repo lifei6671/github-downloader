@@ -137,7 +137,7 @@ func (v *desktopShell) composer() {
 				s.Shadow(s.BoxShadow{Spread: dip2, Color: accentText.Alpha(ratio0p08)}))).Children(func() {
 			ui.Icon(icons.Must(iconSearch)).Style(s.Width(dip16), s.Height(dip16), s.TextColor(accentText))
 			v.projects.field = ui.TextInput(v.input)
-			v.projects.field.Placeholder(v.tr(keyPlaceholder)).OnTextKey(formKeys(func() { v.queryRelease(v.input.Peek()) }, v.projects.cancel)).Label(v.tr(keyPlaceholder)).Style(flexible, s.Height(dip34), s.FontSize(fontSize14), s.BorderWidth(float32(dip0)), s.Background(s.Transparent), s.Padding(dip0, dip4))
+			v.projects.field.Placeholder(v.tr(keyPlaceholder)).OnTextKey(formKeys(func() { v.queryRelease(v.input.Peek()) }, v.projects.cancelWait)).Label(v.tr(keyPlaceholder)).Style(flexible, s.Height(dip34), s.FontSize(fontSize14), s.BorderWidth(float32(dip0)), s.Background(s.Transparent), s.Padding(dip0, dip4))
 			v.projects.field.KeyShortcuts(ui.Cmd, ui.KeyK)
 			ui.Show(func() bool { return v.input.Get() != emptyString }, func() { iconButton(iconClose, v.tr(keyReleaseClear), func() { v.input.Set(emptyString) }) })
 			iconButton(iconTime, v.tr(keyReleaseRecent), func() { showRecent.Set(!showRecent.Peek()) }).Expanded(showRecent.Get).Disabled(func() bool { return len(v.recent.Get()) == emptyCount })
@@ -149,7 +149,7 @@ func (v *desktopShell) composer() {
 			submit := func() { v.queryRelease(v.input.Peek()) }
 			disabled := func() bool {
 				kind := app.ClassifySearch(v.input.Get()).Kind
-				return v.querying.Get() || kind == app.SearchEmpty || kind == app.SearchInvalid || v.projects.loading.Get() != emptyCount || v.projects.choosing.Get() != unsetID
+				return v.querying.Get() || kind == app.SearchEmpty || kind == app.SearchInvalid || v.projects.loading.Get() || v.projects.choosing.Get() != unsetID
 			}
 			ui.Show(v.projects.exactInput, func() {
 				url := ui.NewMemo(func() string { return app.ClassifySearch(v.input.Get()).Query.AssetURL })
@@ -166,7 +166,7 @@ func (v *desktopShell) composer() {
 				search := v.renderProgress(emptyString, v.tr(keyCatSearch), v.projects.showSearchMotion, nil, noDelay).
 					Style(actionStyle).Disabled(disabled).OnClick(submit)
 				ui.Watch(func() bool {
-					return app.ClassifySearch(v.input.Get()).Kind == app.SearchEmpty || v.projects.loading.Get() == firstMenuPage && v.projects.phase.Get() == searchQuiet
+					return app.ClassifySearch(v.input.Get()).Kind == app.SearchEmpty || v.projects.loading.Get() && v.projects.phase.Get() == searchQuiet
 				}, func(quiet, _ bool) { search.DimDisabled(!quiet) })
 			})
 		})
@@ -343,7 +343,7 @@ func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Rel
 					if choice != nil && list.ConfirmedEmpty {
 						open.Set(false)
 						v.projects.detail.Set(nil)
-						v.projects.noRelease()
+						v.projects.noRelease(choice)
 						return
 					}
 					shown.Set(list)
