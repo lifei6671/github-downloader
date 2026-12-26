@@ -46,19 +46,27 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 		tt.Advance(testMilliseconds200 * time.Millisecond)
 		tt.Frame()
 	}
+	checkColumns := func(relayFirst bool) {
+		t.Helper()
+		relay, hasRelay := tt.Find(v.tr(keyDiagRelays)())
+		ip, hasIP := tt.Find(v.tr(keyRoutePreferred)())
+		dns, hasDNS := tt.Find(v.tr(keyRouteDirect)())
+		host, hasHost := tt.Find(network.RelayHost)
+		if !hasRelay || !hasIP || !hasDNS || !hasHost || (relay.X < ip.X) != relayFirst ||
+			ip.X >= dns.X || relay.X >= dns.X || host.Center().X < relay.X || host.Center().X > relay.X+relay.W {
+			t.Fatal(relay, ip, dns, host)
+		}
+	}
+	checkColumns(true)
 	drag(testDragDownloadRoutesAndOpenSettings, testIP, true)
 	if v.prefs.Peek().AssetOrder != network.DefaultAssetOrder() || v.page.Peek() != pageOverview {
 		t.Fatal(msgCancelledDragChangedOrderOrPage)
 	}
 	drag(testDragDownloadRoutesAndOpenSettings, testIP, false)
-	if got := v.prefs.Peek().AssetOrder; got != (network.AssetOrder{network.ThirdParty, network.PreferredIP, network.SystemDNS}) || v.page.Peek() != pageOverview || v.fallback.Peek() {
+	if got := v.prefs.Peek().AssetOrder; got != (network.AssetOrder{network.PreferredIP, network.ThirdParty, network.SystemDNS}) || v.page.Peek() != pageOverview || v.fallback.Peek() {
 		t.Fatal(got, v.page.Peek())
 	}
-	first, _ := tt.Find(v.tr(keyDiagRelays)())
-	next, _ := tt.Find(v.tr(keyRoutePreferred)())
-	if first.X >= next.X {
-		t.Fatal(first, next)
-	}
+	checkColumns(false)
 	for _, label := range []string{wantRouteOrder, wantRoutePreferred, wantNetworkOff, wantDiagRelays, network.RelayHost, testReleaseAssets} {
 		click(t, tt, label)
 		if v.page.Peek() != pageSettings || v.settingsTab.Peek() != pageChannels || !tt.HasText(wantRouteOrder) {
@@ -68,8 +76,8 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 		tt.Frame()
 	}
 	click(t, tt, wantRouteOrder)
-	drag(testDNS, testDragDownloadRoutesAndOpenSettings, false)
-	if got := v.prefs.Peek().AssetOrder; got != (network.AssetOrder{network.SystemDNS, network.ThirdParty, network.PreferredIP}) {
+	drag(testDNS, testIP, false)
+	if got := v.prefs.Peek().AssetOrder; got != (network.AssetOrder{network.SystemDNS, network.PreferredIP, network.ThirdParty}) {
 		t.Fatal(got)
 	}
 	drag(testDragDownloadRoutesAndOpenSettings, testDNS, false)
@@ -249,7 +257,7 @@ func TestOrderDropPersistsAfterRestart(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if p := reopened.Preferences(); p.AssetOrder[firstIndex] != network.ThirdParty || p.Relays[firstIndex] != network.DefaultRelays()[fourthIndex] || !reflect.DeepEqual(p, v.prefs.Peek()) {
+	if p := reopened.Preferences(); p.AssetOrder != (network.AssetOrder{network.PreferredIP, network.ThirdParty, network.SystemDNS}) || p.Relays[firstIndex] != network.DefaultRelays()[fourthIndex] || !reflect.DeepEqual(p, v.prefs.Peek()) {
 		t.Fatal(msgIncorrectStoredOrder, p)
 	}
 }

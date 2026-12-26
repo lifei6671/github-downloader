@@ -648,6 +648,11 @@ func (v *desktopShell) taskError(reason string) string {
 }
 
 func (v *desktopShell) failureReason(reason, fallback string) string {
+	switch network.TLSFailure(reason) {
+	case network.TLSTimeout, network.TLSInterrupted, network.TLSHostname, network.TLSValidity,
+		network.TLSAuthority, network.TLSCertificate, network.TLSProtocol, network.TLSHandshake:
+		return v.tr(reason)()
+	}
 	if reason == network.ErrNoRange.Error() {
 		return v.tr(keyNoRange)()
 	}

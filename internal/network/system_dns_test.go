@@ -198,8 +198,7 @@ func TestDNSOnlyWarmsAuthorizedRelayGroup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		first := AssetOrder{ThirdParty, PreferredIP, SystemDNS}
-		for _, policy := range []AssetPolicy{{SHA256: testSHA}, {Order: first}, {Order: first, SHA256: testSHA}} {
+		for _, policy := range []AssetPolicy{{Order: officialFirstOrder(), SHA256: testSHA}, {}, {SHA256: testSHA}} {
 			res, _, err := s.DoAsset(req, policy)
 			if err != nil {
 				t.Fatal(err)

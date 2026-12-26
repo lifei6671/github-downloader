@@ -314,6 +314,10 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		defer finish()
 		c, err := s.dialSocket(attempt, network, net.JoinHostPort(ip, port))
 		tcpFailed := err != nil
+		channel := PreferredIP
+		if route == sourceSystemDNS {
+			channel = SystemDNS
+		}
 		if probe != nil {
 			probe.mu.Lock()
 			probe.measurement.Route = route
@@ -333,6 +337,9 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 				config = config.Clone()
 			}
 			config.ServerName = host
+			if probe == nil {
+				c = &selectedConn{c, channel}
+			}
 			conn := tls.Client(c, config)
 			handshakeCtx, cancel := context.WithTimeout(attempt, handshakeSeconds*time.Second)
 			if probe != nil {
@@ -346,7 +353,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			}
 			cancel()
 			if err != nil {
-				err = errors.Join(err, c.Close())
+				err = fmt.Errorf(wrappedErrorFormat, handshakeFailure(err), errors.Join(err, c.Close()))
 				c = nil
 			} else {
 				c = conn
@@ -358,6 +365,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			}
 			return nil, request.Err()
 		}
+		recordDial(ctx, ip, channel, tun, err)
 		if err != nil && setup != nil && !custom && !relayHost(host) {
 			setup.mu.Lock()
 			setup.failedDials[host+slash+ip] = true
@@ -391,6 +399,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		ip := addr.String()
 		return !slices.Contains(candidates, ip) && !setup.dialFailed(host, ip) && (probe == nil || !probe.attempted[ip])
 	}
+	var mappedTLS error
 	for i, ip := range candidates {
 		route := sourceOfficialMapping
 		if probe != nil && s.localIP(host) == ip && s.Hosts.Preferred(host) == emptyString {
@@ -402,6 +411,8 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		}
 		if c, err := try(ip, route, more || s.readyRelay(path)); err == nil {
 			return c, nil
+		} else if TLSReason(err) != emptyString {
+			mappedTLS = err
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -410,6 +421,9 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	// Route order applies to the entry host. A redirected CDN can exhaust
 	// its own mappings and still be reachable via its own DNS answers.
 	if entryRoute == PreferredIP {
+		if mappedTLS != nil {
+			return nil, mappedTLS
+		}
 		return nil, fmt.Errorf(errMsgNoAvailablePreferredIPFor, host)
 	}
 	// Diagnostics measure the live resolver. Ordinary requests use the
@@ -475,6 +489,9 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		}
 	}
 	if last == errNoUsableDNSCandidates {
+		if mappedTLS != nil {
+			return nil, mappedTLS
+		}
 		return nil, rejectedDNSAnswers(ips, untried)
 	}
 	return nil, last
@@ -674,6 +691,9 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 				cancel()
 				return nil, ctx.Err()
 			case <-wait.C:
+				if l := logFor(ctx); l != nil {
+					l.retry = fmt.Sprintf(routeHTTP, res.StatusCode)
+				}
 				continue
 			}
 		}

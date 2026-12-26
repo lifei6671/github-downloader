@@ -24,7 +24,10 @@ func TestIconIndexBoundsAndDigests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, err := JoinIconParts(raw, testID, index.Snapshot, nil, func(n int) ([]byte, error) {
+		data, err := JoinIconParts(raw, testID, index.Snapshot, nil, func(n int, hash string) ([]byte, error) {
+			if hash != m.Parts[n] {
+				t.Fatal(n, hash)
+			}
 			requests++
 			return [][]byte{head, last}[n], nil
 		})

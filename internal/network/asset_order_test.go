@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+func officialFirstOrder() AssetOrder {
+	return AssetOrder{PreferredIP, SystemDNS, ThirdParty}
+}
+
 func TestAllAssetOrdersDriveDialAndRelaySequence(t *testing.T) {
 	for _, order := range []AssetOrder{
 		{PreferredIP, SystemDNS, ThirdParty}, {PreferredIP, ThirdParty, SystemDNS},
@@ -87,7 +91,7 @@ func TestThirdPartyFirstEligibilityAndSnapshot(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	res, id, err := s.DoAsset(req, AssetPolicy{Order: DefaultAssetOrder(), SHA256: testSHA})
+	res, id, err := s.DoAsset(req, AssetPolicy{Order: officialFirstOrder(), SHA256: testSHA})
 	if err != nil || id != sourceOfficial || *calls != wantCount0 {
 		t.Fatal(id, err, *calls)
 	}
@@ -137,6 +141,7 @@ func TestAssetBodyResumeContinuesAtNextRoute(t *testing.T) {
 
 func TestResumeSkipsDisabledRelayGroup(t *testing.T) {
 	s, calls := relayFixture(t, http.StatusPartialContent, nil)
+	s.SetAssetOrder(officialFirstOrder())
 	choices := DefaultRelays()
 	for i := range choices {
 		choices[i].Enabled = false
@@ -209,6 +214,7 @@ func TestResumeAfterLastRouteDoesNotReplayEarlierRelays(t *testing.T) {
 func TestResumeSkipsWholeResponsesWithinOnePass(t *testing.T) {
 	for _, allWhole := range []bool{false, true} {
 		s, _ := relayFixture(t, http.StatusOK, nil)
+		s.SetAssetOrder(officialFirstOrder())
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -247,6 +253,7 @@ func TestResumeSkipsWholeResponsesWithinOnePass(t *testing.T) {
 
 func TestResumePreservesNoRangeWhenRelaysCooling(t *testing.T) {
 	s, calls := relayFixture(t, http.StatusOK, nil)
+	s.SetAssetOrder(officialFirstOrder())
 	s.mu.Lock()
 	for _, state := range s.relays {
 		state.status.CoolingUntil = time.Now().Add(time.Minute)

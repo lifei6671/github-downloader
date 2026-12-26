@@ -22,6 +22,22 @@ import (
 	"github.com/lifei6671/github-downloader/locales"
 )
 
+func TestMarketAndDownloadTLSMessages(t *testing.T) {
+	_, v := shellFixture(t)
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		v.language.Set(lang)
+		seen := make(map[string]bool)
+		for _, reason := range []network.TLSFailure{network.TLSTimeout, network.TLSInterrupted, network.TLSHostname, network.TLSValidity, network.TLSAuthority, network.TLSCertificate, network.TLSProtocol, network.TLSHandshake} {
+			err := errors.Join(network.ErrProxyTargetTLS, reason)
+			message := errorText(lang, err, false)
+			if seen[message] || message == emptyString || message == string(reason) || v.taskError(string(reason)) != message || locales.T(lang, catalogProblem(err)) != message {
+				t.Fatal(lang, reason, message)
+			}
+			seen[message] = true
+		}
+	}
+}
+
 func TestSnapshotDownloadErrorText(t *testing.T) {
 	for _, lang := range []string{languageChinese, languageEnglish} {
 		for err, key := range map[error]string{

@@ -340,7 +340,7 @@ func TestSparseRouteGroupsAndRecheck(t *testing.T) {
 			t.Fatal(ipRows[i], dnsRows[i])
 		}
 	}
-	if !p || !d || !r || dns.Y != primary.Y || relay.Y != primary.Y || dns.X <= primary.X || relay.X <= dns.X {
+	if !p || !d || !r || dns.Y != primary.Y || relay.Y != primary.Y || relay.X >= primary.X || primary.X >= dns.X {
 		t.Fatal(primary, dns, relay)
 	}
 	current := original[thirdIndex]

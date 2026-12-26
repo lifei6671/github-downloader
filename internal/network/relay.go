@@ -3,15 +3,18 @@ package network
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -71,8 +74,9 @@ type relayGroup struct {
 }
 type relayState struct {
 	*relayGroup
-	disabled bool
-	status   RelayStatus
+	disabled    bool
+	status      RelayStatus
+	marketUntil time.Time
 }
 
 func DefaultRelays() []RelayChoice {
@@ -301,6 +305,7 @@ func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Res
 				return nil, lastSource, err
 			}
 			if err != nil {
+				RouteFallback(req.Context(), err)
 				continue
 			}
 			// Relay eligibility already requires a trusted full SHA-256.
@@ -309,6 +314,7 @@ func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Res
 					return nil, source.ID, err
 				}
 				err = ErrNoRange
+				RouteFallback(req.Context(), err)
 				continue
 			}
 			if res.StatusCode == http.StatusOK || res.StatusCode == http.StatusPartialContent {
@@ -319,6 +325,7 @@ func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Res
 			// stop all aliases of that operator, while independent operators remain usable.
 			if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests || (&StatusError{Status: res.StatusCode}).Retryable() {
 				err = errors.Join(&StatusError{Status: res.StatusCode}, res.Body.Close())
+				RouteFallback(req.Context(), err)
 				continue
 			}
 			return res, source.ID, nil
@@ -403,8 +410,11 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 	proxyReq.Header.Set(headerUserAgent, userAgent)
 	start := time.Now()
 	client := *s.relayClient
-	if custom {
+	market := req.URL.Host == iconHost
+	if custom || market {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New(errMsgRelayRedirectRefused) }
+	}
+	if custom {
 		// Never reuse a built-in transport's TUN connection for a custom URL.
 		if client.Transport == s.relayTransport && relayHost(source.Host) {
 			isolated := s.relayTransport.Clone()
@@ -419,7 +429,21 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 			if p != nil {
 				return p.relay.RoundTrip(r)
 			}
-			return transport.RoundTrip(r)
+			var failure atomic.Pointer[TLSFailure]
+			trace := &httptrace.ClientTrace{
+				GetConn: func(string) { failure.Store(nil) },
+				TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+					if err != nil {
+						reason := handshakeFailure(err)
+						failure.Store(&reason)
+					}
+				},
+			}
+			res, err := transport.RoundTrip(r.WithContext(httptrace.WithClientTrace(r.Context(), trace)))
+			if reason := failure.Load(); err != nil && reason != nil && r.Context().Err() == nil {
+				err = fmt.Errorf(wrappedErrorFormat, *reason, err)
+			}
+			return res, err
 		})
 	})}
 	if setup, ok := req.Context().Value(setupKey{}).(*assetSetup); ok {
@@ -442,7 +466,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 			state.cooling = retryAfter(res.Header.Get(headerRetryAfter))
 		}
 	}
-	if version == s.exitVersion {
+	if !market && version == s.exitVersion {
 		state.status.CheckedAt = time.Now()
 		state.status.RangeReadable = false
 		state.status.Error = emptyString
@@ -469,7 +493,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 	}
 	s.recordForExit(o, version)
 	res.Body = &relayBody{ReadCloser: res.Body, done: func() { cancel(); release() }, complete: func() {
-		if probe || (res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent) {
+		if market || probe || (res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent) {
 			return
 		}
 		s.mu.Lock()

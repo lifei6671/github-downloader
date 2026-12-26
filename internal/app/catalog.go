@@ -120,6 +120,12 @@ func (a *App) catalogReader() github.CatalogReader {
 	}
 	return github.CatalogReader{HTTP: a.Network}
 }
+
+func (a *App) marketReader() github.CatalogReader {
+	reader := a.catalogReader()
+	reader.Market = a.Network.MarketRoutes()
+	return reader
+}
 func readSnapshot(s store.CatalogSource) (catalog.Catalog, error) {
 	if catalog.Digest(s.Snapshot) != s.Hash {
 		return catalog.Catalog{}, ErrCatalogRevision
@@ -154,6 +160,10 @@ func indexSource(c catalog.Catalog) ([]store.CatalogPackage, error) {
 	return items, nil
 }
 func (a *App) previewSource(ctx context.Context, name string, s store.CatalogSource) (CatalogPreview, error) {
+	return a.readSource(ctx, name, s, a.catalogReader())
+}
+
+func (a *App) readSource(ctx context.Context, name string, s store.CatalogSource, reader github.CatalogReader) (CatalogPreview, error) {
 	var old catalog.Catalog
 	var prior github.CatalogBinding
 	if s.ID != unsetID {
@@ -166,7 +176,7 @@ func (a *App) previewSource(ctx context.Context, name string, s store.CatalogSou
 			prior.Modified = emptyString
 		}
 	}
-	f, e := a.catalogReader().Fetch(ctx, name, prior)
+	f, e := reader.Fetch(ctx, name, prior)
 	if e != nil {
 		return CatalogPreview{}, e
 	}
@@ -623,6 +633,10 @@ func (a *App) waitCatalog(ctx context.Context, r *catalogRun) error {
 
 func (a *App) CatalogChanges() uint64 { return a.catalog.changes.Load() }
 func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalogRun, manual bool) {
+	market := s.Name == github.ProjectCatalog && (s.ID == unsetID || s.IsMarket())
+	if market {
+		ctx = network.WithRouteLog(ctx, emptyString, a.recordRoute)
+	}
 	marketRefresh := manual && s.IsMarket() && s.Name == github.ProjectCatalog
 	reverify := marketRefresh && s.Reason == github.ErrCatalogIdentity.Error()
 	prior := s
@@ -634,6 +648,8 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 	var e error
 	if s.ID == unsetID && !manual && a.catalog.seed != nil {
 		p, e = a.initialMarket(ctx, s)
+	} else if market {
+		p, e = a.readSource(ctx, s.Name, prior, a.marketReader())
 	} else {
 		p, e = a.previewSource(ctx, s.Name, prior)
 	}
@@ -644,9 +660,18 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 			p.binding.Enabled = true
 		}
 	}
+	defer close(r.done)
+	if market {
+		defer func() {
+			stage := network.MarketDone
+			if r.err == nil && p.items == nil {
+				stage = network.MarketCache
+			}
+			network.RouteResult(ctx, stage, r.err)
+		}()
+	}
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
-	defer close(r.done)
 	defer r.cancel()
 	if a.catalog.runs[s.ID] != r || a.catalog.closed {
 		r.err = context.Canceled
@@ -672,6 +697,8 @@ func (a *App) syncCatalog(ctx context.Context, s store.CatalogSource, r *catalog
 	if e != nil {
 		if errors.Is(e, catalog.ErrVersion) || s.Reason == catalog.ErrVersion.Error() {
 			s.Reason = catalog.ErrVersion.Error()
+		} else if reason := network.TLSReason(e); reason != emptyString {
+			s.Reason = string(reason)
 		} else {
 			s.Reason = e.Error()
 		}

@@ -26,17 +26,37 @@ func (c iconContents) Do(req *http.Request) (*http.Response, error) {
 
 // MarketIcons reads the legacy single-file pack at the verified commit.
 func (c CatalogReader) MarketIcons(ctx context.Context, commit string) ([]byte, error) {
-	return c.optionalArtwork(ctx, catalogIconsFile, commit)
+	return c.optionalArtwork(network.WithRouteStage(ctx, network.MarketIcons), catalogIconsFile, commit)
 }
 
 func (c CatalogReader) MarketIconIndex(ctx context.Context, commit string) ([]byte, error) {
+	ctx = network.WithRouteStage(ctx, network.MarketIndex)
+	if c.Market != nil && ValidCommit(commit) {
+		data, err := c.Market.Index(ctx, commit)
+		var status *network.StatusError
+		if errors.As(err, &status) && status.Status == http.StatusNotFound {
+			return nil, nil
+		}
+		if !marketCanRetry(ctx, err) {
+			return data, err
+		}
+		network.RouteFallback(ctx, err)
+	}
 	return c.optionalArtwork(ctx, catalogIconIndex, commit)
 }
 
 // A manifest can never supply a URL, pathname or ref. Missing parts are errors.
-func (c CatalogReader) MarketIconPart(ctx context.Context, commit string, index int) ([]byte, error) {
+func (c CatalogReader) MarketIconPart(ctx context.Context, commit string, index int, digest string) ([]byte, error) {
 	if !ValidCommit(commit) || index < emptyCount {
 		return nil, ErrCatalog
+	}
+	ctx = network.WithRouteStage(ctx, network.MarketIcons)
+	if c.Market != nil {
+		data, err := c.Market.IconPart(ctx, commit, index, digest)
+		if !marketCanRetry(ctx, err) {
+			return data, err
+		}
+		network.RouteFallback(ctx, err)
 	}
 	c.HTTP = iconContents{c.HTTP}
 	data, _, err := c.read(ctx, ProjectCatalog, catalogPartPrefix+strconv.Itoa(index)+catalogPartSuffix+commit, CatalogBinding{})

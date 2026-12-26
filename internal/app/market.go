@@ -191,6 +191,9 @@ func (a *App) MarketView(ctx context.Context, mode MarketLoad) (CatalogView, err
 	if err != nil {
 		return CatalogView{}, err
 	}
+	if mode != MarketCached {
+		ctx = network.WithRouteLog(ctx, emptyString, a.recordRoute)
+	}
 	var refreshErr error
 	if id == unsetID {
 		if mode == MarketCached {

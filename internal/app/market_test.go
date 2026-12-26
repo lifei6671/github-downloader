@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	sampleIconsTail = "/contents/icons.json"
-	sampleIconIndex = "/contents/icons-index.json"
-	marketRefQuery  = "ref="
-	marketAccept    = "Accept"
-	marketRequests  = sourceRequests + singleItem + singleItem
+	sampleIconsTail        = "/contents/icons.json"
+	sampleIconIndex        = "/contents/icons-index.json"
+	marketRefQuery         = "ref="
+	marketAccept           = "Accept"
+	marketRequests         = sourceRequests + singleItem + singleItem
+	marketIdentityAttempts = 2
 )
 
 const (
@@ -484,6 +485,28 @@ func TestMarketStartupWithDailySchedule(t *testing.T) {
 	mustCatalog(t, a.refreshMarket(ctx))
 	if r.calls.Load() != before {
 		t.Fatal(r.calls.Load())
+	}
+}
+
+func TestMarketTLSFailuresRetainSnapshot(t *testing.T) {
+	ctx := t.Context()
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	a.catalog.reader = marketReader(t)
+	original, err := a.MarketView(ctx, MarketStart)
+	mustCatalog(t, err)
+	a.Network.SetFallbackEnabled(true)
+	calls := emptyCount
+	a.catalog.reader = fakeAPI(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.Join(network.ErrProxyTargetTLS, network.TLSAuthority)
+	})
+	view, err := a.MarketView(ctx, MarketRefresh)
+	if network.TLSReason(err) != network.TLSAuthority || calls != marketIdentityAttempts ||
+		view.Binding.Reason != string(network.TLSAuthority) || !view.Binding.Enabled ||
+		view.Binding.Hash != original.Binding.Hash || view.Binding.Commit != original.Binding.Commit || len(view.Items) != len(original.Items) {
+		t.Fatal(err, calls, view.Binding.Reason, len(view.Items))
 	}
 }
 

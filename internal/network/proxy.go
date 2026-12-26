@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -155,6 +156,7 @@ func (s *Service) SetProxy(ep ProxyEndpoint, login ProxyLogin, unavailable bool)
 	for _, state := range s.relays {
 		// Operator restrictions live on relayGroup and survive exit changes.
 		state.status = RelayStatus{RelaySource: state.status.RelaySource}
+		state.marketUntil = time.Time{}
 	}
 	s.relayPreferred = emptyString
 	s.recent = nil
@@ -189,6 +191,7 @@ func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, se
 		ctx, cancel := context.WithCancelCause(req.Context())
 		opening := &routeOpen{relay, probe, cancel}
 		s.opening[opening] = struct{}{}
+		dial, hop := beginHop(ctx, req, relay, exit != nil)
 		s.mu.Unlock()
 		release := func() {
 			s.mu.Lock()
@@ -210,13 +213,14 @@ func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, se
 				}
 			},
 			GotConn: func(info httptrace.GotConnInfo) {
+				hop.got(info)
 				if exit == nil {
 					handshakeReady(info.Conn)
 				}
 				release()
 			},
 		}
-		dial := context.WithValue(ctx, routeContextKey{}, ctx)
+		dial = context.WithValue(dial, routeContextKey{}, ctx)
 		res, err := send(req.WithContext(httptrace.WithClientTrace(dial, trace)), exit, version)
 		release()
 		if setup, ok := ctx.Value(setupKey{}).(*assetSetup); ok {
@@ -224,15 +228,18 @@ func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, se
 		}
 		cause := context.Cause(ctx)
 		if cause == errExitChanged || cause == errNoAvailableRelay {
+			hop.finish(ctx, res, cause)
 			if res != nil {
 				res.Body.Close()
 			}
 			cancel(nil)
 			if cause == errExitChanged && attempt == firstIndex && req.Context().Err() == nil && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+				RouteFallback(ctx, cause)
 				continue
 			}
 			return nil, cause
 		}
+		hop.finish(ctx, res, err)
 		if err != nil || res.Body == nil {
 			cancel(nil)
 		} else {
@@ -340,7 +347,9 @@ func (s *Service) dialProxy(ctx context.Context, network string, ep ProxyEndpoin
 		if ep.Host == proxyLocalhost {
 			ip = netip.MustParseAddr(proxyLoopback)
 		}
-		return s.dialSocket(ctx, network, net.JoinHostPort(ip.String(), ep.Port))
+		conn, err := s.dialSocket(ctx, network, net.JoinHostPort(ip.String(), ep.Port))
+		recordDial(ctx, ip.String(), OfficialProxy, false, err)
+		return conn, err
 	}
 	setup, _ := ctx.Value(setupKey{}).(*assetSetup)
 	ips := s.dns.cached(ep.Host)
@@ -357,6 +366,7 @@ func (s *Service) dialProxy(ctx context.Context, network string, ep ProxyEndpoin
 		more := setup != nil && slices.ContainsFunc(ips[i+indexStep:], publicIP)
 		attempt, finish := setup.dialContext(ctx, more)
 		conn, err := s.dialSocket(attempt, network, net.JoinHostPort(ip.String(), ep.Port))
+		recordDial(ctx, ip.String(), OfficialProxy, false, err)
 		finish()
 		if err == nil {
 			return conn, nil
@@ -406,7 +416,7 @@ func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	case connected.Load():
 		return nil, ErrProxyResponse
 	case targetTLS.Load():
-		return nil, ErrProxyTargetTLS
+		return nil, fmt.Errorf(wrappedErrorFormat, ErrProxyTargetTLS, handshakeFailure(err))
 	case errors.As(err, &op) && op.Op == proxyConnectOp:
 		return nil, ErrProxyConnect
 	case errors.Is(err, ErrProxyAuth) || t.exit.endpoint.Scheme == ProxySOCKS5 && strings.Contains(err.Error(), socksAuthError):

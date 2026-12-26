@@ -18,6 +18,8 @@ import (
 const logLimit = 1 << 20
 
 const (
+	eventRoute             = "network_route"
+	fieldRoute             = "route"
 	eventOAuthConnect      = "oauth_connect"
 	eventAccountAPIConnect = "account_api_connect"
 )
@@ -39,12 +41,15 @@ func (a *App) RecordEvent(operation string, cause error) {
 	level := slog.LevelInfo
 	code := codeOK
 	var status *network.StatusError
+	tlsReason := network.TLSReason(cause)
 	switch {
 	case cause == nil:
 	case errors.Is(cause, context.Canceled):
 		code = codeCanceled
 	case errors.Is(cause, network.ErrBudget):
 		code = codeRateLimited
+	case tlsReason != emptyString:
+		code = string(tlsReason)
 	case errors.Is(cause, network.ErrSyntheticDNS):
 		code = codeSyntheticDNS
 	case errors.Is(cause, downloader.ErrDiskSpace):
@@ -62,13 +67,21 @@ func (a *App) RecordEvent(operation string, cause error) {
 	a.logEvent(operation, level, code)
 }
 
-func (a *App) logEvent(operation string, level slog.Level, code string) {
-	if err := a.writeEvent(operation, level, code); err != nil {
+func (a *App) recordRoute(event network.RouteEvent) {
+	level, code := slog.LevelInfo, codeOK
+	if event.Failure != emptyString {
+		level, code = slog.LevelWarn, event.Failure
+	}
+	a.logEvent(eventRoute, level, code, slog.Any(fieldRoute, event))
+}
+
+func (a *App) logEvent(operation string, level slog.Level, code string, attrs ...slog.Attr) {
+	if err := a.writeEvent(operation, level, code, attrs...); err != nil {
 		slog.Warn(textDesktopLogUnavailable, fieldErrorType, fmt.Sprintf(typeFormat, err))
 	}
 }
 
-func (a *App) writeEvent(operation string, level slog.Level, code string) error {
+func (a *App) writeEvent(operation string, level slog.Level, code string, attrs ...slog.Attr) error {
 	a.logMu.Lock()
 	defer a.logMu.Unlock()
 	dir := a.LogDirectory()
@@ -91,6 +104,7 @@ func (a *App) writeEvent(operation string, level slog.Level, code string) error 
 	}
 	rec := slog.NewRecord(time.Now(), level, operation, unknownCallerPC)
 	rec.Add(fieldResult, code)
+	rec.AddAttrs(attrs...)
 	return errors.Join(slog.NewJSONHandler(f, nil).Handle(context.Background(), rec), f.Close())
 }
 

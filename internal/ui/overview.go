@@ -421,7 +421,18 @@ func (v *desktopShell) routeGroups() {
 	ui.Show(func() bool { return !v.proxyActive() }, v.directRouteGroups)
 }
 func (v *desktopShell) directRouteGroups() {
-	inks := []s.Color{s.Palette.Success, accentText, s.Palette.TextMuted}
+	primary := ui.NewMemoFunc(func() []routeRow { return v.domainRows(false) }, slices.Equal[[]routeRow])
+	dns := ui.NewMemoFunc(func() []routeRow { return v.domainRows(true) }, slices.Equal[[]routeRow])
+	relays := ui.NewMemoFunc(v.relayRows, slices.Equal[[]routeRow])
+	columns := map[network.AssetRoute]struct {
+		key  string
+		ink  s.Color
+		rows func() []routeRow
+	}{
+		network.PreferredIP: {keyRoutePreferred, s.Palette.Success, primary.Get},
+		network.SystemDNS:   {keyRouteDirect, accentText, dns.Get},
+		network.ThirdParty:  {keyDiagRelays, s.Palette.TextMuted, relays.Get},
+	}
 	open := func() { v.openSettings(pageChannels) }
 	heading := func(preview func() network.AssetOrder) {
 		line(func() {
@@ -429,27 +440,22 @@ func (v *desktopShell) directRouteGroups() {
 			space()
 			ui.Button(emptyString).Label(v.tr(keyRouteOrder)).Tooltip(v.tr(keyRouteOrder)).Style(controlStyle, hairline, s.Height(dip28), s.Radius(dip8), s.Padding(dip0, dip10), s.Gap(dip5)).OnClick(open).Children(func() {
 				routeSteps(preview, func(step routeStep) {
-					i := step.index()
 					if step.pos > firstIndex {
 						ui.Icon(icons.Must(iconArrowRightS)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(s.Palette.TextMuted))
 					}
-					ui.Text(v.tr(routeKey(step.route))).Style(s.FontSize(fontSize12), s.FontWeight(s.Medium), s.TextColor(inks[i]), s.SingleLine(true))
+					ui.Text(v.tr(routeKey(step.route))).Style(s.FontSize(fontSize12), s.FontWeight(s.Medium), s.TextColor(columns[step.route].ink), s.SingleLine(true))
 				})
 			})
 		})
 	}
-	primary := ui.NewMemoFunc(func() []routeRow { return v.domainRows(false) }, slices.Equal[[]routeRow])
-	dns := ui.NewMemoFunc(func() []routeRow { return v.domainRows(true) }, slices.Equal[[]routeRow])
-	relays := ui.NewMemoFunc(v.relayRows, slices.Equal[[]routeRow])
 	v.routeGrid(dip14, heading, func(step routeStep, role func() string, grip func()) {
-		i := step.index()
-		key := []string{keyRoutePreferred, keyRouteDirect, keyDiagRelays}[i]
-		rows := []func() []routeRow{primary.Get, dns.Get, relays.Get}[i]
+		column := columns[step.route]
+		key, rows := column.key, column.rows
 		card := ui.Column().Style(s.Width(s.Fill), s.MinWidth(dip0), s.Gap(dip6), s.Grow(flexUnit))
 		card.Children(func() {
 			ui.Row().Style(rowStyle, s.Gap(dip1)).Children(func() {
 				ui.Button(emptyString).Label(v.tr(key)).OnClick(open).Style(titleButtonStyle, flexible, s.Padding(dip0, dip1, dip0, dip5), s.Height(dip26), s.Gap(dip6)).Children(func() {
-					statusDot(inks[i])
+					statusDot(column.ink)
 					ui.Text(v.tr(key)).Style(s.FontSize(fontSize12), s.FontWeight(s.Medium), flexible, s.SingleLine(true)).TooltipTruncated()
 					v.routeBadge(role)
 				})

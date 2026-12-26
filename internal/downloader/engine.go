@@ -100,6 +100,7 @@ func (t Task) Verified() bool {
 }
 
 type Engine struct {
+	RouteLog  func(network.RouteEvent)
 	enqueueMu sync.Mutex // serialize automatic destination selection through task persistence
 	mu        sync.Mutex
 	maxActive int
@@ -498,7 +499,10 @@ func (e *Engine) run(ctx context.Context, t Task, worker *running, progress func
 		if client, ok := e.http.(interface{ RelayOrder() []string }); ok {
 			policy.RelayOrder = client.RelayOrder()
 		}
+		ctx = network.WithRouteLog(ctx, t.ID, e.RouteLog)
+		ctx = network.WithRouteStage(ctx, network.DownloadRequest)
 		err = e.transfer(ctx, &t, progress, noRestarts, policy)
+		network.RouteResult(ctx, network.DownloadDone, err)
 	}
 	if err != nil {
 		t.ResumeOnStartup = queue && errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) && context.Cause(ctx) != errManualPause
@@ -746,6 +750,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		if errors.As(err, &status) && !status.Retryable() {
 			return err
 		}
+		network.RouteBodyFailure(ctx, err)
 		policy.BodyFailed(res, source)
 		notify(Reconnecting)
 		if t.Validator == emptyString && t.Resource.SHA256 == emptyString {

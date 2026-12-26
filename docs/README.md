@@ -7,8 +7,8 @@
 - [桌面软件更新](2026-12-13-software-updates.md)使用 GitHub Releases 平台清单、项目密钥验签和 MyGo 回滚机制。
 
 - Go 实现网络优化、应用服务和自研下载模块，MyGo 1.0 系列原生 UI（锁定 M0 验证通过的具体版本）。
-- 官方直连优先：以 https://raw.hellogithub.com/hosts.json（HelloGitHub / GitHub520）作为应用内域名映射首选数据源，系统 DNS 为补充；按域名验证 IP，保留原始 HTTPS 域名及证书校验，不改变系统 DNS 或 Hosts。
-- 官方网络路径无法满足请求时，参考 https://github.com/docmirror/dev-sidecar 的规则式请求转发、备选站点及故障切换设计，在 Go 应用内使用经审查的第三方公开资源通道；元数据及附件分别声明支持能力。
+- 官方直连选址：以 https://raw.hellogithub.com/hosts.json（HelloGitHub / GitHub520）作为应用内域名映射首选数据源，系统 DNS 为补充；按域名验证 IP，保留原始 HTTPS 域名及证书校验，不改变系统 DNS 或 Hosts。
+- 附件下载参考 https://github.com/docmirror/dev-sidecar 的转发与故障切换设计，默认顺序为第三方通道、IP 优选、系统 DNS。第三方通道默认关闭，启用后可传输有官方可信 SHA-256 的公开 Release 附件和[内置商城文件](2026-12-11-source-manager.md#market-files)。
 - 纯客户端，使用本地 DNS/候选缓存、健康记录和用户配置，不部署自有节点或在线控制面。
 - 下载模块首版采用单流顺序写入，以连续已提交偏移和前缀摘要恢复；保留资源身份检查、最终校验与不覆盖保存。分块恢复、多连接与多源并行后置。
 - SQLite 持久化元数据、候选地址、健康记录和任务检查点。

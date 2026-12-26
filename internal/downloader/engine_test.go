@@ -74,6 +74,7 @@ func TestPersistedTaskReason(t *testing.T) {
 		{errors.New(urlExampleTestTokenPrivate), ReasonUnknown},
 		{ErrDiskSpace, ErrDiskSpace.Error()},
 		{network.ErrNoRange, network.ErrNoRange.Error()},
+		{errors.Join(network.ErrProxyTargetTLS, network.TLSHostname), string(network.TLSHostname)},
 		{&network.StatusError{Status: http.StatusTooManyRequests, RetryAfter: samplePrivate}, sampleHTTP429},
 		{errors.New(errMsgSHA256Mismatch), errMsgSHA256Mismatch},
 	} {

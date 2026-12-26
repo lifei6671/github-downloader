@@ -67,6 +67,9 @@ func (v *desktopShell) newCatalogUI() *catalogUI {
 	return d
 }
 func catalogProblem(err error) string {
+	if reason := network.TLSReason(err); reason != emptyString {
+		return string(reason)
+	}
 	switch {
 	case err == nil:
 		return emptyString

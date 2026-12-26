@@ -2,7 +2,6 @@ package downloader
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -24,7 +23,9 @@ const (
 func taskReason(err error) string {
 	var status *network.StatusError
 	var dns *net.DNSError
-	var certificate *tls.CertificateVerificationError
+	if reason := network.TLSReason(err); reason != emptyString {
+		return string(reason)
+	}
 	var transport net.Error
 	var path *os.PathError
 	switch {
@@ -42,8 +43,6 @@ func taskReason(err error) string {
 		return ReasonFile
 	case errors.As(err, &dns):
 		return ReasonDNS
-	case errors.As(err, &certificate):
-		return ReasonCertificate
 	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
 		return io.ErrUnexpectedEOF.Error()
 	case errors.Is(err, context.DeadlineExceeded):

@@ -194,7 +194,7 @@ func (a *App) initialMarket(ctx context.Context, s store.CatalogSource) (Catalog
 	data, err := fs.ReadFile(a.catalog.seed, MarketSeedFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		// Plain development builds have no seed.
-		return a.previewSource(ctx, s.Name, s)
+		return a.readSource(ctx, s.Name, s, a.marketReader())
 	}
 	if err != nil {
 		return CatalogPreview{}, err

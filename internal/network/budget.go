@@ -57,7 +57,7 @@ func RetryAt(err error) time.Time {
 
 const iconHost = "raw.githubusercontent.com"
 
-// DoIcon is the only path to Raw; callers resolve the README and image within
+// DoIcon handles repository icons on Raw. Callers resolve the README and image within
 // the same repository and ref. Never forward credentials or follow redirects.
 func (s *Service) DoIcon(req *http.Request) (*http.Response, error) {
 	u := req.URL

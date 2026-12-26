@@ -129,7 +129,7 @@ func TestProxyChangeWhileQueued(t *testing.T) {
 						done <- err
 						return
 					}
-					policy := AssetPolicy{SHA256: testSHA}
+					policy := AssetPolicy{Order: officialFirstOrder(), SHA256: testSHA}
 					if kind == sourceThirdParty {
 						policy.Order = AssetOrder{ThirdParty, SystemDNS, PreferredIP}
 					}
@@ -366,7 +366,8 @@ func TestProxyCONNECT(t *testing.T) {
 			if sample.source == custom.ID {
 				s.SetRelayChoices(mirrorChoices(custom))
 			}
-			req, _ = http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
+			ctx, events := captureRoutes(t, DownloadRequest)
+			req, _ = http.NewRequestWithContext(ctx, http.MethodGet, assetTestURL, nil)
 			policy := AssetPolicy{SHA256: sample.digest}
 			if sample.body == testDef {
 				// Closing the previous body must not tear down its pooled tunnel.
@@ -385,6 +386,14 @@ func TestProxyCONNECT(t *testing.T) {
 			}
 			body, err := io.ReadAll(res.Body)
 			res.Body.Close()
+			if len(*events) == emptyCount {
+				t.Fatal(msgProxyRoute)
+			}
+			for _, event := range *events {
+				if !event.Proxy || event.ProxyIP != proxyLoopback || event.IP != emptyString || event.Fallback || event.Source != sample.source {
+					t.Fatal(event)
+				}
+			}
 			if err != nil || id != sample.source || string(body) != sample.body || sample.source == sourceOfficial && AssetResponseRoute(res) != OfficialProxy {
 				t.Fatal(msgProxyRoute, id, err)
 			}
@@ -546,7 +555,7 @@ func testProxyFailureAfterReusedTunnelRetry(t *testing.T, want error) {
 			return client, nil
 		}
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, assetTestURL, nil)
-		policy := AssetPolicy{SHA256: testSHA}
+		policy := AssetPolicy{Order: officialFirstOrder(), SHA256: testSHA}
 		first, _, err := s.DoAsset(req, policy)
 		if err != nil {
 			t.Fatal(err)

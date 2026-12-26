@@ -35,8 +35,8 @@ func readMarketArtwork(ctx context.Context, reader github.CatalogReader, commit,
 	if index == nil {
 		return reader.MarketIcons(ctx, commit)
 	}
-	return catalog.JoinIconParts(index, id, snapshot, cached, func(n int) ([]byte, error) {
-		return reader.MarketIconPart(ctx, commit, n)
+	return catalog.JoinIconParts(index, id, snapshot, cached, func(n int, digest string) ([]byte, error) {
+		return reader.MarketIconPart(ctx, commit, n, digest)
 	})
 }
 
@@ -65,6 +65,9 @@ func (a *App) marketArtwork(ctx context.Context, v *CatalogView, mode MarketLoad
 	previous := a.catalog.artwork
 	a.catalog.mu.Unlock()
 	if previous != nil && previous.revision == revision && previous.commit == s.Commit && previous.hash == s.Hash && previous.uuid == s.UUID {
+		if mode == MarketRefresh {
+			network.RouteResult(ctx, network.MarketIconCache, nil)
+		}
 		a.applyArtwork(v, previous)
 		return
 	}
@@ -81,8 +84,10 @@ func (a *App) marketArtwork(ctx context.Context, v *CatalogView, mode MarketLoad
 		if mode != MarketRefresh {
 			ctx = network.Background(ctx)
 		}
+		ctx = network.WithRouteLog(ctx, emptyString, a.recordRoute)
 		cache.Commit = s.Commit
-		cache.Data, err = readMarketArtwork(ctx, a.catalogReader(), s.Commit, s.UUID, s.Hash, cache.Data)
+		cache.Data, err = readMarketArtwork(ctx, a.marketReader(), s.Commit, s.UUID, s.Hash, cache.Data)
+		network.RouteResult(ctx, network.MarketIconsDone, err)
 		if err != nil {
 			if ctx.Err() == nil {
 				a.RecordEvent(marketIconEvent, err)
@@ -102,6 +107,9 @@ func (a *App) marketArtwork(ctx context.Context, v *CatalogView, mode MarketLoad
 			saved.revision += singleItem
 		}
 		a.applyArtwork(v, saved)
+	}
+	if !fresh && mode == MarketRefresh {
+		network.RouteResult(ctx, network.MarketIconCache, nil)
 	}
 	if fresh && ctx.Err() == nil {
 		if err = a.Store.Put(ctx, marketIconCacheKey, cache); err != nil {

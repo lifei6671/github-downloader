@@ -61,7 +61,11 @@ func CatalogName(input string) (string, error) {
 
 // CatalogReader builds credential-free first-hop requests. Only the registry
 // CLI can supply a transport that authenticates the fixed project catalog.
-type CatalogReader struct{ HTTP HTTPDoer }
+type CatalogReader struct {
+	HTTP HTTPDoer
+	// Only the desktop's built-in marketplace refresh supplies these routes.
+	Market *network.MarketRoutes
+}
 
 const repositoryByID = "https://api.github.com/repositories/"
 
@@ -122,7 +126,7 @@ func (c CatalogReader) read(ctx context.Context, repo, tail string, prior Catalo
 	return data, res.Header, nil
 }
 func (c CatalogReader) identity(ctx context.Context, name string, prior CatalogBinding) (CatalogBinding, error) {
-	b, _, e := c.read(ctx, name, emptyString, prior)
+	b, _, e := c.read(network.WithRouteStage(ctx, network.MarketIdentity), name, emptyString, prior)
 	if e != nil {
 		return CatalogBinding{}, e
 	}
@@ -147,29 +151,70 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 	if e != nil {
 		return CatalogFile{}, e
 	}
+	if name != ProjectCatalog {
+		c.Market = nil
+	}
+	if c.Market != nil && prior.RepoID != unsetID && !marketIdentity(prior) {
+		return CatalogFile{}, ErrCatalogIdentity
+	}
+	binding, e := c.resolveCatalog(ctx, name, prior)
+	web := c.Market != nil && marketCanRetry(ctx, e)
+	if web {
+		network.RouteFallback(ctx, e)
+		binding, e = c.webMarket(ctx)
+	}
+	if e != nil {
+		return CatalogFile{}, e
+	}
+	if binding.RepoID == prior.RepoID && binding.Name == prior.Name && prior.Representation == CatalogMedia && binding.Commit == prior.Commit {
+		return CatalogFile{CatalogBinding: binding}, nil
+	}
+	data, e := c.catalogData(ctx, binding, web)
+	if e != nil {
+		return CatalogFile{}, e
+	}
+	var after CatalogBinding
+	if !web {
+		after, e = c.identity(ctx, binding.Name, CatalogBinding{})
+	}
+	if web || c.Market != nil && marketCanRetry(ctx, e) {
+		network.RouteFallback(ctx, e)
+		after, e = c.webMarket(ctx)
+	}
+	if e != nil {
+		return CatalogFile{}, e
+	}
+	if after.RepoID != binding.RepoID || after.OwnerID != binding.OwnerID || after.Name != binding.Name {
+		return CatalogFile{}, ErrCatalogIdentity
+	}
+	return CatalogFile{binding, data}, nil
+}
+
+func (c CatalogReader) resolveCatalog(ctx context.Context, name string, prior CatalogBinding) (CatalogBinding, error) {
 	binding, e := c.identity(ctx, name, prior)
 	var status *network.StatusError
 	if prior.RepoID > unsetID && errors.As(e, &status) && status.Status == http.StatusMovedPermanently {
 		// Never follow Location. Only a previously accepted numeric ID can
 		// establish the new canonical name and owner.
+		network.RouteFallback(ctx, e)
 		binding, e = c.identity(ctx, emptyString, prior)
 	}
 	if e != nil {
-		return CatalogFile{}, e
+		return CatalogBinding{}, e
 	}
-	if prior.RepoID != unsetID && (prior.RepoID != binding.RepoID || prior.OwnerID != binding.OwnerID) {
-		return CatalogFile{}, ErrCatalogIdentity
+	if (c.Market != nil && !marketIdentity(binding)) || (prior.RepoID != unsetID && (prior.RepoID != binding.RepoID || prior.OwnerID != binding.OwnerID)) {
+		return CatalogBinding{}, ErrCatalogIdentity
 	}
 	reuse := binding.RepoID == prior.RepoID && ValidCommit(prior.Commit) && prior.Representation == CatalogMedia && binding.Name == prior.Name
 	if !reuse {
 		prior = CatalogBinding{}
 	}
-	raw, h, e := c.read(ctx, binding.Name, catalogRefPath, prior)
+	raw, h, e := c.read(network.WithRouteStage(ctx, network.MarketRef), binding.Name, catalogRefPath, prior)
 	if e != nil {
-		return CatalogFile{}, e
+		return CatalogBinding{}, e
 	}
 	if raw == nil {
-		return CatalogFile{CatalogBinding: prior}, nil
+		return prior, nil
 	}
 	var ref struct {
 		Ref    string `json:"ref"`
@@ -179,26 +224,12 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 		} `json:"object"`
 	}
 	if json.Unmarshal(raw, &ref) != nil || ref.Ref != catalogRef || ref.Object.Type != catalogObject || !ValidCommit(ref.Object.SHA) {
-		return CatalogFile{}, ErrCatalog
+		return CatalogBinding{}, ErrCatalog
 	}
 	binding.Commit = ref.Object.SHA
 	binding.ETag = h.Get(headerETag)
 	binding.Modified = h.Get(headerLastModified)
-	if reuse && binding.Commit == prior.Commit {
-		return CatalogFile{CatalogBinding: binding}, nil
-	}
-	data, _, e := c.read(ctx, binding.Name, catalogFile+binding.Commit, CatalogBinding{})
-	if e != nil {
-		return CatalogFile{}, e
-	}
-	after, e := c.identity(ctx, binding.Name, CatalogBinding{})
-	if e != nil {
-		return CatalogFile{}, e
-	}
-	if after.RepoID != binding.RepoID || after.OwnerID != binding.OwnerID || after.Name != binding.Name {
-		return CatalogFile{}, ErrCatalogIdentity
-	}
-	return CatalogFile{binding, data}, nil
+	return binding, nil
 }
 
 // MovedCatalogSource resolves a redirect by ID without following Location.

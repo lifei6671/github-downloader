@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -99,7 +98,9 @@ func errorText(lang string, err error, update bool) string {
 	var transport *url.Error
 	var path *os.PathError
 	var dns *net.DNSError
-	var certificate *tls.CertificateVerificationError
+	if reason := network.TLSReason(err); reason != emptyString {
+		return tr(string(reason))
+	}
 	switch {
 	case errors.Is(err, network.ErrRelayRange):
 		return tr(keyRelayUnsupported)
@@ -154,8 +155,6 @@ func errorText(lang string, err error, update bool) string {
 		return fmt.Sprintf(httpErrorFormat, tr(key), status.Status)
 	case errors.As(err, &dns):
 		return tr(keyCheckDns)
-	case errors.As(err, &certificate):
-		return tr(keyCheckCertificate)
 	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
 		return tr(keyTransferInterrupted)
 	case errors.Is(err, context.DeadlineExceeded):
@@ -184,8 +183,8 @@ func checkMessage(lang string, p library.Progress) string {
 	case issue.Reason != keyRefreshFailed:
 	case issue.Cause == nil:
 		reason = tr(keyLibraryBackoff)
-	case errors.As(issue.Cause, &status):
-		reason = fmt.Sprintf(httpErrorFormat, reason, status.Status)
+	case network.TLSReason(issue.Cause) != emptyString, network.IsProxyFailure(issue.Cause), errors.As(issue.Cause, &status):
+		reason = errorText(lang, issue.Cause, false)
 	case errors.Is(issue.Cause, context.DeadlineExceeded):
 		reason = tr(keyDiagTimedOut)
 	case errors.Is(issue.Cause, network.ErrSyntheticDNS):
