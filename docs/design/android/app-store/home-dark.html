@@ -1,0 +1,341 @@
+<!DOCTYPE html><html lang="zh-CN" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>应用商城首页（深色主题） — GitTrove</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-cobalt': '#1E56D9',
+        'success': '#146C2E',
+        'on-success': '#FFFFFF',
+        'success-container': '#C4EED0',
+        'on-success-container': '#072711',
+        'warning': '#8C5000',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFDCBE',
+        'on-warning-container': '#2C1600',
+        'light-primary': '#164ECA',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1E56D9',
+        'light-on-primary-container': '#FFFFFF',
+        'light-primary-tint': '#EBF1FF',
+        'light-on-primary-tint': '#0A328F',
+        'light-secondary': '#475569',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#EDF1F7',
+        'light-on-secondary-container': '#1E293B',
+        'light-tertiary': '#842B00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFDBCE',
+        'light-on-tertiary-container': '#380D00',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#410002',
+        'light-background': '#FFFFFF',
+        'light-on-background': '#111827',
+        'light-surface': '#FFFFFF',
+        'light-surface-dim': '#E5E7EB',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F6F7FA',
+        'light-surface-container': '#F0F2F6',
+        'light-surface-container-high': '#E8EBF2',
+        'light-surface-container-highest': '#DFE3EC',
+        'light-on-surface': '#111827',
+        'light-surface-variant': '#E5E7EB',
+        'light-on-surface-variant': '#4B5563',
+        'light-outline': '#6B7280',
+        'light-outline-variant': '#E5E7EB',
+        'light-inverse-surface': '#1F2937',
+        'light-inverse-on-surface': '#F9FAFB',
+        'light-inverse-primary': '#93B4FF',
+        'dark-primary': '#93B4FF',
+        'dark-on-primary': '#00297B',
+        'dark-primary-container': '#1E56D9',
+        'dark-on-primary-container': '#FFFFFF',
+        'dark-primary-tint': '#1A2947',
+        'dark-on-primary-tint': '#D6E2FF',
+        'dark-secondary': '#94A3B8',
+        'dark-on-secondary': '#0F172A',
+        'dark-secondary-container': '#1E2532',
+        'dark-on-secondary-container': '#E2E8F0',
+        'dark-tertiary': '#FFB59A',
+        'dark-on-tertiary': '#5B1B00',
+        'dark-tertiary-container': '#802A00',
+        'dark-on-tertiary-container': '#FFDBCE',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#111318',
+        'dark-on-background': '#F3F4F6',
+        'dark-surface': '#111318',
+        'dark-surface-dim': '#111318',
+        'dark-surface-bright': '#2D323E',
+        'dark-surface-container-lowest': '#0B0D11',
+        'dark-surface-container-low': '#181B22',
+        'dark-surface-container': '#1E222B',
+        'dark-surface-container-high': '#262B36',
+        'dark-surface-container-highest': '#303644',
+        'dark-on-surface': '#F3F4F6',
+        'dark-surface-variant': '#2B303C',
+        'dark-on-surface-variant': '#9CA3AF',
+        'dark-outline': '#6B7280',
+        'dark-outline-variant': '#2B303C',
+        'dark-inverse-surface': '#F3F4F6',
+        'dark-inverse-on-surface': '#111827',
+        'dark-inverse-primary': '#164ECA',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Noto Sans SC"', 'sans-serif'],
+        'headline': ['"Noto Sans SC"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-sm': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-sm': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'mono-xs': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'sheet-enter': '260ms',
+        'orbit-spin': '2400ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'sheet-enter': '0ms',
+        'orbit-spin': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'sheet-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'orbit-spin': 'linear',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-light-surface-dim dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto bg-light-surface dark:bg-dark-surface flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Android Status Bar -->
+    <div class="h-7 px-page-margin flex items-center justify-between text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+      <span class="font-label text-label-sm tabular-nums" data-design-text-token="label-sm">9:41</span>
+      <div class="flex items-center gap-xs">
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">signal_cellular_alt</span>
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px]" aria-hidden="true">battery_5_bar</span>
+      </div>
+    </div>
+
+    <!-- Compact Header & Search -->
+    <header class="px-page-margin pt-xs pb-md flex flex-col gap-md sticky top-0 z-20 bg-light-surface dark:bg-dark-surface">
+      <div class="h-11 flex items-center justify-between">
+        <div class="flex items-center gap-sm">
+          <div class="w-7 h-7 rounded-sm bg-light-primary-container dark:bg-dark-primary-container flex items-center justify-center shrink-0">
+            <svg class="w-4 h-4 text-light-on-primary-container dark:text-dark-on-primary-container" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M12 3v3M12 18v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M3 12h3M18 12h3"></path>
+            </svg>
+          </div>
+          <span class="font-headline text-title-lg text-light-on-surface dark:text-dark-on-surface tracking-tight" data-design-text-token="title-lg">GitTrove</span>
+        </div>
+        <a href="../settings/general-light.html" aria-label="设置" class="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">settings</span>
+        </a>
+      </div>
+
+      <a href="../search/local-results-light.html" class="w-full flex items-center gap-sm px-lg py-sm rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low">
+        <span class="material-symbols-outlined text-light-on-surface-variant dark:text-dark-on-surface-variant text-[20px]" aria-hidden="true">search</span>
+        <span class="flex-1 font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-md">搜索开源应用</span>
+      </a>
+    </header>
+
+    <main class="flex-1 pb-24 flex flex-col gap-2xl">
+      <section aria-label="应用分类">
+        <div class="flex items-center gap-xs overflow-x-auto no-scrollbar px-page-margin">
+          <button type="button" aria-pressed="true" class="shrink-0 px-md py-xs rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md" data-design-text-token="label-md">全部</button>
+          <button type="button" aria-pressed="false" class="shrink-0 px-md py-xs rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-md" data-design-text-token="label-md">效率工具</button>
+          <button type="button" aria-pressed="false" class="shrink-0 px-md py-xs rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-md" data-design-text-token="label-md">影音娱乐</button>
+          <button type="button" aria-pressed="false" class="shrink-0 px-md py-xs rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-md" data-design-text-token="label-md">文件管理</button>
+          <button type="button" aria-pressed="false" class="shrink-0 px-md py-xs rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-md" data-design-text-token="label-md">网络工具</button>
+          <button type="button" aria-pressed="false" class="shrink-0 px-md py-xs rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-md" data-design-text-token="label-md">系统工具</button>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-md">
+        <div class="px-page-margin">
+          <h2 class="font-headline text-title-lg text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-lg">编辑精选</h2>
+        </div>
+
+        <div class="flex gap-md overflow-x-auto no-scrollbar px-page-margin">
+          <div class="w-72 shrink-0 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low p-lg flex flex-col gap-md">
+            <div class="flex items-center gap-md">
+              <svg class="w-12 h-12 rounded-md shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <rect width="48" height="48" rx="12" fill="#3B82F6"></rect>
+                <circle cx="31" cy="17" r="7" fill="#FBBF24"></circle>
+                <path d="M14 33h19a6 6 0 0 0 1-11.9A8.5 8.5 0 0 0 17.5 20a6.5 6.5 0 0 0-3.5 13Z" fill="#FFFFFF"></path>
+              </svg>
+              <div class="min-w-0 flex-1">
+                <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="title-md">Breezy Weather</h3>
+                <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">开源气象 · GPL-3.0</p>
+              </div>
+              <a href="../app-detail/apk-selector-light.html" class="px-md py-xs rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md shrink-0" data-design-text-token="label-md">选择安装包</a>
+            </div>
+            <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2 text-pretty" data-design-text-token="body-md">
+              细腻的 Material 3 天气客户端，支持多数据源校验与无广告桌面微件，日常使用稳定省电。
+            </p>
+          </div>
+
+          <div class="w-72 shrink-0 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low p-lg flex flex-col gap-md">
+            <div class="flex items-center gap-md">
+              <svg class="w-12 h-12 rounded-md shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <rect width="48" height="48" rx="12" fill="#0F766E"></rect>
+                <circle cx="24" cy="24" r="14" stroke="#99F6E4" stroke-width="2" stroke-opacity="0.5"></circle>
+                <circle cx="24" cy="24" r="8" stroke="#99F6E4" stroke-width="2"></circle>
+                <path d="M24 17l7 7-7 7-7-7 7-7Z" fill="#FFFFFF"></path>
+              </svg>
+              <div class="min-w-0 flex-1">
+                <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="title-md">LocalSend</h3>
+                <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">局域网互传 · Apache-2.0</p>
+              </div>
+              <a href="../app-detail/overview-light.html" class="px-md py-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-md shrink-0" data-design-text-token="label-md">下载</a>
+            </div>
+            <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2 text-pretty" data-design-text-token="body-md">
+              无需联网与账号，同一 Wi-Fi 下即可与电脑、平板高速互传照片与大文件。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="px-page-margin flex flex-col gap-sm">
+        <div class="flex items-center justify-between gap-md">
+          <h2 class="font-headline text-title-lg text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-lg">全部应用</h2>
+          <div class="flex items-center gap-xs">
+            <span class="px-sm py-xs rounded-sm text-light-primary dark:text-dark-primary font-label text-label-sm" data-design-text-token="label-sm">最近更新</span>
+            <span class="text-light-outline-variant dark:text-dark-outline-variant" aria-hidden="true">·</span>
+            <span class="px-sm py-xs rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">最近收录</span>
+          </div>
+        </div>
+
+        <ul class="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+          <li class="py-md flex items-center gap-md">
+            <svg class="w-12 h-12 rounded-md shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <rect width="48" height="48" rx="12" fill="#DC2626"></rect>
+              <circle cx="24" cy="24" r="13" stroke="#FFFFFF" stroke-width="2.5"></circle>
+              <path d="M21 18.5v11l9.5-5.5-9.5-5.5Z" fill="#FFFFFF"></path>
+            </svg>
+            <div class="min-w-0 flex-1 flex flex-col gap-xs">
+              <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="title-md">NewPipe</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate" data-design-text-token="body-sm">轻量无广告的开源视频与后台音频播放器</span>
+            </div>
+            <a href="../app-detail/overview-light.html" class="px-lg py-xs rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-md shrink-0" data-design-text-token="label-md">下载</a>
+          </li>
+
+          <li class="py-md flex items-center gap-md">
+            <svg class="w-12 h-12 rounded-md shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <rect width="48" height="48" rx="12" fill="#2563EB"></rect>
+              <path d="M12 16a3 3 0 0 1 3-3h6l3 3h9a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3V16Z" fill="#93C5FD"></path>
+              <path d="M12 20h24v12a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3V20Z" fill="#FFFFFF"></path>
+            </svg>
+            <div class="min-w-0 flex-1 flex flex-col gap-xs">
+              <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="title-md">Material Files</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate" data-design-text-token="body-sm">原生质感开源文件管理器，支持 FTP 与 SMB</span>
+            </div>
+            <a href="../app-detail/overview-light.html" class="px-lg py-xs rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-md shrink-0" data-design-text-token="label-md">下载</a>
+          </li>
+
+          <li class="py-md flex items-center gap-md">
+            <svg class="w-12 h-12 rounded-md shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <rect width="48" height="48" rx="12" fill="#18181B"></rect>
+              <path d="M14 18l7 6-7 6" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"></path>
+              <path d="M24 30h10" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"></path>
+            </svg>
+            <div class="min-w-0 flex-1 flex flex-col gap-xs">
+              <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="title-md">Termux</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate" data-design-text-token="body-sm">Android 终端模拟器与完整 Linux 命令行环境</span>
+            </div>
+            <a href="../app-detail/overview-light.html" class="px-lg py-xs rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-md shrink-0" data-design-text-token="label-md">下载</a>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <!-- Fixed Bottom Navigation Bar -->
+    <nav aria-label="全局导航" class="fixed bottom-0 left-0 right-0 max-w-md mx-auto z-30 bg-light-surface dark:bg-dark-surface border-t border-light-outline-variant dark:border-dark-outline-variant">
+      <div class="grid grid-cols-3 h-14 px-sm">
+        <a href="home-dark.html" aria-current="page" class="flex flex-col items-center justify-center gap-xs text-light-primary dark:text-dark-primary">
+          <span class="px-lg py-xs rounded-full bg-light-primary-tint dark:bg-dark-primary-tint flex items-center justify-center">
+            <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">storefront</span>
+          </span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">应用商城</span>
+        </a>
+        <a href="../my-apps/list-light.html" class="flex flex-col items-center justify-center gap-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <span class="px-lg py-xs rounded-full flex items-center justify-center">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">apps</span>
+          </span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">我的应用</span>
+        </a>
+        <a href="../downloads/active-light.html" class="flex flex-col items-center justify-center gap-xs text-light-on-surface-variant dark:text-dark-on-surface-variant relative">
+          <span class="px-lg py-xs rounded-full flex items-center justify-center relative">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">download</span>
+            <span class="absolute top-0 right-sm px-xs rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm tabular-nums" data-design-text-token="label-sm">1</span>
+          </span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">下载</span>
+        </a>
+      </div>
+      <div class="h-5 flex items-center justify-center">
+        <div class="w-28 h-1 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></div>
+      </div>
+    </nav>
+  </div>
+
+
+</body></html>

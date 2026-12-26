@@ -1,0 +1,360 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>应用搜索 — GitTrove</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-cobalt': '#1E56D9',
+        'success': '#146C2E',
+        'on-success': '#FFFFFF',
+        'success-container': '#C4EED0',
+        'on-success-container': '#072711',
+        'warning': '#8C5000',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFDCBE',
+        'on-warning-container': '#2C1600',
+        'light-primary': '#164ECA',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1E56D9',
+        'light-on-primary-container': '#FFFFFF',
+        'light-primary-tint': '#EBF1FF',
+        'light-on-primary-tint': '#0A328F',
+        'light-secondary': '#475569',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#EDF1F7',
+        'light-on-secondary-container': '#1E293B',
+        'light-tertiary': '#842B00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFDBCE',
+        'light-on-tertiary-container': '#380D00',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#410002',
+        'light-background': '#FFFFFF',
+        'light-on-background': '#111827',
+        'light-surface': '#FFFFFF',
+        'light-surface-dim': '#E5E7EB',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F6F7FA',
+        'light-surface-container': '#F0F2F6',
+        'light-surface-container-high': '#E8EBF2',
+        'light-surface-container-highest': '#DFE3EC',
+        'light-on-surface': '#111827',
+        'light-surface-variant': '#E5E7EB',
+        'light-on-surface-variant': '#4B5563',
+        'light-outline': '#6B7280',
+        'light-outline-variant': '#E5E7EB',
+        'light-inverse-surface': '#1F2937',
+        'light-inverse-on-surface': '#F9FAFB',
+        'light-inverse-primary': '#93B4FF',
+        'dark-primary': '#93B4FF',
+        'dark-on-primary': '#00297B',
+        'dark-primary-container': '#1E56D9',
+        'dark-on-primary-container': '#FFFFFF',
+        'dark-primary-tint': '#1A2947',
+        'dark-on-primary-tint': '#D6E2FF',
+        'dark-secondary': '#94A3B8',
+        'dark-on-secondary': '#0F172A',
+        'dark-secondary-container': '#1E2532',
+        'dark-on-secondary-container': '#E2E8F0',
+        'dark-tertiary': '#FFB59A',
+        'dark-on-tertiary': '#5B1B00',
+        'dark-tertiary-container': '#802A00',
+        'dark-on-tertiary-container': '#FFDBCE',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#111318',
+        'dark-on-background': '#F3F4F6',
+        'dark-surface': '#111318',
+        'dark-surface-dim': '#111318',
+        'dark-surface-bright': '#2D323E',
+        'dark-surface-container-lowest': '#0B0D11',
+        'dark-surface-container-low': '#181B22',
+        'dark-surface-container': '#1E222B',
+        'dark-surface-container-high': '#262B36',
+        'dark-surface-container-highest': '#303644',
+        'dark-on-surface': '#F3F4F6',
+        'dark-surface-variant': '#2B303C',
+        'dark-on-surface-variant': '#9CA3AF',
+        'dark-outline': '#6B7280',
+        'dark-outline-variant': '#2B303C',
+        'dark-inverse-surface': '#F3F4F6',
+        'dark-inverse-on-surface': '#111827',
+        'dark-inverse-primary': '#164ECA',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Noto Sans SC"', 'sans-serif'],
+        'headline': ['"Noto Sans SC"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-sm': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-sm': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'mono-xs': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'sheet-enter': '260ms',
+        'orbit-spin': '2400ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'sheet-enter': '0ms',
+        'orbit-spin': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'sheet-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'orbit-spin': 'linear',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    @keyframes orbitSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes orbitSpinReverse { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+    .orbit-cw { animation: orbitSpin 2.6s linear infinite; }
+    .orbit-ccw { animation: orbitSpinReverse 4.2s linear infinite; }
+  </style>
+  <script>
+    try {
+      const t = localStorage.getItem('gittrove_theme');
+      if (t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      }
+    } catch (e) {}
+  </script>
+</head>
+<body class="bg-light-surface-dim dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-md mx-auto bg-light-surface dark:bg-dark-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Android Status Bar -->
+    <div class="h-7 px-page-margin flex items-center justify-between text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+      <span class="font-label text-label-sm tabular-nums" data-design-text-token="label-sm">9:41</span>
+      <div class="flex items-center gap-xs">
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">signal_cellular_alt</span>
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px]" aria-hidden="true">battery_5_bar</span>
+      </div>
+    </div>
+
+    <!-- Search Header -->
+    <header class="px-page-margin py-sm flex items-center gap-sm border-b border-light-outline-variant dark:border-dark-outline-variant sticky top-0 z-20 bg-light-surface dark:bg-dark-surface">
+      <a href="../app-store/home-light.html" aria-label="返回应用商城" class="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low shrink-0">
+        <span class="material-symbols-outlined text-[22px]" aria-hidden="true">arrow_back</span>
+      </a>
+      <form onsubmit="event.preventDefault(); handleLocalSearch();" data-component-id="searchbar-standard" data-component-type="searchbar" data-component-variant="standard" role="search" class="flex-1 flex items-center gap-sm px-md py-sm rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low focus-within:ring-1 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
+        <input id="search-query" type="search" value="Nextcloud" oninput="handleLocalSearch()" placeholder="搜索应用或粘贴 GitHub 链接" aria-label="搜索开源应用或粘贴 GitHub 链接" class="flex-1 bg-transparent border-none p-0 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:ring-0">
+        <button type="button" onclick="clearSearch()" aria-label="清除搜索" class="inline-flex items-center justify-center w-6 h-6 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+        </button>
+      </form>
+    </header>
+
+    <main class="flex-1 px-page-margin py-lg flex flex-col gap-lg">
+      <!-- Default View: Local Store Search Results -->
+      <section id="view-local" class="flex flex-col gap-md">
+        <div class="flex items-center justify-between">
+          <h1 class="font-title text-title-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="title-sm">商城收录结果</h1>
+          <span id="local-count" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="label-sm">2 项</span>
+        </div>
+
+        <ul id="local-results-list" class="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+          <li class="py-md flex items-center gap-md">
+            <a href="../app-detail/overview-light.html" class="shrink-0">
+              <svg class="w-12 h-12 rounded-md" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <rect width="48" height="48" rx="12" fill="#0082C9"></rect>
+                <circle cx="24" cy="24" r="6" stroke="#FFFFFF" stroke-width="2.5"></circle>
+                <circle cx="14" cy="24" r="3.5" stroke="#FFFFFF" stroke-width="2.2"></circle>
+                <circle cx="34" cy="24" r="3.5" stroke="#FFFFFF" stroke-width="2.2"></circle>
+              </svg>
+            </a>
+            <a href="../app-detail/overview-light.html" class="min-w-0 flex-1 flex flex-col gap-xs">
+              <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Nextcloud</span>
+              <span class="font-mono text-mono-xs text-light-primary dark:text-dark-primary truncate" data-design-text-token="mono-xs">nextcloud/android</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate" data-design-text-token="body-sm">私有云盘官方客户端 · 自动同步照片与文档</span>
+            </a>
+            <a href="../app-detail/overview-light.html" class="px-lg py-xs rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-md shrink-0" data-design-text-token="label-md">查看</a>
+          </li>
+
+          <li class="py-md flex items-center gap-md">
+            <a href="../app-detail/overview-light.html" class="shrink-0">
+              <svg class="w-12 h-12 rounded-md" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <rect width="48" height="48" rx="12" fill="#0284C7"></rect>
+                <rect x="14" y="13" width="20" height="22" rx="3" stroke="#FFFFFF" stroke-width="2.2"></rect>
+                <path d="M18 20h12M18 25h12M18 30h8" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"></path>
+              </svg>
+            </a>
+            <a href="../app-detail/overview-light.html" class="min-w-0 flex-1 flex flex-col gap-xs">
+              <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Nextcloud Notes</span>
+              <span class="font-mono text-mono-xs text-light-primary dark:text-dark-primary truncate" data-design-text-token="mono-xs">nextcloud/notes-android</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate" data-design-text-token="body-sm">轻量 Markdown 笔记同步应用</span>
+            </a>
+            <a href="../app-detail/overview-light.html" class="px-lg py-xs rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-md shrink-0" data-design-text-token="label-md">查看</a>
+          </li>
+        </ul>
+
+        <!-- Local Empty State -->
+        <div id="local-empty" hidden class="py-2xl text-center flex flex-col items-center gap-sm">
+          <span class="material-symbols-outlined text-light-on-surface-variant dark:text-dark-on-surface-variant text-[32px]" aria-hidden="true">search_off</span>
+          <p class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">商城目录中未找到匹配应用</p>
+          <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">可尝试在 GitHub 公开仓库中继续检索</p>
+        </div>
+
+        <!-- Independent "Continue Searching on GitHub" Entry -->
+        <button type="button" onclick="startRemoteSearch()" class="mt-sm w-full rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low p-lg flex items-center justify-between text-left transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+          <div class="flex items-center gap-md min-w-0">
+            <span class="material-symbols-outlined text-light-primary dark:text-dark-primary text-[22px] shrink-0" aria-hidden="true">travel_explore</span>
+            <div class="min-w-0 flex flex-col gap-xs">
+              <span class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">继续在 GitHub 中搜索</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate" data-design-text-token="body-sm">支持仓库名或粘贴 GitHub Release 链接</span>
+            </div>
+          </div>
+          <span class="material-symbols-outlined text-light-on-surface-variant dark:text-dark-on-surface-variant text-[20px] shrink-0" aria-hidden="true">arrow_forward</span>
+        </button>
+      </section>
+
+      <!-- Remote Search Loading (Star-Orbit Animation ONLY during remote GitHub search) -->
+      <section id="view-remote-loading" hidden class="flex-1 flex flex-col items-center justify-center text-center py-3xl gap-xl">
+        <div class="relative w-28 h-28 flex items-center justify-center" aria-label="正在联网搜索 GitHub">
+          <svg class="absolute inset-0 w-full h-full orbit-cw text-light-outline-variant dark:text-dark-outline-variant" viewBox="0 0 112 112" fill="none">
+            <circle cx="56" cy="56" r="48" stroke="currentColor" stroke-width="1.2" stroke-dasharray="4 6"></circle>
+            <circle cx="56" cy="8" r="3.5" class="fill-light-primary dark:fill-dark-primary"></circle>
+          </svg>
+          <svg class="absolute inset-4 w-20 h-20 orbit-ccw text-light-primary dark:text-dark-primary" viewBox="0 0 80 80" fill="none">
+            <circle cx="40" cy="40" r="32" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.35"></circle>
+            <circle cx="72" cy="40" r="2.5" fill="currentColor"></circle>
+          </svg>
+          <div class="w-10 h-10 rounded-full bg-light-primary-tint dark:bg-dark-primary-tint flex items-center justify-center">
+            <span class="material-symbols-outlined text-light-primary dark:text-dark-primary text-[22px]" aria-hidden="true">auto_awesome</span>
+          </div>
+        </div>
+        <div class="flex flex-col gap-xs">
+          <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">正在搜索 GitHub</h2>
+          <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">正在查找包含 Android APK 的公开发行版…</p>
+        </div>
+      </section>
+
+      <!-- Remote Search Result / Network Error State -->
+      <section id="view-remote-result" hidden class="flex flex-col gap-md">
+        <div class="flex items-center justify-between">
+          <h2 class="font-title text-title-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="title-sm">GitHub 搜索结果</h2>
+          <button type="button" onclick="simulateNetworkError()" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">返回本地结果</button>
+        </div>
+        <a href="../app-detail/overview-light.html" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low p-lg flex items-center gap-md">
+          <svg class="w-12 h-12 rounded-md shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <rect width="48" height="48" rx="12" fill="#3B82F6"></rect>
+            <circle cx="31" cy="17" r="7" fill="#FBBF24"></circle>
+            <path d="M14 33h19a6 6 0 0 0 1-11.9A8.5 8.5 0 0 0 17.5 20a6.5 6.5 0 0 0-3.5 13Z" fill="#FFFFFF"></path>
+          </svg>
+          <div class="min-w-0 flex-1 flex flex-col gap-xs">
+            <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="title-md">Breezy Weather</span>
+            <span class="font-mono text-mono-xs text-light-on-surface-variant dark:text-dark-on-surface-variant truncate" data-design-text-token="mono-xs">breezy-weather / breezy-weather</span>
+          </div>
+          <span class="px-lg py-xs rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md shrink-0" data-design-text-token="label-md">查看</span>
+        </a>
+      </section>
+
+      <!-- Network Failure State -->
+      <section id="view-remote-error" hidden class="flex-1 flex flex-col items-center justify-center text-center py-3xl gap-lg">
+        <span class="material-symbols-outlined text-light-error dark:text-dark-error text-[36px]" aria-hidden="true">cloud_off</span>
+        <div class="flex flex-col gap-xs max-w-xs">
+          <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">无法连接 GitHub</h2>
+          <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty" data-design-text-token="body-sm">
+            网络请求超时，请检查当前网络连接或前往设置调整连接优化。
+          </p>
+        </div>
+        <button type="button" onclick="startRemoteSearch()" class="px-xl py-sm rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg" data-design-text-token="label-lg">重新搜索</button>
+      </section>
+    </main>
+
+    <!-- Android Gesture Bar -->
+    <div class="h-6 flex items-center justify-center shrink-0">
+      <div class="w-28 h-1 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></div>
+    </div>
+  </div>
+
+  <script>
+    function showSection(id) {
+      ['view-local', 'view-remote-loading', 'view-remote-result', 'view-remote-error'].forEach(s => {
+        document.getElementById(s).hidden = (s !== id);
+      });
+    }
+    function handleLocalSearch() {
+      showSection('view-local');
+      const q = document.getElementById('search-query').value.trim().toLowerCase();
+      const items = document.querySelectorAll('#local-results-list li');
+      let count = 0;
+      items.forEach(li => {
+        const match = !q || li.textContent.toLowerCase().includes(q);
+        li.hidden = !match;
+        if (match) count++;
+      });
+      document.getElementById('local-count').textContent = count + ' 项';
+      document.getElementById('local-empty').hidden = count > 0;
+    }
+    function clearSearch() {
+      document.getElementById('search-query').value = '';
+      handleLocalSearch();
+    }
+    function startRemoteSearch() {
+      showSection('view-remote-loading');
+      setTimeout(() => {
+        showSection('view-remote-result');
+      }, 1400);
+    }
+    function simulateNetworkError() {
+      showSection('view-local');
+    }
+  </script>
+
+
+</body></html>
