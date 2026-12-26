@@ -225,7 +225,6 @@ func (v *desktopShell) render() {
 	})
 	v.initAccount()
 	v.initCategories()
-	// Toast placement reads both library forms on the first frame.
 	v.toastViewport()
 	v.watchLibraryAuth()
 	v.watchProjectQuota()

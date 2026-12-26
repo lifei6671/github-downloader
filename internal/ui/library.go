@@ -119,6 +119,7 @@ func (v *desktopShell) libraryQuota(start auth.Snapshot, message string) {
 	v.acknowledgeProjectQuota(false)
 	toast := ui.Toast{ID: libraryQuotaEvent, Type: fieldError, Title: message, Timeout: errorToastTimeout}
 	if !now.Active {
+		toast.Timeout = accountToastTimeout
 		toast.Title += lineBreak + v.tr(keyQuotaLogin)()
 		toast.Action = v.tr(keyQuotaSettings)()
 		toast.OnAction = func() { v.openSettings(accountTab) }
@@ -576,7 +577,7 @@ func (v *desktopShell) addAppForm(open *ui.Signal[bool], restoreFocus func(), ad
 						}
 						busy.Set(false)
 						if errors.Is(err, library.ErrAlreadyAdded) {
-							v.window.AddToast(ui.Toast{ID: keyAddRepo, Title: v.tr(keyAppExists)()})
+							v.window.AddToast(ui.Toast{ID: keyAddRepo, Title: v.tr(keyAppExists)(), Timeout: noticeToastTimeout})
 						} else if quotaLimited(err) {
 							text := v.tr(keyQuotaExhausted)()
 							if retry := network.RetryAt(err); !retry.IsZero() {

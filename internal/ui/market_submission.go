@@ -85,7 +85,7 @@ func (v *desktopShell) submissionError(repoID int64, err error) {
 	var listed *app.MarketListing
 	switch {
 	case errors.Is(err, auth.ErrReconnect), errors.Is(err, auth.ErrChanged), errors.As(err, &status) && status.Status == http.StatusUnauthorized:
-		v.window.AddToast(ui.Toast{ID: keyMarketSubmit, Type: fieldError, Title: v.tr(keySubmitLogin)(), Timeout: errorToastTimeout, Action: v.tr(keyQuotaSettings)(), OnAction: func() { v.openSettings(accountTab) }})
+		v.window.AddToast(ui.Toast{ID: keyMarketSubmit, Type: fieldError, Title: v.tr(keySubmitLogin)(), Timeout: accountToastTimeout, Action: v.tr(keyQuotaSettings)(), OnAction: func() { v.openSettings(accountTab) }})
 		return
 	case errors.Is(err, app.ErrMarketDisabled):
 		key = keySubmitDisabled

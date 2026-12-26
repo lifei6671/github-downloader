@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -234,6 +235,132 @@ func TestSoftwareUpdateRequiresExplicitInstall(t *testing.T) {
 	}
 }
 
+func TestToastFadeKeepsPosition(t *testing.T) {
+	const (
+		beforeFade = "toast-visible"
+		duringFade = "toast-fading"
+	)
+	tt, v := shellWithTheme(t, false)
+	tt.Resize(testDIP820, testDIP600)
+	tt.SetReduceMotion(false)
+	tt.Frame()
+	v.alert(v.tr(keyTimeout)())
+	tt.Frame()
+	tt.Advance(testMilliseconds300 * time.Millisecond)
+	before := v.toastBox.LayoutBounds()
+	menuPreview(t, tt, beforeFade)
+	v.window.CloseToast(operationErrorEvent)
+	tt.Frame()
+	tt.Advance(testMilliseconds50 * time.Millisecond)
+	menuPreview(t, tt, duringFade)
+	if got := v.toastBox.LayoutBounds(); got.X != before.X || got.Y != before.Y {
+		t.Fatal(msgToastMovedPage, before, got)
+	}
+}
+
+func TestToastTimeoutAndHover(t *testing.T) {
+	tt, v := shellWithTheme(t, false)
+	tt.Frame()
+	v.notice(keyMarketRefreshed)
+	tt.Frame()
+	tt.Advance(time.Second)
+	title := v.tr(keyMarketRefreshed)()
+	bounds, ok := tt.Find(title)
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	tt.MoveTo(bounds.Center())
+	tt.Advance(testSeconds3 * time.Second)
+	if !tt.HasExactText(title) {
+		t.Fatal(tt.Texts())
+	}
+	// The empty margins of the centered viewport must not pause the timer.
+	tt.MoveTo(ui.Point{X: v.toastBox.LayoutBounds().X + dip4, Y: bounds.Center().Y})
+	tt.Advance(time.Second)
+	if tt.HasExactText(title) {
+		t.Fatal(msgToastLeftBehind)
+	}
+}
+
+func TestToastPositionAcrossDetails(t *testing.T) {
+	const preview = "toast-%s-%t.png"
+	for _, dark := range []bool{false, true} {
+		tt, v := shellWithTheme(t, dark)
+		tt.SetReduceMotion(dark)
+		if dark {
+			tt.Resize(testDIP820, testDIP600)
+		}
+		view := classPreview(t, false)
+		v.market.update(view)
+		v.page.Set(pageMarket)
+		tt.Frame()
+		read := func() ui.Rect {
+			t.Helper()
+			tt.Frame()
+			tt.Advance(testMilliseconds300 * time.Millisecond)
+			if !tt.HasText(v.tr(catNoRelease)()) {
+				t.Fatal(tt.Texts())
+			}
+			return v.toastBox.LayoutBounds()
+		}
+		check := func(want ui.Rect) {
+			t.Helper()
+			if got := read(); got != want {
+				t.Error(msgToastMovedPage, want, got)
+			}
+		}
+		item := &view.Items[firstIndex]
+		v.market.item.Set(item)
+		tt.Frame()
+		v.alert(v.tr(catNoRelease)())
+		position := read()
+		if position.Y != dip6 || position.H <= dip0 {
+			t.Fatal(position)
+		}
+		if dir := os.Getenv(testStitchPreview); dir != emptyString {
+			savePreview(t, filepath.Join(dir, fmt.Sprintf(preview, pageMarket, dark)), tt.Image())
+		}
+		click(t, tt, v.tr(keyMarketBack)())
+		if v.market.item.Peek() != nil {
+			t.Fatal(keyMarketBack)
+		}
+		check(position)
+		v.alert(v.tr(catNoRelease)())
+		check(position)
+		v.market.item.Set(item)
+		check(position)
+		v.market.item.Set(nil)
+		v.market.startQuick(item, nil, nil)
+		check(position)
+		v.market.quick.Set(nil)
+		check(position)
+
+		v.window.CloseToast(emptyString)
+		v.cards.Set(sampleCards(cardCount6))
+		v.page.Set(pageLibrary)
+		tt.Frame()
+		tt.Advance(testMilliseconds300 * time.Millisecond)
+		v.alert(v.tr(catNoRelease)())
+		position = read()
+		if position.Y != titleExtent(v.viewport.Get(), v.window.TitleBar().Get().Height)+dip4 {
+			t.Fatal(position)
+		}
+		click(t, tt, testOwner0Motrix)
+		check(position)
+		if v.inspecting.Peek().id == unsetID {
+			t.Fatal(tt.Texts())
+		}
+		if dir := os.Getenv(testStitchPreview); dir != emptyString {
+			savePreview(t, filepath.Join(dir, fmt.Sprintf(preview, pageLibrary, dark)), tt.Image())
+		}
+		tt.KeyPress(noModifiers, ui.KeyEscape)
+		check(position)
+		if v.inspecting.Peek().id != unsetID {
+			t.Fatal(tt.Texts())
+		}
+	}
+}
+
 func TestUpdateNotFoundToastDoesNotMoveSettings(t *testing.T) {
 	tt, v := shellFixture(t)
 	a, err := app.Open(t.Context(), t.TempDir(), false)
@@ -267,13 +394,13 @@ func TestUpdateNotFoundToastDoesNotMoveSettings(t *testing.T) {
 	if before != after {
 		t.Fatal(msgToastMovedPage, before, after)
 	}
-	tt.Advance(testSeconds4 * time.Second)
+	tt.Advance(testSeconds2 * time.Second)
 	click(t, tt, wantCheckSelf)
-	tt.Advance(testSeconds3 * time.Second)
+	tt.Advance(testSeconds2 * time.Second)
 	if !tt.HasText(message) || strings.Count(strings.Join(tt.Texts(), lineBreak), message) != wantCount1 {
 		t.Fatal(msgSameErrorShouldRestartASingleToast, tt.Texts())
 	}
-	tt.Advance(testSeconds6 * time.Second)
+	tt.Advance(time.Second)
 	if tt.HasText(message) {
 		t.Fatal(msgToastLeftBehind)
 	}

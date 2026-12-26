@@ -76,7 +76,7 @@ func (v *desktopShell) watchLibraryAuth() {
 			v.window.CloseToast(libraryAuthEvent)
 			return
 		}
-		toast := ui.Toast{ID: libraryAuthEvent, Type: fieldError, Title: v.tr(key)(), Timeout: errorToastTimeout}
+		toast := ui.Toast{ID: libraryAuthEvent, Type: fieldError, Title: v.tr(key)(), Timeout: accountToastTimeout}
 		if key != keyLibraryAuthRetry && (v.page.Peek() != pageSettings || v.settingsTab.Peek() != accountTab) {
 			toast.Action = v.tr(keyQuotaSettings)()
 			toast.OnAction = func() { v.openSettings(accountTab) }
