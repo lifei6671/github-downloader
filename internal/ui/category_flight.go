@@ -95,7 +95,6 @@ func (a *categoryUI) playFlight(f *categoryFlight) {
 			a.categoryRows.ScrollTo(i, dip0)
 		}
 	}
-	all := f.from == allCategories && f.status == keyLibraryAll
 	ui.Overlay(func() {
 		for _, m := range f.cards {
 			progress := func() float32 { return m.progress(f.frame.Get().elapsed) }
@@ -105,7 +104,7 @@ func (a *categoryUI) playFlight(f *categoryFlight) {
 				ui.LivePose(func() s.Transform { return m.pose(progress(), f.frame.Get().target) }),
 				ui.LiveOpacity(func() float32 { return min(fullProgress, (fullProgress-progress())*fadeOutRate) }),
 			).Children(func() {
-				a.v.cardContent(m.card, func() bool { return all }, s.Of(), &m)
+				a.v.cardContent(m.card, a.showPins, s.Of(), &m)
 			})
 		}
 		// A short pulse on the destination icon leaves the row text stationary.

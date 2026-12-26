@@ -15,27 +15,29 @@ import (
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/readme"
 	"github.com/lifei6671/github-downloader/internal/store"
 	"github.com/lifei6671/github-downloader/locales"
 )
 
 type App struct {
-	proxy       proxyState
-	catalog     catalogSync
-	search      projectSearchCache
-	recentMu    sync.Mutex
-	Account     *auth.Service
-	dataDir     string
-	scanSession string
-	logMu       sync.Mutex
-	Library     *library.Library
-	prefs       preferences
-	wake        chan struct{}
-	Store       *store.Store
-	Hosts       *network.Hosts
-	Network     *network.Service
-	GitHub      *github.Client
-	Downloads   *downloader.Engine
+	proxy         proxyState
+	catalog       catalogSync
+	search        projectSearchCache
+	recentMu      sync.Mutex
+	Account       *auth.Service
+	dataDir       string
+	scanSession   string
+	logMu         sync.Mutex
+	Library       *library.Library
+	prefs         preferences
+	wake          chan struct{}
+	Store         *store.Store
+	Hosts         *network.Hosts
+	Network       *network.Service
+	GitHub        *github.Client
+	Introductions *readme.Service
+	Downloads     *downloader.Engine
 }
 
 func (a *App) AccountAvatar(ctx context.Context, id int64) ([]byte, error) {
@@ -82,6 +84,7 @@ func Open(ctx context.Context, dataDir string, systemDNS bool) (*App, error) {
 	client := &github.Client{HTTP: net, Store: db}
 	a := &App{dataDir: dataDir, scanSession: rand.Text(), Store: db, Hosts: hosts, Network: net, GitHub: client, Downloads: engine,
 		Library: library.New(db, client, library.NewIcons(db, net, dataDir)), wake: make(chan struct{}, signalBuffer)}
+	a.Introductions = readme.New(dataDir, client, net)
 	engine.RouteLog = a.recordRoute
 	a.prefs.baseline = systemDNS
 	if err := a.load(ctx); err != nil {

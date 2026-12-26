@@ -30,6 +30,7 @@ type marketFile struct {
 }
 
 type marketRelease struct {
+	body                   string
 	plan                   *app.CatalogPlan
 	tag                    string
 	warning                string
@@ -355,7 +356,7 @@ func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choic
 	if samples {
 		return r, nil
 	}
-	release := github.Release{ID: plan.ReleaseID, Tag: plan.Tag, Prerelease: plan.Prerelease, Owner: plan.Owner, Repo: plan.Repo}
+	release := github.Release{ID: plan.ReleaseID, Tag: plan.Tag, Prerelease: plan.Prerelease, Owner: plan.Owner, Repo: plan.Repo,Body:plan.ReleaseNotes()}
 	for _, file := range plan.Files {
 		release.Assets = append(release.Assets, file.Asset)
 	}
@@ -367,6 +368,7 @@ func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choic
 }
 
 func (r *marketRelease) matchFiles(ctx context.Context, p catalog.Package, release github.Release) error {
+	r.body = release.Body
 	index := make(map[int64]int, len(release.Assets))
 	r.files = make([]marketFile, len(release.Assets))
 	for n, a := range release.Assets {

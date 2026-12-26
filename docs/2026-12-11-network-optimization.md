@@ -154,6 +154,8 @@ Response 包含响应流、路由类型、逻辑主机、连接指标、来源�
 
 ### 账号请求与配额
 
+[README 软件介绍](2026-12-23-app-discovery-and-release-reminders.md#7-p0-5-readme-软件介绍)的正文和图片走独立的只读 Raw 用途。正文失败按需使用 GitHub REST，限制实际发送次数，关闭该用途的隐式 5xx 重试。翻译使用单独的 HTTPS 传输，固定主机和路径，遵守应用代理、并发预算和服务冷却，不使用 GitHub IP 映射、账号凭据或附件通道。
+
 [账号传输](../internal/network/account_transport.go)开启 IP 优选时，按域名依次尝试本机首选、本轮其他已验证地址、系统 DNS 和仍有效的 HelloGitHub 映射。只在发送请求前切换地址，同一 IP 不重复拨号。不采纳手动覆盖，关闭 IP 优选时只用系统 DNS。沿用公网地址、受限 TUN、Host、SNI 和证书校验规则。令牌 POST 只到固定端点，每次最多发送一次。Bearer 只用于 api.github.com 白名单 GET 和下述发行筛选的固定只读 POST。两类请求拒绝重定向，禁止使用第三方通道。网页、Raw、附件、CDN 和通用请求均不得携带凭据。公共用户名收藏走匿名 API。
 
 账号头像仅通过匿名 GET 访问 `https://avatars.githubusercontent.com/u/{id}?s=96&v=4`。仅接受正整数 ID，复用官方地址和 TLS 检查、后台并发与主机冷却，不扩大通用请求、下载或认证白名单。禁止重定向，限时 8 秒、响应体最多 512 KiB，仅解码尺寸受限的 PNG 或 JPEG。

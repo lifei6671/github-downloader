@@ -252,11 +252,11 @@ func (l *Library) SaveAppOrder(ctx context.Context, ids []int64) error {
 }
 
 type Filter struct {
-	Search, Order               string
-	Target                      Target
-	CustomOrder                 []int64
-	Categories                  map[int64]string
-	Updates, Pinned, Subscribed bool
+	Search, Order       string
+	Target              Target
+	CustomOrder         []int64
+	Categories          map[int64]string
+	Updates, Subscribed bool
 }
 
 // Match short abbreviations only inside the repository name. A large gap
@@ -310,7 +310,7 @@ func (f Filter) Apply(cards []Card) []Card {
 	needle := strings.Fields(strings.ToLower(f.Search))
 	out := make([]Card, emptyCount, len(cards))
 	for _, c := range cards {
-		if f.Updates && c.State != keyUpdateAvailable || f.Pinned && !c.Pinned || f.Subscribed && !c.Subscribed ||
+		if f.Updates && c.State != keyUpdateAvailable || f.Subscribed && !c.Subscribed ||
 			!c.Supports(f.Target) || !matchesSearch(c, f.Categories[c.CategoryID], needle) {
 			continue
 		}

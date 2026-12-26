@@ -536,6 +536,7 @@ func (v *desktopShell) dataSettings() {
 		v.settingsHeading(keyLogs)
 		v.logSettings()
 		v.cleanupRow(confirming, keyClearMapping)
+		v.cleanupRow(confirming, keyClearIntro)
 		v.cleanupRow(confirming, keyClearCompleted)
 	})
 	ui.Column().Style(panelStyle).Children(func() {
@@ -575,7 +576,11 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 	}
 	preferenceDivider()
 	ui.Row().Style(preferenceStyle, label).Children(func() {
-		preferenceContent(v.tr(key), v.tr(key+suffixHint), func() {
+		hint := v.tr(key + suffixHint)
+		if key == keyClearIntro {
+			hint = func() string { return fmt.Sprintf(v.tr(key+suffixHint)(), size(v.usage.Get().Introductions)) }
+		}
+		preferenceContent(v.tr(key), hint, func() {
 			trigger := v.progressButton(emptyString, v.tr(key+suffixAction), running.Get, result).OnClick(func() {
 				done(emptyString)
 				confirming.Set(key)
@@ -636,6 +641,8 @@ func (v *desktopShell) runCleanup(key string, running *ui.Signal[bool], done fun
 			if err == nil {
 				err = v.app.Hosts.ClearCache(v.ctx)
 			}
+		case keyClearIntro:
+			err = v.app.Introductions.Clear()
 		case keyClearCompleted:
 			err = v.app.ClearCompleted(v.ctx)
 		}

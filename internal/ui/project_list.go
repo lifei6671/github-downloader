@@ -252,7 +252,7 @@ func (v *desktopShell) projectRow(current func() app.Project, metadata func(), w
 				}
 				badge(func() bool { return current().Archived }, keyStarsArchived)
 				badge(func() bool { return current().Fork }, keyStarsFork)
-				badge(func() bool { return current().Owned }, keyStarsExisting)
+				badge(func() bool { return current().Owned }, catLibraryApps)
 				badge(func() bool { return current().Market }, keyProjectMarket)
 			})
 			ui.Show(func() bool { return current().Description != emptyString }, func() {

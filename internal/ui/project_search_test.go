@@ -433,10 +433,10 @@ func TestProjectInspectorSave(t *testing.T) {
 			tt.Frame()
 			rows, err := v.app.Store.Library(t.Context())
 			if err != nil || len(rows) != singleItem || rows[firstIndex].RepositoryID != sampleID42 || rows[firstIndex].Repo != fixtureProjectPath ||
-				len(rows[firstIndex].History) != emptyCount || len(v.tasks.Peek()) != emptyCount || parentCalls != before+singleItem {
+				rows[firstIndex].Pinned || len(rows[firstIndex].History) != emptyCount || len(v.tasks.Peek()) != emptyCount || parentCalls != before+singleItem {
 				t.Fatal(err, rows, parentCalls, tt.Texts())
 			}
-			saved, ok := tt.AccessNamed(v.tr(keyStarsExisting)())
+			saved, ok := tt.AccessNamed(v.tr(catLibraryApps)())
 			if !ok || !saved.Disabled || saved.Bounds != initial.Bounds || saved.UnclippedBounds != initial.UnclippedBounds ||
 				v.projects.detail.Peek() == nil || !tt.HasExactText(fixtureProjectFile) || v.input.Peek() != testTool {
 				t.Fatal(saved, save, tt.Texts())
@@ -446,7 +446,7 @@ func TestProjectInspectorSave(t *testing.T) {
 			if parentCalls != before+singleItem {
 				t.Fatal(parentCalls)
 			}
-			menuPreview(t, tt, keyStarsExisting+hyphen+lang)
+			menuPreview(t, tt, catLibraryApps+hyphen+lang)
 		})
 	}
 }
@@ -480,7 +480,7 @@ func TestExactInspectorSaveVerifiesProvisionalHistory(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	rows, err := v.app.Store.Library(ctx)
-	if err != nil || parents != singleItem || len(rows) != wantCount2 || !tt.HasExactText(v.tr(keyStarsExisting)()) {
+	if err != nil || parents != singleItem || len(rows) != wantCount2 || !tt.HasExactText(v.tr(catLibraryApps)()) {
 		t.Fatal(err, parents, rows, tt.Texts())
 	}
 	if rows[firstIndex].RepositoryID != unsetID || len(rows[firstIndex].History) != singleItem ||
@@ -507,7 +507,7 @@ func TestExactInspectorSaveChecksIdentity(t *testing.T) {
 	}
 	v.cards.Set([]library.Card{{ID: sampleID1, Repo: testOR, RepositoryID: sampleID42}})
 	tt.Frame()
-	if tt.HasExactText(v.tr(keyMarketSave)()) || !tt.HasExactText(v.tr(keyStarsExisting)()) {
+	if tt.HasExactText(v.tr(keyMarketSave)()) || !tt.HasExactText(v.tr(catLibraryApps)()) {
 		t.Fatal(tt.Texts())
 	}
 }

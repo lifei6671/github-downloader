@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -14,7 +15,6 @@ import (
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
 )
 
-var marketPanel = s.Of(panelStyle, s.Radius(dip13), s.Padding(dip20), s.Gap(dip14))
 var marketSmall = s.Of(controlStyle, hairline, s.FontSize(fontSize12), s.Padding(dip0, dip10), s.Radius(dip7), s.Height(dip30))
 
 const (
@@ -115,170 +115,130 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 		})
 	}
 	repo := marketRepo(p)
-	line(func() {
-		ui.Text(v.tr(keyAppDetails)).Style(dialogTitleStyle, flexible)
-		ui.Show(d.busy, func() { ui.Spinner().Label(v.tr(catLoading)) })
-		iconButton(iconClose, v.tr(keyMarketBack), func() { d.item.Set(nil) })
+	tab := ui.NewSignal(keyAppDetails)
+	card := ui.NewMemo(func() *library.Card {
+		c := d.marketCardData(i, owned())
+		c.DisplayName = p.Name
+		return &c
 	})
-	scrollView().Style(flexible, insetScrollStyle).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(dip16), s.Padding(dip1, dip3, dip16)).Children(func() {
-			ui.Row().Style(marketPanel, s.Align(s.Start), s.Gap(dip18)).Children(func() {
-				ui.DynamicOn(owned, func(card *library.Card) { d.marketArt(i, card, dip88) })
-				ui.Column().Style(flexible, s.Gap(dip7)).Children(func() {
-					ui.Row().Style(rowStyle, s.Gap(dip12)).Children(func() {
-						ui.Column().Style(flexible, s.Gap(dip3)).Children(func() {
-							line(func() {
-								ui.Text(p.Name).Style(dialogTitleStyle, s.SingleLine(true), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated()
-								ui.Show(verified, func() { ui.Text(v.tr(catVerified)).Style(badgeStyle(s.Palette.Success, insetColor)) })
-							})
-							ui.Text(repo).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true)).TooltipTruncated()
-						})
-						actions := s.Of(s.Width(dip36), s.Height(dip36), s.Radius(dip9), s.Padding(dip9), hairline, s.Background(panelColor))
-						ui.Row().Style(s.Align(s.Center), s.Gap(dip8), s.Shrink(dip0)).Children(func() {
-							v.inlineDownload(func() progressSample { return v.marketTransfer(i, current.Get(), nil) }, inlineCard, nil, func() {
-								v.ioAction(keyDownload, v.tr(keyMarketDownload), func() { download(nil) }).Style(primaryStyle, s.Height(dip36)).Disabled(func() bool { return d.busy.Get() || blocked() })
-							})
-							ui.DynamicOn(owned, func(card *library.Card) { d.marketBookmark(i, card, actions) })
-							iconButton(iconExternalLink, v.tr(keyMarketRepo), func() { v.openPolicy(githubBaseURL + repo) }).Style(actions, s.TextColor(s.Palette.TextMuted))
-						})
-					})
-					ui.Text(func() string { return renderEmoji(d.marketCardData(i, owned()).Metadata.Description) }).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.MaxLines(dip2)).TooltipTruncated()
-					ui.Dynamic(func() { d.marketMetadata(i, d.marketCardData(i, owned()), true) })
+	version := ui.NewMemo(func() detailVersion {
+		r := current.Get()
+		if r == unavailable || r.tag == emDash {
+			return detailVersion{}
+		}
+		info := detailVersion{tag: r.tag, published: r.publishedAt, count: len(r.files), platforms: strings.Join(marketPlatforms(r.files), spacedSlash)}
+		if len(r.files) > emptyCount && r.files[firstIndex].recommended {
+			info.installer = r.files[firstIndex].Asset
+		}
+		return info
+	})
+	release := func() github.Release {
+		return github.Release{Owner: p.Repository.Owner, Repo: p.Repository.Name, Tag: version.Get().tag}
+	}
+	past := func() bool { return state() == keyMarketPast }
+	v.applicationDetail(appDetail{
+		source: introMarket,
+		tab:    tab, id: p.Repository.NumericID(), repo: repo, card: card.Get, version: version.Get,
+		notes: func() string { return current.Get().body },
+		art:   func() { ui.DynamicOn(owned, func(c *library.Card) { d.marketArt(i, c, dip56) }) },
+		actions: func() {
+			if p.Policy.Mode != catalog.Pinned {
+				v.inspectorVersion(release, func() bool { return false }, func() bool { return false }).Label(v.tr(catHistory)).Style(detailAction, s.Reverse(true)).Disabled(d.busy).OnClick(func() {
+					if history.Peek() != nil {
+						history.Set(nil)
+					} else {
+						page(singleItem)
+					}
 				})
-			})
-			wide := func() bool { return readingWidth(v.viewport.Get()) >= dip1100 }
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(dip16), s.Dynamic(func() s.Attr {
-				if !wide() {
-					return s.Direction(s.Vertical)
+			} else {
+				ui.Text(v.tr(keyMarketLocked)).Style(captionStyle)
+			}
+			v.inspectorLink(release, iconExternalLink)
+			v.progressButton(iconRestart, func() string {
+				if state() == keyMarketLive {
+					return v.tr(keyMarketQuery)()
 				}
-				return s.Direction(s.Horizontal)
-			})).Children(func() {
-				ui.Column().Style(marketPanel, s.Dynamic(func() s.Attr {
-					if wide() {
-						return flexible
+				return v.tr(catLive)()
+			}, d.busy.Get, nil).Style(detailAction).Disabled(d.busy).OnClick(func() { fetch(unsetID, emptyString, true) })
+			ui.DynamicOn(owned, func(c *library.Card) {
+				d.marketLibraryButton(i, c, detailOutline)
+			})
+			iconButton(iconClose, v.tr(keyMarketBack), func() { d.item.Set(nil) }).Style(detailOutline)
+		},
+		status: func() {
+			space()
+			ui.Text(func() string { return v.tr(state())() }).Hidden(blocked).Style(badgeStyle(accentText, insetColor), s.When(func() bool { return state() == keyMarketLive }, s.TextColor(s.Palette.Success)))
+			ui.DynamicOn(current.Get, func(r *marketRelease) {
+				if r == unavailable {
+					return
+				}
+				v.marketCacheStatus(i, r, state() == keyCached)
+				if r.plan != nil && r.plan.Choice.History == unsetID && differs(i.Display, *r.plan) {
+					ui.Text(v.tr(catDifference)).Style(captionStyle, s.TextColor(accentText))
+				}
+			})
+			ui.Show(past, func() {
+				ui.Button(v.tr(keyMarketLatest)).Style(detailAction, s.TextColor(accentText)).Disabled(d.busy).OnClick(func() {
+					if latest := d.live[p.ID]; latest != nil {
+						current.Set(latest)
+					} else {
+						current.Set(snapshot)
 					}
-					return s.Width(s.Fill)
-				})).Children(func() {
-					line(func() {
-						ui.Text(v.tr(keyMarketReleases)).Style(dialogTitleStyle)
-						ui.Text(func() string { return v.tr(state())() }).Hidden(blocked).Style(badgeStyle(accentText, insetColor), s.When(func() bool { return state() == keyMarketLive }, s.TextColor(s.Palette.Success)))
-						space()
-						if p.Policy.Mode != catalog.Pinned {
-							ui.Button(v.tr(catHistory)).Style(marketSmall).Disabled(d.busy).OnClick(func() {
-								if history.Peek() != nil {
-									history.Set(nil)
-								} else {
-									page(singleItem)
-								}
-							})
-						}
-						v.ioAction(keyRefresh, func() string {
-							if state() == keyMarketLive {
-								return v.tr(keyMarketQuery)()
-							}
-							return v.tr(catLive)()
-						}, func() {
-							fetch(unsetID, emptyString, true)
-						}).Style(marketSmall, s.TextColor(accentText), s.When(func() bool { return state() == keyMarketLive }, s.Background(accentFill), s.TextColor(white), s.Hover(s.Background(accentFill), s.TextColor(white)), s.Pressed(s.Background(accentFill), s.TextColor(white)))).Disabled(d.busy)
-					})
-					ui.DynamicOn(history.Get, func(h *catalogHistory) {
-						if h == nil {
-							return
-						}
-						line(func() {
-							ui.Button(v.tr(catPrevious)).Style(marketSmall).Disabled(func() bool { return d.busy.Get() || h.page <= singleItem }).OnClick(func() { page(h.page - singleItem) })
-							v.categories.menuButton(v.tr(keyMarketHistory), ui.NewSignal(false), func(m *ui.MenuParts) {
-								for _, row := range h.rows {
-									menuAction(m, row.Tag, iconBox3).OnClick(func() { fetch(row.ID, row.Tag, false) })
-								}
-							}).Style(flexible).Disabled(func() bool { return len(h.rows) == emptyCount || d.busy.Get() })
-							ui.Button(v.tr(catNext)).Style(marketSmall).Disabled(func() bool { return d.busy.Get() || !h.more }).OnClick(func() { page(h.page + singleItem) })
-						})
-						if len(h.rows) == emptyCount {
-							ui.Text(v.tr(catHistoryEmpty)).Style(captionStyle)
-						}
-					})
-					ui.DynamicOn(current.Get, func(r *marketRelease) {
-						if r == unavailable {
-							return
-						}
-						v.marketCacheStatus(i, r, state() == keyCached)
-						ui.Row().Style(rowStyle, hairline, s.Background(insetColor), s.Radius(dip8), s.Padding(dip12, dip14)).Children(func() {
-							ui.Text(r.tag).Style(versionStyle, s.FontSize(fontSize20), s.FontWeight(s.Semibold), flexible).TooltipTruncated()
-							if p.Policy.Mode == catalog.Pinned {
-								ui.Text(v.tr(keyMarketLocked)).Style(captionStyle)
-							}
-							if !r.publishedAt.IsZero() {
-								ui.Text(func() string { return fmt.Sprintf(v.tr(keyMarketPublished)(), date(r.publishedAt)) }).Style(captionStyle, s.SingleLine(true))
-							}
-							ui.DynamicOn(owned, func(c *library.Card) {
-								if c != nil && c.Last().Tag != emptyString {
-									ui.Text(func() string { return fmt.Sprintf(v.tr(keyMarketLast)(), c.Last().Tag) }).Style(captionStyle, s.TextColor(accentText), s.MaxWidth(dip136), s.SingleLine(true)).TooltipTruncated()
-								}
-							})
-							if r.plan != nil && r.plan.Choice.History != unsetID {
-								ui.Button(v.tr(keyMarketLatest)).Style(quietButtonStyle, s.TextColor(accentText), s.FontSize(fontSize12)).Disabled(d.busy).OnClick(func() {
-									if latest := d.live[p.ID]; latest != nil {
-										current.Set(latest)
-									} else {
-										current.Set(snapshot)
-									}
-								})
-							}
-						})
-						if r.plan != nil && r.plan.Choice.History == unsetID && differs(i.Display, *r.plan) {
-							ui.Text(v.tr(catDifference)).Style(captionStyle, s.TextColor(accentText))
-						}
-						d.marketFiles(i, r, download, system, arch)
-					})
 				})
-				ui.Column().Style(marketPanel, s.Gap(dip2), s.Padding(dip16), s.Dynamic(func() s.Attr {
-					if wide() {
-						return s.Of(s.Width(dip300), s.Shrink(dip0))
-					}
-					return s.Width(s.Fill)
-				})).Children(func() {
-					ui.Text(v.tr(keyMarketInfo)).Style(headingStyle, s.Margin(dip0, dip0, dip8))
-					info := func(k string, value func() string) {
-						ui.Row().Style(rowStyle, listRowStyle, s.Padding(dip0), s.Height(dip36)).Children(func() {
-							ui.Text(v.tr(k)).Style(captionStyle)
-							ui.Text(value).Style(labelStyle, s.FontSize(fontSize12), flexible, s.SingleLine(true), s.TextAlign(s.End)).TooltipTruncated()
-						})
-					}
-					info(keyMarketCategory, func() string { return d.marketCategory(p) })
-					ui.Row().Style(rowStyle, listRowStyle, s.MinHeight(dip36), s.Padding(dip8, dip0)).Children(func() {
-						ui.Text(v.tr(keyMarketPlatforms)).Style(captionStyle)
-						ui.Row().Style(flexible, s.Wrap(true), s.Justify(s.End), s.Gap(dip8)).Children(func() {
-							ui.DynamicOn(current.Get, func(r *marketRelease) {
-								for _, name := range marketPlatforms(r.files) {
-									ui.Text(name).Style(labelStyle, s.FontSize(fontSize12), s.SingleLine(true), s.Shrink(dip0))
-								}
-							})
-						})
-					})
-					info(keyOpenRepo, func() string { return repo })
-					info(keyMarketOrigin, func() string {
-						if current.Get().plan == nil {
-							return v.tr(keyMarketSource)()
+			})
+			ui.DynamicOn(history.Get, func(h *catalogHistory) {
+				if h == nil {
+					return
+				}
+				line(func() {
+					ui.Button(v.tr(catPrevious)).Style(detailAction).Disabled(func() bool { return d.busy.Get() || h.page <= singleItem }).OnClick(func() { page(h.page - singleItem) })
+					v.categories.menuButton(v.tr(keyMarketHistory), ui.NewSignal(false), func(m *ui.MenuParts) {
+						for _, row := range h.rows {
+							menuAction(m, row.Tag, iconBox3).OnClick(func() { fetch(row.ID, row.Tag, false) })
 						}
-						return v.tr(state())()
-					})
-					info(keyMarketVerified, func() string {
-						if verified.Get() {
-							return v.tr(catVerified)()
+					}).Style(flexible, detailOutline).Disabled(func() bool { return len(h.rows) == emptyCount || d.busy.Get() })
+					ui.Button(v.tr(catNext)).Style(detailAction).Disabled(func() bool { return d.busy.Get() || !h.more }).OnClick(func() { page(h.page + singleItem) })
+				})
+				if len(h.rows) == emptyCount {
+					ui.Text(v.tr(catHistoryEmpty)).Style(captionStyle)
+				}
+			})
+
+		},
+		download: func(_ github.Asset) {
+			v.inlineDownload(func() progressSample { return v.marketTransfer(i, current.Get(), nil) }, inlineCard, nil, func() {
+				v.ioAction(keyDownload, v.tr(keyMarketDownload), func() { download(nil) }).Style(detailPrimary).Disabled(func() bool { return d.busy.Get() || blocked() })
+			})
+		},
+		extra: func() {
+			ui.Dynamic(func() {
+				v.detailValue(keyMarketCategory, d.marketCategory(p))
+				if current.Get().plan == nil && !blocked() {
+					v.detailValue(keyMarketOrigin, v.tr(keyMarketSource)())
+				}
+				verification := catDeclared
+				if verified.Get() {
+					verification = catVerified
+				}
+				v.detailValue(keyMarketVerified, v.tr(verification)())
+				saved := catPendingApps
+				if owned() != nil {
+					saved = keyMarketSaved
+				}
+				v.detailValue(keyMarketSavedState, v.tr(saved)())
+			})
+		},
+		files: func() {
+			scrollView().Style(flexible, insetScrollStyle).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(dip12), s.Gap(dip12), detailPanel).Children(func() {
+					ui.DynamicOn(current.Get, func(r *marketRelease) {
+						if r != unavailable {
+							d.marketFiles(i, r, download, system, arch)
 						}
-						return v.tr(catDeclared)()
-					})
-					info(keyMarketCurrent, func() string { return current.Get().tag })
-					info(keyMarketSavedState, func() string {
-						if owned() != nil {
-							return v.tr(keyMarketSaved)()
-						}
-						return v.tr(catPendingApps)()
 					})
 				})
 			})
-		})
+		},
 	})
 }
 
@@ -423,7 +383,7 @@ func (v *desktopShell) marketCacheStatus(i *app.CatalogItem, r *marketRelease, h
 	if r.plan == nil || !r.plan.Cached {
 		return
 	}
-	line(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(dip6)).Children(func() {
 		at := r.checkedAt
 		if at.IsZero() {
 			at = i.MarketChecked()

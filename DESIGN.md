@@ -14,8 +14,9 @@
 | [连接概览（历史稿）](docs/design/overview/light.png) / [深色](docs/design/overview/dark.png) | 延迟曲线、检测环、数据源三列，下方是域名与通道、下载摘要 |
 | [应用查询](docs/design/release-query/light.png) | 上方查询区、[项目搜索结果](docs/2026-12-22-project-search.md)、蓝色发行摘要、附件筛选与列表 |
 | [下载任务](docs/design/downloads/light.png) | 速度、任务概览、存储三列，低矮窗口和空队列使用双卡，下方是任务列表 |
-| [我的应用](docs/design/my-apps/grid-light.png) / [详情](docs/design/my-apps/detail-light.png) | 中性状态汇总、筛选搜索、版本对比卡片、居中详情弹窗 |
-| [应用商城](docs/design/app-store/grid-light.png) / [六种状态](docs/design/README.md#app-store) | 分类侧栏、系统与架构筛选、书签收录与取消、版本详情弹窗、快捷下载弹窗 |
+| [我的应用](docs/design/my-apps/grid-light.png) | 中性状态汇总、筛选搜索、版本对比卡片、居中详情弹窗 |
+| [应用商城](docs/design/app-store/grid-light.png) / [快捷下载](docs/design/app-store/quick-download-light.png) | 分类侧栏、系统与架构筛选、加号添加与对勾移除、版本详情弹窗、快捷下载弹窗 |
+| [共用应用详情](docs/design/README.md#app-detail) / [浅色](docs/design/app-detail/light.png) / [深色](docs/design/app-detail/dark.png) / [窄窗口](docs/design/app-detail/narrow-light.png) | 我的应用与应用商城共用标题、页签、README 和版本下载区。仅我的应用显示「自动下载」页签 |
 | [网络诊断](docs/design/diagnostics/collapsed-light.png) / [展开](docs/design/diagnostics/expanded-light.png) | 检测结论、前后对照、备用通道、高级详情 |
 | [应用设置](docs/design/settings/general-light.png) | 保留顶部主导航，设置内部使用左侧分类和右侧表单 |
 

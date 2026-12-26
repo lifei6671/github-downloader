@@ -8,21 +8,8 @@ import (
 	"github.com/lifei6671/github-downloader/internal/library"
 )
 
-// In custom order a favorite keeps its place instead of jumping to the top.
-func (a *categoryUI) actionLabel(key string) string {
-	if a.sortBy.Get() == keyByCustom {
-		switch key {
-		case keyPinApp:
-			return keyFavoriteApp
-		case keyUnpinApp:
-			return keyUnfavoriteApp
-		case keyAppPinned:
-			return keyAppFavorited
-		case keyAppUnpinned:
-			return keyAppUnfavorited
-		}
-	}
-	return key
+func (a *categoryUI) showPins() bool {
+	return a.sortBy.Get() != keyByCustom
 }
 
 // GridView.Reorder uses its own drag type. Keep appDrag so a card can

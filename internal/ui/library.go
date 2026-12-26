@@ -238,14 +238,11 @@ func (v *desktopShell) setArt(ctx context.Context, id int64, pic *ui.Bitmap, sou
 }
 
 func (v *desktopShell) appIconMenu(c library.Card) {
-	art := iconControl(v.tr(keyManageIcon), nil).Style(titleButtonStyle, s.Width(dip42), s.Height(dip42),
-		s.Padding(dip0, dip2, dip2, dip0), s.Margin(dip0, dip6, dip0, dip0), s.Radius(dip10), s.Pressed(s.Shadow(s.BoxShadow{})))
+	art := iconControl(v.tr(keyManageIcon), nil).Style(titleButtonStyle, s.Width(dip56), s.Height(dip56), s.Padding(dip0), s.Radius(dip14), detailFlat)
 	art.Children(func() {
-		cardArt(c, v.watchArt(c, func() bool { return v.inspecting.Get().id == c.ID }))
-		ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Right(dip0), s.Bottom(dip0),
-			s.Width(dip17), s.Height(dip17), s.Radius(dip9), hairline, s.Background(pair(whiteHex, hex303643)),
-			s.Shadow(s.BoxShadow{Y: dip1, Blur: dip3, Color: pair(hex00000024, hex00000050)}),
-			s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		applicationIcon(c.Name(), dip56, v.watchArt(c, func() bool { return v.inspecting.Get().id == c.ID }))
+		ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Right(-dip2), s.Bottom(-dip2),
+			s.Width(dip18), s.Height(dip18), s.Radius(dip9), hairline, s.Background(panelColor), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Icon(icons.Must(iconMore)).Style(s.Width(dip14), s.Height(dip14))
 		})
 	})
@@ -740,7 +737,6 @@ func (v *desktopShell) applicationGrid() {
 		f := library.Filter{
 			Categories: categoryNames.Get(), Search: search.Get(), Order: order.Get(), Target: a.target(),
 			Updates:    a.active.Get() == updatedApps || filter.Get() == keyAvailable,
-			Pinned:     a.active.Get() == pinnedApps || filter.Get() == keyPinned,
 			Subscribed: a.active.Get() == subscribedApps,
 		}
 		if f.Order == keyByCustom {
@@ -1002,7 +998,7 @@ func (v *desktopShell) applicationGrid() {
 				})
 
 				ui.Show(func() bool { return a.active.Get() >= uncategorizedID }, func() {
-					selectKey(v, filter, []string{keyLibraryAll, keyAvailable, keyPinned}, keyCategoryFilter)
+					selectKey(v, filter, []string{keyLibraryAll, keyAvailable}, keyCategoryFilter)
 				})
 				selectKey(v, order, []string{keyByAdded, keyByRelease, keyByStars, keyByName, keyByCustom}, keySortOrder)
 			})
@@ -1063,7 +1059,7 @@ func (v *desktopShell) applicationGrid() {
 								s.When(func() bool {
 									return row.Selected() && (!a.organizing.Get() || a.grid.Focused())
 								}, s.BorderColor(accentText)))
-							v.cardContent(c, func() bool { return filter.Get() == keyLibraryAll && a.active.Get() == allCategories }, shift, nil)
+							v.cardContent(c, a.showPins, shift, nil)
 							ui.Show(a.organizing.Get, func() { a.cardSelectionTarget(c) })
 							a.bindCardDrag(row.Element(), panel, frame, c, &press)
 						})
@@ -1180,22 +1176,6 @@ func (v *desktopShell) applicationGrid() {
 	})
 }
 
-func (v *desktopShell) favoriteStamp() {
-	ink := pair(hexD13415, hexFF977D)
-	frame := s.Of(hairline, s.BorderColor(ink), s.Align(s.Center), s.Justify(s.Center))
-	ui.Box().IgnoreInput(true).Style(frame, s.Position(s.Absolute), s.Left(dip15), s.Top(dip13),
-		s.Width(dip96), s.Height(dip96), s.Radius(dip12), s.Rotate(-dip12), s.Opacity(ratio0p14)).Children(func() {
-		ui.Box().Style(frame, s.Width(dip88), s.Height(dip88), s.Radius(dip8)).Children(func() {
-			ui.Text(v.tr(keyFavoriteStamp)).Style(s.TextColor(ink), s.FontWeight(s.Bold), s.Dynamic(func() s.Attr {
-				if v.language.Get() == languageEnglish {
-					return s.FontSize(fontSize36)
-				}
-				return s.Of(s.FontSize(fontSize72), s.Y(-dip4))
-			}))
-		})
-	})
-}
-
 func (v *desktopShell) cardDescription(c library.Card) string {
 	desc := orDash(c.Metadata.Description)
 	a := &v.categories
@@ -1251,7 +1231,37 @@ func (v *desktopShell) cardInfo(open func()) ui.Element {
 	})
 }
 
-func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.Attr, preview *movingCard) {
+func (v *desktopShell) cardStatus(c library.Card, checking func() bool) {
+	status := func() string {
+		switch {
+		case checking():
+			return keyLibraryChecking
+		case c.Problem == keyTrackingPaused || c.Problem == keyIdentityChanged:
+			return c.Problem
+		case c.Candidate != emptyString:
+			return keyLibraryPending
+		default:
+			return c.State
+		}
+	}
+	ui.DynamicOn(status, func(key string) {
+		badge := ui.Text(v.tr(key)).Style(badgeStyle(s.Palette.TextMuted, insetColor), s.Padding(dip2, dip5), s.MaxWidth(dip118))
+		switch key {
+		case keyLibraryPending:
+			badge.Style(s.TextColor(pair(hexA75A00, hexFFCA76)), s.Background(pair(hexFFF0CF, hex513918))).TooltipTruncated()
+		case keyNotDownloaded:
+			badge.Tooltip(v.tr(keyNotDownloadedHint))
+		case keyUpdateAvailable:
+			badge.Style(s.TextColor(accentText), s.Background(pair(hexE9EFFF, hex11264D))).Tooltip(v.tr(keyUpdateAvailableHint))
+		case keyDownloadedLatest:
+			badge.Style(s.TextColor(s.Palette.Success), s.Background(pair(hexD8F5E5, hex123C31))).Tooltip(v.tr(keyDownloadedLatestHint))
+		default:
+			badge.TooltipTruncated()
+		}
+	})
+}
+
+func (v *desktopShell) cardContent(c library.Card, showPins func() bool, shift s.Attr, preview *movingCard) {
 	update := c.State == keyUpdateAvailable
 	checking := func() bool { return v.progress.Get().Current == c.ID }
 	open := func() {
@@ -1261,10 +1271,6 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 		}
 		v.inspecting.Set(appInspection{id: c.ID})
 	}
-	gold := pair(hexA75A00, hexFFCA76)
-	star := func() {
-		ui.Icon(icons.Must(iconStar)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(gold), s.Shrink(dip0))
-	}
 	// Include the half-pixel border now painted by the separate frame.
 	panel := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(float32(dip15p5), dip16p5), s.Gap(dip10), shift)
 	panel.OnClick(func() {
@@ -1273,9 +1279,6 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 		}
 	})
 	panel.Children(func() {
-		if c.Pinned {
-			ui.Show(allApps, v.favoriteStamp)
-		}
 		ui.Row().Style(rowStyle, s.Gap(dip4), s.Height(dip40), s.Align(s.Start), s.Shrink(dip0)).Children(func() {
 			ui.Button(emptyString).Label(c.Repo).IgnoreInput(v.categories.organizing).Style(titleButtonStyle, s.Padding(dip0), flexible, s.Height(dip40), s.Gap(dip7), s.Align(s.Start)).OnClick(open).Children(func() {
 				if preview != nil {
@@ -1287,33 +1290,12 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 					ui.Row().Style(rowStyle, s.Gap(dip5)).Children(func() {
 						ui.Text(c.Name()).Style(headingStyle, s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 						if c.Pinned {
-							ui.Show(func() bool { return !allApps() }, star)
+							ui.Show(showPins, func() {
+								ui.Icon(icons.Filled(iconPushpin)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(accentText), s.Shrink(dip0)).Label(v.tr(keyPinnedApp)).Tooltip(v.tr(keyAppPinned))
+							})
 						}
 						space()
-						ui.Text(func() string {
-							if checking() {
-								return v.tr(keyLibraryChecking)()
-							}
-							if c.Problem == keyTrackingPaused || c.Problem == keyIdentityChanged {
-								return v.tr(c.Problem)()
-							}
-							if c.Candidate != emptyString {
-								return v.tr(keyLibraryPending)()
-							}
-							return v.tr(c.State)()
-						}).Style(badgeStyle(s.Palette.TextMuted, insetColor), s.Padding(dip2, dip5), s.MaxWidth(dip118), s.Dynamic(func() s.Attr {
-							switch {
-							case checking(), c.Problem == keyTrackingPaused, c.Problem == keyIdentityChanged:
-								return s.Of()
-							case c.Candidate != emptyString:
-								return s.Of(s.TextColor(gold), s.Background(pair(hexFFF0CF, hex513918)))
-							case update:
-								return s.Of(s.TextColor(accentText), s.Background(pair(hexE9EFFF, hex11264D)))
-							case c.State == keyDownloadedLatest:
-								return s.Of(s.TextColor(s.Palette.Success), s.Background(pair(hexD8F5E5, hex123C31)))
-							}
-							return s.Of()
-						})).TooltipTruncated()
+						v.cardStatus(c, checking)
 					})
 					ui.Text(c.Repo).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 				})
@@ -1331,7 +1313,7 @@ func (v *desktopShell) cardContent(c library.Card, allApps func() bool, shift s.
 		metaSize := meta.Size()
 		compact := func() bool { return metaSize.Get().Width < dip320 }
 		meta.Children(func() {
-			star()
+			ui.Icon(icons.Must(iconStar)).Style(s.Width(dip14), s.Height(dip14), s.TextColor(pair(hexA75A00, hexFFCA76)), s.Shrink(dip0))
 			ui.Text(starCount(c.Metadata.Stars)).Style(captionStyle, s.Font(monospaceFont), s.Shrink(dip0))
 			if c.Metadata.Language != emptyString {
 				ui.Box().Style(s.Width(dip7), s.Height(dip7), s.Radius(dip4), s.Background(accentText), s.Shrink(dip0), s.Margin(dip0, dip0, dip0, dip5))
@@ -1525,6 +1507,7 @@ func (v *desktopShell) details(anchors map[int64]ui.Element) {
 			}
 			return anchors[id]
 		}, func() { v.inspecting.Set(appInspection{}) })
+		panel.Style(s.Background(detailBase))
 		initial := view.tab
 		if initial == emptyString {
 			initial = keyAppDetails
@@ -1568,10 +1551,14 @@ func (v *desktopShell) inspectorTabs(keys []string, tab *ui.Signal[string]) {
 }
 
 func (v *desktopShell) releaseAssetCount(r github.Release) string {
-	if len(r.Assets) == singleItem {
+	return v.assetCountLabel(len(r.Assets))
+}
+
+func (v *desktopShell) assetCountLabel(count int) string {
+	if count == singleItem {
 		return v.tr(keyReleaseSingleAsset)()
 	}
-	return fmt.Sprintf(v.tr(keyReleaseAssetCount)(), len(r.Assets))
+	return fmt.Sprintf(v.tr(keyReleaseAssetCount)(), count)
 }
 
 func (v *desktopShell) inspectorHeading(name, repo string, disabled bool, release func() github.Release, badge func() string) {
@@ -1600,7 +1587,9 @@ func (v *desktopShell) inspectorHeading(name, repo string, disabled bool, releas
 func (v *desktopShell) inspectorLink(release func() github.Release, icon string) {
 	ui.Show(func() bool { return releaseURL(release()) != emptyString }, func() {
 		button := v.ioAction(icon, v.tr(keyReleaseGithub), func() { v.openPolicy(releaseURL(release())) }).Style(controlStyle)
-		if icon != emptyString {
+		if icon == iconExternalLink {
+			button.Style(detailAction, s.Reverse(true))
+		} else if icon != emptyString {
 			button.Style(projectActionStyle)
 		}
 	})
@@ -1617,27 +1606,88 @@ func (v *desktopShell) appInspector(id, repositoryID int64, repo string, current
 		}
 		return github.Release{}
 	}
-	ui.Row().Style(rowStyle, s.Gap(dip4), s.MinHeight(dip50), s.Shrink(dip0)).Children(func() {
-		ui.DynamicOn(current, func(c *library.Card) {
-			if c != nil {
-				v.appIconMenu(*c)
-				v.inspectorHeading(c.Name(), c.Repo, c.Problem == keyIdentityChanged, release, func() string { return release().Tag })
+	assets := v.prepareInspectorAssets(release)
+	configurable := func() bool { return subscriptionReady(current()) && v.app != nil && v.app.Store != nil }
+	version := ui.NewMemo(func() detailVersion {
+		r := release()
+		info := detailVersion{tag: r.Tag, published: r.PublishedAt, count: len(r.Assets)}
+		if index := assets.ranking.Get(); index != nil {
+			if len(index.rows) > emptyCount && index.rows[firstIndex].Recommended {
+				info.installer = index.rows[firstIndex].Asset
 			}
-		})
-		if repo != emptyString {
-			v.appReleasePicker(repo, repositoryID, current, release, selected, tab)
-			v.inspectorLink(release, emptyString)
+			var names []string
+			for _, system := range marketSystems {
+				if len(index.targets[prefixRelease+string(system.platform)]) != emptyCount {
+					names = append(names, system.name)
+				}
+			}
+			info.platforms = strings.Join(names, spacedSlash)
 		}
-		ui.Show(func() bool { return current() != nil }, func() {
-			checking := func() bool { return v.progress.Get().Current == id }
-			v.progressButton(emptyString, v.tr(keyRecheck), checking, nil).Style(controlStyle).Disabled(v.running).OnClick(func() { v.batch(id, nil) })
-		})
-		iconButton(iconClose, v.tr(keyDismiss), func() { v.inspecting.Set(appInspection{}) })
+		return info
 	})
-	v.appTabs(current, tab, release, selected)
-	ui.Show(func() bool {
-		return current() != nil && tab.Get() != subTab && (tab.Get() == keyAppDetails || release().Tag == emptyString)
-	}, func() { v.appControls(id, current) })
+	v.applicationDetail(appDetail{
+		source: introLibrary,
+		tab:    tab, id: repositoryID, repo: repo, card: current, version: version.Get,
+		notes: func() string { return release().Body }, canSubscribe: configurable,
+		art: func() {
+			ui.DynamicOn(current, func(c *library.Card) {
+				if c != nil {
+					v.appIconMenu(*c)
+				}
+			})
+		},
+		actions: func() {
+			if repo != emptyString {
+				v.appReleasePicker(repo, repositoryID, current, release, selected, tab)
+				v.inspectorLink(release, iconExternalLink)
+			}
+			ui.Show(func() bool { return current() != nil }, func() {
+				checking := func() bool { return v.progress.Get().Current == id }
+				v.progressButton(iconRestart, v.tr(keyRecheck), checking, nil).Style(detailAction).Disabled(v.running).OnClick(func() { v.batch(id, nil) })
+			})
+			iconButton(iconClose, v.tr(keyDismiss), func() { v.inspecting.Set(appInspection{}) }).Style(detailOutline)
+		},
+		status: func() {
+			ui.Show(func() bool { return tab.Get() != subTab }, func() {
+				ui.DynamicOn(current, func(c *library.Card) {
+					if c != nil {
+						ui.DynamicOn(selected.Get, func(r *github.Release) { v.appReleaseStatus(*c, r) })
+					}
+				})
+			})
+		},
+		download: func(file github.Asset) {
+			if file.Name == emptyString {
+				return
+			}
+			state := func() assetStatus { return assets.status(file) }
+			ui.Show(func() bool { return state().available() }, func() {
+				v.ioAction(keyDownload, v.tr(keyMarketDownload), func() { v.downloadRelease(release(), file) }).Style(detailPrimary)
+			}, func() {
+				line(func() {
+					v.assetAction(state, func() { v.downloadRelease(release(), file) }, func(st assetStatus) { v.resumeReleaseAsset(release(), file, st) }, detailPrimary)
+				})
+			})
+		},
+		extra: func() {
+			ui.DynamicOn(current, func(c *library.Card) {
+				if c != nil {
+					v.appOverview(*c)
+				}
+			})
+		},
+		files: func() { v.releaseAssets(release, tab, assets) },
+	})
+	ui.Show(configurable, func() {
+		c := ui.Untrack(current)
+		v.subscriptionTab(c.ID, c.RepositoryID, tab, func() github.Release {
+			if card := current(); card != nil && selected.Get() == nil && card.Snapshot != nil {
+				return github.Release{}
+			}
+			return release()
+		})
+	})
+	ui.Show(func() bool { return current() != nil && tab.Get() == keyAppDetails }, func() { v.appControls(id, current) })
 }
 
 const appLatestTagFormat = "%s (%s)"
@@ -1661,7 +1711,7 @@ func (v *desktopShell) appReleasePicker(repo string, repositoryID int64, current
 	trigger := v.inspectorVersion(release, loading, func() bool {
 		c := current()
 		return selected.Get() == nil && c != nil && !v.versionStale(*c)
-	})
+	}).Style(detailAction, s.Reverse(true))
 	show := func(r *github.Release) {
 		selected.Set(r)
 		if tab.Peek() == subTab {
@@ -1723,136 +1773,82 @@ func (v *desktopShell) appReleaseStatus(c library.Card, selected *github.Release
 	showHeading := available && (selected != nil || r.Prerelease)
 	showSource := func() bool { return available && (selected != nil || r.Cached && v.versionStale(c)) }
 	showProblem := selected == nil && (c.Problem != emptyString || c.Candidate != emptyString)
-	ui.Column().Hidden(func() bool { return !showHeading && !showProblem && !showSource() }).Style(s.Width(s.Fill), s.Shrink(dip0), s.Gap(dip4)).Children(func() {
+	ui.Row().Hidden(func() bool { return !showHeading && !showProblem && !showSource() }).Style(flexible, s.Align(s.Center), s.Justify(s.End), s.Gap(dip8)).Children(func() {
 		if showHeading {
 			ui.Text(func() string {
 				if selected != nil {
 					return v.releaseKind(r) + doubleSpace + r.Tag
 				}
 				return v.versionLabel(c) + doubleSpace + r.Tag
-			}).Selectable().Style(headingStyle, s.SingleLine(true)).TooltipTruncated()
+			}).Selectable().Style(badgeStyle(accentText, panelColor), s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 		}
 		ui.Show(showSource, func() {
-			ui.Text(func() string { return v.releaseSource(r) }).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+			ui.Text(func() string { return v.releaseSource(r) }).Style(captionStyle, s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 		})
 		if showProblem {
 			key := c.Problem
 			if key == emptyString {
 				key = keyPendingVersion
 			}
-			ui.Text(v.tr(key)).Style(captionStyle)
+			ui.Text(v.tr(key)).Style(captionStyle, s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
 		}
 	})
 }
 
-func (v *desktopShell) appTabs(current func() *library.Card, tab *ui.Signal[string], release func() github.Release, selected *ui.Signal[*github.Release]) {
-	available := func() bool { return release().Tag != emptyString }
-	configurable := func() bool {
-		c := current()
-		return subscriptionReady(c) && v.app != nil && v.app.Store != nil
-	}
-	body := ui.NewMemo(func() string { return release().Body }).Get
-	hasNotes := func() bool { return strings.TrimSpace(body()) != emptyString }
-	ui.Show(func() bool { return available() || configurable() }, func() {
-		type options struct{ notes, assets, sub bool }
-		ui.DynamicOn(func() options { return options{hasNotes(), available(), configurable()} }, func(opts options) {
-			keys := []string{keyAppDetails}
-			if opts.notes {
-				keys = append(keys, keyReleaseNotes)
-			} else if tab.Peek() == keyReleaseNotes {
-				tab.Set(keyReleaseAssets)
-			}
-			if opts.assets {
-				keys = append(keys, keyReleaseAssets)
-			}
-			if opts.sub {
-				keys = append(keys, subTab)
-			} else if tab.Peek() == subTab {
-				tab.Set(keyAppDetails)
-			}
-			v.inspectorTabs(keys, tab)
-		})
-	})
-	ui.Show(func() bool { return tab.Get() != subTab }, func() {
-		ui.DynamicOn(current, func(c *library.Card) {
-			if c != nil {
-				ui.DynamicOn(selected.Get, func(r *github.Release) { v.appReleaseStatus(*c, r) })
-			}
-		})
-	})
-	ui.Column().Hidden(func() bool { return tab.Get() == subTab || available() && tab.Get() != keyAppDetails }).Style(pageFill, s.Gap(dip10)).Children(func() {
-		ui.DynamicOn(current, func(c *library.Card) {
-			if c != nil {
-				v.appOverview(*c)
-			}
-		})
-	})
-	v.inspectorPanels(tab, release, body)
-	ui.Show(configurable, func() {
-		c := ui.Untrack(current)
-		v.subscriptionTab(c.ID, c.RepositoryID, tab, func() github.Release {
-			if card := current(); card != nil && selected.Get() == nil && card.Snapshot != nil {
-				return github.Release{}
-			}
-			return release()
+func (v *desktopShell) inspectorPanels(tab *ui.Signal[string], release func() github.Release, body func() string) {
+	v.inspectorNotes(tab, body, func() string { return release().Tag })
+	ui.Show(func() bool { return release().Tag != emptyString }, func() {
+		ui.Column().Hidden(func() bool { return tab.Get() != keyReleaseAssets }).Style(pageFill, s.Gap(dip8)).Children(func() {
+			v.releaseAssets(release, tab, v.prepareInspectorAssets(release))
 		})
 	})
 }
 
-func (v *desktopShell) inspectorPanels(tab *ui.Signal[string], release func() github.Release, body func() string) {
-	available := func() bool { return release().Tag != emptyString }
-	ui.Show(func() bool { return available() && strings.TrimSpace(body()) != emptyString }, func() {
+func (v *desktopShell) inspectorNotes(tab *ui.Signal[string], body, tag func() string) {
+	ui.Show(func() bool { return tag() != emptyString && strings.TrimSpace(body()) != emptyString }, func() {
 		scroll := scrollView().Hidden(func() bool { return tab.Get() != keyReleaseNotes }).
 			Style(flexible, insetScrollStyle)
-		ui.Watch(func() string { return release().Tag }, func(_, _ string) { scroll.ScrollTo(dip0, dip0) })
+		ui.Watch(tag, func(_, _ string) { scroll.ScrollTo(dip0, dip0) })
 		scroll.Children(func() {
 			v.markdownNotes(body)
-		})
-	})
-	ui.Show(available, func() {
-		ui.Column().Hidden(func() bool { return tab.Get() != keyReleaseAssets }).Style(pageFill, s.Gap(dip8)).Children(func() {
-			v.releaseAssets(release, tab)
 		})
 	})
 }
 
 func (v *desktopShell) appOverview(c library.Card) {
-	scrollView().Style(flexible, insetScrollStyle).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(dip10)).Children(func() {
-			if c.Metadata.Description != emptyString {
-				ui.Text(renderEmoji(c.Metadata.Description)).Selectable().Style(bodyStyle, s.LineHeight(dip1p4))
-			}
-			ui.Text(func() string { return v.tr(keyLastChecked)() + doubleSpace + date(c.Checked) }).Style(captionStyle)
-			ui.Text(v.tr(keyHistory)).Style(headingStyle)
-			if len(c.History) == emptyCount {
-				ui.Text(v.tr(keyNotDownloaded)).Style(captionStyle)
-			}
-			for _, h := range c.History {
-				v.historyRow(h)
-			}
-		})
-	})
+	if !c.Checked.IsZero() {
+		v.detailValue(keyLastChecked, date(c.Checked))
+	}
+	if len(c.History) != emptyCount {
+		detailDivider()
+		ui.Text(v.tr(keyHistory)).Style(labelStyle, s.FontSize(fontSize13))
+		for _, h := range c.History {
+			v.historyRow(h)
+		}
+	}
 }
 
 func (v *desktopShell) appControls(id int64, current func() *library.Card) {
 	confirm := ui.NewSignal(v.inspecting.Peek().remove)
 	draft := ui.NewSignal[*categoryEdit](nil)
-	ui.Row().Style(rowStyle, s.Shrink(dip0)).Children(func() {
+	ui.Row().Style(rowStyle, s.Shrink(dip0), s.Justify(s.End), s.Gap(dip6)).Children(func() {
 		ui.Show(confirm.Get, func() {
 			ui.Text(v.tr(keyRemoveAppHint)).Style(flexible, bodyStyle)
 			dialogActions(func() {
-				ui.Button(v.tr(keyCancel)).Style(controlStyle).OnClick(func() { confirm.Set(false) }).AutoFocus()
+				ui.Button(v.tr(keyCancel)).Style(detailAction).OnClick(func() { confirm.Set(false) }).AutoFocus()
 			}, func() {
-				v.ioButton(v.tr(keyConfirmRemove), func() { v.removeApp(id) }).Style(controlStyle, s.TextColor(s.Palette.Danger))
+				v.ioButton(v.tr(keyConfirmRemove), func() { v.removeApp(id) }).Style(detailAction, s.TextColor(s.Palette.Danger))
 			})
 		}, func() {
-			action := s.Of(s.Height(dip36), s.Shrink(dip0), s.Radius(dip10))
-			v.appToggle(id, func() (string, string) {
-				if c := current(); c != nil && c.Pinned {
-					return keyUnpinApp, keyAppUnpinned
-				}
-				return keyPinApp, keyAppPinned
-			}).Style(action, s.Width(dip96))
+			action := s.Of(detailFlat, quietButtonStyle, s.Height(dip36), s.FontSize(fontSize13), s.Padding(dip0, dip10), s.Shrink(dip0), s.Radius(dip8))
+			ui.Show(v.categories.showPins, func() {
+				v.appToggle(id, func() (string, string) {
+					if c := current(); c != nil && c.Pinned {
+						return keyUnpinApp, keyAppUnpinned
+					}
+					return keyPinApp, keyAppPinned
+				}).Style(action, s.Width(dip96))
+			})
 			v.appToggle(id, func() (string, string) {
 				if c := current(); c != nil && !c.Tracking {
 					return keyResumeTracking, keyChecksResumed
@@ -1869,7 +1865,7 @@ func (v *desktopShell) appControls(id int64, current func() *library.Card) {
 				}
 				return emptyString
 			})
-			space()
+			ui.Box().Style(s.Width(hairlineWidth), s.Height(dip18), s.Background(detailEdge), s.Margin(dip0, dip6))
 			v.categories.picker(func() int64 {
 				if c := current(); c != nil {
 					return c.CategoryID
@@ -1879,7 +1875,7 @@ func (v *desktopShell) appControls(id int64, current func() *library.Card) {
 				if c := current(); c != nil {
 					v.categories.move([]library.Card{*c}, id, false)
 				}
-			}, dip208, v.categories.busy.Get, draft)
+			}, dip208, v.categories.busy.Get, draft, detailOutline, s.Height(dip36))
 			ui.Button(v.tr(keyRemoveApp)).Style(controlStyle, action, s.TextColor(s.Palette.Danger)).Tooltip(v.tr(keyRemoveAppHint)).OnClick(func() { confirm.Set(true) })
 		})
 	})
@@ -1958,7 +1954,7 @@ func (v *desktopShell) pinUndo(id int64, version uint64, key, name string) {
 func (v *desktopShell) appToggle(id int64, action func() (string, string)) ui.Element {
 	label := func() string {
 		key, _ := action()
-		return v.tr(v.categories.actionLabel(key))()
+		return v.tr(key)()
 	}
 	result, done := v.buttonResult()
 	slow := ui.NewSignal(false)
@@ -1994,15 +1990,15 @@ func (v *desktopShell) appToggle(id int64, action func() (string, string)) ui.El
 			pending.Set(false)
 			slow.Set(false)
 			if ok {
-				done(v.categories.actionLabel(success))
+				done(success)
 			}
 		})
 	})
 }
 
 func (v *desktopShell) historyRow(h store.History) {
-	ui.Row().Style(listRowStyle, s.Align(s.Center), s.Gap(dip8)).Children(func() {
-		ui.Column().Style(s.Grow(flexUnit), s.MinWidth(dip0), s.Gap(dip4)).Children(func() {
+	ui.Row().Style(rowStyle, s.Padding(dip4, dip0)).Children(func() {
+		ui.Column().Style(flexible, s.Gap(dip4)).Children(func() {
 			ui.Text(orDash(h.Tag)+tripleSpace+filepath.Base(h.Path)).Selectable().Style(bodyStyle, s.SingleLine(true)).Tooltip(h.Path)
 			if h.CatalogOrigin != emptyString {
 				ui.Text(func() string {

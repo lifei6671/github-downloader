@@ -269,7 +269,15 @@ func architectureLabelKey(system, key string) string {
 	return key
 }
 
-func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string]) {
+type inspectorAssets struct {
+	system, arch *ui.Signal[string]
+	ranking      *ui.Signal[*releaseRanking]
+	sources      func() []assetmatch.Match
+	files        func() []github.Asset
+	status       func(github.Asset) assetStatus
+}
+
+func (v *desktopShell) prepareInspectorAssets(release func() github.Release) inspectorAssets {
 	system, arch := ui.NewSignal(keyReleasePlatform), ui.NewSignal(keyReleaseArch)
 	ranking := v.rankAssets(release, system, arch)
 	sources := ui.NewMemoFunc(func() []assetmatch.Match { return sourceArchives(release()) }, nil)
@@ -281,6 +289,11 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		return files
 	}, nil)
 	status := v.observeAssets(v.page.Peek(), release, assets.Get)
+	return inspectorAssets{system, arch, ranking, sources.Get, assets.Get, status}
+}
+
+func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string], list inspectorAssets) {
+	system, arch, ranking, status := list.system, list.arch, list.ranking, list.status
 	multi := ui.NewSignal(false)
 	search, searchOpen := ui.NewSignal(emptyString), ui.NewSignal(false)
 	var field *ui.TextInputElement
@@ -309,7 +322,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	checked := ui.NewMemoFunc(func() map[github.Asset]*ui.Signal[bool] {
 		key := identity()
 		items := make(map[github.Asset]*ui.Signal[bool])
-		for _, asset := range assets.Get() {
+		for _, asset := range list.files() {
 			if key == previous && picks[asset] != nil {
 				items[asset] = picks[asset]
 			} else {
@@ -375,7 +388,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			out[key] = append(out[key], row)
 		}
 		if osKey == keyReleasePlatform && cpuKey == keyReleaseArch {
-			for _, row := range sources.Get() {
+			for _, row := range list.sources() {
 				if query == emptyString || strings.Contains(strings.ToLower(row.Name), query) {
 					out[keyReleaseSources] = append(out[keyReleaseSources], row)
 				}
@@ -396,13 +409,13 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			ui.Show(func() bool {
 				return strings.TrimSpace(search.Get()) != emptyString || system.Get() != keyReleasePlatform || arch.Get() != keyReleaseArch
 			}, func() {
-				ui.Button(func() string { return fmt.Sprintf(v.tr(keyShowAllAssets)(), len(assets.Get())) }).Style(quietButtonStyle, s.Height(dip26), s.FontSize(fontSize12), s.Padding(dip0, dip6), s.TextColor(accentText)).OnClick(func() {
+				ui.Button(func() string { return fmt.Sprintf(v.tr(keyShowAllAssets)(), len(list.files())) }).Style(quietButtonStyle, s.Height(dip26), s.FontSize(fontSize12), s.Padding(dip0, dip6), s.TextColor(accentText)).OnClick(func() {
 					search.Set(emptyString)
 					system.Set(keyReleasePlatform)
 					arch.Set(keyReleaseArch)
 				})
 			}, func() {
-				ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseCount)(), count(), len(assets.Get())) }).Style(captionStyle)
+				ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseCount)(), count(), len(list.files())) }).Style(captionStyle)
 			})
 			modeLabel := func() string {
 				if multi.Get() {
@@ -470,7 +483,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			return rows
 		}, func() []github.Asset {
 			var picked []github.Asset
-			for _, a := range assets.Get() {
+			for _, a := range list.files() {
 				if checked.Get()[a].Get() && status(a).available() {
 					picked = append(picked, a)
 				}
@@ -489,7 +502,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			if ranking.Get() == nil {
 				return v.tr(keyWorking)()
 			}
-			if len(assets.Get()) == emptyCount {
+			if len(list.files()) == emptyCount {
 				return v.tr(keyNoAssets)()
 			}
 			return v.tr(keyReleaseNoMatches)()
@@ -554,7 +567,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 	}
 	// Use the same headers, actions and selection model for long releases.
 	// Base the choice on the full release so typing never switches list types.
-	ui.Show(func() bool { return len(assets.Get()) > largeRelease }, func() {
+	ui.Show(func() bool { return len(list.files()) > largeRelease }, func() {
 		type entry struct {
 			group  string
 			header bool

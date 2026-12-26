@@ -507,6 +507,9 @@ func (b *cancelBody) Close() error { err := b.ReadCloser.Close(); b.cancel(); re
 // Do limits connection establishment without imposing a total body lifetime.
 // The caller owns Body.Close and supplies a context for the complete operation.
 func (s *Service) Do(req *http.Request) (*http.Response, error) {
+	if req.URL != nil && req.URL.Host == iconHost && readmeAttempt(req.Context()) {
+		return s.readmeRaw(req)
+	}
 	if err := validateRequest(req); err != nil {
 		return nil, err
 	}
@@ -665,7 +668,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 		observationMu.Unlock()
 		// Surface a service cooldown before a metadata deadline can turn it into a transport error.
 		cooling := res.StatusCode == http.StatusServiceUnavailable && !limitUntil(res, time.Now()).IsZero()
-		if attempt == firstIndex && ctx.Value(registryValidators{}) == nil && !cooling && (&StatusError{Status: res.StatusCode}).Retryable() && (setup == nil || !setup.retried && res.Header.Get(headerRetryAfter) == emptyString) {
+		if attempt == firstIndex && ctx.Value(registryValidators{}) == nil && !readmeAttempt(ctx) && !cooling && (&StatusError{Status: res.StatusCode}).Retryable() && (setup == nil || !setup.retried && res.Header.Get(headerRetryAfter) == emptyString) {
 			if setup != nil {
 				setup.retried = true
 			}

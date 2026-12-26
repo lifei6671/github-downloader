@@ -1,6 +1,6 @@
 # UI 数据表、设置与外部接口盘点
 
-盘点日期为 2026-12-12。范围包括 [Stitch 的 27 组界面](design/README.md)、当前 MyGo 桌面端和共用的 Go 服务。浅深主题、弹窗、折叠状态和平台标题栏共用业务数据。本版已接入 SQLite v2、桌面偏好、应用库、发行版本分页、图标发现与请求预算。真实联网验证及剩余缺口见[本轮实施记录](2026-12-13-implementation-status.md#library-v2)。
+盘点日期为 2026-12-12。范围包括 当时的 27 组 [Stitch 界面](design/README.md)、当前 MyGo 桌面端和共用的 Go 服务。浅深主题、弹窗、折叠状态和平台标题栏共用业务数据。本版已接入 SQLite v2、桌面偏好、应用库、发行版本分页、图标发现与请求预算。真实联网验证及剩余缺口见[本轮实施记录](2026-12-13-implementation-status.md#library-v2)。
 
 快速跳转：[页面对照](#pages) / [数据库](#storage) / [配置字典](#settings) / [接口清单](#interfaces) / [操作与验收](#checks)
 
@@ -15,7 +15,7 @@
 | [连接概览](design/overview/light.html)、[macOS](design/overview/macos-light.html)、[Windows](design/overview/windows-light.html) | 映射快照、连接观测、检测结果、回退偏好和任务快照 | 全部检测 D1，立即更新 H1。待补最近 30 分钟曲线、实际路由和最近任务摘要。平台差异仅涉及窗口控件 |
 | [版本查询](design/release-query/light.html) | Release 缓存、最近查询、设备系统与架构 | G1–G3、W1、F1。已接入历史版本、发布时间、更新日志、最近查询、附件筛选与本机推荐。校验清单及源码归档见 F2 |
 | [下载任务](design/downloads/light.html) | 任务及检查点、传输采样、目录和卷容量 | F1，满足条件才使用 R1。已接入队列、批量暂停和继续、失败重试、速度、剩余时间、校验进度及磁盘余量检查。待补回退详情 |
-| [我的应用](design/my-apps/grid-light.html)、[应用详情](design/my-apps/detail-light.html) | 按仓库汇总完成历史、仓库资料、跟踪范围内的版本、刷新进度、本地图标和分类 | 优先缓存，稳定版通过 W2 轻量检查，包含预发布版时通过 G3 检查，按需 G1、G2、G4。I1 低优先级补图。下载新版本回到版本查询选择附件。详情可调整分类、收藏置顶、停止跟踪、改图标或移除 |
+| [我的应用](design/my-apps/grid-light.html)、[应用详情](design/app-detail/light.html) | 按仓库汇总完成历史、仓库资料、跟踪范围内的版本、刷新进度、本地图标和分类 | 优先缓存，稳定版通过 W2 轻量检查，包含预发布版时通过 G3 检查，按需 G1、G2、G4。I1 低优先级补图。下载新版本回到版本查询选择附件。详情可调整分类、置顶、停止跟踪、改图标或移除 |
 | [网络诊断](design/diagnostics/collapsed-light.html)、[展开详情](design/diagnostics/expanded-light.html) | 单次检测批次、阶段耗时、连接与证书信息 | D1、D2，显式检测通道使用 R2。已接入符合条件的双路径对照、分段耗时、复制报告与清空结果。阶段图待补 |
 | [常规设置](design/settings/general-light.html) | 主题、语言、启动与窗口选项。快捷入口读取同一份网络和下载偏好 | 无远程请求。启动和托盘操作依赖平台支持 |
 | [网络优化](design/settings/network-light.html) | IP 优选、回退、更新周期、超时与重试 | H1。与概览、IP 地址库、备用通道共享开关。已接入周期调度，超时与重试仍为固定策略 |

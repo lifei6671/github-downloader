@@ -40,7 +40,7 @@ func TestFilterReleaseTargets(t *testing.T) {
 			{Name: targetWinSetup}, {Name: targetMacPackage}, {Name: targetLinuxPackage},
 			{Name: targetSymbols}, {Name: targetSource}, {Name: targetChecksum}, {Name: targetSignature},
 		}}},
-		{Entry: store.Entry{ID: sampleID2, Repo: sampleOPin, Pinned: true}, Latest: github.Release{Assets: []github.Asset{{Name: targetAPK}, {Name: targetIPA}, {Name: targetAPKArmv7}, {Name: targetAPKX86}}}},
+		{Entry: store.Entry{ID: sampleID2, Repo: sampleOPin, Pinned: true, Subscribed: true}, Latest: github.Release{Assets: []github.Asset{{Name: targetAPK}, {Name: targetIPA}, {Name: targetAPKArmv7}, {Name: targetAPKX86}}}},
 		{Entry: store.Entry{ID: sampleID3, History: []store.History{{Path: targetWinSetup}}}},
 	}
 	IndexTargets(cards, nil)
@@ -64,7 +64,7 @@ func TestFilterReleaseTargets(t *testing.T) {
 		{Filter{Target: Target{targetIOS, targetARM}}, emptyCount, unsetID},
 		{Filter{Target: Target{targetOther, targetARM}}, emptyCount, unsetID},
 		{Filter{Target: Target{targetOther, targetOther}}, emptyCount, unsetID},
-		{Filter{Target: Target{Arch: targetARM}, Pinned: true}, singleItem, sampleID2},
+		{Filter{Target: Target{Arch: targetARM}, Subscribed: true}, singleItem, sampleID2},
 		{Filter{Target: Target{Arch: targetARM}, Search: sampleOOld}, singleItem, sampleID1},
 	} {
 		got := tc.filter.Apply(cards)

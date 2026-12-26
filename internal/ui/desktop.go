@@ -39,7 +39,8 @@ func restoreWorkspace(p app.Preferences, categories []store.Category) app.Worksp
 	case keyByAdded, keyByRelease, keyByName, keyByStars, keyByCustom:
 		w.Order = saved.Order
 	}
-	if saved.Category >= subscribedApps && saved.Category <= uncategorizedID {
+	switch saved.Category {
+	case allCategories, updatedApps, subscribedApps, uncategorizedID:
 		w.Category = saved.Category
 	}
 	for _, c := range categories {

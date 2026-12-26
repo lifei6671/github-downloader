@@ -145,6 +145,11 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	v.cards.Set(cards)
 	tt.Frame()
 	click(t, tt, p.Name)
+	// Opening details verifies the README parent even with a complete release snapshot.
+	if queries != singleItem || !tt.HasExactText(v.tr(keyIntroError)()) {
+		t.Fatal(queries, tt.Texts())
+	}
+	queries = emptyCount
 	if v.market.item.Peek() == nil || !tt.HasExactText(v.tr(keyMarketRepo)()) {
 		t.Fatal(tt.Texts())
 	}
@@ -211,7 +216,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasExactText(v.tr(keyMarketSnapshot)()) || !tt.HasExactText(published(original)) {
+	if !tt.HasExactText(v.tr(keyMarketSnapshot)()) || !tt.HasText(published(original)) {
 		t.Fatal(tt.Texts())
 	}
 	hit(keyMarketDownload)
@@ -220,7 +225,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	hit(keyDismiss)
-	if !tt.HasExactText(v.tr(keyMarketLive)()) || !tt.HasExactText(published(latest)) {
+	if !tt.HasExactText(v.tr(keyMarketLive)()) || !tt.HasText(published(latest)) {
 		t.Fatal(tt.Texts())
 	}
 	hit(keyMarketDownload)
@@ -229,14 +234,15 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	}
 	hit(keyDismiss)
 	hit(keyMarketQuery)
-	if !tt.HasExactText(v.tr(keyMarketLive)()) || !tt.HasExactText(fixtureBinary) || !tt.HasExactText(published(latest)) {
+	hit(keyReleaseAssets)
+	if !tt.HasExactText(v.tr(keyMarketLive)()) || !tt.HasExactText(fixtureBinary) || !tt.HasText(published(latest)) {
 		t.Fatal(tt.Texts())
 	}
 	hit(catHistory)
 	hit(keyMarketHistory)
 	click(t, tt, fixtureTagName)
 	tt.Frame()
-	if !tt.HasExactText(v.tr(keyMarketLatest)()) || !tt.HasExactText(published(original)) {
+	if !tt.HasExactText(v.tr(keyMarketLatest)()) || !tt.HasText(published(original)) {
 		t.Fatal(tt.Texts())
 	}
 	hit(keyDownload)
@@ -271,7 +277,7 @@ func TestCatalogConfirmDialog(t *testing.T) {
 	}
 	v.refreshTasks(false)
 	hit(keyDismiss)
-	if !tt.HasExactText(published(original)) {
+	if !tt.HasText(published(original)) {
 		t.Fatal(tt.Texts())
 	}
 	if queries == emptyCount {

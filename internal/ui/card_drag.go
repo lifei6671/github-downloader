@@ -35,7 +35,7 @@ func (a *categoryUI) previewCardDrag(c library.Card, panel ui.Rect, press mygo.P
 	client, zoom := parent.ContentBounds(), v.window.Zoom()
 	cursor := mygo.Screen.CursorScreenPoint()
 	box := cardDragBounds(client, panel, zoom, press, cursor)
-	all := a.active.Peek() == allCategories && a.status.Peek() == keyLibraryAll
+	showPins := a.showPins()
 	m := movingCard{card: c}
 	if lease := v.artUsers[c.ID]; lease != nil {
 		m.icon = lease.image.Peek()
@@ -45,7 +45,7 @@ func (a *categoryUI) previewCardDrag(c library.Card, panel ui.Rect, press mygo.P
 		DisableFocus: true, DisableResize: true, DisableShadow: true, IgnoreMouseEvents: true,
 		SkipTaskbar: true, AlwaysOnTop: true, Opacity: dragOpacity,
 		Position: &mygo.Point{X: box.X, Y: box.Y}, Width: box.Width, Height: box.Height,
-		Content: ui.View(func() { v.drawDragCard(m, all, zoom) }),
+		Content: ui.View(func() { v.drawDragCard(m, showPins, zoom) }),
 	})
 	// Leave MyGo's in-window copy in place until the first frame is ready.
 	w.OnReadyToShow(func() {
@@ -81,7 +81,7 @@ func (a *categoryUI) previewCardDrag(c library.Card, panel ui.Rect, press mygo.P
 	})
 }
 
-func (v *desktopShell) drawDragCard(m movingCard, all bool, zoom float32) {
+func (v *desktopShell) drawDragCard(m movingCard, showPins bool, zoom float32) {
 	ctx := ui.Current()
 	ctx.SetTheme(v.window.Theme())
 	ctx.SetZoom(zoom)
@@ -90,6 +90,6 @@ func (v *desktopShell) drawDragCard(m movingCard, all bool, zoom float32) {
 	ctx.Root().Style(s.Background(s.Transparent))
 	ui.Box().IgnoreInput(true).AccessHidden(true).Style(panelStyle, s.Height(s.Fill), s.Shadow(s.BoxShadow{}),
 		s.Background(navSelectionColor), s.BorderColor(accentText)).Children(func() {
-		v.cardContent(m.card, func() bool { return all }, s.Of(), &m)
+		v.cardContent(m.card, func() bool { return showPins }, s.Of(), &m)
 	})
 }

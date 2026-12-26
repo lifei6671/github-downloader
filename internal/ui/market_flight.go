@@ -69,7 +69,7 @@ func (d *catalogUI) playFlight(m marketFlight) {
 			surfaceStyle, s.Radius(dip16), s.Padding(dip15, dip16), s.Gap(dip7), s.Align(s.Center), s.BorderColor(marketActionInk),
 			ui.LivePose(func() s.Transform { return m.pose(progress(), frame.Get().target) }),
 			ui.LiveOpacity(func() float32 { return min(fullProgress, (fullProgress-progress())*fadeOutRate) })).Children(func() {
-			marketIcon(m.name, dip40, func() *ui.Bitmap { return m.icon })
+			applicationIcon(m.name, dip40, func() *ui.Bitmap { return m.icon })
 			d.marketTitle(m.name, m.card.Repo, nil)
 		})
 	})

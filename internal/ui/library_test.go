@@ -40,6 +40,45 @@ func sampleCards(n int) []library.Card {
 	return cards
 }
 
+func TestLibraryDetailDownloadUsesCurrentRelease(t *testing.T) {
+	if runtime.GOOS != systemWindows || runtime.GOARCH != archAmd64 {
+		t.Skip(testWinX64Zip)
+	}
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	tt.Resize(testDIP1440, testDIP900)
+	cards := sampleCards(singleItem)
+	c := &cards[firstIndex]
+	c.RepositoryID = sampleID42
+	c.Latest.Owner, c.Latest.Repo, _ = strings.Cut(c.Repo, pathSlash)
+	c.Latest.Assets = []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes1234}}
+	var got downloader.Resource
+	var file string
+	v.download = func(resource downloader.Resource, name string) { got, file = resource, name }
+	v.cards.Set(cards)
+	v.page.Set(pageLibrary)
+	tt.Frame()
+	v.inspecting.Set(appInspection{id: c.ID})
+	tt.Frame()
+	label := v.tr(keyMarketDownload)()
+	if !tt.HasExactText(label) || !tt.HasExactText(c.Latest.Tag) {
+		t.Fatal(tt.Texts())
+	}
+	next := *c
+	next.Latest.Tag, next.Latest.ID = testV300, sampleID3
+	asset := github.Asset{ID: sampleID2, Name: testWindowsX64Exe, Size: sampleBytes20}
+	next.Latest.Assets = []github.Asset{asset}
+	v.cards.Set([]library.Card{next})
+	tt.Frame()
+	if !tt.HasExactText(next.Latest.Tag) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, label)
+	if got.RepositoryID != next.RepositoryID || got.ReleaseID != next.Latest.ID || got.Tag != next.Latest.Tag || got.AssetID != asset.ID || file != asset.Name {
+		t.Fatal(got, file)
+	}
+}
+
 func TestLibraryCheckFailureKeepsCardInformation(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	tt.Resize(testDIP820, testDIP600)
@@ -149,44 +188,94 @@ func TestLibrarySearchFocus(t *testing.T) {
 	}
 }
 
-func TestFavoriteStampOnlyInAllApps(t *testing.T) {
+func TestCustomOrderHidesPinInDetails(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	v.categories.sortBy.Set(keyByCustom)
+	tt.Frame()
+	click(t, tt, testOwner1LocalSend)
+	if tt.HasExactText(v.tr(keyUnpinApp)()) || tt.HasExactText(v.tr(keyPinApp)()) || !tt.HasExactText(v.tr(keyStopTracking)()) {
+		t.Fatal(tt.Texts())
+	}
+}
+
+func TestPinMarkerFollowsSortOrder(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	cards := sampleCards(cardCount1)
 	cards[firstIndex].Pinned = true
 	v.cards.Set(cards)
 	click(t, tt, wantMyApps)
-	checkStamp := func(want bool) {
+	check := func(want bool) {
 		t.Helper()
-		if !tt.HasExactText(testMotrix) || tt.HasExactText(v.tr(keyFavoriteStamp)()) != want {
-			t.Fatalf(msgWantFavoriteStampVisibleVOnMotrix, want, tt.Texts())
+		tt.Frame()
+		if !tt.HasExactText(testMotrix) || tt.HasExactText(v.tr(keyPinnedApp)()) != want {
+			t.Fatal(want, tt.Texts())
 		}
 	}
-	checkStamp(true)
+	check(true)
 	header, ok := tt.Find(testOwner0Motrix)
 	if !ok {
 		t.Fatal(msgMissingPinnedCardHeader)
 	}
-	stamp, ok := tt.Find(v.tr(keyFavoriteStamp)())
-	if !ok || stamp.Y+stamp.H <= header.Y+header.H {
-		t.Fatalf(msgFavoriteStampShouldExtendBehindTheCard, stamp, header)
-	}
 	tt.ClickAt(ui.Point{X: header.X + testDIP20, Y: header.Y + testDIP20})
 	tt.Frame()
-	if v.inspecting.Peek().id != cards[firstIndex].ID {
-		t.Fatal(msgFavoriteStampBlockedTheCardIcon)
+	if v.inspecting.Peek().id != cards[firstIndex].ID || !tt.HasExactText(v.tr(keyUnpinApp)()) {
+		t.Fatal(tt.Texts())
 	}
 	click(t, tt, wantDismiss)
-	for _, tab := range []string{wantAvailable, wantPinned} {
-		click(t, tt, tab)
-		checkStamp(false)
-		click(t, tt, v.tr(keyLibraryAll)())
-		checkStamp(true)
+	click(t, tt, wantAvailable)
+	check(true)
+	v.categories.sortBy.Set(keyByCustom)
+	check(false)
+	v.categories.sortBy.Set(keyByAdded)
+	check(true)
+	v.cards.Set(sampleCards(cardCount1))
+	check(false)
+}
+
+func TestLibraryDownloadStatusHints(t *testing.T) {
+	for _, lang := range []string{languageChinese, languageEnglish} {
+		tt, v := shellFixture(t)
+		tt.SetReduceMotion(true)
+		v.language.Set(lang)
+		v.page.Set(pageLibrary)
+		for _, test := range []struct{ state, hint string }{
+			{keyNotDownloaded, keyNotDownloadedHint},
+			{keyDownloadedLatest, keyDownloadedLatestHint},
+			{keyUpdateAvailable, keyUpdateAvailableHint},
+		} {
+			cards := sampleCards(cardCount1)
+			cards[firstIndex].State = test.state
+			if test.state == keyNotDownloaded {
+				cards[firstIndex].History = nil
+			} else if test.state == keyDownloadedLatest {
+				cards[firstIndex].History[firstIndex].Tag = testV200
+			}
+			tt.MoveTo(ui.Point{})
+			v.cards.Set(cards)
+			tt.Frame()
+			tt.Frame()
+			header, ok := tt.Find(testOwner0Motrix)
+			badge, found := tt.Find(v.tr(test.state)())
+			if !ok || !found {
+				t.Fatal(test.state, tt.Texts())
+			}
+			tt.MoveTo(ui.Point{X: header.X + header.W - testDIP20, Y: header.Y + testDIP10})
+			tt.Advance(time.Second)
+			tt.Frame()
+			if !tt.HasExactText(v.tr(test.hint)()) {
+				t.Fatal(lang, test.hint, header, badge, tt.Texts())
+			}
+			menuPreview(t, tt, test.hint+hyphen+lang)
+			v.progress.Set(library.Progress{Current: cards[firstIndex].ID})
+			tt.Advance(time.Second)
+			tt.Frame()
+			if !tt.HasExactText(v.tr(keyLibraryChecking)()) || tt.HasExactText(v.tr(test.hint)()) {
+				t.Fatal(lang, test.hint, tt.Texts())
+			}
+			v.progress.Set(library.Progress{})
+		}
 	}
-	unpinned := sampleCards(cardCount1)
-	v.cards.Set(unpinned)
-	tt.Frame()
-	checkStamp(false)
 }
 
 func TestGridKeyboardCursorOutline(t *testing.T) {
@@ -477,8 +566,7 @@ func TestAppHeaderActions(t *testing.T) {
 	link, ok := tt.Find(v.tr(keyOpenRepo)())
 	closeButton, closeOK := tt.Find(wantDismiss)
 	picker, pickerOK := tt.Find(v.tr(keyReleaseVersions)())
-	if !ok || !closeOK || !pickerOK || link.X+link.W > picker.X || picker.X+picker.W > closeButton.X ||
-		link.Center().Y < picker.Y || link.Center().Y >= picker.Center().Y || picker.Center().Y != closeButton.Center().Y {
+	if !ok || !closeOK || !pickerOK || link.Y+link.H > picker.Y || picker.X+picker.W > closeButton.X || picker.Center().Y != closeButton.Center().Y {
 		t.Fatal(msgHeaderActionsOverlapOrAreMisaligned, link, picker, closeButton)
 	}
 	click(t, tt, v.tr(keyOpenRepo)())
@@ -667,16 +755,15 @@ func TestLibraryGridAndDialog(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, wantDismiss)
-	click(t, tt, wantPinned)
-	if tt.HasText(testMotrix) || !tt.HasText(testOwner1LocalSend) {
+	click(t, tt, wantAvailable)
+	if !tt.HasText(testMotrix) || tt.HasText(testOwner1LocalSend) {
 		t.Fatal(msgFilterDidNotNarrowResults)
 	}
 	click(t, tt, wantDownloads)
 	click(t, tt, wantMyApps)
-	if tt.HasText(testMotrix) {
+	if !tt.HasText(testMotrix) || tt.HasText(testOwner1LocalSend) {
 		t.Fatal(msgFilterLost)
 	}
-	click(t, tt, wantAvailable)
 	v.query = func(string) { t.Fatal(msgLibraryDownloadOpenedASeparateReleaseQuery) }
 	click(t, tt, wantDownloadUpdate)
 	if v.inspecting.Peek() != (appInspection{id: sampleID1, tab: keyReleaseAssets}) || v.page.Peek() != pageLibrary || tt.HasText(wantHistory) {
@@ -823,8 +910,6 @@ const (
 	msgDetailsDidNotOpen                          = "details did not open"
 	msgEscapeShouldOnlyDismissTheIconMenu         = "Escape should only dismiss the icon menu"
 	msgExpectedTheConfirmedPreviewInTheOpen       = "expected the confirmed preview in the open dialog"
-	msgFavoriteStampBlockedTheCardIcon            = "favorite stamp blocked the card icon"
-	msgFavoriteStampShouldExtendBehindTheCard     = "favorite stamp should extend behind the card body, got stamp %v and header %v"
 	msgHeaderActionsOverlapOrAreMisaligned        = "header actions overlap or are misaligned"
 	msgIconMenuShouldOpenBelowTheApp              = "icon menu should open below the app icon"
 	msgKeyboardActivationLost                     = "keyboard activation lost"
@@ -845,7 +930,6 @@ const (
 	msgUnexpectedFocusOrBatchSelection            = "unexpected focus or batch selection"
 	msgUnexpectedNavigationToQuery                = "unexpected navigation to query"
 	msgViewingAReleaseDisturbedTheLibraryOr       = "viewing a release disturbed the library or the independent query"
-	msgWantFavoriteStampVisibleVOnMotrix          = "want favorite stamp visible=%v on Motrix, got %v"
 	sampleAfterDetails                            = "after details"
 	sampleCardEdge                                = "card edge"
 	sampleGridFocused                             = "grid focused"

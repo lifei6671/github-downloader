@@ -231,7 +231,7 @@ func (p *AccountTransport) API(ctx context.Context, id int64, endpoint, token st
 		return p.readAPI(context.WithValue(ctx, graphRequest{}, true), id, endpoint, token, jsonMediaType, MetadataResponseLimit)
 	}
 	u, err := url.Parse(endpoint)
-	if err != nil || id <= unsetID || token == emptyString || (!allowedAccountURL(u) && !allowedSubscriptionURL(ctx, u)) || strings.Contains(endpoint, fragmentMarker) {
+	if err != nil || id <= unsetID || token == emptyString || (!allowedAccountURL(u) && !allowedSubscriptionURL(ctx, u) && (p.registryOnly || !allowedReadme(ctx, u))) || strings.Contains(endpoint, fragmentMarker) {
 		return nil, ErrAccountEndpoint
 	}
 	accept, limit := accountJSON, RepositoryResponseLimit(u)

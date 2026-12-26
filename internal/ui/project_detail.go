@@ -76,36 +76,31 @@ func (p *projectSearch) saveButton(release func() github.Release, busy func() bo
 	saved := ui.NewMemo(func() bool {
 		return added.Get() || releaseCard(release(), v.cards.Get()) != nil
 	})
-	label := func() string {
-		if saved.Get() {
-			return v.tr(keyStarsExisting)()
+	ui.DynamicOn(saved.Get, func(inLibrary bool) {
+		icon, key := iconAdd, keyMarketSave
+		if inLibrary {
+			icon, key = iconCheck, catLibraryApps
 		}
-		return v.tr(keyMarketSave)()
-	}
-	v.ioAction(iconBookmark, label, func() {
-		r := release()
-		q := github.Query{Owner: r.Owner, Repo: r.Repo}
-		v.work(func() {
-			check := github.NewReleaseCheck()
-			id, err := v.app.Library.AddVerified(check.Context(v.ctx), q, uncategorizedID, r.RepositoryID)
-			cached := err == nil && v.app.Library.FreshAddedRelease(v.ctx, id, v.app.Preferences().Library)
-			v.post(func() {
-				if err != nil && !errors.Is(err, library.ErrAlreadyAdded) {
-					v.alert(p.failure(err, false))
-					return
-				}
-				added.Set(true)
-				if err == nil && !cached {
-					v.batch(id, check)
-				}
+		v.ioAction(icon, v.tr(key), func() {
+			r := release()
+			q := github.Query{Owner: r.Owner, Repo: r.Repo}
+			v.work(func() {
+				check := github.NewReleaseCheck()
+				id, err := v.app.Library.AddVerified(check.Context(v.ctx), q, uncategorizedID, r.RepositoryID)
+				cached := err == nil && v.app.Library.FreshAddedRelease(v.ctx, id, v.app.Preferences().Library)
+				v.post(func() {
+					if err != nil && !errors.Is(err, library.ErrAlreadyAdded) {
+						v.alert(p.failure(err, false))
+						return
+					}
+					added.Set(true)
+					if err == nil && !cached {
+						v.batch(id, check)
+					}
+				})
 			})
-		})
-	}).Style(projectActionStyle, s.MinWidth(func() float32 {
-		if v.language.Get() == languageEnglish {
-			return dip150
-		}
-		return dip104
-	})).Disabled(func() bool { return saved.Get() || busy() || v.app == nil || v.app.Library == nil })
+		}).Style(projectActionStyle, s.MinWidth(dip150)).Disabled(func() bool { return inLibrary || busy() || v.app == nil || v.app.Library == nil })
+	})
 }
 
 // Keyword selections keep their verified search session. Exact lookups reuse
@@ -192,15 +187,21 @@ func (p *projectSearch) inspector(choice *app.SearchSelection, panel ui.Element)
 	body := ui.NewMemo(func() string { return release().Body }).Get
 	line(func() {
 		ui.DynamicOn(func() bool { return strings.TrimSpace(body()) != emptyString }, func(notes bool) {
+			keys := []string{keyIntro}
 			if notes {
-				v.inspectorTabs([]string{keyReleaseNotes, keyReleaseAssets}, tab)
-			} else {
+				keys = append(keys, keyReleaseNotes)
+			} else if tab.Peek() == keyReleaseNotes {
 				tab.Set(keyReleaseAssets)
-				ui.Text(v.tr(keyReleaseAssets)).Style(headingStyle)
 			}
+			v.inspectorTabs(append(keys, keyReleaseAssets), tab)
 		})
 		space()
 		ui.Text(func() string { return v.releaseSource(release()) }).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
 	})
 	v.inspectorPanels(tab, release, body)
+	id := releaseRepositoryID(release(), v.cards.Peek())
+	if choice != nil {
+		id = choice.ID
+	}
+	v.introduction(tab, id, row.Owner+pathSlash+row.Repo, introSearch, nil)
 }

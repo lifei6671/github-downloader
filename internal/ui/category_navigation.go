@@ -50,7 +50,7 @@ func (a *categoryUI) navigation() {
 		})
 	}
 	heading(keySmartViews, false)
-	for _, c := range []store.Category{{ID: allCategories, Icon: iconApps2}, {ID: updatedApps, Icon: keyRefresh}, {ID: pinnedApps, Icon: iconStar}, {ID: subscribedApps, Icon: keyDownload}} {
+	for _, c := range []store.Category{{ID: allCategories, Icon: iconApps2}, {ID: updatedApps, Icon: keyRefresh}, {ID: subscribedApps, Icon: keyDownload}} {
 		a.navItem(c)
 	}
 	ui.Box().Style(s.Height(float32(ratio0p5)), s.Width(s.Fill), s.Margin(dip9, dip0, dip6), s.Background(separatorColor), s.Shrink(dip0))

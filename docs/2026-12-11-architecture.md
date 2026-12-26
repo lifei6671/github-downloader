@@ -125,6 +125,8 @@ HelloGitHub 为固定默认映射数据源，由独立 HTTPS 客户端刷新；�
 
 ## 7. 应用库扩展
 
+[介绍服务](../internal/readme)由 App 创建并共享。UI 负责解析 Markdown 和原生排版，服务负责语言发现、内容缓存、图片解码与翻译调度。GitHub 客户端核验仓库身份，NetworkService 隔离 Raw、REST 和翻译请求。缓存位于应用数据目录下的 `readme/`，可单独清理。
+
 「我的应用」使用 App 组装的共享 Store、GitHub Client、NetworkService 和下载完成记录。新增仓库级历史视图与统一元数据刷新调度；以现有 settings/tasks JSON 存储为迁移基线，按实际查询需求新增表，不改变连续前缀检查点协议。仓库 ID 优先去重。SQLite v8 的业务表全部采用非空列，未知值编码见[数据盘点](2026-12-12-ui-data-inventory.md#storage)。应用库后台刷新采用官方 latest 网页轻量检查、低频 REST 核对、缓存优先及共享请求预算，当前附件回退服务不承担元数据请求。生命周期、迁移、版本状态及接口见 [我的应用](2026-12-12-application-library.md)。
 
 ### 可选 GitHub 账号与收藏导入

@@ -463,8 +463,15 @@ func TestSubscriptionEditor(t *testing.T) {
 				t.Fatal(cfg, err, tt.Texts())
 			}
 			scrollRules := func(dy float32) {
-				tt.Scroll(ui.Point{X: testDIP150, Y: testDIP310}, testDIP0, dy)
-				tt.Frame()
+				dialog, _ := tt.AccessByRole(ui.RoleDialog, emptyString)
+				for _, area := range tt.AccessAll() {
+					if area.Role == ui.RoleScroll && area.Bounds.H > dip80 && area.Bounds.X >= dialog.Bounds.X && area.Bounds.Center().X < dialog.Bounds.Center().X {
+						tt.Scroll(area.Bounds.Center(), dip0, dy)
+						tt.Frame()
+						return
+					}
+				}
+				t.Fatal(dialog.Bounds, tt.Texts())
 			}
 			scrollRules(testDIP1000)
 			if lang == languageChinese {
@@ -476,6 +483,10 @@ func TestSubscriptionEditor(t *testing.T) {
 			shot(keyAdvanced)
 			checkTabLayout(keyAdvanced)
 			scrollRules(testDIP1000)
+			// In a short dialog the expanded fields fill the rules viewport.
+			if lang == languageEnglish {
+				scrollRules(-dip80)
+			}
 			hit(keySubAdvanced)
 			scrollRules(-testDIP1000)
 			hit(keyAddRuleGroup)

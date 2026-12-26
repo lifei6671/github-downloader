@@ -183,7 +183,6 @@ const (
 	fontSize34       = 34
 	fontSize36       = 36
 	fontSize38       = 38
-	fontSize72       = 72
 	gradientAngle145 = 145
 	gradientAngle155 = 155
 	gradientAngle180 = 180

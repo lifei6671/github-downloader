@@ -21,7 +21,6 @@ import (
 const (
 	allCategories   int64 = -1
 	updatedApps     int64 = -2
-	pinnedApps      int64 = -3
 	subscribedApps  int64 = -4
 	uncategorizedID int64 = 0
 )
@@ -98,9 +97,6 @@ func (v *desktopShell) initCategories() {
 		counts[allCategories] = len(cards)
 		for _, c := range cards {
 			counts[c.CategoryID]++
-			if c.Pinned {
-				counts[pinnedApps]++
-			}
 			if c.Subscribed {
 				counts[subscribedApps]++
 			}
@@ -140,8 +136,6 @@ func (a *categoryUI) name(id int64) string {
 		return a.v.tr(keyLibraryAll)()
 	case updatedApps:
 		return a.v.tr(keyAvailable)()
-	case pinnedApps:
-		return a.v.tr(keyPinned)()
 	case subscribedApps:
 		return a.v.tr(subTab)()
 	}
@@ -251,12 +245,12 @@ func (a *categoryUI) moveMenu(m *ui.MenuParts, current int64, cards []library.Ca
 }
 
 // Editing in the picker keeps the repository field or app details mounted.
-func (a *categoryUI) picker(current func() int64, choose func(int64), width float32, disabled func() bool, edit *ui.Signal[*categoryEdit]) {
+func (a *categoryUI) picker(current func() int64, choose func(int64), width float32, disabled func() bool, edit *ui.Signal[*categoryEdit], style ...s.Attr) {
 	ui.Column().Style(s.Width(width), s.MinWidth(dip0), s.Shrink(flexUnit)).Children(func() {
 		ui.Show(func() bool { return edit.Get() != nil }, func() { a.editor(edit) }, func() {
 			a.menuButton(func() string { return a.name(current()) }, ui.NewSignal(false), func(m *ui.MenuParts) {
 				a.menu(m, current(), choose, func() { edit.Set(newCategoryEdit(store.Category{}, choose)) })
-			}).Style(s.Width(s.Fill)).Disabled(disabled)
+			}).Style(s.Width(s.Fill)).Style(style...).Disabled(disabled)
 		})
 	})
 }
@@ -383,7 +377,7 @@ func (a *categoryUI) editor(state *ui.Signal[*categoryEdit]) {
 			return
 		}
 		for _, lang := range []string{languageChinese, languageEnglish} {
-			for _, key := range []string{keyLibraryAll, keyAvailable, keyPinned, keyUncategorized} {
+			for _, key := range []string{keyLibraryAll, keyAvailable, keyUncategorized} {
 				if strings.EqualFold(c.Name, locales.T(lang, key)) {
 					invalid(keyCategoryExists)
 					return
@@ -707,14 +701,16 @@ func (a *categoryUI) cardMenu(m *ui.MenuParts, c library.Card) {
 	menuAction(m, v.tr(keyAppDetails)(), iconInformation).OnClick(func() { v.inspecting.Set(appInspection{id: c.ID}) })
 	menuAction(m, v.tr(keySeeVersions)(), iconHistory).Disabled(c.Problem == keyIdentityChanged).OnClick(func() { v.inspecting.Set(appInspection{id: c.ID, tab: keyReleaseAssets}) })
 	toggle := func(action, icon string) {
-		menuAction(m, v.tr(a.actionLabel(action))(), icon).OnClick(func() {
+		menuAction(m, v.tr(action)(), icon).OnClick(func() {
 			v.changeApp(c.ID, action, nil)
 		})
 	}
-	if c.Pinned {
-		toggle(keyUnpinApp, iconStar)
-	} else {
-		toggle(keyPinApp, iconStar)
+	if a.showPins() {
+		if c.Pinned {
+			toggle(keyUnpinApp, iconPushpin)
+		} else {
+			toggle(keyPinApp, iconPushpin)
+		}
 	}
 	menuDivider(m)
 	sub := m.Submenu()

@@ -94,15 +94,17 @@ func TestMarketMissingReleaseGuidance(t *testing.T) {
 			})
 			a.GitHub.HTTP = api
 			missing := fmt.Sprintf(v.tr(keyMarketNoStable)(), name)
-			var pending func()
-			v.background = func(f func()) { pending = f }
+			var pending []func()
+			v.background = func(f func()) { pending = append(pending, f) }
 			click(t, tt, name)
 			tt.Frame()
 			if pending == nil || !v.market.busy.Peek() || tt.HasExactText(missing) || tt.HasExactText(v.tr(catNoFiles)()) {
 				t.Fatal(tt.Texts())
 			}
 			v.background = v.post
-			pending()
+			for _, job := range pending {
+				job()
+			}
 			tt.Frame()
 			if queries != singleItem || !tt.HasExactText(missing) || !tt.HasExactText(v.tr(catLive)()) {
 				t.Fatal(queries, tt.Texts())
@@ -150,6 +152,7 @@ func TestMarketMissingReleaseGuidance(t *testing.T) {
 			tt.Frame()
 			click(t, tt, name)
 			tt.Frame()
+			click(t, tt, v.tr(keyReleaseAssets)())
 			if queries != sampleCount2 || !tt.HasExactText(fixtureBinary) || tt.HasExactText(missing) || tt.HasExactText(v.tr(catDifference)()) {
 				t.Fatal(queries, tt.Texts())
 			}
@@ -510,7 +513,7 @@ func TestMarketMetadata(t *testing.T) {
 	} {
 		v := &desktopShell{language: ui.NewSignal(languageChinese)}
 		tt := ui.NewTester(func() {
-			v.newCatalogUI().marketMetadata(&app.CatalogItem{}, library.Card{Metadata: meta}, false)
+			v.newCatalogUI().marketMetadata(&app.CatalogItem{}, library.Card{Metadata: meta})
 		}, testDIP300, testDIP48)
 		tt.Frame()
 		if !tt.HasExactText(v.tr(keyUncategorized)()) || tt.HasExactText(emDash) ||
@@ -562,7 +565,7 @@ func TestMarketCards(t *testing.T) {
 			t.Fatal(tt.Texts())
 		}
 		click(t, tt, p.Name)
-		if d.item.Peek() == nil || !tt.HasText(v.tr(keyMarketSnapshot)()) || !tt.HasText(v.tr(keyMarketReleases)()) {
+		if d.item.Peek() == nil || !tt.HasText(v.tr(keyMarketSnapshot)()) || !tt.HasExactText(v.tr(keyDetailVersion)()) || tt.HasExactText(v.tr(subTab)()) {
 			t.Fatal(tt.Texts())
 		}
 		if len(c.Display[firstIndex].Profiles) > emptyCount {
@@ -847,8 +850,9 @@ func TestMarketDetailScrollOverFiles(t *testing.T) {
 	v.market.rememberRelease(&item, r)
 	tt.Frame()
 	click(t, tt, item.Package.Name)
+	click(t, tt, v.tr(keyReleaseAssets)())
 	first, found := tt.Find(r.files[firstIndex].Name)
-	title := v.tr(keyMarketReleases)()
+	title := v.tr(keyReleaseAssets)()
 	before, ok := tt.Find(title)
 	if !found || !ok {
 		t.Fatal(tt.Texts())
@@ -856,17 +860,20 @@ func TestMarketDetailScrollOverFiles(t *testing.T) {
 	tt.MoveTo(first.Center())
 	tt.Scroll(first.Center(), dip0, dip60)
 	tt.Frame()
-	if after, ok := tt.Find(title); !ok || after.Y >= before.Y {
+	if after, ok := tt.Find(title); !ok || after.Y != before.Y {
 		t.Fatal(title, before, after)
+	}
+	if moved, visible := tt.Find(r.files[firstIndex].Name); visible && moved.Y >= first.Y {
+		t.Fatal(first, moved)
 	}
 	tt.Scroll(first.Center(), dip0, testDIP1920)
 	tt.Frame()
 	last, found := tt.Find(r.files[len(r.files)-lastIndexOffset].Name)
-	info, ok := tt.Find(v.tr(keyMarketInfo)())
-	if !found || !ok || last.Y < dip0 || last.Y+last.H >= info.Y || info.Y+info.H > testDIP900 {
+	info, ok := tt.AccessByRole(ui.RoleDialog, emptyString)
+	if !found || !ok || last.Y <= before.Y || last.Y+last.H > info.Bounds.Y+info.Bounds.H {
 		t.Fatal(last, info)
 	}
-	menuPreview(t, tt, catalogDetail+hyphen+keyMarketInfo)
+	menuPreview(t, tt, catalogDetail+hyphen+keyReleaseAssets)
 }
 
 func TestMarketDetailTabs(t *testing.T) {
@@ -892,6 +899,7 @@ func TestMarketDetailTabs(t *testing.T) {
 	v.page.Set(pageMarket)
 	tt.Frame()
 	click(t, tt, item.Package.Name)
+	click(t, tt, v.tr(keyReleaseAssets)())
 	showAll := func() {
 		t.Helper()
 		if !tt.Checked(v.tr(keyReleasePlatform)()) {
@@ -983,6 +991,7 @@ func TestMarketDetailTabs(t *testing.T) {
 	tt.Resize(testDIP820, testDIP600)
 	tt.Frame()
 	click(t, tt, item.Package.Name)
+	click(t, tt, v.tr(keyReleaseAssets)())
 	showAll()
 	menuPreview(t, tt, catalogDetail+hyphen+catalogSmall)
 	arm, ok := tt.Find(v.tr(keyReleaseArmv7)())
@@ -1182,6 +1191,7 @@ func TestMarketNativeAttachmentFilters(t *testing.T) {
 	v.market.rememberRelease(&item, r)
 	tt.Frame()
 	click(t, tt, item.Package.Name)
+	click(t, tt, v.tr(keyReleaseAssets)())
 	if !tt.Checked(v.tr(marketSystemKey(os))()) || !tt.Checked(v.tr(marketArchKey(arch))()) ||
 		!tt.HasExactText(local.Name) || tt.HasExactText(other.Name) || tt.HasExactText(alternate.Name) != (os == catalog.Mac) {
 		t.Error(tt.Texts())
@@ -1205,6 +1215,7 @@ func TestMarketNativeAttachmentFilters(t *testing.T) {
 	v.market.rememberRelease(&item, multiple)
 	tt.Frame()
 	click(t, tt, item.Package.Name)
+	click(t, tt, v.tr(keyReleaseAssets)())
 	checkLocalFiles := func() {
 		t.Helper()
 		if !tt.HasExactText(native.Name) || !tt.HasExactText(archive.Name) || tt.HasExactText(other.Name) ||
@@ -1234,6 +1245,7 @@ func TestMarketNativeAttachmentFilters(t *testing.T) {
 	v.market.rememberRelease(&item, only)
 	tt.Frame()
 	click(t, tt, item.Package.Name)
+	click(t, tt, v.tr(keyReleaseAssets)())
 	if !tt.HasExactText(native.Name) || !tt.HasExactText(checks.Name) || tt.HasText(removedMatchesZh) || tt.HasText(removedAllFilesZh) {
 		t.Fatal(tt.Texts())
 	}

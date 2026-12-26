@@ -69,12 +69,13 @@ type CatalogPlan struct {
 	Files                      []CatalogFile
 	Result                     catalog.Result
 	// Display-only. Rechecking the same files does not change the plan seal.
-	CheckedAt time.Time `json:"-"`
-	Cached    bool      `json:"-"`
-	seal      string
-	market    bool
-	meta      github.Repository
-	observed  time.Time
+	CheckedAt    time.Time `json:"-"`
+	Cached       bool      `json:"-"`
+	seal         string
+	market       bool
+	meta         github.Repository
+	releaseNotes string
+	observed     time.Time
 }
 
 // Keep the classification from the same validated snapshot as the package.
@@ -209,6 +210,9 @@ func (a *App) CatalogHistory(ctx context.Context, c CatalogChoice, page int) ([]
 
 func (p CatalogPlan) Repository() github.Repository { return p.meta }
 
+// ReleaseNotes returns the available public changelog without fetching history.
+func (p CatalogPlan) ReleaseNotes() string { return p.releaseNotes }
+
 func (p CatalogPlan) fingerprint() string {
 	raw, _ := json.Marshal(p)
 	return catalog.Digest(raw)
@@ -260,6 +264,7 @@ func (a *App) PreviewCatalogDownload(ctx context.Context, c CatalogChoice) (Cata
 	}
 	plan, err := a.officialCatalogPlan(s, p, c, r)
 	plan.meta = meta
+	plan.releaseNotes = r.Body
 	return plan, err
 }
 

@@ -40,7 +40,6 @@ func TestUnpinKeepsNextMenuAtPointer(t *testing.T) {
 		run()
 	}
 	refreshPins()
-	click(t, tt, v.tr(keyPinned)())
 	tt.Advance(time.Second)
 	for range sampleCount4 {
 		c := v.categories.filtered()[firstIndex]
@@ -60,7 +59,8 @@ func TestUnpinKeepsNextMenuAtPointer(t *testing.T) {
 	click(t, tt, v.tr(keyUndoPin)())
 	run()
 	refreshPins()
-	if len(v.categories.filtered()) != wantCount2 {
+	cards := v.categories.filtered()
+	if len(cards) != cardCount6 || !cards[firstIndex].Pinned || !cards[secondIndex].Pinned || cards[thirdIndex].Pinned {
 		t.Fatal(msgNotRestored)
 	}
 }

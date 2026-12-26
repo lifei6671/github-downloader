@@ -117,13 +117,16 @@ func (a *App) DiagnosticSummary(version string) string {
 
 // LocalUsage covers only known published paths and the mapping payload.
 type LocalUsage struct {
-	Mapping, Files int64
-	Missing        int
+	Mapping, Files, Introductions int64
+	Missing                       int
 }
 
 // LocalUsage does not walk unrelated folders or follow symbolic links.
 func (a *App) LocalUsage(ctx context.Context) (LocalUsage, error) {
 	var result LocalUsage
+	if a.Introductions != nil {
+		result.Introductions = a.Introductions.Usage()
+	}
 	paths, err := a.Store.HistoryPaths(ctx)
 	if err != nil {
 		return result, err

@@ -80,6 +80,26 @@ func TestCategorySubscriptionFilter(t *testing.T) {
 	}
 }
 
+const legacyFavoritesID int64 = -3
+
+func TestRemovedFavoritesView(t *testing.T) {
+	p := app.Defaults()
+	p.RestoreWorkspace = true
+	p.Workspace = app.Workspace{Category: legacyFavoritesID, Order: keyByCustom, Page: pageLibrary}
+	if w := restoreWorkspace(p, nil); w.Category != allCategories || w.Order != keyByCustom {
+		t.Fatal(w)
+	}
+	tt, v := categoryFixture(t, false)
+	if tt.HasExactText(wantPinned) || !v.categories.filtered()[firstIndex].Pinned {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, sampleDev)
+	click(t, tt, v.tr(keyCategoryFilter)())
+	if tt.HasExactText(wantPinned) || !tt.HasExactText(v.tr(keyAvailable)()) {
+		t.Fatal(tt.Texts())
+	}
+}
+
 func TestCategoryFilterAndSelection(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	a := &v.categories
@@ -935,7 +955,7 @@ func TestDragAppOrder(t *testing.T) {
 		savePreview(t, filepath.Join(dir, fileCardOrderPng), tt.Image())
 	}
 	click(t, tt, fmt.Sprintf(v.tr(keyCategoryMore)(), testLocalSend))
-	if !tt.HasExactText(v.tr(keyUnfavoriteApp)()) {
+	if tt.HasExactText(v.tr(keyUnpinApp)()) || tt.HasExactText(v.tr(keyPinApp)()) || !tt.HasExactText(v.tr(keyStopTracking)()) {
 		t.Fatal(msgCustomOrderMenuShouldNotPromisePinning)
 	}
 	tt.KeyPress(sampleCount0, ui.KeyEscape)

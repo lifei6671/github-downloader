@@ -245,7 +245,10 @@ func TestMarketSharedReleaseDialogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	requests := emptyCount
-	a.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) {
+	a.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+		if requests == emptyCount && req.URL.Path != fixtureRoot {
+			t.Error(req.URL.Path)
+		}
 		requests++
 		return nil, network.ErrBudget
 	})
@@ -261,14 +264,16 @@ func TestMarketSharedReleaseDialogs(t *testing.T) {
 	tt.Frame()
 	click(t, tt, p.Name)
 	tt.Frame()
+	click(t, tt, v.tr(keyReleaseAssets)())
 	hit := d.live[p.ID]
-	if requests != emptyCount || hit == nil || hit.tag != r.Tag || !tt.HasExactText(v.tr(keyCached)()) ||
+	// The README checks its parent. The cached release must not trigger a second request.
+	if requests != singleItem || hit == nil || hit.tag != r.Tag || !tt.HasExactText(v.tr(keyCached)()) ||
 		!tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
 		t.Fatal(requests, tt.Texts())
 	}
 	click(t, tt, v.tr(catLive)())
 	tt.Frame()
-	if requests != singleItem || !tt.HasExactText(v.tr(catLimited)()) || !tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
+	if requests != sampleCount2 || !tt.HasExactText(v.tr(catLimited)()) || !tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
 		t.Fatal(requests, tt.Texts())
 	}
 	click(t, tt, v.tr(keyMarketBack)())
@@ -279,7 +284,7 @@ func TestMarketSharedReleaseDialogs(t *testing.T) {
 	click(t, tt, v.tr(keyMarketDownload)())
 	tt.Frame()
 	q := d.quick.Peek()
-	if requests != sampleCount2 || q == nil || q.release.Peek() == nil || !q.release.Peek().plan.Cached ||
+	if requests != sampleCount3 || q == nil || q.release.Peek() == nil || !q.release.Peek().plan.Cached ||
 		!tt.HasExactText(v.tr(catLimited)()) || !tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
 		t.Fatal(requests, tt.Texts())
 	}

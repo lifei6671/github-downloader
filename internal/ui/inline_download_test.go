@@ -429,6 +429,8 @@ func TestInlineMarketDownload(t *testing.T) {
 		checkInline(t, tt, v, testDIP42, pageMarket)
 		click(t, tt, item.Package.Name)
 		checkInline(t, tt, v, testDIP42, catalogDetail)
+		click(t, tt, v.tr(keyReleaseAssets)())
+		checkInline(t, tt, v, testDIP42, catalogDetail+hyphen+keyReleaseAssets)
 		if tt.HasExactText(v.tr(keyDownload)()) {
 			t.Fatal(tt.Texts())
 		}
