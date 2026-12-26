@@ -17,7 +17,8 @@ import (
 const (
 	SchemaVersion           = 1
 	MatchVersion            = 1
-	ClientVersion           = "0.4.11"
+	ClientVersion           = "0.5.0"
+	catalogMarketVersion    = "0.4.11"
 	catalogDoHVersion       = "0.4.10"
 	catalogBackoffVersion   = "0.4.9"
 	catalogIconVersion      = "0.4.8"
@@ -65,7 +66,7 @@ func utc(s string) bool {
 }
 func optionalText(v string) bool { return utf8.RuneCountInString(v) <= MaxText }
 func SupportsMinimum(v string) bool {
-	return v == empty || v == firstClientVersion || v == previousClientVersion || v == catalogDiscoveryVersion || v == catalogHealthVersion || v == catalogAuthVersion || v == catalogRetryVersion || v == catalogReportVersion || v == catalogDNSRetryVersion || v == catalogIconVersion || v == catalogBackoffVersion || v == catalogDoHVersion || v == ClientVersion
+	return v == empty || v == firstClientVersion || v == previousClientVersion || v == catalogDiscoveryVersion || v == catalogHealthVersion || v == catalogAuthVersion || v == catalogRetryVersion || v == catalogReportVersion || v == catalogDNSRetryVersion || v == catalogIconVersion || v == catalogBackoffVersion || v == catalogDoHVersion || v == catalogMarketVersion || v == ClientVersion
 }
 func (s Source) validate() error {
 	if s.Schema != SchemaVersion || s.Match != MatchVersion || !SupportsMinimum(s.Minimum) {
