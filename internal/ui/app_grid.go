@@ -1,6 +1,9 @@
 package ui
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 const (
 	appGridBatchSize   = 30
@@ -17,6 +20,18 @@ func (v *desktopShell) appGridWidth() float32 {
 
 func (v *desktopShell) appGridColumns() int {
 	return max(singleColumn, int((v.appGridWidth()+appCellGap)/(appCellWidth+appCellGap)))
+}
+
+func (v *desktopShell) appGridArea() s.Attr {
+	return s.Of(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr {
+		area := v.layout.Get().edgeScroll(v.appGridWidth(), dip0, dip0)
+		// Header heights vary by page and platform. Keep the fourth row
+		// out of the initial viewport, then use all available extra height.
+		if v.viewport.Get().Height <= defaultWindowHeight && v.appGridColumns() == defaultAppColumns {
+			return s.Of(area, s.MaxHeight(defaultGridHeight))
+		}
+		return area
+	}))
 }
 
 // Only bound the slice passed to GridView. Search, sorting and bulk actions

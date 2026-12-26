@@ -35,8 +35,8 @@ func TestDefaultWindowAppGrid(t *testing.T) {
 		opts := mainWindowOptions(lang, false, false)
 		for _, scale := range []float32{sampleCount1, testRatio1p5} {
 			tt.SetScale(scale)
-			tt.Resize(float32(opts.Width), float32(opts.Height))
 			for _, page := range []string{pageLibrary, pageMarket} {
+				tt.Resize(float32(opts.Width), float32(opts.Height))
 				v.page.Set(page)
 				box := checkAppGrid(t, tt, v.tr(page)(), wantCount30)
 				if v.appGridColumns() != sampleCount3 || box.H < fullGridHeight || box.H > sampleCount3*appCellPitch {
@@ -45,11 +45,11 @@ func TestDefaultWindowAppGrid(t *testing.T) {
 				if scale == testRatio1p5 {
 					menuPreview(t, tt, t.Name()+hyphen+page+hyphen+lang)
 				}
-			}
-			tt.Resize(float32(opts.Width), float32(opts.Height)+appCellPitch)
-			box := checkAppGrid(t, tt, v.tr(pageMarket)(), wantCount30)
-			if box.H < fullGridHeight+appCellPitch {
-				t.Error(lang, scale, box)
+				tt.Resize(float32(opts.Width), float32(opts.Height)+appCellPitch)
+				box = checkAppGrid(t, tt, v.tr(page)(), wantCount30)
+				if box.H < fullGridHeight+appCellPitch {
+					t.Error(lang, page, scale, box)
+				}
 			}
 		}
 	}

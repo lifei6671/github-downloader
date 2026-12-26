@@ -295,15 +295,7 @@ func (d *catalogUI) marketGrid(items func() []*app.CatalogItem, owned func() map
 			panel.Style(panelStyle, s.Height(s.Fill), s.Radius(dip16), s.Padding(dip15, dip16), s.Gap(dip10), s.When(active, s.BorderColor(marketActionInk)))
 			panel.Children(func() { d.marketCard(i, card.Get, panel, active) })
 		})
-	}).CellSize(appCellWidth, appCellHeight).ItemLabel(func(i *app.CatalogItem) string { return marketRepo(i.Package) }).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr {
-		area := v.layout.Get().edgeScroll(v.appGridWidth(), dip0, dip0)
-		// The market has no library summary. Avoid a sliver of the fourth
-		// row at the initial size, but let taller windows use all the space.
-		if v.viewport.Get().Height <= defaultWindowHeight && v.appGridColumns() == defaultAppColumns {
-			return s.Of(area, s.MaxHeight(defaultGridHeight))
-		}
-		return area
-	}))
+	}).CellSize(appCellWidth, appCellHeight).ItemLabel(func(i *app.CatalogItem) string { return marketRepo(i.Package) }).Style(v.appGridArea())
 	pages.track(grid.Element, v)
 	grid.Label(v.tr(pageMarket))
 }

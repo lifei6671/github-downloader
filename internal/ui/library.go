@@ -1080,9 +1080,7 @@ func (v *desktopShell) applicationGrid() {
 						return
 					}
 					v.inspecting.Set(appInspection{id: c.ID})
-				}).Style(pageFill, s.Gap(appCellGap), s.Dynamic(func() s.Attr {
-					return v.layout.Get().edgeScroll(v.appGridWidth(), dip0, dip0)
-				}))
+				}).Style(v.appGridArea())
 				a.grid = grid.Element
 				a.bindCardOrder(preview, scroll, columns, func(ids []int64) {
 					keepDropPosition = true
