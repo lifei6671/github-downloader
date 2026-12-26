@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -81,7 +82,9 @@ func catalogProblem(err error) string {
 		return keyPendingAssetChanged
 	case errors.Is(err, store.ErrCatalogStale), errors.Is(err, catalog.ErrChanged), errors.Is(err, app.ErrCatalogRevision):
 		return catStale
-	case errors.Is(err, app.ErrCatalogWait), quotaLimited(err), !network.RetryAt(err).IsZero():
+	case errors.Is(err, app.ErrCatalogWait):
+		return keyMarketCooldown
+	case quotaLimited(err), !network.RetryAt(err).IsZero():
 		return catLimited
 	case github.ReleaseAccessDenied(err):
 		return keyPermissionDenied
@@ -123,10 +126,20 @@ func (d *catalogUI) run(fn func(context.Context) (func(), error)) {
 			}
 			d.stop = nil
 			d.busy.Set(false)
-			if key := catalogProblem(err); key == catInvalid {
-				d.v.toastError(keyMarketRefreshFailed, errorText(d.v.language.Peek(), err, false))
-			} else {
-				d.feedback(key)
+			var refresh *app.CatalogRefreshError
+			if errors.As(err, &refresh) && errors.Is(err, github.ErrReleaseWithdrawn) {
+				err = refresh.Cause
+			}
+			var missing *missingMarketRelease
+			switch {
+			case errors.As(err, &missing):
+				d.v.toastError(keyMarketRefreshFailed, fmt.Sprintf(d.v.tr(missing.message)(), missing.name))
+			case err != nil:
+				if key := catalogProblem(err); key == catInvalid {
+					d.v.toastError(keyMarketRefreshFailed, errorText(d.v.language.Peek(), err, false))
+				} else {
+					d.feedback(key)
+				}
 			}
 			if done != nil {
 				done()

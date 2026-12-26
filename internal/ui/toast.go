@@ -14,6 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lifei6671/github-downloader/internal/downloader"
+	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
@@ -132,7 +133,7 @@ func errorText(lang string, err error, update bool) string {
 	case errors.Is(err, network.ErrProxyResponse):
 		return tr(keyProxyResponse)
 	case errors.Is(err, network.ErrProxyActive):
-		return tr(keyProxyActive)
+		return tr(keyProxyActiveHint)
 	case errors.Is(err, downloader.ErrCancelCleanup):
 		return tr(keyCancelCleanupFailed)
 	case errors.Is(err, network.ErrSyntheticDNS):
@@ -140,13 +141,15 @@ func errorText(lang string, err error, update bool) string {
 	case errors.Is(err, library.ErrInvalidIcon):
 		return tr(keyIconError)
 	case quotaLimited(err):
-		return tr(keyCheckLimited)
+		return tr(keyQuotaExhausted)
 	case errors.Is(err, downloader.ErrDiskSpace):
 		return tr(keyNoSpace)
 	case errors.Is(err, downloader.ErrAssetChanged):
 		return tr(keyPendingAssetChanged)
 	case errors.Is(err, network.ErrNoRange):
 		return tr(keyNoRange)
+	case errors.Is(err, github.ErrReleaseWithdrawn):
+		return tr(catNoRelease)
 	case errors.As(err, &status):
 		if status.Status == http.StatusNotFound {
 			if update {
@@ -154,7 +157,7 @@ func errorText(lang string, err error, update bool) string {
 			}
 			return tr(keyResourceMissing)
 		}
-		key := fieldError
+		key := keyRequestRejected
 		switch {
 		case status.Status == http.StatusUnauthorized || status.Status == http.StatusForbidden:
 			key = keyPermissionDenied
@@ -176,7 +179,7 @@ func errorText(lang string, err error, update bool) string {
 		return tr(keyFileFailed)
 	default:
 		switch key := catalogProblem(err); key {
-		case catStale, catNoRelease, catRepo:
+		case catStale, catRepo:
 			return tr(key)
 		}
 		return tr(keyErrorUnknown)
@@ -191,13 +194,15 @@ func checkMessage(lang string, p library.Progress) string {
 	var op *net.OpError
 	var transport *url.Error
 	switch {
+	case issue.Reason == keyCheckLimited && issue.RetryAt.IsZero():
+		reason = tr(keyQuotaExhausted)
 	case issue.Reason != keyRefreshFailed:
 	case issue.Cause == nil:
 		reason = tr(keyLibraryBackoff)
 	case network.TLSReason(issue.Cause) != emptyString, network.IsProxyFailure(issue.Cause), errors.As(issue.Cause, &status):
 		reason = errorText(lang, issue.Cause, false)
 	case errors.Is(issue.Cause, context.DeadlineExceeded):
-		reason = tr(keyDiagTimedOut)
+		reason = tr(keyTimeout)
 	case errors.Is(issue.Cause, network.ErrSyntheticDNS):
 		reason = errorText(lang, issue.Cause, false)
 	case errors.As(issue.Cause, &op), errors.As(issue.Cause, &transport), errors.Is(issue.Cause, io.EOF), errors.Is(issue.Cause, io.ErrUnexpectedEOF):

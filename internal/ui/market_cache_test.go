@@ -283,6 +283,11 @@ func TestMarketSharedReleaseDialogs(t *testing.T) {
 		!tt.HasExactText(v.tr(catLimited)()) || !tt.HasText(date(checked)) || !tt.HasExactText(asset.Name) {
 		t.Fatal(requests, tt.Texts())
 	}
+	q.filter.os.Set(catalog.Android)
+	tt.Frame()
+	if !tt.HasExactText(v.tr(keyMarketNoFilter)()) || tt.HasExactText(v.tr(keyMarketNoFiles)()) {
+		t.Fatal(tt.Texts())
+	}
 	// Hold the refresh until the UI has rendered the pending state.
 	q.filter.os.Set(catalog.Windows)
 	q.filter.arch.Set(catalog.X64)

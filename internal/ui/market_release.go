@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -302,6 +303,28 @@ func snapshotRelease(i *app.CatalogItem) *marketRelease {
 	return r
 }
 
+// Preserve the original error for cache invalidation. The same missing
+// release has different recovery actions in the store and on GitHub.
+type missingMarketRelease struct {
+	error
+	name, message string
+}
+
+func (e *missingMarketRelease) Unwrap() error { return e.error }
+
+func missingVersionKey(i *app.CatalogItem, choice app.CatalogChoice) string {
+	switch {
+	case choice.History != unsetID:
+		return keyMarketNoHistory
+	case i.Package.Policy.Mode == catalog.Pinned:
+		return keyMarketNoPinned
+	case i.Package.Policy.Channel == catalog.Mixed:
+		return keyMarketNoPublic
+	default:
+		return keyMarketNoStable
+	}
+}
+
 // Match every profile against the same verified release, including non-native
 // platforms. This happens on the background worker, never during list layout.
 func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choice app.CatalogChoice, refresh bool) (*marketRelease, error) {
@@ -312,6 +335,9 @@ func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choic
 	}
 	plan, err := preview(ctx, choice)
 	if err != nil && plan.ReleaseID == unsetID {
+		if errors.Is(err, github.ErrReleaseWithdrawn) {
+			err = &missingMarketRelease{err, i.Package.Name, missingVersionKey(i, choice)}
+		}
 		return nil, err
 	}
 	r := &marketRelease{plan: &plan, tag: plan.Tag, publishedAt: plan.PublishedAt, checkedAt: plan.CheckedAt}
@@ -321,9 +347,9 @@ func (d *catalogUI) marketRelease(ctx context.Context, i *app.CatalogItem, choic
 		r.plan = &plan
 	}
 	if err != nil {
-		r.warning = keyMarketRefreshFailed
-		if catalogProblem(err) == catLimited {
-			r.warning = catLimited
+		r.warning = catalogProblem(err)
+		if r.warning == catInvalid {
+			r.warning = keyMarketRetained
 		}
 	}
 	if samples {

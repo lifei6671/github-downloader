@@ -25,6 +25,16 @@ const (
 
 var ErrSelectAsset = errors.New(noCatalogFiles)
 
+// CatalogRefreshError keeps both failures for invalidation while letting the UI
+// explain why the online check failed, even when no local release exists.
+type CatalogRefreshError struct {
+	Cause error
+	local error
+}
+
+func (e *CatalogRefreshError) Error() string   { return errors.Join(e.Cause, e.local).Error() }
+func (e *CatalogRefreshError) Unwrap() []error { return []error{e.Cause, e.local} }
+
 type CatalogChoice struct {
 	SourceID         int64
 	PackageID, Hash  string
@@ -224,7 +234,7 @@ func (a *App) PreviewCatalogDownload(ctx context.Context, c CatalogChoice) (Cata
 			if readErr == nil {
 				return plan, err
 			}
-			return CatalogPlan{}, errors.Join(err, readErr)
+			return CatalogPlan{}, &CatalogRefreshError{Cause: err, local: readErr}
 		}
 		return CatalogPlan{}, err
 	}

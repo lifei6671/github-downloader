@@ -366,7 +366,7 @@ func (p *projectSearch) pickVersion(pick *projectPicker, panel ui.Element) {
 				}
 				if next.ConfirmedEmpty {
 					closePicker()
-					p.noRelease()
+					p.noRelease(choice)
 					return
 				}
 				list.Set(next)

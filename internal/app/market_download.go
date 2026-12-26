@@ -211,8 +211,8 @@ func marketReleaseKey(policy catalog.Policy, c CatalogChoice) (string, bool) {
 	return emptyString, policy.Channel == catalog.Mixed
 }
 
-// Opening a market item never requires an initial upstream lookup. A prior
-// official result takes precedence over the catalog's offline snapshot.
+// Use a verified release or the offline snapshot first. A cache miss requests
+// one official lookup, shared by the details and quick download dialogs.
 func (a *App) PreviewMarketDownload(ctx context.Context, c CatalogChoice) (CatalogPlan, error) {
 	plan, err := a.localMarketDownload(ctx, c, false)
 	if err != nil || plan.ReleaseID != unsetID {
@@ -351,10 +351,17 @@ func (a *App) localMarketDownload(ctx context.Context, c CatalogChoice, allowExp
 		return CatalogPlan{}, nil
 	}
 	plan, err := marketSnapshotPlan(s, item, c)
-	if err != nil {
-		return CatalogPlan{}, err
+	if err == nil {
+		err = a.checkMarketRelease(ctx, plan, p.Policy)
 	}
-	if err := a.checkMarketRelease(ctx, plan, p.Policy); err != nil {
+	// A catalog observation may lack the entire release or all its files.
+	// Only the initial preview can go online, never a fallback after failure.
+	if !allowExpired && (errors.Is(err, github.ErrReleaseWithdrawn) || err == nil && len(plan.Files) == emptyCount) {
+		if !a.GitHub.RecentlyMissingRelease(ctx, repo.Owner, repo.Name, repo.NumericID(), tag, mixed) {
+			return CatalogPlan{}, nil
+		}
+	}
+	if err != nil {
 		return CatalogPlan{}, err
 	}
 	return plan, nil

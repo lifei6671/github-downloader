@@ -426,5 +426,14 @@ func (q *marketDownload) filePicker(r *marketRelease) {
 				list.ScrollTo(n, s.Start)
 			}
 		}
-	}, func() { ui.Text(v.tr(catNoFiles)).Style(captionStyle) })
+	}, func() {
+		key := keyMarketNoFiles
+		if slices.ContainsFunc(r.files, func(f marketFile) bool {
+			_, ok := matches[f.ID]
+			return ok
+		}) {
+			key = keyMarketNoFilter
+		}
+		ui.Text(v.tr(key)).Style(captionStyle)
+	})
 }

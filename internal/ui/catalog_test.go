@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/lifei6671/github-downloader/internal/downloader"
 	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/library"
+	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/store"
 )
 
@@ -31,6 +33,148 @@ const (
 	otherMarketPackage = "github:" + otherMarketRepo
 	otherMarketAsset   = "345679"
 )
+
+const (
+	fixtureRepo          = `{"id":123456,"private":false,"full_name":"example-owner/example-app"}`
+	fixtureLivePublished = "2026-12-16T09:15:00Z"
+	fixtureLiveRelease   = `{"id":234568,"tag_name":"v1.2.4","published_at":"` + fixtureLivePublished + `"}`
+	fixtureLiveFiles     = `[{"id":345679,"name":"windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"https://github.com/example-owner/example-app/releases/download/v1.2.4/windows-x64.zip"}]`
+	fixtureBinary        = "windows-x64.zip"
+	fixtureRoot          = "/repos/example-owner/example-app"
+	fixtureHistory       = fixtureRoot + "/releases"
+	fixtureLatest        = fixtureHistory + "/latest"
+	fixtureLiveAssets    = fixtureHistory + "/234568/assets"
+)
+
+func TestMarketMissingReleaseGuidance(t *testing.T) {
+	for _, language := range []string{languageChinese, languageEnglish} {
+		t.Run(language, func(t *testing.T) {
+			tt, v := projectDefaultFixture(t, language)
+			tt.Resize(testDIP820, testDIP600)
+			a := v.app
+			a.Library.Icons = library.NewIcons(a.Store, &marketIconFixture{}, t.TempDir())
+			raw, err := os.ReadFile(catalogSample)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var source catalog.Catalog
+			if err := json.Unmarshal(raw, &source); err != nil {
+				t.Fatal(err)
+			}
+			source.Source.ID = fixtureCatalogID
+			row := &source.Display[firstIndex]
+			row.Status, row.Release, row.Profiles = catalog.NoRelease, nil, []catalog.Result{}
+			saveMarketFixture(t, a, source)
+			view, err := a.CatalogView(v.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := view.Items[firstIndex].Package.Name
+			v.market.view.Set(&view)
+			v.page.Set(pageMarket)
+			tt.Frame()
+			queries := emptyCount
+			available := false
+			api := releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
+				switch req.URL.Path {
+				case fixtureRoot:
+					return projectResponse(http.StatusOK, fixtureRepo), nil
+				case fixtureLatest:
+					queries++
+					if !available {
+						return projectResponse(http.StatusNotFound, emptyString), nil
+					}
+					return projectResponse(http.StatusOK, fixtureLiveRelease), nil
+				case fixtureLiveAssets:
+					return projectResponse(http.StatusOK, fixtureLiveFiles), nil
+				default:
+					t.Fatal(req.URL.Path)
+					return nil, github.ErrSubscriptionPage
+				}
+			})
+			a.GitHub.HTTP = api
+			missing := fmt.Sprintf(v.tr(keyMarketNoStable)(), name)
+			var pending func()
+			v.background = func(f func()) { pending = f }
+			click(t, tt, name)
+			tt.Frame()
+			if pending == nil || !v.market.busy.Peek() || tt.HasExactText(missing) || tt.HasExactText(v.tr(catNoFiles)()) {
+				t.Fatal(tt.Texts())
+			}
+			v.background = v.post
+			pending()
+			tt.Frame()
+			if queries != singleItem || !tt.HasExactText(missing) || !tt.HasExactText(v.tr(catLive)()) {
+				t.Fatal(queries, tt.Texts())
+			}
+			click(t, tt, v.tr(keyMarketBack)())
+			tt.Frame()
+			click(t, tt, v.tr(keyMarketDownload)())
+			tt.Frame()
+			if queries != singleItem || !tt.HasExactText(missing) || !tt.HasExactText(v.tr(keyAssetRetry)()) {
+				t.Fatal(queries, tt.Texts())
+			}
+			for _, tc := range []struct {
+				err error
+				key string
+			}{
+				{network.ErrBudget, catLimited},
+				{context.DeadlineExceeded, keyTimeout},
+				{errors.Join(context.DeadlineExceeded, network.TLSTimeout), string(network.TLSTimeout)},
+			} {
+				a.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) {
+					return nil, tc.err
+				})
+				click(t, tt, v.tr(keyAssetRetry)())
+				tt.Frame()
+				if !tt.HasExactText(v.tr(tc.key)()) || tt.HasExactText(missing) {
+					t.Fatal(tt.Texts())
+				}
+			}
+			// After invalidation the quick dialog looks up files without a click on Retry.
+			v.market.quick.Set(nil)
+			tt.Frame()
+			repo := view.Items[firstIndex].Package.Repository
+			if err := a.GitHub.InvalidateReleasePreview(v.ctx, repo.Owner, repo.Name); err != nil {
+				t.Fatal(err)
+			}
+			a.GitHub.HTTP, available = api, true
+			click(t, tt, v.tr(keyMarketDownload)())
+			tt.Frame()
+			if queries != sampleCount2 || !tt.HasExactText(fixtureBinary) || tt.HasExactText(missing) {
+				t.Fatal(queries, tt.Texts())
+			}
+			tt.Advance(testMilliseconds200 * time.Millisecond)
+			menuPreview(t, tt, keyMarketDownload+language)
+			v.market.quick.Set(nil)
+			tt.Frame()
+			click(t, tt, name)
+			tt.Frame()
+			if queries != sampleCount2 || !tt.HasExactText(fixtureBinary) || tt.HasExactText(missing) || tt.HasExactText(v.tr(catDifference)()) {
+				t.Fatal(queries, tt.Texts())
+			}
+		})
+	}
+}
+
+func TestMarketReleasePolicyGuidance(t *testing.T) {
+	var item app.CatalogItem
+	for _, tc := range []struct {
+		policy  catalog.Policy
+		history int64
+		want    string
+	}{
+		{catalog.Policy{Mode: catalog.Latest, Channel: catalog.Stable}, unsetID, keyMarketNoStable},
+		{catalog.Policy{Mode: catalog.Latest, Channel: catalog.Mixed}, unsetID, keyMarketNoPublic},
+		{catalog.Policy{Mode: catalog.Pinned}, unsetID, keyMarketNoPinned},
+		{catalog.Policy{Mode: catalog.Latest, Channel: catalog.Stable}, sampleID1, keyMarketNoHistory},
+	} {
+		item.Package.Policy = tc.policy
+		if got := missingVersionKey(&item, app.CatalogChoice{History: tc.history}); got != tc.want {
+			t.Fatal(got, tc.want)
+		}
+	}
+}
 
 func saveMarketFixture(t *testing.T, a *app.App, c catalog.Catalog) {
 	t.Helper()

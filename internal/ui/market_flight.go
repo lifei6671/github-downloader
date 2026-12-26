@@ -39,7 +39,11 @@ func (d *catalogUI) addMarket(i *app.CatalogItem) {
 		v.post(func() {
 			d.pending.Set(id, false)
 			if err != nil {
-				d.feedback(catalogProblem(err))
+				key := catalogProblem(err)
+				if key == catInvalid {
+					key = keyMarketSaveFailed
+				}
+				d.feedback(key)
 				return
 			}
 			if v.page.Peek() != pageMarket {

@@ -343,7 +343,7 @@ func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Rel
 					if choice != nil && list.ConfirmedEmpty {
 						open.Set(false)
 						v.projects.detail.Set(nil)
-						v.projects.noRelease()
+						v.projects.noRelease(choice)
 						return
 					}
 					shown.Set(list)

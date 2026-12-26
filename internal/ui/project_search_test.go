@@ -600,7 +600,7 @@ func TestProjectMenuClosesWithdrawnRelease(t *testing.T) {
 	click(t, tt, v.tr(keyReleaseVersions)())
 	tt.Advance(time.Second)
 	tt.Frame()
-	if p.detail.Peek() != nil || tt.HasText(fixtureProjectFile) || !tt.HasText(v.tr(keyProjectNoRelease)()) {
+	if p.detail.Peek() != nil || tt.HasText(fixtureProjectFile) || !tt.HasText(fmt.Sprintf(v.tr(keyProjectNoRelease)(), fixtureProjectPath)) {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -671,7 +671,7 @@ func TestProjectSearchEmptyReleaseToast(t *testing.T) {
 		}
 	}
 	open()
-	notice := v.tr(keyProjectNoRelease)()
+	notice := fmt.Sprintf(v.tr(keyProjectNoRelease)(), fixtureProjectPath)
 	if !tt.HasText(notice) || !tt.HasText(v.tr(keyDismiss)()) {
 		t.Fatal(tt.Texts())
 	}

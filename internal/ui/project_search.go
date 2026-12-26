@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -514,7 +515,7 @@ func (p *projectSearch) lookup(selection *app.SearchSelection, row app.Project, 
 				return
 			}
 			if empty {
-				p.noRelease()
+				p.noRelease(choice)
 				return
 			}
 			if menu != nil {
@@ -526,8 +527,9 @@ func (p *projectSearch) lookup(selection *app.SearchSelection, row app.Project, 
 	})
 }
 
-func (p *projectSearch) noRelease() {
-	p.v.window.AddToast(ui.Toast{ID: keyProjectNoRelease, Title: p.v.tr(keyProjectNoRelease)()})
+func (p *projectSearch) noRelease(choice *app.SearchSelection) {
+	message := fmt.Sprintf(p.v.tr(keyProjectNoRelease)(), choice.Owner+pathSlash+choice.Repo)
+	p.v.window.AddToast(ui.Toast{ID: keyProjectNoRelease, Title: message, Timeout: noticeToastTimeout})
 }
 
 func (p *projectSearch) choiceFailed(err error) {

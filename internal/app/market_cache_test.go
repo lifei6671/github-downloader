@@ -303,6 +303,80 @@ func useLocalMarketAsset(t testing.TB, a *App, asset github.Asset) string {
 	return body
 }
 
+func missingMarketReader(t *testing.T, status catalog.Status) *catalogHTTP {
+	t.Helper()
+	reader := marketReader(t)
+	var source catalog.Catalog
+	mustCatalog(t, json.Unmarshal(reader.data, &source))
+	row := &source.Display[firstIndex]
+	row.Status = status
+	if status == catalog.Ready {
+		for n := range row.Profiles {
+			profile := &row.Profiles[n]
+			profile.Status, profile.Count, profile.Assets = catalog.NoMatch, emptyCount, []catalog.Sample{}
+		}
+	} else {
+		row.Release, row.Profiles = nil, []catalog.Result{}
+	}
+	var err error
+	reader.data, err = json.Marshal(source)
+	mustCatalog(t, err)
+	return reader
+}
+
+func TestMarketAutoLookup(t *testing.T) {
+	for _, status := range []catalog.Status{catalog.NoRelease, catalog.Unavailable, catalog.Ready} {
+		t.Run(string(status), func(t *testing.T) {
+			a, _, choice := openMarketCase(t, missingMarketReader(t, status))
+			api := a.GitHub.HTTP.(*marketTransport)
+			if api.calls != emptyCount {
+				t.Fatal(api.calls)
+			}
+			plan, err := a.PreviewMarketDownload(t.Context(), choice)
+			mustCatalog(t, err)
+			if api.calls != sampleCount3 || plan.Provider != sourceOfficialAPI || len(plan.Files) != singleItem || plan.Cached {
+				t.Fatal(api.calls, plan)
+			}
+			hit, err := a.PreviewMarketDownload(t.Context(), choice)
+			mustCatalog(t, err)
+			if !hit.Cached || hit.ReleaseID != plan.ReleaseID || api.calls != sampleCount3 {
+				t.Fatal(api.calls, hit)
+			}
+		})
+	}
+}
+
+func TestMarketAutoLookupConfirmedEmpty(t *testing.T) {
+	ctx := t.Context()
+	a, p, choice := openMarketCase(t, missingMarketReader(t, catalog.NoRelease))
+	api := marketListAPI(t, previewTestEmpty)
+	lookups := emptyCount
+	a.GitHub.HTTP = fakeAPI(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, catalogLatestPath) {
+			lookups++
+		}
+		return api.Do(req)
+	})
+	check := func(want int) {
+		t.Helper()
+		plan, err := a.PreviewMarketDownload(ctx, choice)
+		if !errors.Is(err, github.ErrReleaseWithdrawn) || plan.ReleaseID != unsetID || lookups != want {
+			t.Fatal(plan, err, lookups, want)
+		}
+	}
+	check(singleItem)
+	check(singleItem)
+	mustCatalog(t, a.GitHub.InvalidateReleasePreview(ctx, p.Repository.Owner, p.Repository.Name))
+	check(sampleCount2)
+	a.GitHub.HTTP = &marketTransport{}
+	live, err := a.PreviewCatalogDownload(ctx, choice)
+	mustCatalog(t, err)
+	hit, err := a.PreviewMarketDownload(ctx, choice)
+	if err != nil || !hit.Cached || hit.ReleaseID != live.ReleaseID {
+		t.Fatal(hit, err)
+	}
+}
+
 func TestMarketDownloadWithoutOfficialMetadata(t *testing.T) {
 	ctx := t.Context()
 	a, _, choice := openMarketCase(t, marketReader(t))

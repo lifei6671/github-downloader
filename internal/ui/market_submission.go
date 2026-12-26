@@ -102,8 +102,10 @@ func (v *desktopShell) submissionError(repoID int64, err error) {
 		key = keySubmitIdentity
 	case errors.Is(err, app.ErrMarketBrowser):
 		key = keyAccountBrowser
-	case errors.Is(err, app.ErrCatalogWait), quotaLimited(err), !network.RetryAt(err).IsZero():
-		key = keyCheckLimited
+	case errors.Is(err, app.ErrCatalogWait):
+		key = keyMarketCooldown
+	case quotaLimited(err), !network.RetryAt(err).IsZero():
+		key = keyQuotaExhausted
 	}
 	v.toastError(keyMarketSubmit, v.tr(key)())
 }
