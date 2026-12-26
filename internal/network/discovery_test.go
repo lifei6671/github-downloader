@@ -15,7 +15,7 @@ const (
 
 func TestDiscoveryURL(t *testing.T) {
 	for _, s := range []string{discoveryRaw, discoveryBad, discoveryInjection} {
-		for _, k := range []DiscoveryResource{DiscoveryBatch, DiscoveryRepo, DiscoverySearch, DiscoveryTree, DiscoveryReadme} {
+		for _, k := range []DiscoveryResource{DiscoveryBatch, DiscoveryRepo, DiscoveryLicense, DiscoverySearch, DiscoveryTree, DiscoveryReadme} {
 			if _, _, e := discoveryURL(k, []string{s}); e == nil {
 				t.Fatal(s)
 			}
@@ -27,5 +27,9 @@ func TestDiscoveryURL(t *testing.T) {
 	}
 	if _, _, e = discoveryURL(DiscoverySearch, []string{discoverySearchTest}); e != nil {
 		t.Fatal(e)
+	}
+	path, doc, e = discoveryURL(DiscoveryLicense, []string{discoveryGood})
+	if e != nil || path != discoveryHost+discoveryRepos+discoveryGood+discoveryLicense || doc != nil {
+		t.Fatal(e, path)
 	}
 }

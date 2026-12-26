@@ -141,12 +141,16 @@ func TestDiscoveryBoundary(t *testing.T) {
 type discoveryHTTP struct {
 	calls   int
 	blocked bool
+	license string
 }
 
 func (f *discoveryHTTP) Do(*http.Request) (*http.Response, error) { return nil, ErrInvalid }
 func (f *discoveryHTTP) Discover(_ context.Context, k network.DiscoveryResource, _ []string) (*http.Response, error) {
 	f.calls++
 	data := discoveryMeta
+	if f.license != empty {
+		data = strings.ReplaceAll(data, firstLicense, f.license)
+	}
 	if k == network.DiscoveryBatch {
 		data = discoveryGraphData
 	}
@@ -157,6 +161,43 @@ func (f *discoveryHTTP) Discover(_ context.Context, k network.DiscoveryResource,
 	}
 	return r, nil
 }
+
+const (
+	mitncTestNotice    = "Copyright (c) 2025 Example contributors"
+	mitncTestTerms     = "Example license terms"
+	mitncTestAmendment = "Extra condition"
+)
+
+func TestMITNCRequiresFullText(t *testing.T) {
+	want := Digest([]byte(mitncCopyright + discoveryLine + mitncTestTerms))
+	if got := licenseFingerprint([]byte(mitncTestNotice + licenseCRLF + mitncTestTerms + licenseCRLF)); got != want {
+		t.Fatal(got)
+	}
+	if got := licenseFingerprint([]byte(mitncTestNotice + discoveryLine + mitncTestTerms + discoveryLine + mitncTestAmendment)); got == want {
+		t.Fatal(got)
+	}
+	tree, in := discoveryExample(t)
+	s := &in.Samples[zero]
+	s.License = mitncID
+	decision(t, tree, in, Manual)
+	s.LicenseSHA = want
+	row := decision(t, tree, in, Eligible)
+	s.LicenseSHA = Digest([]byte(mitncTestAmendment))
+	if decision(t, tree, in, Eligible).Evidence == row.Evidence {
+		t.Fatal(row.Evidence)
+	}
+	for _, id := range []string{discoveryNone, mitncID, mitncVersion} {
+		fake := &discoveryHTTP{license: id}
+		now := time.Now()
+		client := &DiscoveryClient{Reader: fake, Now: func() time.Time { now = now.Add(time.Second); return now }}
+		req := DiscoveryInput{Version: DiscoveryVersion, Mode: InspectMode, Repositories: []string{discoveryBackup}}
+		report, replay, err := tree.Discover(t.Context(), req, client)
+		if err != nil || report.Requests != one+one || report.Rows[zero].Status != Manual || replay.Samples[zero].License != discoveryNone {
+			t.Fatal(id, err, report)
+		}
+	}
+}
+
 func TestDiscoveryInputs(t *testing.T) {
 	tree, _ := discoveryExample(t)
 	for _, v := range []string{discoveryRadar, discoveryPath, repoLink + discoveryPath} {
