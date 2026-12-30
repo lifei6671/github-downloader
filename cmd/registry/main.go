@@ -37,6 +37,8 @@ const (
 	changes                 = "--changes"
 	requestLimitEnv         = "REGISTRY_REQUEST_LIMIT"
 	stateEnv                = "REGISTRY_STATE"
+	statsEnv                = "REGISTRY_STATS_DATA"
+	publishedSchema         = catalog.SchemaVersion
 	commitEnv               = "REGISTRY_COMMIT"
 	sourceEnv               = "REGISTRY_SOURCE_ID"
 	freshEnv                = "REGISTRY_NEXT_STATE"
@@ -181,7 +183,7 @@ func run(ctx context.Context, args []string) (any, error) {
 		if len(params) != first {
 			return nil, errArgs
 		}
-		return identity{toolVersion, commit, platform, catalog.SchemaVersion, catalog.MatchVersion}, nil
+		return identity{toolVersion, commit, platform, publishedSchema, catalog.MatchVersion}, nil
 	case validate:
 		if len(params) != one {
 			return nil, errArgs
@@ -245,6 +247,11 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 	var facts catalog.Facts
 	var err error
 	batched := args[first] == rotate || args[first] == changes
+	// The published protocol stays stable even when the reader supports
+	// additional formats for local catalogs.
+	if batched && (t.Schema != publishedSchema || t.Match != catalog.MatchVersion) {
+		return nil, catalog.ErrVersion
+	}
 	live := args[first] == online || batched
 	var result catalog.Resolution
 	var poll *catalog.Poller
@@ -265,6 +272,10 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 				poll.Budget = budget
 			}
 			b := catalog.Batch{StageChanges: args[first] == rotate, Market: make(map[string]catalog.MarketApp), SourceID: os.Getenv(sourceEnv), Commit: os.Getenv(commitEnv), ChangesOnly: args[first] == changes}
+			statsPath := os.Getenv(statsEnv)
+			if statsPath != empty && !b.ChangesOnly {
+				b.Stats = make(map[string]catalog.MarketStats)
+			}
 			if path := os.Getenv(stateEnv); path != empty {
 				if prev, e := readFile(path, catalog.ReadRotation); e == nil {
 					b.Previous = prev
@@ -295,6 +306,11 @@ func resolveTree(ctx context.Context, t catalog.Tree, old catalog.Catalog, args 
 			}
 			if path := os.Getenv(marketEnv); path != empty && !b.ChangesOnly {
 				if e = saveJSON(path, b.Market); e != nil {
+					return nil, e
+				}
+			}
+			if b.Stats != nil {
+				if e = saveJSON(statsPath, b.Stats); e != nil {
 					return nil, e
 				}
 			}

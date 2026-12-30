@@ -26,27 +26,51 @@ type Rotation struct {
 	Entries      []Progress `json:"entries"`
 }
 
-// A staged observation belongs to an unpublished definition. It must survive
-// cache eviction together with the repository metadata used by the market.
-type stagedMetadata struct {
-	Stars    *int64 `json:"stars,omitempty"`
-	Language string `json:"language"`
+// MarketStats is exported separately from the v1 catalog and icon pack.
+// It also survives checkpoint compaction for staged packages. Older
+// checkpoints carry only Stars and Language, without a parent timestamp.
+type MarketStats struct {
+	Stars    *int64    `json:"stars,omitempty"`
+	Language string    `json:"language"`
+	Topics   *[]string `json:"topics,omitempty"`
+	Checked  string    `json:"checked_at,omitempty"`
 }
+
+const maxRepositoryTopics = 20
+
+func (s MarketStats) valid() bool {
+	if !utc(s.Checked) || s.Stars != nil && *s.Stars < zero || s.Language != empty && !raw(s.Language) {
+		return false
+	}
+	if s.Topics == nil {
+		return true
+	}
+	if len(*s.Topics) > maxRepositoryTopics {
+		return false
+	}
+	for _, topic := range *s.Topics {
+		if !label(topic) {
+			return false
+		}
+	}
+	return true
+}
+
 type IconAttempt struct {
 	Source  string `json:"source"`
 	Checked int64  `json:"checked"`
 }
 
 type Progress struct {
-	Icon       *IconAttempt    `json:"icon,omitempty"`
-	Staged     *stagedMetadata `json:"staged,omitempty"`
-	Poll       int64           `json:"poll_at,omitempty"`
-	Fact       *Observation    `json:"observation,omitempty"`
-	ID         string          `json:"package_id"`
-	Definition string          `json:"package_hash"`
-	Due        int64           `json:"next_due_at"`
-	Failures   int             `json:"failures"`
-	Cache      []Page          `json:"cache,omitempty"`
+	Icon       *IconAttempt `json:"icon,omitempty"`
+	Staged     *MarketStats `json:"staged,omitempty"`
+	Poll       int64        `json:"poll_at,omitempty"`
+	Fact       *Observation `json:"observation,omitempty"`
+	ID         string       `json:"package_id"`
+	Definition string       `json:"package_hash"`
+	Due        int64        `json:"next_due_at"`
+	Failures   int          `json:"failures"`
+	Cache      []Page       `json:"cache,omitempty"`
 }
 
 func ReadRotation(r io.Reader) (Rotation, error) {
@@ -108,6 +132,7 @@ func (s *Rotation) Bind(c Catalog) error {
 
 type Batch struct {
 	Market       map[string]MarketApp
+	Stats        map[string]MarketStats
 	SourceID     string
 	Commit       string
 	Previous     Rotation
@@ -177,6 +202,9 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 			if b.Market != nil {
 				b.Market[w.pkg.ID] = obs.marketApp(progress.Staged.Stars, progress.Staged.Language)
 			}
+			if b.Stats != nil && progress.Staged.valid() {
+				b.Stats[w.pkg.ID] = *progress.Staged
+			}
 			state.Entries = append(state.Entries, progress)
 			result.Rows = append(result.Rows, restored)
 			continue
@@ -197,7 +225,7 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 			poller.cached = zero
 			poller.poll = zero
 			single := Tree{Source: t.Source, Packages: []Package{w.pkg}}
-			facts, e := single.collect(ctx, &github.Client{HTTP: poller}, old, poller.Now, b.Market)
+			facts, e := single.collect(ctx, &github.Client{HTTP: poller}, old, poller.Now, b)
 			// An unfinished scan cannot replace the last complete observation.
 			if w.changed && stage && completed > zero && errors.Is(e, ErrLimit) {
 				state.Pending++
@@ -234,8 +262,12 @@ func (t Tree) Rotate(ctx context.Context, poller *Poller, old Catalog, b Batch) 
 				progress.Fact = nil
 				if stage && w.changed {
 					completed++
-					app := b.Market[w.pkg.ID]
-					progress.Staged = &stagedMetadata{Stars: app.Stars, Language: app.Language}
+					stats, ok := b.Stats[w.pkg.ID]
+					if !ok {
+						app := b.Market[w.pkg.ID]
+						stats = MarketStats{Stars: app.Stars, Language: app.Language}
+					}
+					progress.Staged = &stats
 				}
 				if progress.Staged != nil || len(obs.Assets) <= maxCachedAssets {
 					progress.Fact = &obs

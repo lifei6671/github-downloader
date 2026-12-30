@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/lifei6671/github-downloader/internal/github"
@@ -10,10 +11,25 @@ import (
 )
 
 const (
-	testAssetsPath = "/releases/1/assets"
-	testListPath   = "/releases"
-	draftPayload   = `[{"draft":true,"tag_name":"unpublished"}]`
+	testAssetsPath   = "/releases/1/assets"
+	testListPath     = "/releases"
+	draftPayload     = `[{"draft":true,"tag_name":"unpublished"}]`
+	testAssetsRepo   = "/repos/releases/assets"
+	testReleasesRepo = "/repos/assets/releases"
 )
+
+func TestRepositoryCacheIgnoresReservedPathNames(t *testing.T) {
+	p, _ := fakePoll(http.StatusOK)
+	for _, path := range []string{testAssetsRepo, testReleasesRepo} {
+		data, err := p.compact(path, []byte(marketParentData))
+		if err != nil || !strings.Contains(string(data), marketTestTopic) {
+			t.Fatal(path, string(data), err)
+		}
+		if _, err = p.compact(path+testAssetsPath, []byte(firstBody)); err != nil {
+			t.Fatal(path, err)
+		}
+	}
+}
 
 func TestPageBoundaries(t *testing.T) {
 	p, _ := fakePoll(http.StatusOK)

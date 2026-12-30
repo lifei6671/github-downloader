@@ -41,7 +41,8 @@ const (
 	hdrLink          = "Link"
 	assetSuffix      = "/assets"
 	listSuffix       = "/releases"
-	metaKeys         = "id full_name private visibility stargazers_count language"
+	reposPrefix      = "/repos/"
+	metaKeys         = "id full_name private visibility stargazers_count language topics"
 	releaseKeys      = "id tag_name published_at draft prerelease"
 	assetKeys        = "id name size state digest updated_at browser_download_url"
 	limitMessage     = "official request budget exhausted"
@@ -196,7 +197,20 @@ func project(data []byte, keys string) (map[string]json.RawMessage, error) {
 	}
 	return out, nil
 }
+
+// Interpret only the suffix after /repos/{owner}/{name}. An owner or
+// repository may itself be named "releases" or "assets".
+func repositoryEndpoint(path string) string {
+	if rest, ok := strings.CutPrefix(path, reposPrefix); ok {
+		_, rest, _ = strings.Cut(rest, slash)
+		_, tail, _ := strings.Cut(rest, slash)
+		return slash + tail
+	}
+	return path
+}
+
 func (p *Poller) compact(path string, b []byte) ([]byte, error) {
+	path = repositoryEndpoint(path)
 	if strings.HasSuffix(path, listSuffix) || strings.HasSuffix(path, assetSuffix) {
 		var items []json.RawMessage
 		if e := json.Unmarshal(b, &items); e != nil {
@@ -242,9 +256,8 @@ func (p *Poller) compact(path string, b []byte) ([]byte, error) {
 func (p *Poller) Do(req *http.Request) (*http.Response, error) {
 	path := req.URL.RequestURI()
 	scopeFields := []string{req.Header.Get(acceptHeader), req.Header.Get(apiVersionHeader), strconv.FormatBool(p.Authenticated), p.Scope}
-	// Older repository pages omitted stars and language. Revalidate only
-	// those pages without validators when upgrading the projected fields.
-	if !strings.Contains(req.URL.Path, listSuffix) {
+	// Validators must never replay a parent projection missing a new field.
+	if repositoryEndpoint(req.URL.Path) == slash {
 		scopeFields = append(scopeFields, metaKeys)
 	}
 	scope := hash(scopeFields)

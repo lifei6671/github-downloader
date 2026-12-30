@@ -16,9 +16,9 @@ const (
 
 // Collect has no implicit cache, fallback provider or desktop identity.
 func (t Tree) Collect(ctx context.Context, client *github.Client, old Catalog, now func() time.Time) (Facts, error) {
-	return t.collect(ctx, client, old, now, nil)
+	return t.collect(ctx, client, old, now, Batch{})
 }
-func (t Tree) collect(ctx context.Context, client *github.Client, old Catalog, now func() time.Time, apps map[string]MarketApp) (Facts, error) {
+func (t Tree) collect(ctx context.Context, client *github.Client, old Catalog, now func() time.Time, batch Batch) (Facts, error) {
 	f := Facts{ID: t.ID, Observations: []Observation{}}
 	if old.ID != empty && old.ID != t.ID {
 		return Facts{}, errors.New(errBinding)
@@ -32,6 +32,17 @@ func (t Tree) collect(ctx context.Context, client *github.Client, old Catalog, n
 		src, meta, err := client.CatalogSource(ctx, repo.Owner, repo.Name, number(repo.ID))
 		o := Observation{ID: p.ID, Repository: repo, Policy: p.Policy, Assets: []Asset{}}
 		if err == nil {
+			// Date the verified parent before fetching any release or asset
+			// pages. A failed release request cannot invalidate this sample.
+			if batch.Stats != nil {
+				s := MarketStats{Stars: meta.Stars, Language: meta.Language, Checked: now().UTC().Format(time.RFC3339)}
+				if src.Topics != nil {
+					s.Topics = &src.Topics
+				}
+				if s.valid() {
+					batch.Stats[p.ID] = s
+				}
+			}
 			err = o.collect(ctx, src)
 		} else if prev[p.ID] != p.PublishedHash() {
 			return Facts{}, fmt.Errorf(collectError, p.ID, err)
@@ -50,8 +61,8 @@ func (t Tree) collect(ctx context.Context, client *github.Client, old Catalog, n
 			}
 		}
 		o.Observed = now().UTC().Format(time.RFC3339)
-		if err == nil && apps != nil {
-			apps[p.ID] = o.marketApp(meta.Stars, meta.Language)
+		if err == nil && batch.Market != nil {
+			batch.Market[p.ID] = o.marketApp(meta.Stars, meta.Language)
 		}
 		f.Observations = append(f.Observations, o)
 	}
