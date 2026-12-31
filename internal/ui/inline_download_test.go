@@ -502,6 +502,85 @@ func TestMarketAssetHistoryWithoutMembership(t *testing.T) {
 	}
 }
 
+func TestCompactMarketVersionOpensAttachments(t *testing.T) {
+	for _, recommended := range []bool{true, false} {
+		a, view := libraryMarketFixture(t)
+		item := &view.Items[firstIndex]
+		file := item.Display.Profiles[firstIndex].Assets[firstIndex]
+		item.Market.Assets = []catalog.Asset{{ID: file.ID, Name: file.Name, Size: file.Size}}
+		if !recommended {
+			item.Package.Profiles, item.Display.Profiles = nil, nil
+		}
+		tt, v := shellWithTheme(t, recommended)
+		tt.SetReduceMotion(true)
+		prefs := v.prefs.Peek()
+		prefs.CompactMarket = true
+		v.prefs.Set(prefs)
+		v.market.view.Set(view)
+		v.page.Set(pageMarket)
+		tt.Frame()
+		v.app, v.ctx = a, t.Context()
+		v.background = func(func()) {}
+		r := v.market.releaseFor(item)
+		tag, ok := tt.Find(r.tag)
+		button, found := tt.AccessByRole(ui.RoleButton, v.tr(keyReleaseAssets)())
+		if !ok || !found || !button.Bounds.Contains(tag.Center()) {
+			t.Fatal(tag, button)
+		}
+		tt.SetReduceMotion(false)
+		tt.Press(tag.Center(), primaryPointerButton)
+		tt.Advance(buttonTiming.Duration)
+		if pressed, ok := tt.AccessByRole(ui.RoleButton, v.tr(keyReleaseAssets)()); !ok || pressed.Bounds.Empty() || pressed.Bounds.W >= button.Bounds.W {
+			t.Fatal(button.Bounds, pressed.Bounds)
+		}
+		tt.Release(tag.Center())
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.SetReduceMotion(true)
+		if opened := v.market.item.Peek(); opened == nil || opened.Package.ID != item.Package.ID || v.market.quick.Peek() != nil || v.admitting.PeekHas(r.installer().ID) ||
+			!tt.Checked(v.tr(keyReleaseAssets)()) || !tt.HasExactText(file.Name) || len(a.Downloads.Tasks()) != emptyCount {
+			t.Fatal(recommended, tt.Texts())
+		}
+		menuPreview(t, tt, fmt.Sprint(t.Name(), hyphen, recommended))
+		click(t, tt, v.tr(keyMarketBack)())
+		click(t, tt, item.Package.Name)
+		if !tt.Checked(v.tr(keyAppDetails)()) || tt.Checked(v.tr(keyReleaseAssets)()) {
+			t.Fatal(recommended, tt.Texts())
+		}
+	}
+}
+
+func TestCompactMarketVersionWaitsForRelease(t *testing.T) {
+	a, view := libraryMarketFixture(t)
+	item := &view.Items[firstIndex]
+	item.Display.Profiles = nil
+	item.Market.Assets = nil
+	tt, v := shellWithTheme(t, false)
+	tt.SetReduceMotion(true)
+	prefs := v.prefs.Peek()
+	prefs.CompactMarket = true
+	v.prefs.Set(prefs)
+	v.market.view.Set(view)
+	v.page.Set(pageMarket)
+	tt.Frame()
+	v.app, v.ctx = a, t.Context()
+	v.post = func(f func()) { f() }
+	var jobs []func()
+	v.background = func(job func()) { jobs = append(jobs, job) }
+	a.GitHub.HTTP = releaseHTTPFunc(func(*http.Request) (*http.Response, error) { return nil, network.ErrBudget })
+	click(t, tt, item.Display.Release.Tag)
+	if !v.market.busy.Peek() || !tt.Checked(v.tr(keyReleaseAssets)()) || !tt.HasExactText(v.tr(keyProjectLoading)()) || tt.HasExactText(v.tr(catNoFiles)()) {
+		t.Fatal(tt.Texts())
+	}
+	for _, job := range jobs {
+		job()
+	}
+	tt.Frame()
+	if v.market.busy.Peek() || !tt.Checked(v.tr(keyReleaseAssets)()) || tt.HasExactText(v.tr(keyProjectLoading)()) || v.market.quick.Peek() != nil {
+		t.Fatal(tt.Texts())
+	}
+}
+
 func TestCompactMarketVersionClick(t *testing.T) {
 	for _, tc := range []struct {
 		recommended, alternative bool
@@ -583,7 +662,7 @@ func TestCompactMarketVersionClick(t *testing.T) {
 		v.background = func(func()) {}
 		tt.ClickAt(tag.Center())
 		tt.Frame()
-		if v.market.item.Peek() == nil || v.market.quick.Peek() != nil || v.admitting.PeekHas(r.installer().ID) {
+		if v.market.item.Peek() == nil || v.market.quick.Peek() != nil || v.admitting.PeekHas(r.installer().ID) || !tt.Checked(v.tr(keyReleaseAssets)()) {
 			t.Error(tc, tt.Texts())
 		}
 	}
@@ -771,7 +850,7 @@ func TestCompactMarketEmptyRelease(t *testing.T) {
 	card.Latest.Assets = nil
 	setCompactTrackedCard(t, tt, v, view, card)
 	click(t, tt, card.Latest.Tag)
-	if v.market.quick.Peek() != nil || v.market.item.Peek() == nil || !tt.HasExactText(v.tr(keyMarketNoFiles)()) ||
+	if v.market.quick.Peek() != nil || v.market.item.Peek() == nil || !tt.Checked(v.tr(keyReleaseAssets)()) || !tt.HasExactText(v.tr(catNoFiles)()) ||
 		tt.HasExactText(v.market.marketSnapshot(&view.Items[firstIndex]).tag) {
 		t.Fatal(tt.Texts())
 	}
@@ -978,7 +1057,7 @@ func TestMarketCardRecommendedDownload(t *testing.T) {
 		tt, v := shellWithTheme(t, compact)
 		tt.SetReduceMotion(true)
 		prefs := v.prefs.Peek()
-		prefs.Directory, prefs.CompactMarket = t.TempDir(), compact
+		prefs.Directory = t.TempDir()
 		v.prefs.Set(prefs)
 		v.market.view.Set(view)
 		v.page.Set(pageMarket)
@@ -1000,10 +1079,9 @@ func TestMarketCardRecommendedDownload(t *testing.T) {
 		tt.Frame()
 		tt.Advance(buttonTiming.Duration)
 		pressed, ok := tt.AccessByRole(ui.RoleButton, label)
-		// The standard file picker is a plain action. The recommended
-		// download and the compact version button have a press scale.
+		// Only the recommended download has a press scale on standard cards.
 		direct := marketDeviceTarget(catalog.Windows, catalog.X64)
-		if !ok || pressed.Disabled || pressed.Bounds.Empty() || (direct || compact) && pressed.Bounds.W >= button.Bounds.W {
+		if !ok || pressed.Disabled || pressed.Bounds.Empty() || direct && pressed.Bounds.W >= button.Bounds.W {
 			t.Fatal(button.Bounds, pressed.Bounds)
 		}
 		tt.Release(button.Bounds.Center())
@@ -1032,6 +1110,8 @@ func TestMarketCardRecommendedDownload(t *testing.T) {
 		task.State, task.Transferred = downloader.StateDownloading, task.Resource.Size/centerDivisor
 		v.tasks.Set([]downloader.Task{task})
 		if compact {
+			prefs.CompactMarket = true
+			v.prefs.Set(prefs)
 			tt.Frame()
 			if tt.HasText(v.tr(keyDownloadProgress)()) || !tt.HasExactText(task.Resource.Tag) {
 				t.Fatal(tt.Texts())
@@ -1049,7 +1129,7 @@ func TestMarketCardRecommendedDownload(t *testing.T) {
 			}
 			v.background = func(func()) {}
 			click(t, tt, task.Resource.Tag)
-			if v.market.item.Peek() == nil || !tt.HasExactText(v.tr(keyAssetRetry)()) {
+			if v.market.item.Peek() == nil || !tt.Checked(v.tr(keyReleaseAssets)()) || !tt.HasExactText(v.tr(keyAssetRetry)()) {
 				t.Fatal(tt.Texts())
 			}
 		} else if !tt.HasExactText(v.tr(keyAssetRetry)()) {
@@ -1200,9 +1280,10 @@ func TestMarketRedownloadColor(t *testing.T) {
 		tt.Frame()
 		tt.ClickAt(tag.Center())
 		tt.Frame()
-		if v.market.item.Peek() == nil || v.market.quick.Peek() != nil {
+		if v.market.item.Peek() == nil || v.market.quick.Peek() != nil || !tt.Checked(v.tr(keyReleaseAssets)()) {
 			t.Fatal(tt.Texts())
 		}
+		click(t, tt, v.tr(keyAppDetails)())
 		probe(keyAppDetails)
 	}
 }

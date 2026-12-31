@@ -349,10 +349,11 @@ func (d *catalogUI) choice(i *app.CatalogItem) app.CatalogChoice {
 	s := d.view.Peek().Binding
 	return app.CatalogChoice{SourceID: s.ID, Snapshot: s.Hash, Commit: s.Commit, PackageID: i.Package.ID, Hash: i.Package.Hash()}
 }
-func (d *catalogUI) openMarket(i *app.CatalogItem) {
+func (d *catalogUI) openMarket(i *app.CatalogItem, tab string) {
 	if d.busy.Peek() {
 		return
 	}
+	d.initialTab = tab
 	d.item.Set(i)
 }
 func (d *catalogUI) marketArt(i *app.CatalogItem, owned *library.Card, side float32) {
@@ -542,7 +543,7 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 			anchor(entry)
 		}
 	})
-	open := func() { d.openMarket(i) }
+	open := func() { d.openMarket(i, keyAppDetails) }
 	card := ui.NewMemoFunc(func() library.Card {
 		return d.marketCardData(i, owned())
 	}, nil).Get
@@ -569,9 +570,6 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 	transfer := func() progressSample {
 		return v.marketTransfer(i, shown(), nil)
 	}
-	compactDetails := func() bool {
-		return v.compactMarket() && (shown().noFiles() || v.compactOpensDetails(matches()))
-	}
 	chooseFile := func() {
 		// Only a tracked head needs an explicit version. Ordinary previews
 		// must recheck cache freshness when opening the picker.
@@ -582,10 +580,6 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 		d.startQuick(i, source, nil)
 	}
 	download := func() {
-		if compactDetails() {
-			open()
-			return
-		}
 		file := installer()
 		st := state()
 		if file.Name == emptyString {
@@ -611,13 +605,12 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 	}
 	libraryMenu(ui.ContextMenuBase(panel, ui.NewSignal(false)), menu)
 	compactPrimary := func(c library.Card) {
-		ui.Show(compactDetails, func() {
+		if c.DisplayRelease().Tag == emptyString {
 			v.compactVersionButton(c, keyAppDetails, open).Disabled(d.busy)
-		}, func() {
-			waiting := func() bool { return v.admitting.Has(installer().ID) }
-			v.compactVersionAction(c, keyMarketDownload, download, waiting).
-				Style(s.Pressed(s.Scale(ratio0p985))).Disabled(func() bool { return d.busy.Get() || waiting() })
-		})
+			return
+		}
+		v.compactVersionButton(c, keyReleaseAssets, func() { d.openMarket(i, keyReleaseAssets) }).
+			Style(s.Pressed(s.Scale(ratio0p985))).Disabled(d.busy)
 	}
 	primary := func() {
 		progress := s.Of(inlineCard, s.Radius(dip10))

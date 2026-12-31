@@ -171,10 +171,6 @@ func (v *desktopShell) compactStatus(c library.Card, checking func() bool) {
 }
 
 func (v *desktopShell) compactVersionButton(c library.Card, label string, run func()) ui.Element {
-	return v.compactVersionAction(c, label, run, nil)
-}
-
-func (v *desktopShell) compactVersionAction(c library.Card, label string, run func(), waiting func() bool) ui.Element {
 	r := c.DisplayRelease()
 	update := c.State == keyUpdateAvailable
 	ink := s.Palette.Text
@@ -199,18 +195,11 @@ func (v *desktopShell) compactVersionAction(c library.Card, label string, run fu
 	if update && r.Prerelease {
 		button.Style(s.Background(pair(compactViolet3, compactVioletDark3)))
 	}
-	if waiting != nil {
-		button.Busy(waiting).Style(s.When(waiting, s.Disabled(s.Opacity(dip1))))
-	}
 	button.Children(func() {
-		content := s.Of()
-		if waiting != nil {
-			content = s.When(v.progressOverlay(waiting, buttonProgressDelay), s.Opacity(dip0))
-		}
 		if r.Prerelease && !update {
-			ui.Text(v.tr(keyCompactPreview)).Style(content, captionStyle, s.TextColor(compactPreviewInk), s.Background(pair(compactViolet3, compactVioletDark3)), s.Radius(dip6), s.Padding(dip0, dip3), s.Shrink(dip0))
+			ui.Text(v.tr(keyCompactPreview)).Style(captionStyle, s.TextColor(compactPreviewInk), s.Background(pair(compactViolet3, compactVioletDark3)), s.Radius(dip6), s.Padding(dip0, dip3), s.Shrink(dip0))
 		}
-		ui.Text(orDash(r.Tag)).Style(content, s.FontSize(fontSize13), s.FontWeight(s.Regular), s.SingleLine(true), s.TextColor(ink), s.MinWidth(dip0), s.Shrink(flexUnit))
+		ui.Text(orDash(r.Tag)).Style(s.FontSize(fontSize13), s.FontWeight(s.Regular), s.SingleLine(true), s.TextColor(ink), s.MinWidth(dip0), s.Shrink(flexUnit))
 	})
 	return button
 }

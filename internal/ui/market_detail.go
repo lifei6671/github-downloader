@@ -56,6 +56,11 @@ func (d *catalogUI) refreshMenuHead(i *app.CatalogItem, choice app.CatalogChoice
 }
 
 func (d *catalogUI) marketDetail(i *app.CatalogItem) {
+	initialTab := d.initialTab
+	d.initialTab = emptyString
+	if initialTab == emptyString {
+		initialTab = keyAppDetails
+	}
 	v, p := d.v, i.Package
 	owned := func() *library.Card { return d.owned(i) }
 	// AwaitMarketArtwork clones the mounted view. Use its complete file list
@@ -96,6 +101,9 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 	selectDevice(current.Peek())
 	blocked := func() bool { return current.Get() == unavailable }
 	loadingHistory := ui.NewSignal(false)
+	// The shared busy flag clears before the result reaches current. Keep
+	// the requested tab available until the initial lookup is applied.
+	loadingAssets := ui.NewSignal(false)
 	verified := ui.NewSignal(i.Verified)
 	showRelease := func(r *marketRelease) {
 		if r == nil {
@@ -144,6 +152,7 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 			if err != nil {
 				return func() {
 					loadingHistory.Set(false)
+					loadingAssets.Set(false)
 					if marketReleaseRevoked(err) && (id == unsetID || tag == current.Peek().tag || !errors.Is(err, github.ErrReleaseWithdrawn)) {
 						d.rememberRelease(i, nil)
 						showRelease(nil)
@@ -166,6 +175,7 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 					}
 				}
 				showRelease(r)
+				loadingAssets.Set(false)
 			}, nil
 		})
 	}
@@ -173,11 +183,12 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 		// Do not announce an empty file list before the official lookup finishes.
 		if v.app != nil && current.Peek() == snapshot && len(snapshot.files) == emptyCount {
 			current.Set(unavailable)
+			loadingAssets.Set(initialTab == keyReleaseAssets)
 		}
 		fetch(unsetID, emptyString, false)
 	}
 	repo := marketRepo(p)
-	tab := ui.NewSignal(keyAppDetails)
+	tab := ui.NewSignal(initialTab)
 	version := ui.NewMemo(func() detailVersion {
 		r := current.Get()
 		if r == unavailable || r.tag == emDash {
@@ -196,8 +207,9 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 	}
 	past := func() bool { return state() == keyMarketPast }
 	v.applicationDetail(appDetail{
-		source: introMarket,
-		tab:    tab, id: p.Repository.NumericID(), repo: repo, card: card.Get, version: version.Get,
+		source:        introMarket,
+		loadingAssets: loadingAssets.Get,
+		tab:           tab, id: p.Repository.NumericID(), repo: repo, card: card.Get, version: version.Get,
 		release: release,
 		refreshNotes: func() {
 			v.progressButton(iconRestart, v.tr(keyRefreshPage), d.busy.Get, nil).Style(detailLinkAction).Disabled(d.busy).OnClick(func() {

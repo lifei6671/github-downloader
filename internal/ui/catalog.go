@@ -27,6 +27,7 @@ type catalogUI struct {
 	stats                           map[string]app.MarketStats
 	published                       func() map[int64]*app.CatalogItem
 	item                            *ui.Signal[*app.CatalogItem]
+	initialTab                      string
 	changes, serial                 uint64
 	stop                            context.CancelFunc
 	quick                           *ui.Signal[*marketDownload]

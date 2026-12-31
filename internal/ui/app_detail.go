@@ -81,6 +81,7 @@ type appDetail struct {
 	selection                          *ui.Signal[*github.SearchSelection]
 	refreshNotes                       func()
 	canSubscribe                       func() bool
+	loadingAssets                      func() bool
 	art, actions, status, files, extra func()
 	download                           func(github.Asset)
 }
@@ -100,7 +101,7 @@ func (v *desktopShell) applicationDetail(d appDetail) {
 		v.detailTabs(d)
 	})
 	v.detailOverview(d, wide)
-	if d.source == introSearch {
+	if d.source == introSearch || d.loadingAssets != nil {
 		ui.Show(func() bool {
 			return d.tab.Get() != keyAppDetails && d.version().tag == emptyString
 		}, func() {
@@ -160,7 +161,8 @@ func (v *desktopShell) detailTabs(d appDetail) {
 			if d.source == introSearch {
 				return options{notes: true, assets: true}
 			}
-			return options{strings.TrimSpace(d.release().Body) != emptyString, d.version().tag != emptyString, d.canSubscribe != nil && d.canSubscribe()}
+			assets := d.version().tag != emptyString || d.loadingAssets != nil && d.loadingAssets()
+			return options{strings.TrimSpace(d.release().Body) != emptyString, assets, d.canSubscribe != nil && d.canSubscribe()}
 		}, func(o options) {
 			keys := []string{keyAppDetails}
 			if o.notes {

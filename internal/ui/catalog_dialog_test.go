@@ -395,7 +395,11 @@ func TestCatalogConfirmDialog(t *testing.T) {
 		}
 		menuPreview(t, tt, keyGridShowCompact+hyphen+keyDownloadAgain)
 		click(t, tt, fixtureTagName)
-		if v.market.item.Peek() == nil || v.market.quick.Peek() != nil || !tt.HasExactText(v.tr(keyDownloadAgain)()) || len(a.Downloads.Tasks()) != emptyCount {
+		if v.market.item.Peek() == nil || v.market.quick.Peek() != nil || !tt.Checked(v.tr(keyReleaseAssets)()) || len(a.Downloads.Tasks()) != emptyCount {
+			t.Fatal(a.Downloads.Tasks(), tt.Texts())
+		}
+		hit(keyAppDetails)
+		if !tt.HasExactText(v.tr(keyDownloadAgain)()) || len(a.Downloads.Tasks()) != emptyCount {
 			t.Fatal(a.Downloads.Tasks(), tt.Texts())
 		}
 		hit(keyMarketBack)
