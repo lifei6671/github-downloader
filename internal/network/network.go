@@ -297,6 +297,11 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		defer finish()
 	}
 	marketDial := secure && probe == nil && setup == nil && IsMarketRequest(ctx)
+	var marketDeadline time.Time
+	if phase, ok := ctx.Value(marketPhaseKey{}).(*marketPhase); marketDial && ok {
+		marketDeadline = *phase.deadline.Load()
+	}
+	path, _ := ctx.Value(assetRouteKey{}).(assetPath)
 	var refresh *dnsQuery
 	try := func(ip, route string, more bool) (net.Conn, error) {
 		if request != nil && request.Err() != nil {
@@ -319,10 +324,20 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		attempt, finish := setup.dialContext(ctx, more)
 		defer finish()
 		fast := marketDial && route != sourceSystemDNS
-		if fast {
+		// TCP and TLS share the connection phase. Leave time for another
+		// address without starting parallel requests or resetting the timer.
+		shareBudget := more && !marketDeadline.IsZero()
+		limit := marketPreferredTimeout
+		if fast || shareBudget {
+			if shareBudget {
+				limit = min(limit, time.Until(marketDeadline)/connectionBudgetDivisor)
+			}
 			var stop context.CancelFunc
-			attempt, stop = context.WithTimeout(attempt, marketPreferredTimeout)
+			attempt, stop = context.WithTimeout(attempt, limit)
 			defer stop()
+		}
+		if path.marketDials != nil {
+			path.marketDials.Store(ip, path.route)
 		}
 		start := time.Now()
 		c, err := s.dialSocket(attempt, network, net.JoinHostPort(ip, port))
@@ -380,7 +395,7 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			return nil, request.Err()
 		}
 		recordDial(ctx, ip, channel, tun, err, tcpTime, tlsTime)
-		if fast && err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		if fast && limit == marketPreferredTimeout && err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			s.coolMarketIP(host, ip)
 		}
 		if err != nil && setup != nil && !custom && !relayHost(host) {
@@ -407,14 +422,15 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 		return try(probe.pin, sourceLocalPreference, false)
 	}
 	var candidates []string
-	path, _ := ctx.Value(assetRouteKey{}).(assetPath)
 	entryRoute := path.routeFor(host)
 	if !custom && entryRoute != SystemDNS && (probe == nil || !probe.direct) {
-		candidates = slices.DeleteFunc(s.candidates(host), func(ip string) bool { return setup.dialFailed(host, ip) || marketDial && s.marketCooling(host, ip) })
+		candidates = slices.DeleteFunc(s.candidates(host), func(ip string) bool {
+			return setup.dialFailed(host, ip) || !path.marketAddressAvailable(ip) || marketDial && s.marketCooling(host, ip)
+		})
 	}
 	untried := func(addr netip.Addr) bool {
 		ip := addr.String()
-		return !slices.Contains(candidates, ip) && !setup.dialFailed(host, ip) && (probe == nil || !probe.attempted[ip])
+		return path.marketAddressAvailable(ip) && !slices.Contains(candidates, ip) && !setup.dialFailed(host, ip) && (probe == nil || !probe.attempted[ip])
 	}
 	var mappedTLS error
 	for i, ip := range candidates {
@@ -423,6 +439,13 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 			route = sourceLocalPreference
 		}
 		more := i+indexStep < len(candidates)
+		if !more && marketDial && entryRoute != PreferredIP {
+			// Do not split the sole preferred address's full allowance for
+			// duplicate DNS answers or start an extra lookup on the fast path.
+			ips := s.dns.cached(host)
+			more = slices.ContainsFunc(s.systemCandidates(host, ips), untried) ||
+				len(ips) == emptyCount && i != firstIndex
+		}
 		if !more && setup != nil && (entryRoute != PreferredIP || slices.Contains(path.remaining, SystemDNS)) {
 			more = slices.ContainsFunc(s.systemCandidates(host, s.dns.cached(host)), untried)
 		}

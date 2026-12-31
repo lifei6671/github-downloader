@@ -165,6 +165,16 @@ type assetPath struct {
 	remaining    []AssetRoute
 	relayOrder   []string
 	failedSource string
+	marketDials  *sync.Map
+}
+
+// An explicit HTTP retry on the same path still follows the service policy.
+func (p assetPath) marketAddressAvailable(ip string) bool {
+	if p.marketDials == nil {
+		return true
+	}
+	route, tried := p.marketDials.Load(ip)
+	return !tried || route == p.route
 }
 
 func (s *Service) readyRelay(path assetPath) bool {
