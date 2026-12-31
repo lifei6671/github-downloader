@@ -17,9 +17,19 @@ const (
 	updateFixtureAsset = "https://github.com" + updateRoot + "download/v1.0.0/github-downloader-1.0.0-windows-amd64.tar.gz"
 	updateFixtureDelta = "https://github.com" + updateRoot + "download/v1.0.0/github-downloader-0.9.0-to-1.0.0-windows-amd64.delta"
 	updateFixtureCdn   = "https://release-assets.githubusercontent.com/file"
+	testFeed           = "https://github.com/lifei6671/github-downloader/releases/latest/download/update-windows-amd64.json"
+	macFeed            = "https://github.com/lifei6671/github-downloader/releases/latest/download/update-darwin-universal.json"
+	renamedMacFeed     = "https://github.com/lifei6671/gittrove/releases/latest/download/update-darwin-universal.json"
+	renamedFeed        = "https://github.com/lifei6671/gittrove/releases/latest/download/update-windows-amd64.json"
+	renamedDownload    = "https://github.com/lifei6671/gittrove/releases/download/v1.0.0/"
+	renamedManifest    = renamedDownload + "update-windows-amd64.json"
+	renamedAsset       = renamedDownload + "github-downloader-1.0.0-windows-amd64.tar.gz"
+	renamedDelta       = renamedDownload + "github-downloader-0.9.0-to-1.0.0-windows-amd64.delta"
+	otherOwnerFeed     = "https://github.com/another/gittrove/releases/latest/download/update-windows-amd64.json"
+	similarRepoFeed    = "https://github.com/lifei6671/gittrove-registry/releases/latest/download/update-windows-amd64.json"
+	nonAssetURL        = "https://github.com/lifei6671/gittrove/releases/tag/v1.0.0"
+	uncleanAssetURL    = renamedDownload + "%2e%2e/file"
 )
-
-const testFeed = "https://github.com" + updateRoot + "latest/download/update-windows-amd64.json"
 
 func TestUpdateOnlyFollowsProjectAssets(t *testing.T) {
 	for _, tc := range []struct {
@@ -29,6 +39,10 @@ func TestUpdateOnlyFollowsProjectAssets(t *testing.T) {
 	}{
 		{testFeed, updateFixtureCdn, sampleCount2, true}, {updateFixtureAsset, updateFixtureCdn, sampleCount2, true}, {testFeed, updateFixtureApi, sampleCount1, false}, {updateFixtureAsset, updateFixtureApi, sampleCount1, false}, {updateFixtureApi, emptyString, sampleCount0, false},
 		{updateFixtureDelta, updateFixtureCdn, sampleCount2, true}, {updateFixtureDelta, urlExampleOrgPatchDelta, sampleCount1, false},
+		{renamedAsset, updateFixtureCdn, sampleCount2, true}, {renamedDelta, updateFixtureCdn, sampleCount2, true},
+		{macFeed, renamedMacFeed, sampleCount2, true},
+		{testFeed, otherOwnerFeed, sampleCount1, false}, {testFeed, similarRepoFeed, sampleCount1, false},
+		{renamedFeed, nonAssetURL, sampleCount1, false}, {renamedAsset, uncleanAssetURL, sampleCount1, false},
 		{urlGithubComAnotherProjectReleasesDownload, emptyString, sampleCount0, false},
 		{testFeed, urlExampleOrgFallback, sampleCount1, false}, {updateFixtureCdn, emptyString, sampleCount0, false},
 	} {
@@ -48,6 +62,56 @@ func TestUpdateOnlyFollowsProjectAssets(t *testing.T) {
 		}
 		if (err == nil) != tc.success || calls != tc.want {
 			t.Fatal(tc, calls, err)
+		}
+	}
+}
+
+func TestSoftwareUpdateRepositoryRename(t *testing.T) {
+	for _, chain := range [][]string{
+		{testFeed, renamedFeed, renamedManifest, updateFixtureCdn},
+		{updateFixtureAsset, renamedAsset, updateFixtureCdn},
+		{updateFixtureDelta, renamedDelta, updateFixtureCdn},
+	} {
+		start := chain[firstIndex]
+		client := (&App{}).UpdateClient()
+		client.Transport = updateTransport{func(req *http.Request) (*http.Response, error) {
+			if len(chain) == emptyCount || req.URL.String() != chain[firstIndex] || !network.IsFirstHop(req.Context()) {
+				t.Fatal(start, req.URL, chain)
+			}
+			chain = chain[secondIndex:]
+			res := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req, Body: http.NoBody}
+			if len(chain) == emptyCount {
+				res.Body = io.NopCloser(strings.NewReader(sampleManifest))
+			} else {
+				res.StatusCode = http.StatusFound
+				if req.Response == nil {
+					res.StatusCode = http.StatusMovedPermanently
+				}
+				res.Header.Set(sampleLocation, chain[firstIndex])
+			}
+			return res, nil
+		}}
+		check := &feedCheck{}
+		ctx := t.Context()
+		if start == testFeed {
+			ctx = context.WithValue(ctx, checkKey{}, check)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, start, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Error(start, err)
+			continue
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || len(chain) != emptyCount || string(body) != sampleManifest {
+			t.Fatal(start, chain, err)
+		}
+		if start == testFeed && (check.cache.Path != req.URL.Path || string(check.cache.Manifest) != sampleManifest) {
+			t.Fatal(check.cache)
 		}
 	}
 }

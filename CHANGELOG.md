@@ -2,6 +2,8 @@
 
 ## 0.7.1
 
+**请在仓库更名前升级到 v0.7.1 并重启应用。** GitTrove 的 GitHub 仓库计划从 `lifei6671/github-downloader` 更名为 `lifei6671/gittrove`。本版仍从原地址检查更新，已支持更名后的更新清单、全量包和差分补丁。如果更名后旧版无法自动更新，请从 [GitHub Releases](https://github.com/lifei6671/github-downloader/releases/latest) 手动下载并安装最新版。
+
 这次更新主要改善桌面端查找应用、查看版本和打开下载文件的体验。感谢 [@y45853160](https://github.com/y45853160) 在 [#64](https://github.com/lifei6671/github-downloader/issues/64) 和 [#65](https://github.com/lifei6671/github-downloader/issues/65) 中提供的使用场景和截图。
 
 ### 查找应用与复制名称

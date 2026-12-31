@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	updateRoot     = "/lifei6671/github-downloader/releases/"
-	updateCacheKey = "desktop_update_feed"
-	updatePeriod   = 24 * time.Hour
-	manifestLimit  = 1 << 20
+	updateRoot        = "/lifei6671/github-downloader/releases/"
+	renamedUpdateRoot = "/lifei6671/gittrove/releases/"
+	updateCacheKey    = "desktop_update_feed"
+	updatePeriod      = 24 * time.Hour
+	manifestLimit     = 1 << 20
 )
 
 type updateCache struct {
@@ -84,12 +85,26 @@ type updateTransport struct {
 	do func(*http.Request) (*http.Response, error)
 }
 
+// The installed feed can redirect to the renamed repository, and its
+// manifest can point directly at archives and deltas under the new name.
+func isUpdatePath(p string) bool {
+	if path.Clean(p) != p {
+		return false
+	}
+	for _, root := range [...]string{updateRoot, renamedUpdateRoot} {
+		if strings.HasPrefix(p, root+latestDownloadPath) || strings.HasPrefix(p, root+downloadPath) {
+			return true
+		}
+	}
+	return false
+}
+
 func (t updateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	u := req.URL
 	if err := network.ValidateURL(u); err != nil {
 		return nil, err
 	}
-	github := u.Hostname() == githubHost && (strings.HasPrefix(u.Path, updateRoot+latestDownloadPath) || strings.HasPrefix(u.Path, updateRoot+downloadPath)) && path.Clean(u.Path) == u.Path
+	github := u.Hostname() == githubHost && isUpdatePath(u.Path)
 	cdn := req.Response != nil && (u.Hostname() == releaseAssetsHost || u.Hostname() == objectsHost)
 	if !github && !cdn {
 		return nil, errors.New(errMsgUpdateURL)
