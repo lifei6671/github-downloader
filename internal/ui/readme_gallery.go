@@ -20,6 +20,15 @@ const (
 	introThumbnailPixels = 4 << 20
 )
 
+type introImageMode uint8
+
+const (
+	introImageAuto introImageMode = iota
+	introImageCached
+	introImageManual
+	introImagePreview
+)
+
 type introThumbnail struct {
 	file   string
 	bitmap *ui.Bitmap
@@ -32,9 +41,7 @@ type introGallery struct {
 	indices  map[int]int
 	active   *ui.Signal[int]
 	open     *ui.Signal[bool]
-	loaded   map[string]bool
-	bytes    int
-	reserved int
+	budget   readme.ThumbnailBudget
 	thumbs   []introThumbnail
 }
 
@@ -70,7 +77,7 @@ func (g *introGallery) remember(file string, bitmap *ui.Bitmap) *ui.Bitmap {
 }
 
 func newIntroGallery(p *introPage, d *introDocument, dark bool) *introGallery {
-	g := &introGallery{page: p, doc: d, active: ui.NewSignal(firstIndex), open: ui.NewSignal(false), loaded: make(map[string]bool)}
+	g := &introGallery{page: p, doc: d, active: ui.NewSignal(firstIndex), open: ui.NewSignal(false)}
 	g.indices = make(map[int]int)
 	for index, src := range d.pictures {
 		if pic := src.forTheme(dark); pic.file != emptyString {
@@ -85,7 +92,7 @@ func newIntroGallery(p *introPage, d *introDocument, dark bool) *introGallery {
 				ui.DynamicOn(g.active.Get, func(n int) {
 					retry := ui.NewSignal(false)
 					ui.DynamicOn(retry.Get, func(bool) {
-						g.image(n, true, readme.MaxPictureBytes, false, p.host.imageFailure, func(bitmap *ui.Bitmap) {
+						g.image(n, introImagePreview, p.host.imageFailure, func(bitmap *ui.Bitmap) {
 							ui.Image(bitmap).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill)).OnClick(func() { g.open.Set(false) })
 						}, func() {
 							ui.Button(p.host.text(keyIntroLoad)).Style(controlStyle).OnClick(func() { retry.Set(!retry.Peek()) })
@@ -150,7 +157,7 @@ func (g *introGallery) thumbnail(index int) {
 				retry.Set(retry.Peek() + singleItem)
 			}
 		})
-		if pic.link != emptyString && g.doc.book.Resolve(pic.link) != pic.file {
+		if pic.link != emptyString && g.doc.book.ResolvePicture(pic.link) != pic.file {
 			iconButton(iconExternalLink, func() string { return v.text(keyIntroImageLink) }, func() { g.page.open(g.doc.book, pic.link) }).Style(
 				s.Position(s.Absolute), s.Top(dip6), s.Right(dip6), s.Background(panelColor), s.TextColor(accentText))
 		}
@@ -158,6 +165,9 @@ func (g *introGallery) thumbnail(index int) {
 	shown := area.InView(ui.InViewOptions{})
 	showLoad := func() {
 		manual.Set(true)
+		if pic.alt != emptyString {
+			ui.Text(pic.alt).Style(captionStyle, s.SingleLine(true), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated()
+		}
 		ui.Text(v.text(keyIntroLoad)).Style(captionStyle, s.TextColor(accentText), s.Shrink(dip0))
 	}
 	area.Children(func() {
@@ -167,23 +177,15 @@ func (g *introGallery) thumbnail(index int) {
 			ui.DynamicOn(func() bool { return g.page.book.Get().Stale }, func(stale bool) {
 				ui.DynamicOn(retry.Get, func(attempt int) {
 					ready.Set(false)
-					_, known := g.loaded[pic.file]
-					limit := readme.MaxPictureBytes
-					if attempt == firstIndex && !g.loaded[pic.file] {
-						limit = min(limit, readme.AutoBytes-g.bytes-g.reserved)
-					}
-					if attempt == firstIndex && (!known && len(g.loaded) >= readme.AutoImages || limit <= emptyCount) {
-						showLoad()
-						return
-					}
-					if _, ok := g.loaded[pic.file]; !ok {
-						g.loaded[pic.file] = false
-					}
+					mode := introImageAuto
 					var report func(error)
 					if attempt != firstIndex {
+						mode = introImageManual
 						report = v.imageFailure
+					} else if stale {
+						mode = introImageCached
 					}
-					g.image(n, false, limit, stale && attempt == firstIndex, report, func(b *ui.Bitmap) {
+					g.image(n, mode, report, func(b *ui.Bitmap) {
 						w, h := b.Size()
 						manual.Set(false)
 						dimensions.Set(ui.Size{Width: float32(w), Height: float32(h)})
@@ -197,24 +199,17 @@ func (g *introGallery) thumbnail(index int) {
 }
 
 func (g *introGallery) acceptPicture(file string, large bool, data readme.PictureData, result *ui.Bitmap) *ui.Bitmap {
-	// Display an expired preview without spending the replacement's byte
-	// budget or suppressing its independent online check.
-	if data.Stale {
-		return result
-	}
-	if !g.loaded[file] {
-		g.loaded[file] = true
-		g.bytes += data.Bytes
-	}
-	if !large {
+	// An expired local preview must not suppress its online check.
+	if !large && !data.Stale {
 		return g.remember(file, result)
 	}
 	return result
 }
 
-func (g *introGallery) image(n int, large bool, limit int, localOnly bool, report func(error), show func(*ui.Bitmap), fail func()) {
+func (g *introGallery) image(n int, mode introImageMode, report func(error), show func(*ui.Bitmap), fail func()) {
 	v, b := g.page.host, *g.page.book.Peek()
 	file := g.pictures[n].file
+	large := mode == introImagePreview
 	if !large {
 		if cached := g.cached(file); cached != nil {
 			if v.service.Valid(b) {
@@ -224,22 +219,19 @@ func (g *introGallery) image(n int, large bool, limit int, localOnly bool, repor
 		}
 	}
 	ctx, cancel := context.WithCancel(g.page.ctx)
-	reservation := emptyCount
-	if !large && !g.loaded[file] {
-		reservation = limit
-		g.reserved += reservation
-	}
-	release := func() { g.reserved -= reservation; reservation = emptyCount }
-	ui.OnCleanup(func() { cancel(); release() })
+	ui.OnCleanup(cancel)
 	loading := ui.NewSignal(true)
 	bitmap := ui.NewSignal[*ui.Bitmap](nil)
 	v.background(func() {
 		var data readme.PictureData
 		var err error
-		if localOnly {
-			data, err = v.service.CachedThumbnail(ctx, b, file, limit)
-		} else {
-			data, err = v.service.Image(ctx, b, file, large, limit)
+		switch mode {
+		case introImageCached:
+			data, err = v.service.CachedThumbnail(ctx, b, file, readme.MaxPictureBytes)
+		case introImageAuto:
+			data, err = v.service.AutoThumbnail(ctx, b, file, &g.budget)
+		default:
+			data, err = v.service.Image(ctx, b, file, large, readme.MaxPictureBytes)
 		}
 		if ctx.Err() != nil {
 			return
@@ -252,7 +244,6 @@ func (g *introGallery) image(n int, large bool, limit int, localOnly bool, repor
 			if ctx.Err() != nil {
 				return
 			}
-			release()
 			if !v.service.Valid(b) {
 				g.open.Set(false)
 				return
@@ -305,6 +296,9 @@ func (g *introGallery) preview(panel ui.Element) {
 			ui.Button(v.tr(keyIntroNext)).Style(quietButtonStyle).OnClick(next)
 		}
 		space()
+		iconButton(iconExternalLink, v.tr(keyIntroFile), func() {
+			g.page.openFile(g.doc.book, g.pictures[g.active.Peek()].file)
+		})
 		ui.Button(v.tr(keyIntroFit)).Style(quietButtonStyle).OnClick(reset)
 		iconButton(iconClose, v.tr(keyDismiss), func() { g.open.Set(false) })
 	})
@@ -345,7 +339,7 @@ func (g *introGallery) preview(panel ui.Element) {
 		ui.DynamicOn(g.active.Get, func(n int) {
 			retry := ui.NewSignal(false)
 			ui.DynamicOn(retry.Get, func(_ bool) {
-				g.image(n, true, readme.MaxPictureBytes, false, nil, func(b *ui.Bitmap) {
+				g.image(n, introImagePreview, nil, func(b *ui.Bitmap) {
 					ui.Image(b).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill), s.Dynamic(func() s.Attr { return s.Of(s.Scale(zoom.Get()), s.Translate(x.Get(), y.Get())) }))
 				}, func() { ui.Button(v.tr(keyIntroLoad)).Style(controlStyle).OnClick(func() { retry.Set(!retry.Peek()) }) })
 			})

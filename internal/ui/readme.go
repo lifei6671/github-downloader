@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -23,6 +26,7 @@ const (
 	keyIntroOriginal    = "intro_original"
 	keyIntroTranslation = "intro_translation"
 	keyIntroTranslate   = "intro_translate"
+	keyIntroResume      = "intro_resume"
 	keyIntroGoogle      = "intro_google"
 	keyIntroMicrosoft   = "intro_microsoft"
 	keyIntroEngine      = "intro_engine"
@@ -46,6 +50,8 @@ const (
 	keyIntroFailed      = "intro_failed"
 	keyIntroCached      = "intro_cached"
 	keyIntroImageLink   = "intro_image_link"
+	keyIntroFile        = "intro_original_file"
+	introGitTree        = "/tree/"
 	introMaxTabs        = 4
 	keyIntroEN          = "intro_en"
 	keyIntroSource      = "intro_source"
@@ -59,6 +65,8 @@ const (
 	introGitBlob        = "/blob/"
 	// Visible README column on a wide GitHub repository overview.
 	introReadingWidth = 838
+	// Coalesce fast responses so the Markdown view can keep up with long documents.
+	introPreviewInterval = 500 * time.Millisecond
 )
 
 type introEntry uint8
@@ -95,6 +103,7 @@ func newIntroPage(host introHost, target readme.Target) *introPage {
 
 type introPage struct {
 	host                           introHost
+	navigate                       func(string)
 	source                         introEntry
 	selection                      *github.SearchSelection
 	visible                        func() bool
@@ -262,8 +271,13 @@ func (p *introPage) loadFrom(parent context.Context, file string, refresh bool) 
 		p.notice.Set(key)
 	}
 	selection := p.selection
+	engine := p.engine.Peek()
+	previousLanguages := introBilingual(p.options.Peek())
 	read := svc.Prepare(req, inspectIntro)
 	p.host.background(func() {
+		// A stale preview and its revalidation can share the same parsed
+		// document. Read the selected engine's cache once per revision.
+		previous := visible
 		publish := func(b readme.Book, final bool) {
 			if ctx.Err() != nil {
 				return
@@ -271,11 +285,17 @@ func (p *introPage) loadFrom(parent context.Context, file string, refresh bool) 
 			if (refresh || switching) && !final && visible != nil {
 				return
 			}
-			d := visible
+			d := previous
 			if !d.matches(b) {
 				d = parseIntro(b)
-				d.original = d.render(nil)
 			}
+			hasLanguages := introBilingual(b.Options)
+			resetTranslation := d != previous || hasLanguages || previousLanguages
+			var cached *introRendering
+			if resetTranslation && !hasLanguages {
+				cached = d.cachedTranslation(svc, engine)
+			}
+			previous, previousLanguages = d, hasLanguages
 			p.host.post(func() {
 				if ctx.Err() != nil {
 					return
@@ -297,9 +317,13 @@ func (p *introPage) loadFrom(parent context.Context, file string, refresh bool) 
 				same := old.matches(b)
 				p.book.Set(&b)
 				p.options.Set(b.Options)
-				if !same || introBilingual(b.Options) {
-					p.showTranslation.Set(false)
-					p.translated.Set(nil)
+				engineChanged := p.engine.Peek() != engine
+				if resetTranslation {
+					if engineChanged {
+						cached = nil
+					}
+					p.showTranslation.Set(cached != nil && p.v != nil && p.v.prefs.Peek().AutoTranslateIntro)
+					p.translated.Set(cached)
 				}
 				p.request.Target = b.Target
 				if p.source == introSearch && selection == nil && p.v != nil && p.v.projects.exactOpen.Peek() {
@@ -325,6 +349,9 @@ func (p *introPage) loadFrom(parent context.Context, file string, refresh bool) 
 					}
 					p.doc.Set(d)
 				}
+				if resetTranslation && engineChanged {
+					p.restoreEngineTranslation()
+				}
 				if final {
 					p.busy.Set(false)
 					if b.Stale {
@@ -333,7 +360,7 @@ func (p *introPage) loadFrom(parent context.Context, file string, refresh bool) 
 					}
 					// Wait for language discovery and revalidation. A cached preview may
 					// still be replaced by the project's own Chinese README.
-					p.autoPending = len(d.text) > emptyCount && !introBilingual(b.Options)
+					p.autoPending = len(d.text) > emptyCount && !hasLanguages
 					p.startAutoTranslation()
 				}
 			})
@@ -426,7 +453,7 @@ func (p *introPage) preserveDetailOffset() {
 }
 
 func (p *introPage) restoreReadingPosition() {
-	// MyGo updates MaxY after the frame hooks. Consume a switch once
+	// MyGo updates MaxY after the frame hooks. Consume a reflow once
 	// and apply it when the frame's signal batch has settled.
 	restore := ui.NewSignal[*float32](nil)
 	ui.AfterFrame(func() {
@@ -443,16 +470,51 @@ func (p *introPage) restoreReadingPosition() {
 }
 
 // Keep the same reading position when translated paragraphs reflow.
-func (p *introPage) toggleTranslation(show bool) {
+func (p *introPage) captureReadingPosition() {
 	if p.scroll == nil {
-		p.showTranslation.Set(show)
 		return
 	}
 	if maxY := ui.Untrack(p.scroll.MaxY); maxY > dip0 {
 		ratio := ui.Untrack(p.scroll.Y) / maxY
 		p.pendingRatio = &ratio
 	}
+}
+
+func (p *introPage) toggleTranslation(show bool) {
+	p.captureReadingPosition()
 	p.showTranslation.Set(show)
+}
+
+func (d *introDocument) cachedTranslation(svc *readme.Service, engine network.Translator) *introRendering {
+	if len(d.text) == emptyCount {
+		return nil
+	}
+	result, complete := svc.CachedTranslation(d.book, engine, d.text)
+	if result == nil {
+		return nil
+	}
+	tr := d.render(result)
+	tr.partial = !complete
+	return tr
+}
+
+func (p *introPage) restoreEngineTranslation() {
+	d, engine, ctx := p.doc.Peek(), p.engine.Peek(), p.ctx
+	if d == nil || introBilingual(p.options.Peek()) {
+		return
+	}
+	p.host.background(func() {
+		tr := d.cachedTranslation(p.host.service, engine)
+		if tr == nil {
+			return
+		}
+		p.host.post(func() {
+			if ctx.Err() == nil && p.doc.Peek() == d && p.engine.Peek() == engine &&
+				!p.working.Peek() && p.translated.Peek() == nil && p.host.service.Valid(d.book) {
+				p.translated.Set(tr)
+			}
+		})
+	})
 }
 
 func (p *introPage) translate() {
@@ -460,7 +522,7 @@ func (p *introPage) translate() {
 }
 
 func (p *introPage) startTranslation(automatic bool) {
-	if p.working.Peek() || p.translated.Peek() != nil {
+	if tr := p.translated.Peek(); p.working.Peek() || tr != nil && !tr.partial {
 		return
 	}
 	d := p.doc.Peek()
@@ -482,17 +544,52 @@ func (p *introPage) startTranslation(automatic bool) {
 	book := *p.book.Peek()
 	svc := p.host.service
 	p.working.Set(true)
+	present := func(rendered *introRendering) {
+		// Only the first translation of this document selects the preview.
+		// Resuming updates the existing translation without changing tabs.
+		if p.translated.Peek() == nil {
+			p.toggleTranslation(true)
+		} else if p.showTranslation.Peek() {
+			p.captureReadingPosition()
+		}
+		p.translated.Set(rendered)
+	}
 	p.host.background(func() {
-		result, e := svc.Translate(ctx, book, engine, d.text, func(n, total int) {
+		confirmed := make(readme.Translation)
+		var lastPreview time.Time
+		dirty := false
+		preview := func() *introRendering {
+			tr := d.render(confirmed)
+			tr.partial = true
+			dirty = false
+			lastPreview = time.Now()
+			return tr
+		}
+		result, e := svc.Translate(ctx, book, engine, d.text, func(n, total int, batch readme.Translation) {
+			maps.Copy(confirmed, batch)
+			dirty = true
+			if n == total || ctx.Err() != nil {
+				return
+			}
+			var rendered *introRendering
+			if time.Since(lastPreview) >= introPreviewInterval {
+				rendered = preview()
+			}
 			p.host.post(func() {
-				if ctx.Err() == nil {
-					p.progress.Set(fmt.Sprintf(p.host.text(keyIntroProgress), n, total))
+				if ctx.Err() != nil || p.doc.Peek() != d || !svc.Valid(book) || p.selection != nil && p.v.projects.discardConflict(p.selection) {
+					return
+				}
+				p.progress.Set(fmt.Sprintf(p.host.text(keyIntroProgress), n, total))
+				if rendered != nil {
+					present(rendered)
 				}
 			})
 		})
 		var rendered *introRendering
 		if e == nil {
 			rendered = d.render(result)
+		} else if dirty && ctx.Err() == nil {
+			rendered = preview()
 		}
 		p.host.post(func() {
 			if ctx.Err() != nil || p.selection != nil && p.v.projects.discardConflict(p.selection) || p.doc.Peek() != d {
@@ -503,6 +600,9 @@ func (p *introPage) startTranslation(automatic bool) {
 				p.doc.Set(nil)
 				p.reportRevocation()
 				return
+			}
+			if rendered != nil {
+				present(rendered)
 			}
 			if e != nil {
 				key := introError(e, keyIntroFailed)
@@ -515,8 +615,6 @@ func (p *introPage) startTranslation(automatic bool) {
 				}
 				return
 			}
-			p.translated.Set(rendered)
-			p.toggleTranslation(true)
 		})
 	})
 }
@@ -557,21 +655,28 @@ func (p *introPage) controls(d *introDocument) {
 	if d == nil {
 		return
 	}
+	hasTranslation := ui.NewMemo(func() bool { return p.translated.Get() != nil })
+	partial := ui.NewMemo(func() bool {
+		tr := p.translated.Get()
+		return tr != nil && tr.partial
+	})
 	ui.Dynamic(func() {
 		options := p.options.Get()
 		canTranslate := len(d.text) > emptyCount && !introBilingual(options)
 		if canTranslate {
 			v.translationEngine(p.engine).Style(detailHeaderAction).Disabled(p.working.Get)
 		}
-		hasTranslation := p.translated.Get() != nil
-		if len(options) > singleItem || hasTranslation {
-			p.languageTabs(d, options, hasTranslation)
+		if len(options) > singleItem || hasTranslation.Get() {
+			p.languageTabs(d, options, hasTranslation.Get())
 		}
-		if canTranslate && !hasTranslation {
+		if canTranslate && (!hasTranslation.Get() || partial.Get()) {
 			ui.Show(p.working.Get, func() {
 				v.translationCancel(p.stopTranslation, p.progress.Get)
 			}, func() {
 				ui.Button(func() string {
+					if partial.Get() {
+						return v.tr(keyIntroResume)()
+					}
 					if p.notice.Get() == keyIntroFailed {
 						return v.tr(keyDetailRetry)()
 					}
@@ -633,14 +738,19 @@ func (p *introPage) languageTabs(d *introDocument, options []readme.Option, tran
 		}
 		return k
 	}
-	size.disabled = func(string) bool { return p.busy.Get() || p.working.Get() }
+	size.disabled = func(key string) bool {
+		return p.busy.Get() || p.working.Get() && key != d.book.Path && key != keyIntroChineseText
+	}
 	if duplicate || len(keys) > introMaxTabs {
+		if translated && p.working.Get() {
+			keys = []string{d.book.Path, keyIntroChineseText}
+		}
 		choiceSelect(v, selection, keys, keyIntroLanguage, func(k string) string {
 			if counts[labels[k]] > singleItem {
 				return k
 			}
 			return size.label(k)
-		}, detailPopup).Style(detailHeaderAction, s.MaxWidth(dip168)).Disabled(func() bool { return p.busy.Get() || p.working.Get() })
+		}, detailPopup).Style(detailHeaderAction, s.MaxWidth(dip168)).Disabled(func() bool { return p.busy.Get() || !translated && p.working.Get() })
 	} else {
 		v.languageTabs(selection, size, keys...)
 	}
@@ -722,6 +832,7 @@ func (p *introPage) reader() {
 			p.stopTranslation()
 			p.showTranslation.Set(false)
 			p.translated.Set(nil)
+			p.restoreEngineTranslation()
 		}
 	})
 	refreshStyle := s.Of(detailHeaderAction, s.TextColor(accentText))
@@ -733,6 +844,8 @@ func (p *introPage) reader() {
 				return
 			}
 			ui.Text(d.book.Path).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true), s.MaxWidth(dip96), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated()
+			p.outline(d)
+			iconButton(iconExternalLink, v.tr(keyIntroFile), func() { p.openFile(d.book, d.book.Path) })
 		})
 		space()
 		ui.DynamicOn(p.doc.Get, p.controls)
@@ -781,8 +894,21 @@ func (p *introPage) reader() {
 	})
 }
 
+func (p *introPage) openFile(b readme.Book, file string) {
+	if strings.HasPrefix(file, httpsScheme+introSchemeSeparator) {
+		p.open(b, file)
+		return
+	}
+	target := url.URL{Path: pathSlash + file}
+	p.open(b, target.String())
+}
+
 func (p *introPage) open(b readme.Book, href string) bool {
 	if strings.HasPrefix(href, introMarker) {
+		if p.navigate != nil {
+			p.navigate(href)
+			return true
+		}
 		return false
 	}
 	u, e := url.Parse(href)
@@ -793,9 +919,25 @@ func (p *introPage) open(b readme.Book, href string) bool {
 		p.host.open(u.String())
 		return true
 	}
-	if f := b.Resolve(href); f != emptyString {
+	if u.IsAbs() || u.Host != emptyString || u.Opaque != emptyString {
+		return true
+	}
+	relative := *u
+	relative.RawQuery = emptyString
+	if strings.HasPrefix(relative.Path, pathSlash) && strings.HasSuffix(relative.Path, pathSlash) {
+		relative.Path = strings.TrimSuffix(relative.Path, pathSlash)
+	}
+	if f := b.Resolve(relative.String()); f != emptyString {
+		if f == b.Path && u.Fragment != emptyString && u.RawQuery == emptyString && !introLineAnchor.MatchString(u.Fragment) {
+			return p.open(b, introMarker+u.EscapedFragment())
+		}
 		target, _ := url.Parse(githubBaseURL + b.Repo)
-		target.Path += introGitBlob + b.Ref + pathSlash + f
+		kind := introGitBlob
+		if strings.HasSuffix(u.Path, pathSlash) {
+			kind = introGitTree
+		}
+		target.Path += kind + b.Ref + pathSlash + f
+		target.RawQuery = u.RawQuery
 		target.Fragment, target.RawFragment = u.Fragment, u.RawFragment
 		p.host.open(target.String())
 	}
@@ -825,20 +967,28 @@ func (p *introPage) renderDoc(d *introDocument) {
 		})
 	}))
 	window := ui.Current()
+	n := &introNavigator{doc: d, views: make(map[int]*markdown.ViewElement)}
+	for _, section := range d.sections {
+		n.open = append(n.open, ui.NewSignal(section.open))
+	}
+	p.navigate = n.follow
+	ui.OnCleanup(func() { p.navigate = nil })
 	ui.DynamicOn(func() bool { return window.Theme().Dark }, func(dark bool) {
-		p.renderMarkdown(d, dark)
+		p.renderMarkdown(d, dark, n)
 	})
 }
 
-func (p *introPage) renderMarkdown(d *introDocument, dark bool) {
+func (p *introPage) renderMarkdown(d *introDocument, dark bool, n *introNavigator) {
 	gallery := newIntroGallery(p, d, dark)
-	var view *markdown.ViewElement
 	optionsFor := func(block func(*parser.Document, int) bool) *markdown.Options {
-		return &markdown.Options{
+		opt := &markdown.Options{
+			Extensions: introExtensions, AnchorBlock: n.anchor,
 			WrapCode: true, CodeBlock: p.host.code, Block: block,
 			OnLink:    func(href string) bool { return p.open(d.book, href) },
 			LoadImage: func(string) (ui.ImageSource, error) { return nil, readme.ErrInvalid },
 		}
+		opt.EnableFrontmatter()
+		return opt
 	}
 	content := func(doc *parser.Document, i int) bool {
 		if n, ok := introBlockIndex(doc, i, introImagePrefix, len(d.pictures)); ok {
@@ -849,9 +999,9 @@ func (p *introPage) renderMarkdown(d *introDocument, dark bool) {
 		if block.Kind != parser.Paragraph && block.Kind != parser.Heading {
 			return false
 		}
-		return introRichParagraph(doc.Inlines(i), block.Level, func(href string) {
+		return d.richParagraph(doc.Inlines(i), block.Level, func(href string) {
 			if !p.open(d.book, href) {
-				view.ScrollToAnchor(href)
+				n.follow(href)
 			}
 		})
 	}
@@ -865,7 +1015,43 @@ func (p *introPage) renderMarkdown(d *introDocument, dark bool) {
 	}
 	// Only the outer view can resolve table references.
 	cells := optionsFor(content)
-	outer := optionsFor(func(doc *parser.Document, i int) bool {
+	var outer *markdown.Options
+	outer = optionsFor(func(doc *parser.Document, i int) bool {
+		if index, ok := introBlockIndex(doc, i, introFoldPrefix, len(d.sections)); ok {
+			open := n.open[index]
+			summary := func() string { return current().sections[index].title }
+			title := func() string {
+				if label := introSummary(summary()); label != emptyString {
+					return label
+				}
+				return p.host.text(keyIntroFold)
+			}
+			ui.Column().Style(s.Width(s.Fill)).Children(func() {
+				toggle := func() { open.Set(!open.Peek()) }
+				arrow := func() *ui.SVG {
+					if open.Get() {
+						return icons.Must(iconArrowDownS)
+					}
+					return icons.Must(iconArrowRightS)
+				}
+				if strings.Contains(d.original.sections[index].title, introLinkOpen) {
+					// Do not put interactive summary links inside the toggle.
+					ui.Row().Style(rowStyle).Children(func() {
+						ui.Button(emptyString).Label(title).Style(quietButtonStyle, s.Shrink(dip0)).OnClick(toggle).Children(func() { ui.Icon(arrow).Style(s.Width(dip16), s.Height(dip16)) })
+						markdown.View(summary, cells).Style(flexible, bodyStyle)
+					})
+				} else {
+					ui.Button(emptyString).Label(title).Style(quietButtonStyle, s.Width(s.Fill), s.Padding(dip6, dip0), s.Gap(dip6), s.Justify(s.Start)).OnClick(toggle).Children(func() {
+						ui.Icon(arrow).Style(s.Width(dip16), s.Height(dip16), s.Shrink(dip0))
+						ui.Text(title).Style(labelStyle, flexible, s.SingleLine(false))
+					})
+				}
+				disclosure(open.Get, s.Padding(dip4, dip0), func() {
+					n.mount(index, func() string { return current().sections[index].body }, outer).Style(s.Width(s.Fill), bodyStyle)
+				})
+			})
+			return true
+		}
 		if doc.Block(i).Kind == parser.Table {
 			introPipeTable(doc, i, func() *markdown.Options { return optionsFor(content) })
 			return true
@@ -876,13 +1062,14 @@ func (p *introPage) renderMarkdown(d *introDocument, dark bool) {
 		}
 		return content(doc, i)
 	})
-	view = markdown.View(func() string { return current().text }, outer)
+	view := n.mount(introRootSection, func() string { return current().text }, outer)
 	view.Style(s.Width(s.Fill), s.MaxWidth(introReadingWidth), s.AlignSelf(s.Center), bodyStyle)
 }
 
 // Keep the original link targets and line wrapping for centered HTML
 // paragraphs and local text substitutes for third-party badges.
-func introRichParagraph(items []parser.Inline, level int, open func(string)) bool {
+func (d *introDocument) richParagraph(items []parser.Inline, level int, open func(string)) bool {
+	right := len(items) > emptyCount && items[firstIndex].Kind == parser.Link && items[firstIndex].Dest == introRightDest
 	center := len(items) > emptyCount && items[firstIndex].Kind == parser.Link && items[firstIndex].Dest == introCenterDest
 	badge := false
 	for _, item := range items {
@@ -890,19 +1077,40 @@ func introRichParagraph(items []parser.Inline, level int, open func(string)) boo
 			badge = true
 		}
 	}
-	if !center && !badge {
+	if !center && !badge && !right {
 		return false
 	}
 	row := ui.RichText(func() {
 		var destination string
-		var end int
+		var end, strongEnd, emphasisEnd, strikeEnd int
+		var format introInlineStyle
 		for i := firstIndex; i < len(items); i++ {
 			if i >= end {
 				destination = emptyString
 			}
 			item := items[i]
 			text := item.Text
+			note := emptyString
 			switch item.Kind {
+			case parser.HTML:
+				if item.Text != introLineBreak {
+					format.apply(item.Text)
+					continue
+				}
+				text = lineBreak
+			case parser.FootnoteRef:
+				num := strconv.Itoa(d.notes[parser.NormalizeLabel(item.Text)])
+				text = introLinkOpen + num + introEndBracket
+				note = introMarker + introFootnote + num
+			case parser.Emphasis:
+				emphasisEnd = max(emphasisEnd, item.Next)
+				continue
+			case parser.Strikethrough:
+				strikeEnd = max(strikeEnd, item.Next)
+				continue
+			case parser.Strong:
+				strongEnd = max(strongEnd, item.Next)
+				continue
 			case parser.Link:
 				destination, end = item.Dest, item.Next
 				continue
@@ -913,17 +1121,40 @@ func introRichParagraph(items []parser.Inline, level int, open func(string)) boo
 				text = introSpace
 			case parser.LineBreak:
 				text = lineBreak
-			case parser.Text, parser.Code:
+			case parser.Text, parser.Code, parser.Math, parser.Reference, parser.Mention:
 			default:
 				continue
 			}
 			href := destination
+			if note != emptyString {
+				href = note
+			}
 			write := func() {
 				run := ui.Text(text)
 				if item.Kind == parser.Image {
 					run.Style(badgeStyle(s.Palette.Text, insetColor))
+					run.Style(s.SingleLine(false), s.Shrink(flexUnit), s.TextAlign(s.Center))
+				} else {
+					if format.bold || i < strongEnd {
+						run.Style(s.FontWeight(s.Semibold))
+					}
+					if format.italic || i < emphasisEnd {
+						run.Style(s.Italic(true))
+					}
+					if format.strike || i < strikeEnd {
+						run.Style(s.Strikethrough(true))
+					}
+					if format.underline {
+						run.Style(s.Underline(true))
+					}
+					if format.small {
+						run.Style(s.FontSize(fontSize12))
+					}
+					if format.code || item.Kind == parser.Code || item.Kind == parser.Math {
+						run.Style(s.Font(monospaceFont), s.Background(insetColor))
+					}
 				}
-				if href != emptyString && href != introCenterDest {
+				if href != emptyString && href != introCenterDest && href != introRightDest {
 					run.Style(s.TextColor(accentText), s.Hover(s.Underline(true))).OnClick(func() { open(href) })
 				}
 			}
@@ -937,7 +1168,9 @@ func introRichParagraph(items []parser.Inline, level int, open func(string)) boo
 	if level > emptyCount {
 		row.Role(ui.RoleHeading).Level(level).Style(dialogTitleStyle)
 	}
-	if center {
+	if right {
+		row.Style(s.TextAlign(s.End))
+	} else if center {
 		row.Style(s.TextAlign(s.Center))
 	}
 	return true

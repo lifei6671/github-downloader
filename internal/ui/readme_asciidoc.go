@@ -68,7 +68,7 @@ func asciiMarkup(token string) string {
 		if caption == emptyString {
 			return strings.TrimPrefix(dest, asciiMail)
 		}
-		return caption
+		return caption + introSpace + strings.TrimPrefix(dest, asciiMail)
 	default:
 		dest = strings.TrimPrefix(dest, asciiLink)
 	}

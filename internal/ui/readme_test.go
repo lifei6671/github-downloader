@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,12 +90,20 @@ func TestReadmeStructure(t *testing.T) {
 	}
 	out := doc.render(readme.Translation{introSampleGuide: introSamplePayload}).text
 	parsed := parser.Parse(out)
+	const (
+		languageFile  = "/docs/README.zh-Hans.md"
+		languageBadge = "https://example.org/zh.svg"
+	)
+	var targets []string
 	for i := singleItem; i < parsed.Len(); i++ {
 		for _, in := range parsed.Inlines(i) {
-			if in.Kind == parser.Link && in.Dest != introSampleDest && in.Dest != introTestRef {
-				t.Fatal(in, out)
+			if in.Kind == parser.Link {
+				targets = append(targets, in.Dest)
 			}
 		}
+	}
+	if !slices.Equal(targets, []string{languageFile, languageBadge, introTestRef, introSampleDest}) {
+		t.Fatal(targets, out)
 	}
 	if strings.Contains(out, introSamplePayload) || !strings.Contains(out, introTestExample) {
 		t.Fatal(out)
@@ -116,11 +125,15 @@ type introMock struct {
 	calls, raw int
 	err        error
 	engine     network.Translator
+	onBatch    func(int)
 }
 
 func (f *introMock) Translate(_ context.Context, engine network.Translator, data []byte) ([]byte, time.Time, error) {
 	f.calls++
 	f.engine = engine
+	if f.onBatch != nil {
+		f.onBatch(f.calls)
+	}
 	if f.err != nil {
 		return nil, time.Time{}, f.err
 	}
@@ -339,6 +352,52 @@ func TestReadmeLibraryCloseFinishesCache(t *testing.T) {
 	}
 }
 
+const introNumberedPicture = "![Screenshot %d](picture-%d.png)"
+
+func TestReadmeReopenLoadsUncachedPictures(t *testing.T) {
+	var body strings.Builder
+	for i := range readme.AutoImages + singleItem {
+		fmt.Fprintf(&body, introNumberedPicture, i, i)
+		body.WriteString(introParagraph)
+	}
+	mock := &introMock{}
+	tt, v := introBeforeOpen(t, body.String(), mock)
+	var tiny bytes.Buffer
+	if err := png.Encode(&tiny, image.NewRGBA(image.Rect(firstIndex, firstIndex, singleItem, singleItem))); err != nil {
+		t.Fatal(err)
+	}
+	requests := map[string]int{}
+	transport := v.app.GitHub.HTTP
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, filepath.Ext(introTestImagePath)) {
+			requests[r.URL.Path]++
+			return projectResponse(http.StatusOK, tiny.String()), nil
+		}
+		return transport.Do(r)
+	})
+	open := func() {
+		v.inspecting.Set(appInspection{id: v.cards.Peek()[firstIndex].ID})
+		tt.Frame()
+		tt.Advance(time.Second)
+	}
+	open()
+	if len(requests) != readme.AutoImages || !tt.HasExactText(v.tr(keyIntroLoad)()) {
+		t.Fatal(requests, tt.Texts())
+	}
+	v.inspecting.Set(appInspection{})
+	tt.Frame()
+	tt.Advance(time.Second)
+	open()
+	if len(requests) != readme.AutoImages+singleItem || mock.raw != singleItem || tt.HasExactText(v.tr(keyIntroLoad)()) {
+		t.Fatal(requests, mock.raw, tt.Texts())
+	}
+	for path, count := range requests {
+		if count != singleItem {
+			t.Fatal(path, count)
+		}
+	}
+}
+
 func TestReadmeThumbnailEviction(t *testing.T) {
 	var gallery introGallery
 	// Four 1-megapixel entries fill the decoded pixel budget.
@@ -355,18 +414,18 @@ func TestReadmeThumbnailEviction(t *testing.T) {
 	}
 }
 
-func TestReadmeExpiredThumbnailBudget(t *testing.T) {
-	g := introGallery{loaded: map[string]bool{introShot: false}}
+func TestReadmeExpiredThumbnailNotRemembered(t *testing.T) {
+	var g introGallery
 	bmp := ui.NewBitmap(image.NewRGBA(image.Rect(firstIndex, firstIndex, testDIP720, testDIP300)))
-	g.acceptPicture(introShot, false, readme.PictureData{Bytes: sampleBytes100, Stale: true}, bmp)
-	if g.loaded[introShot] || g.bytes != emptyCount || g.cached(introShot) != nil {
-		t.Fatal(g.loaded, g.bytes)
+	g.acceptPicture(introShot, false, readme.PictureData{Stale: true}, bmp)
+	if g.cached(introShot) != nil {
+		t.Fatal(introShot)
 	}
-	updated := readme.PictureData{Bytes: readme.MaxPictureBytes}
+	updated := readme.PictureData{}
 	g.acceptPicture(introShot, false, updated, bmp)
 	g.acceptPicture(introShot, false, updated, bmp)
-	if !g.loaded[introShot] || g.bytes != updated.Bytes || g.cached(introShot) != bmp {
-		t.Fatal(g.loaded, g.bytes)
+	if len(g.thumbs) != singleItem || g.cached(introShot) != bmp {
+		t.Fatal(g.thumbs)
 	}
 }
 
@@ -925,6 +984,109 @@ func TestReadmeLinkedEnglish(t *testing.T) {
 	}
 }
 
+const (
+	introBatchSegments    = 16
+	introBatchParagraph   = "Read this paragraph number %d."
+	introOtherEnglishPath = "docs/README.en.md"
+	introDuplicateEnglish = "[English](README.en.md) and [English](" + introOtherEnglishPath + ")"
+)
+
+func multiBatchReadme() string {
+	var body strings.Builder
+	for n := range introBatchSegments {
+		fmt.Fprintf(&body, introBatchParagraph, n)
+		body.WriteString(introParagraph)
+	}
+	return body.String() + introSampleEnglish
+}
+
+func TestReadmeProgressAndResume(t *testing.T) {
+	mock := &introMock{}
+	tt, v := introFixture(t, multiBatchReadme(), mock)
+	var work func()
+	v.background = func(job func()) { work = job }
+	checkSource := func() {
+		t.Helper()
+		tt.Frame()
+		if !tt.Checked(v.tr(keyIntroSource)()) || tt.Checked(v.tr(keyIntroChineseText)()) || tt.HasText(introTranslated) || !tt.HasText(introSampleEnglish) {
+			t.Fatal(tt.Texts())
+		}
+	}
+	mock.onBatch = func(n int) {
+		if n == sampleCount3 {
+			checkSource()
+			click(t, tt, v.tr(keyIntroChineseText)())
+			if !tt.Checked(v.tr(keyIntroChineseText)()) || !tt.HasText(introTranslated) {
+				t.Fatal(tt.Texts())
+			}
+			click(t, tt, v.tr(keyIntroSource)())
+			checkSource()
+			return
+		}
+		if n != sampleCount2 {
+			return
+		}
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleButton, v.tr(keyCancel)()); !ok || !tt.HasText(introTranslated) || !tt.HasText(introSampleEnglish) || tt.HasExactText(v.tr(keyIntroResume)()) {
+			t.Fatal(tt.Texts())
+		}
+		menuPreview(t, tt, keyIntroProgress)
+		mock.err = readme.ErrTranslation
+	}
+	click(t, tt, v.tr(keyIntroTranslate)())
+	work()
+	tt.Frame()
+	if !tt.HasText(introTranslated) || !tt.HasText(introSampleEnglish) || !tt.HasExactText(v.tr(keyIntroResume)()) || !tt.HasExactText(v.tr(keyIntroFailed)()) {
+		t.Fatal(tt.Texts())
+	}
+	menuPreview(t, tt, keyIntroResume)
+	click(t, tt, v.tr(keyIntroSource)())
+	checkSource()
+	mock.err = nil
+	click(t, tt, v.tr(keyIntroResume)())
+	work()
+	checkSource()
+	click(t, tt, v.tr(keyIntroChineseText)())
+	if mock.calls != sampleCount3 || !tt.HasText(introTranslated) || tt.HasText(introSampleEnglish) || tt.HasExactText(v.tr(keyIntroResume)()) || tt.HasExactText(v.tr(keyIntroFailed)()) {
+		t.Fatal(mock.calls, tt.Texts())
+	}
+}
+
+func TestReadmeTranslationLanguageDropdown(t *testing.T) {
+	mock := &introMock{}
+	tt, v := introFixture(t, introDuplicateEnglish+introParagraph+multiBatchReadme(), mock)
+	var work func()
+	v.background = func(job func()) { work = job }
+	mock.onBatch = func(n int) {
+		if n != sampleCount2 {
+			return
+		}
+		tt.Frame()
+		click(t, tt, v.tr(keyIntroChineseText)())
+		if !tt.HasExactText(v.tr(keyIntroDefault)()) || tt.HasExactText(introOtherEnglishPath) {
+			t.Fatal(tt.Texts())
+		}
+		click(t, tt, v.tr(keyIntroDefault)())
+		if tt.HasText(introTranslated) || !tt.HasText(introSampleEnglish) || mock.raw != singleItem {
+			t.Fatal(mock.raw, tt.Texts())
+		}
+		tt.Advance(time.Second)
+		click(t, tt, v.tr(keyIntroDefault)())
+		click(t, tt, v.tr(keyIntroChineseText)())
+		if !tt.HasText(introTranslated) || mock.raw != singleItem {
+			t.Fatal(mock.raw, tt.Texts())
+		}
+		mock.err = readme.ErrTranslation
+	}
+	click(t, tt, v.tr(keyIntroTranslate)())
+	work()
+	tt.Frame()
+	click(t, tt, v.tr(keyIntroChineseText)())
+	if !tt.HasExactText(introOtherEnglishPath) || !tt.HasExactText(v.tr(keyIntroDefault)()) {
+		t.Fatal(tt.Texts())
+	}
+}
+
 func TestReadmeTranslationCancel(t *testing.T) {
 	mock := &introMock{}
 	tt, v := introFixture(t, introSampleEnglish, mock)
@@ -941,6 +1103,101 @@ func TestReadmeTranslationCancel(t *testing.T) {
 	tt.Advance(time.Second)
 	if mock.calls != emptyCount || !tt.HasExactText(introSampleEnglish) || !tt.HasExactText(v.tr(keyIntroTranslate)()) {
 		t.Fatal(mock.calls, tt.Texts())
+	}
+}
+
+func TestReadmeReopenTranslation(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		mock := &introMock{}
+		body := introSampleEnglish
+		if partial {
+			body = multiBatchReadme()
+			mock.onBatch = func(n int) {
+				if n == sampleCount2 {
+					mock.err = readme.ErrTranslation
+				}
+			}
+		}
+		tt, v := introFixture(t, body, mock)
+		click(t, tt, v.tr(keyIntroTranslate)())
+		tt.Advance(time.Second)
+		if !tt.HasText(introTranslated) {
+			t.Fatal(tt.Texts())
+		}
+		calls := mock.calls
+		mock.err = nil
+		v.inspecting.Set(appInspection{})
+		tt.Frame()
+		tt.Advance(time.Second)
+		v.inspecting.Set(appInspection{id: v.cards.Peek()[firstIndex].ID})
+		tt.Frame()
+		tt.Advance(time.Second)
+		if !tt.Checked(v.tr(keyIntroSource)()) || !tt.HasText(introSampleEnglish) || tt.HasExactText(v.tr(keyIntroResume)()) != partial {
+			t.Fatal(partial, tt.Texts())
+		}
+		click(t, tt, v.tr(keyIntroChineseText)())
+		if mock.calls != calls || !tt.HasText(introTranslated) || tt.HasText(introSampleEnglish) != partial {
+			t.Fatal(mock.calls, tt.Texts())
+		}
+	}
+}
+
+func TestReadmeEngineRestoresOnlyItsTranslation(t *testing.T) {
+	mock := &introMock{}
+	tt, v := introFixture(t, introSampleEnglish, mock)
+	click(t, tt, v.tr(keyIntroTranslate)())
+	tt.Advance(time.Second)
+	click(t, tt, v.tr(keyIntroMicrosoft)())
+	click(t, tt, v.tr(keyIntroGoogle)())
+	tt.Advance(time.Second)
+	if !tt.HasExactText(v.tr(keyIntroTranslate)()) || tt.HasText(introTranslated) || mock.calls != singleItem {
+		t.Fatal(mock.calls, tt.Texts())
+	}
+	click(t, tt, v.tr(keyIntroGoogle)())
+	click(t, tt, v.tr(keyIntroMicrosoft)())
+	tt.Advance(time.Second)
+	click(t, tt, v.tr(keyIntroChineseText)())
+	if !tt.HasText(introTranslated) || mock.calls != singleItem {
+		t.Fatal(mock.calls, tt.Texts())
+	}
+	v.inspecting.Set(appInspection{})
+	tt.Frame()
+	tt.Advance(time.Second)
+	prefs := v.prefs.Peek()
+	prefs.AutoTranslateIntro = true
+	v.prefs.Set(prefs)
+	v.inspecting.Set(appInspection{id: v.cards.Peek()[firstIndex].ID})
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !tt.Checked(v.tr(keyIntroChineseText)()) || !tt.HasText(introTranslated) || mock.calls != singleItem {
+		t.Fatal(mock.calls, tt.Texts())
+	}
+}
+
+func TestReadmePluginTablePicture(t *testing.T) {
+	const (
+		path = "/owner0/plugins/main/media/overview.png"
+		href = "https://github.com/owner0/plugins/tree/main/demo"
+		grid = `<table><tr><td><a href="` + href + `"><img src="https://raw.githubusercontent.com` + path + `" alt="Overview"></a><br>Plugin</td></tr></table>`
+	)
+	tt, v := introBeforeOpen(t, grid, &introMock{})
+	transport := v.app.GitHub.HTTP
+	requests := emptyCount
+	v.app.GitHub.HTTP = releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == path {
+			requests++
+			if r.URL.Host != introRawHost || r.URL.RawQuery != emptyString || len(r.Header) != emptyCount {
+				t.Error(r.URL, r.Header)
+			}
+			r.URL.Path = introTestImagePath
+		}
+		return transport.Do(r)
+	})
+	v.inspecting.Set(appInspection{id: v.cards.Peek()[firstIndex].ID})
+	tt.Frame()
+	tt.Advance(time.Second)
+	if _, ok := tt.AccessByRole(ui.RoleButton, v.tr(keyIntroImageLink)()); requests != singleItem || !ok {
+		t.Fatal(requests, tt.Texts())
 	}
 }
 
@@ -985,6 +1242,101 @@ func TestReadmeDownloadTable(t *testing.T) {
 		if !found || !ok || last.X+last.W > row.X+row.W || last.W <= dip0 {
 			t.Fatal(width, row, last, tt.Texts())
 		}
+	}
+}
+
+const (
+	introMixedGrid = `<table>
+<tr>
+<td align="center" valign="top">
+
+**Download the latest version.**<br><sub>System requirements</sub>
+
+<a href="first.zip"><img src="https://img.shields.io/badge/a" alt="Installer"></a><br>
+<a href="second.zip"><img src="https://img.shields.io/badge/b" alt="Portable"></a>
+
+</td>
+<td>
+
+[Guide](guide.md) and **notes**
+
+</td>
+</tr>
+</table>`
+	introGridInstall  = "Installer"
+	introGridPortable = "Portable"
+	introGridGuide    = "Guide"
+	introGridTarget   = "second.zip"
+	introGridMarkdown = "guide.md"
+	introGridTail     = "End of section"
+)
+
+func TestReadmeMixedHTMLGrid(t *testing.T) {
+	source := introMixedGrid + introParagraph + introGridTail
+	doc := parseIntro(readme.Book{Text: source, Path: introSampleName})
+	if len(doc.tables) != singleItem || doc.tables[firstIndex].columns != sampleCount2 ||
+		len(doc.links) != sampleCount3 || doc.links[secondIndex].Href != introGridTarget ||
+		doc.links[thirdIndex].Href != introGridMarkdown {
+		t.Fatal(len(doc.tables), doc.links)
+	}
+	for _, tr := range []readme.Translation{nil, {introSampleEnglish: introTranslated}} {
+		out := doc.render(tr)
+		if !strings.Contains(out.text, introGridTail) || strings.Contains(out.text, introGridInstall) ||
+			!strings.Contains(out.tables[firstIndex][firstIndex], introGridInstall) ||
+			!strings.Contains(out.tables[firstIndex][secondIndex], introGridGuide) {
+			t.Fatal(out)
+		}
+	}
+	tt, v := introFixture(t, source, &introMock{})
+	for _, label := range []string{introSampleEnglish, introTranslated} {
+		if label == introTranslated {
+			click(t, tt, v.tr(keyIntroTranslate)())
+			tt.Frame()
+			tt.Advance(time.Second)
+		}
+		table, ok := tt.AccessByRole(ui.RoleTable, emptyString)
+		install, a := tt.Find(introGridInstall)
+		portable, b := tt.Find(introGridPortable)
+		if !ok || !a || !b || !tt.HasText(label) || portable.Y <= install.Y || portable.Center().X >= table.Bounds.Center().X {
+			t.Fatal(table.Bounds, install, portable, tt.Texts())
+		}
+	}
+}
+
+func TestReadmeHTMLGridBoundaries(t *testing.T) {
+	const (
+		fence      = "~~~"
+		unfinished = "<table><tr><td>"
+	)
+	example := strings.Join([]string{fence, introMixedGrid, fence}, lineBreak)
+	doc := parseIntro(readme.Book{Text: example, Path: introSampleName})
+	if len(doc.tables) != emptyCount || len(doc.links) != emptyCount || len(doc.text) != emptyCount {
+		t.Fatal(doc.tables, doc.links, doc.text)
+	}
+	// An incomplete opener must not absorb a subsequent independent grid.
+	source := strings.Join([]string{unfinished, introGridTail, introMixedGrid, introGridTail, introMixedGrid}, introParagraph)
+	doc = parseIntro(readme.Book{Text: source, Path: introSampleName})
+	if len(doc.tables) != sampleCount2 || strings.Count(doc.render(nil).text, introGridTail) != sampleCount2 {
+		t.Fatal(len(doc.tables), doc.render(nil).text)
+	}
+}
+
+func TestReadmeGridColumnSpan(t *testing.T) {
+	const grid = `<table>
+<tr><td colspan="2">Download the latest version.</td></tr>
+<tr><td>Installer</td><td>Portable</td></tr>
+</table>`
+	tt, _ := introFixture(t, grid, &introMock{})
+	var cells []ui.Rect
+	for _, node := range tt.AccessAll() {
+		if node.Role == ui.RoleCell {
+			cells = append(cells, node.Bounds)
+		}
+	}
+	if len(cells) != sampleCount3 || cells[firstIndex].W <= cells[secondIndex].W ||
+		cells[secondIndex].Y != cells[thirdIndex].Y || cells[firstIndex].Y >= cells[secondIndex].Y ||
+		!tt.HasText(introSampleEnglish) || !tt.HasText(introGridPortable) {
+		t.Fatal(cells, tt.Texts())
 	}
 }
 

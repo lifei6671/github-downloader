@@ -114,6 +114,7 @@ type Service struct {
 	validators map[string]validator
 	gates      map[network.Translator]chan struct{}
 	cooldown   map[network.Translator]time.Time
+	microsoft  microsoftPacing
 	images     chan struct{}
 }
 

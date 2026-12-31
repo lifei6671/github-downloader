@@ -96,6 +96,9 @@ func (d *detailReader) toolbar(tools shared.ReaderTools, refresh func()) {
 				progress = p.tr(readerTranslating)
 			}
 			ui.Text(progress).Style(settingHint, flex, s.TextColor(blue))
+			if tools.Toggle.Click != nil {
+				compact(tools.Toggle.Label, false, tools.Toggle.Click)
+			}
 			compact(tools.Action.Label, false, tools.Action.Click)
 		case tools.HasTranslation:
 			ui.Row().Style(s.Background(panel), s.Radius(apkGapSM), s.Padding(segmentInset)).Children(func() {
@@ -116,6 +119,9 @@ func (d *detailReader) toolbar(tools shared.ReaderTools, refresh func()) {
 			})
 			ui.Box().Style(flex)
 			d.choices(p.tr(readerRetranslate), tools.Engines, false, true)
+			if tools.Resume.Click != nil {
+				compact(tools.Resume.Label, false, tools.Resume.Click)
+			}
 		default:
 			if len(tools.Languages) > first {
 				d.choices(p.tr(readerLanguage), tools.Languages, tools.Loading, true)

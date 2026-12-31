@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -21,6 +23,8 @@ const (
 	batchSize             = 4000
 	maxBatches            = 32
 	translateTimeout      = 90 * time.Second
+	microsoftMinInterval  = 500 * time.Millisecond
+	microsoftSlowInterval = 2 * time.Second
 	queryField            = "q"
 	targetCode            = "zh-Hans"
 	releaseTranslationKey = "release-translation"
@@ -28,7 +32,9 @@ const (
 
 var ErrTranslation = errors.New("invalid translation")
 
-type Progress func(done, total int)
+// Progress reports completed batches and newly available text, including
+// a cached prefix on resume. The service never mutates delivered maps.
+type Progress func(done, total int, confirmed Translation)
 type Translation map[string]string
 
 func encode(engine network.Translator, items []string) ([]byte, error) {
@@ -87,9 +93,6 @@ func batches(text []string) ([][]string, error) {
 			return nil, ErrLarge
 		}
 		if len(groups) == first || len(groups[len(groups)-one]) == batchCount || used+n > batchSize {
-			if len(groups) == maxBatches {
-				return nil, ErrLarge
-			}
 			groups = append(groups, nil)
 			used = first
 		}
@@ -125,54 +128,177 @@ func (s *Service) translationFile(b Book, engine network.Translator) string {
 	return s.file(b.ID, translationKey, b.Repo, b.Ref, b.Path, b.Digest, targetCode, string(engine))
 }
 
-func cachedTranslation(file string, text []string) Translation {
+func readTranslation(file string, text []string) (Translation, bool) {
 	var result Translation
 	if !readCache(file, &result) || len(result) == first {
-		return nil
+		return nil, false
 	}
+	found, complete := false, true
 	for _, t := range text {
-		if result[t] == empty {
-			return nil
+		if t == empty {
+			continue
 		}
+		if strings.TrimSpace(result[t]) == empty {
+			delete(result, t)
+			complete = false
+		} else {
+			found = true
+		}
+	}
+	if !found {
+		return nil, false
+	}
+	return result, complete
+}
+
+func cachedTranslation(file string, text []string) Translation {
+	result, complete := readTranslation(file, text)
+	if !complete {
+		return nil
 	}
 	return result
 }
 
+// CachedTranslation never starts a translation or checks the network. An
+// incomplete result can be displayed while the reader decides whether to resume.
+func (s *Service) CachedTranslation(b Book, engine network.Translator, text []string) (Translation, bool) {
+	if s.gates[engine] == nil || !s.Valid(b) {
+		return nil, false
+	}
+	result, complete := readTranslation(s.translationFile(b, engine), text)
+	if !s.Valid(b) {
+		return nil, false
+	}
+	return result, complete
+}
+
 func (s *Service) Translate(ctx context.Context, b Book, engine network.Translator, text []string, progress Progress) (Translation, error) {
-	gate := s.gates[engine]
-	if gate == nil || len(text) == first {
+	if s.gates[engine] == nil || len(text) == first {
 		return nil, ErrTranslation
 	}
 	if !s.Valid(b) {
 		return nil, ErrRevoked
 	}
-	groups, e := batches(text)
-	if e != nil {
-		return nil, e
+	groups, err := batches(text)
+	if err != nil {
+		return nil, err
 	}
 	file := s.translationFile(b, engine)
 	if result := cachedTranslation(file, text); result != nil && s.Valid(b) {
 		return result, nil
 	}
-	if b.Stale || time.Since(b.Checked) >= fresh {
-		return nil, ErrStale
+	run := readmeTranslation{book: b, engine: engine, groups: groups, result: make(Translation), progress: progress}
+	// Renew the deadline and yield the engine between bounded windows.
+	for run.done < len(groups) {
+		if err := run.window(ctx, s); err != nil {
+			return nil, err
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, translateTimeout)
+	return run.result, nil
+}
+
+type readmeTranslation struct {
+	book     Book
+	engine   network.Translator
+	groups   [][]string
+	result   Translation
+	progress Progress
+	done     int
+}
+
+// Recheck the cache after acquiring the engine. Another reader may have
+// advanced this document while we waited. Only report newly recovered text.
+func (r *readmeTranslation) restore(file string) {
+	var cached Translation
+	if !readCache(file, &cached) {
+		return
+	}
+	for word, value := range cached {
+		if r.result[word] != empty || strings.TrimSpace(value) == empty {
+			delete(cached, word)
+		}
+	}
+	maps.Copy(r.result, cached)
+	for r.done < len(r.groups) {
+		if slices.ContainsFunc(r.groups[r.done], func(word string) bool { return r.result[word] == empty }) {
+			break
+		}
+		r.done++
+	}
+	if r.progress != nil && len(cached) > first {
+		r.progress(r.done, len(r.groups), cached)
+	}
+}
+
+func (r *readmeTranslation) window(parent context.Context, s *Service) error {
+	ctx, cancel := context.WithTimeout(parent, translateTimeout)
 	defer cancel()
-	if err := s.check(ctx, b); err != nil {
-		return nil, err
+	gate := s.gates[r.engine]
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	result, e := s.translateGroups(ctx, engine, groups, progress, func() error {
+	b := r.book
+	file := s.translationFile(b, r.engine)
+	if err := s.checkResult(ctx, b.ID, b.stamp, file); err != nil {
+		return err
+	}
+	r.restore(file)
+	if r.done == len(r.groups) {
+		return s.checkResult(ctx, b.ID, b.stamp, file)
+	}
+	validate := func() error {
 		if !s.Valid(b) {
 			return ErrRevoked
 		}
-		return nil
-	})
-	if e != nil {
-		return nil, e
+		if b.Stale || time.Since(b.Checked) >= fresh {
+			return ErrStale
+		}
+		return ctx.Err()
 	}
-	s.put(ctx, b.ID, b.stamp, file, result)
-	return result, nil
+	if err := validate(); err != nil {
+		return err
+	}
+	if err := s.check(ctx, b); err != nil {
+		return err
+	}
+	start := r.done
+	defer func() {
+		if r.done > start {
+			// A failed or canceled request never enters result. Keep earlier
+			// batches, subject to put's account and cache generation checks.
+			s.put(context.WithoutCancel(ctx), b.ID, b.stamp, file, r.result)
+		}
+	}()
+	end := min(start+maxBatches, len(r.groups))
+	for r.done < end {
+		group := r.groups[r.done]
+		pending := make([]string, first, len(group))
+		for _, word := range group {
+			if r.result[word] == empty {
+				pending = append(pending, word)
+			}
+		}
+		if len(pending) == first {
+			r.done++
+			continue
+		}
+		batch, err := s.translateBatch(ctx, r.engine, pending, validate)
+		if err != nil {
+			return err
+		}
+		if err := validate(); err != nil {
+			return err
+		}
+		maps.Copy(r.result, batch)
+		r.done++
+		if r.progress != nil {
+			r.progress(r.done, len(r.groups), batch)
+		}
+	}
+	return validate()
 }
 
 // TranslateRelease verifies the public repository even for an exact URL without
@@ -184,6 +310,9 @@ func (s *Service) TranslateRelease(ctx context.Context, target Target, release g
 	groups, err := batches(text)
 	if err != nil {
 		return nil, err
+	}
+	if len(groups) > maxBatches {
+		return nil, ErrLarge
 	}
 	ctx, cancel := context.WithTimeout(ctx, translateTimeout)
 	defer cancel()
@@ -208,7 +337,7 @@ func (s *Service) TranslateRelease(ctx context.Context, target Target, release g
 	// Check again after waiting for the engine and before each outgoing batch.
 	owner, repo, _ := strings.Cut(target.Repo, slash)
 	release.RepositoryID, release.Owner, release.Repo = target.ID, owner, repo
-	result, err := s.translateGroups(ctx, engine, groups, nil, func() error {
+	result, err := s.translateReleaseGroups(ctx, engine, groups, func() error {
 		if !valid() {
 			return ErrRevoked
 		}
@@ -230,58 +359,101 @@ func (s *Service) TranslateRelease(ctx context.Context, target Target, release g
 	return result, nil
 }
 
-func (s *Service) translateGroups(ctx context.Context, engine network.Translator, groups [][]string, progress Progress, validate func() error) (Translation, error) {
+func (s *Service) translateReleaseGroups(ctx context.Context, engine network.Translator, groups [][]string, validate func() error) (Translation, error) {
 	gate := s.gates[engine]
-	result := make(Translation)
 	select {
 	case gate <- struct{}{}:
 		defer func() { <-gate }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	s.mu.Lock()
-	until := s.cooldown[engine]
-	s.mu.Unlock()
-	if time.Now().Before(until) {
-		return nil, ErrLimited
-	}
-	for i, group := range groups {
-		if progress != nil {
-			progress(i, len(groups))
-		}
-		body, err := encode(engine, group)
+	result := make(Translation)
+	for _, group := range groups {
+		batch, err := s.translateBatch(ctx, engine, group, validate)
 		if err != nil {
 			return nil, err
 		}
-		if err = ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := validate(); err != nil {
-			return nil, err
-		}
-		data, until, err := s.net.Translate(ctx, engine, body)
-		if err != nil {
-			if !until.IsZero() {
-				s.mu.Lock()
-				s.cooldown[engine] = until
-				s.mu.Unlock()
-				return nil, ErrLimited
-			}
-			return nil, err
-		}
-		output, err := decode(engine, data, len(group))
-		if err != nil {
-			return nil, err
-		}
-		for j, v := range group {
-			result[v] = output[j]
-		}
+		maps.Copy(result, batch)
 	}
 	if err := validate(); err != nil {
 		return nil, err
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	return result, nil
+}
+
+// README and release notes share this state under the Microsoft engine gate.
+// Measure from the request start so slow responses already cover the interval.
+type microsoftPacing struct {
+	next     time.Time
+	interval time.Duration
+}
+
+func (s *Service) waitForTranslation(ctx context.Context, engine network.Translator) error {
+	s.mu.Lock()
+	until := s.cooldown[engine]
+	s.mu.Unlock()
+	// A server cooldown requires a new user attempt, never a queued retry.
+	if time.Now().Before(until) {
+		return ErrLimited
+	}
+	if engine != network.Microsoft {
+		return ctx.Err()
+	}
+	if delay := time.Until(s.microsoft.next); delay > first {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *Service) translateBatch(ctx context.Context, engine network.Translator, group []string, validate func() error) (Translation, error) {
+	if err := s.waitForTranslation(ctx, engine); err != nil {
+		return nil, err
+	}
+	body, err := encode(engine, group)
+	if err != nil {
+		return nil, err
+	}
+	if err = validate(); err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if engine == network.Microsoft {
+		s.microsoft.next = time.Now().Add(max(microsoftMinInterval, s.microsoft.interval))
+	}
+	data, until, err := s.net.Translate(ctx, engine, body)
+	if err != nil {
+		if !until.IsZero() {
+			if engine == network.Microsoft {
+				s.microsoft.interval = microsoftSlowInterval
+			}
+			s.mu.Lock()
+			s.cooldown[engine] = until
+			s.mu.Unlock()
+			return nil, ErrLimited
+		}
+		return nil, err
+	}
+	output, err := decode(engine, data, len(group))
+	if err != nil {
+		return nil, err
+	}
+	if engine == network.Microsoft {
+		s.microsoft.interval = max(microsoftMinInterval, s.microsoft.interval/pair)
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	result := make(Translation, len(group))
+	for j, v := range group {
+		result[v] = output[j]
 	}
 	return result, nil
 }

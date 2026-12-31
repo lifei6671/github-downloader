@@ -61,6 +61,8 @@ const (
 	encodedSlash = "%2f"
 	md           = ".md"
 	markdown     = ".markdown"
+	mdown        = ".mdown"
+	mkdn         = ".mkdn"
 	apiFile      = "file"
 	encoding64   = "base64"
 	etag         = "ETag"
@@ -77,7 +79,11 @@ func safePath(p string) bool {
 }
 
 func Markdown(p string) bool {
-	return strings.EqualFold(path.Ext(p), md) || strings.EqualFold(path.Ext(p), markdown)
+	switch strings.ToLower(path.Ext(p)) {
+	case md, markdown, mdown, mkdn:
+		return true
+	}
+	return false
 }
 
 // Resolve never forwards a document URL. Only a normalized same-ref path
@@ -352,13 +358,18 @@ type round struct {
 	report     LoadReport
 	api        bool
 	candidates int
+	received   int
 }
 
 func (r *round) fetch(ctx context.Context, src network.ReadmeSource, file string, old page, limit int64) (page, error) {
+	return r.fetchFrom(ctx, r.b.Repo, src, file, old, limit)
+}
+
+func (r *round) fetchFrom(ctx context.Context, repo string, src network.ReadmeSource, file string, old page, limit int64) (page, error) {
 	b, s := r.b, r.s
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
-	req, err := network.ReadmeRequest(ctx, b.Repo, b.Ref, file, src)
+	req, err := network.ReadmeRequest(ctx, repo, b.Ref, file, src)
 	if err != nil {
 		return page{}, err
 	}
@@ -391,6 +402,7 @@ func (r *round) fetch(ctx context.Context, src network.ReadmeSource, file string
 		return page{}, ErrInvalid
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+one))
+	r.received += len(data)
 	if err != nil {
 		return page{}, err
 	}

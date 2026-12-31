@@ -38,7 +38,7 @@ type ReaderChoice struct {
 
 type ReaderTools struct {
 	Languages, Engines                                       []ReaderChoice
-	Action                                                   ReaderChoice
+	Action, Resume, Toggle                                   ReaderChoice
 	Refresh                                                  func()
 	Loading, Translating, HasTranslation, ShowingTranslation bool
 	Original                                                 string
@@ -133,10 +133,15 @@ func (p *introPage) mobileTools() ReaderTools {
 		tools.Translating = true
 		tools.Progress = p.progress.Get()
 		tools.Action = ReaderChoice{Label: text(keyCancel), Click: p.stopTranslation}
+		if p.translated.Get() != nil {
+			tools.Toggle = translationToggle(text, p.showTranslation, p.toggleTranslation)
+		}
 		return tools
 	}
 	tools.engineChoices(text, p.engine, func() {
-		retranslate := p.translated.Peek() != nil
+		// An available local translation alone is not a request to send
+		// the original to a different provider.
+		retranslate := p.showTranslation.Peek() && p.translated.Peek() != nil
 		p.showTranslation.Set(false)
 		p.translated.Set(nil)
 		if p.notice.Peek() == keyIntroFailed {
@@ -144,10 +149,15 @@ func (p *introPage) mobileTools() ReaderTools {
 		}
 		if retranslate {
 			p.translate()
+		} else {
+			p.restoreEngineTranslation()
 		}
 	})
-	if p.translated.Get() != nil {
+	if tr := p.translated.Get(); tr != nil {
 		tools.switchTranslation(text, p.showTranslation, p.toggleTranslation)
+		if tr.partial {
+			tools.Resume = ReaderChoice{Label: text(keyIntroResume), Click: p.translate}
+		}
 	} else {
 		tools.Action = ReaderChoice{Label: text(keyIntroTranslate), Click: p.translate}
 	}
@@ -171,11 +181,15 @@ func (t *ReaderTools) engineChoices(text func(string) string, selected *ui.Signa
 func (t *ReaderTools) switchTranslation(text func(string) string, show *ui.Signal[bool], toggle func(bool)) {
 	t.HasTranslation = true
 	t.ShowingTranslation = show.Get()
+	t.Action = translationToggle(text, show, toggle)
+}
+
+func translationToggle(text func(string) string, show *ui.Signal[bool], toggle func(bool)) ReaderChoice {
 	key := keyIntroTranslation
 	if show.Get() {
 		key = keyIntroOriginal
 	}
-	t.Action = ReaderChoice{Label: text(key), Click: func() { toggle(!show.Peek()) }}
+	return ReaderChoice{Label: text(key), Click: func() { toggle(!show.Peek()) }}
 }
 
 type notesEdition struct {

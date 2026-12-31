@@ -2,7 +2,9 @@ package ui
 
 import (
 	"fmt"
-	"io"
+	"html"
+	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,40 +12,35 @@ import (
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/lifei6671/github-downloader/internal/readme"
-	"golang.org/x/net/html"
 )
 
 const (
-	introImagePrefix = "readme-picture-"
-	introTablePrefix = "readme-table-"
-	introImageFormat = "\n\n![](%s%d)\n\n"
-	introParagraph   = "\n\n"
-	introEntity      = "&#%d;"
-	introAHref       = "href"
-	introASrc        = "src"
-	introAAlt        = "alt"
-	introA           = "a"
-	introImg         = "img"
-	introBreak       = "br"
-	introLineBreak   = "<br>"
-	introSub         = "sub"
-	introSup         = "sup"
-	introKey         = "kbd"
-	introBold        = "b"
-	introStrong      = "strong"
-	introTagOpen     = "<%s>"
-	introTagClose    = "</%s>"
-	introPara        = "p"
-	introDiv         = "div"
-	introCode        = "code"
-	introPre         = "pre"
-	introScript      = "script"
-	introStyle       = "style"
+	introImagePrefix     = "readme-picture-"
+	introTablePrefix     = "readme-table-"
+	introImageFormat     = "\n\n![](%s%d)\n\n"
+	introParagraph       = "\n\n"
+	introEntity          = "&#%d;"
+	introAHref           = "href"
+	introSchemeSeparator = "://"
+	introASrc            = "src"
+	introAAlt            = "alt"
+
+	introLineBreak = "<br>"
+
+	introKey = "kbd"
+
+	introTagOpen  = "<%s>"
+	introTagClose = "</%s>"
+	introPara     = "p"
+	introDiv      = "div"
+	introCode     = "code"
+	introPre      = "pre"
+
 	introSpace       = " "
 	introMarker      = "#"
 	introLinkOpen    = "["
-	introLinkEnd     = "](%s)"
-	introNoLink      = "()<> \t\r\n"
+	introLinkEnd     = "](<%s>)"
+	introNoLink      = "<>\\\r\n"
 	introSpaceRune   = ' '
 	introIndent      = " \t"
 	introAllMatches  = -1
@@ -57,20 +54,13 @@ const (
 	introBadgeHost   = "https://img.shields.io/"
 	introWidth       = "width"
 	introPercent     = "%"
-	introH1          = "h1"
-	introH2          = "h2"
-	introH3          = "h3"
-	introH4          = "h4"
-	introH5          = "h5"
-	introH6          = "h6"
-	introPictureTag  = "picture"
-	introSource      = "source"
-	introMedia       = "media"
-	introSrcset      = "srcset"
-	introDarkMedia   = "(prefers-color-scheme:dark)"
-	introLightMedia  = "(prefers-color-scheme:light)"
-	introDarkOnly    = "#gh-dark-mode-only"
-	introLightOnly   = "#gh-light-mode-only"
+
+	introMedia      = "media"
+	introSrcset     = "srcset"
+	introDarkMedia  = "(prefers-color-scheme:dark)"
+	introLightMedia = "(prefers-color-scheme:light)"
+	introDarkOnly   = "#gh-dark-mode-only"
+	introLightOnly  = "#gh-light-mode-only"
 )
 
 var introWhitespace = regexp.MustCompile("[ \t\r\n]+")
@@ -111,6 +101,13 @@ type introDocument struct {
 	centered    bool
 	startCenter bool
 	sources     *introPicture
+	introHTMLState
+	sections     []introSection
+	sectionStack []introSectionFrame
+	definitions  map[string]string
+	notes        map[string]int
+	cellDepth    int
+	navigation   introIndex
 }
 
 func (d *introDocument) raw(s string) {
@@ -176,13 +173,17 @@ func (d *introDocument) words(value string) {
 
 func (d *introDocument) startText() {
 	if d.startCenter {
-		d.raw(introCenterMark)
+		if d.right {
+			d.raw(introRightMark)
+		} else {
+			d.raw(introCenterMark)
+		}
 		d.startCenter = false
 	}
 }
 
 func (d *introDocument) picture(src, alt, link, width string) {
-	file := d.book.Resolve(src)
+	file := d.book.ResolvePicture(src)
 	pic := introPicture{file: file, alt: alt, link: link}
 	if width != emptyString {
 		n, err := strconv.Atoi(strings.TrimSuffix(width, introPercent))
@@ -209,22 +210,53 @@ func (d *introDocument) picture(src, alt, link, width string) {
 	}
 	if pic.dark == emptyString && pic.light == emptyString {
 		if alt == emptyString {
-			return
+			alt = introResourceLabel(src)
+			if alt == emptyString {
+				alt = introResourceLabel(link)
+			}
 		}
 		d.startText()
 		label := literalMarkdown(alt)
-		if strings.HasPrefix(src, introBadgeHost) {
+		badge := strings.HasPrefix(src, introBadgeHost)
+		if badge {
 			label = fmt.Sprintf(introBadgeFormat, label)
-			if link != emptyString && !strings.ContainsAny(link, introNoLink) {
-				label = introLinkOpen + label + fmt.Sprintf(introLinkEnd, link)
-			}
 		}
-		d.raw(label)
+		if link == emptyString {
+			link = src
+		}
+		d.raw(introLinked(label, link))
+		if !badge && src != emptyString && link != src {
+			d.raw(introSpace + introLinked(literalMarkdown(introResourceLabel(src)), src))
+		}
 		return
 	}
 	d.raw(fmt.Sprintf(introImageFormat, introImagePrefix, len(d.pictures)))
 	d.pictures = append(d.pictures, pic)
-	d.startCenter = d.centered
+	d.startCenter = d.centered || d.right
+}
+
+func introResourceLabel(src string) string {
+	if u, err := url.Parse(src); err == nil {
+		if name := path.Base(u.Path); name != pathSlash && name != introDot {
+			return name
+		}
+		if u.Hostname() != emptyString {
+			return u.Hostname()
+		}
+	}
+	return src
+}
+
+// Keep URL punctuation outside Markdown's balanced-parenthesis syntax.
+func introLinkSuffix(href string) string {
+	return fmt.Sprintf(introLinkEnd, strings.ReplaceAll(href, introAmpersand, introEscapedAmp))
+}
+
+func introLinked(label, href string) string {
+	if href == emptyString || strings.ContainsAny(href, introNoLink) {
+		return label
+	}
+	return introLinkOpen + label + introLinkSuffix(href)
 }
 
 func (d *introDocument) htmlText(text string) {
@@ -235,113 +267,19 @@ func (d *introDocument) htmlText(text string) {
 		d.words(text)
 		return
 	}
-	d.raw(introLinkOpen)
-	d.words(strings.TrimSpace(text))
-	d.raw(fmt.Sprintf(introLinkEnd, d.anchor))
-}
-
-func (d *introDocument) html(raw string, inline bool) {
-	z := html.NewTokenizer(strings.NewReader(raw))
-	for {
-		t := z.Next()
-		if t == html.ErrorToken {
-			if z.Err() != io.EOF {
-				d.raw(introParagraph)
-			}
-			break
-		}
-		tok := z.Token()
-		if d.skip != emptyString {
-			if t == html.EndTagToken && tok.Data == d.skip {
-				if d.skip == introKey {
-					d.raw(fmt.Sprintf(introTagClose, introKey))
-				}
-				d.skip = emptyString
-			} else if t == html.TextToken && (d.skip == introCode || d.skip == introPre || d.skip == introKey) {
-				d.raw(literalMarkdown(tok.Data))
-			}
-			continue
-		}
-		switch t {
-		case html.TextToken:
-			text := introWhitespace.ReplaceAllString(tok.Data, introSpace)
-			if d.startCenter {
-				text = strings.TrimLeft(text, introSpace)
-			}
-			d.htmlText(text)
-		case html.EndTagToken:
-			switch tok.Data {
-			case introSub, introSup, introKey, introBold, introStrong:
-				d.raw(fmt.Sprintf(introTagClose, tok.Data))
-			case introA:
-				d.anchor = emptyString
-			case introPictureTag:
-				d.sources = nil
-			case introDiv, introPara, introH1, introH2, introH3, introH4, introH5, introH6:
-				d.centered, d.startCenter = false, false
-				d.raw(introParagraph)
-			}
-		case html.StartTagToken, html.SelfClosingTagToken:
-			attrs := map[string]string{}
-			for _, a := range tok.Attr {
-				attrs[a.Key] = a.Val
-			}
-			switch tok.Data {
-			case introSub, introSup, introKey, introBold, introStrong:
-				d.startText()
-				d.raw(fmt.Sprintf(introTagOpen, tok.Data))
-				if tok.Data == introKey && t == html.StartTagToken {
-					d.skip = introKey
-				}
-			case introCode, introPre, introScript, introStyle:
-				d.skip = tok.Data
-			case introBreak:
-				// Standalone HTML breaks must not become literal tags in
-				// Markdown. Inline breaks can be part of a pipe table header.
-				if !inline || d.centered {
-					d.raw(introParagraph)
-					d.startCenter = d.centered
-				} else {
-					d.raw(introLineBreak)
-				}
-			case introPara, introDiv, introH1, introH2, introH3, introH4, introH5, introH6:
-				d.raw(introParagraph)
-				if tok.Data != introPara && tok.Data != introDiv {
-					level, _ := strconv.Atoi(tok.Data[singleItem:])
-					d.raw(strings.Repeat(introMarker, level) + introSpace)
-				}
-				d.centered = strings.EqualFold(attrs[introAlign], introCenter)
-				d.startCenter = d.centered
-			case introPictureTag:
-				d.sources = &introPicture{}
-			case introSource:
-				if d.sources != nil {
-					file := d.book.Resolve(attrs[introSrcset])
-					if readme.Picture(file) {
-						switch strings.ReplaceAll(strings.ToLower(attrs[introMedia]), introSpace, emptyString) {
-						case introDarkMedia:
-							d.sources.dark = file
-						case introLightMedia:
-							d.sources.light = file
-						}
-					}
-				}
-			case introA:
-				d.anchor = attrs[introAHref]
-			case introImg:
-				if d.anchor != emptyString {
-					d.links = append(d.links, readme.Link{Href: d.anchor, Label: attrs[introAAlt]})
-				}
-				d.picture(attrs[introASrc], attrs[introAAlt], d.anchor, attrs[introWidth])
-			}
-		}
-	}
+	words := strings.TrimSpace(text)
+	pos := strings.Index(text, words)
+	d.raw(text[:pos] + introLinkOpen)
+	d.words(words)
+	d.raw(introLinkSuffix(d.anchor))
+	d.raw(text[pos+len(words):])
 }
 
 func introLabel(items []parser.Inline) string {
 	var b strings.Builder
 	for _, v := range items {
-		if v.Kind == parser.Text || v.Kind == parser.Code {
+		switch v.Kind {
+		case parser.Text, parser.Code, parser.Math, parser.Reference, parser.Mention:
 			b.WriteString(v.Text)
 		}
 	}
@@ -349,7 +287,8 @@ func introLabel(items []parser.Inline) string {
 }
 
 func inspectIntro(src string) ([]readme.Link, string) {
-	doc := parseIntro(readme.Book{Text: src, Path: introRootFile})
+	doc := &introDocument{book: readme.Book{Text: src, Path: introRootFile}}
+	doc.markdown(src, false)
 	return doc.links, doc.plain.String()
 }
 
@@ -366,71 +305,210 @@ func parseIntro(b readme.Book) *introDocument {
 				d.raw(fmt.Sprintf(introEntity, row[firstIndex]))
 				row = row[singleItem:]
 			}
-			d.words(row)
+			d.plainLine(row)
 			d.raw(introParagraph)
 		}
+		d.original = d.render(nil)
 		return d
 	}
-	doc := parser.Parse(text)
-	src := doc.Source()
+	d.markdown(text, false)
+	if d.skip == introPre {
+		d.html(fmt.Sprintf(introTagClose, introPre), false)
+	}
+	for len(d.sectionStack) > emptyCount {
+		d.endSection()
+	}
+	d.buildIndex()
+	return d
+}
+
+// Unknown document formats remain literal. Make explicit HTTPS URLs
+// actionable without interpreting the rest as Markdown or HTML.
+func (d *introDocument) plainLine(row string) {
+	if !strings.Contains(row, httpsScheme+introSchemeSeparator) {
+		d.words(row)
+		return
+	}
+	doc := parser.Parse(row)
+	cursor := firstIndex
+	for i := singleItem; i < doc.Len(); i++ {
+		for _, item := range doc.Inlines(i) {
+			if item.Kind != parser.Link || !item.Auto || !strings.HasPrefix(item.Dest, httpsScheme+introSchemeSeparator) || item.Start < cursor {
+				continue
+			}
+			d.words(row[cursor:item.Start])
+			d.raw(introLinked(literalMarkdown(row[item.Start:item.End]), item.Dest))
+			cursor = item.End
+		}
+	}
+	d.words(row[cursor:])
+}
+
+func (d *introDocument) markdown(text string, inCell bool) {
+	src := text
+	if inCell {
+		text = d.withReferences(text, true)
+	}
+	doc := introParse(text)
+	if !inCell {
+		d.collectDefinitions(doc)
+	}
 	cursor := firstIndex
 	for i := singleItem; i < doc.Len(); i++ {
 		block := doc.Block(i)
+		if block.Start >= len(src) {
+			break
+		}
+		if !inCell && block.Kind == parser.Table && block.Start >= cursor && richPipeTable(doc, i) {
+			d.raw(src[cursor:block.Start])
+			d.pipeGrid(doc, i)
+			cursor = block.End
+			if end := strings.Index(src[cursor:], lineBreak); end >= firstIndex {
+				cursor += end
+			} else {
+				cursor = len(src)
+			}
+			i = block.Next - singleItem
+			continue
+		}
 		if block.Kind == parser.HTMLBlock {
 			if block.Start < cursor {
 				continue
 			}
 			d.raw(src[cursor:block.Start])
 			raw := doc.Lines(i)
-			if !strings.EqualFold(strings.TrimSpace(raw), introLineBreak) && !d.htmlTable(raw) {
-				d.html(raw, false)
-			}
-			d.raw(introParagraph)
-			cursor = block.End
-			continue
-		}
-		items := doc.Inlines(i)
-		for j := firstIndex; j < len(items); j++ {
-			in := items[j]
-			if in.Start < cursor || in.End > len(src) || in.End < in.Start {
-				continue
-			}
-			switch in.Kind {
-			case parser.Link:
-				label := introLabel(items[j+singleItem : in.Next])
-				d.links = append(d.links, readme.Link{Href: in.Dest, Label: label})
-				if in.Auto || label == in.Dest {
-					j = in.Next - singleItem
+			if !inCell && d.skip == emptyString {
+				if end, ok := d.htmlGrid(doc, i, raw); ok {
+					i = end
+					cursor = doc.Block(end).End
 					continue
 				}
-				if j+singleItem < in.Next && items[j+singleItem].Kind == parser.Image && items[j+singleItem].Next == in.Next {
-					d.raw(src[cursor:in.Start])
-					d.picture(items[j+singleItem].Dest, label, in.Dest, emptyString)
-					cursor = in.End
-					j = in.Next - singleItem
-				}
-			case parser.Image:
-				d.raw(src[cursor:in.Start])
-				d.picture(in.Dest, introLabel(items[j+singleItem:in.Next]), d.anchor, emptyString)
-				cursor = in.End
-				j = in.Next - singleItem
-			case parser.HTML:
-				d.raw(src[cursor:in.Start])
-				d.html(in.Text, true)
-				cursor = in.End
-			case parser.Text:
-				d.raw(src[cursor:in.Start])
-				if d.skip == emptyString {
-					d.htmlText(in.Text)
-				} else {
-					d.raw(literalMarkdown(in.Text))
-				}
-				cursor = in.End
 			}
+			if !strings.EqualFold(strings.TrimSpace(raw), introLineBreak) {
+				d.htmlBlocks(raw)
+			}
+			d.raw(introParagraph)
+			cursor = min(block.End, len(src))
+			continue
 		}
+		// Put the alignment marker before Markdown delimiters such as **.
+		if inCell && (d.centered || d.right) && block.Kind == parser.Paragraph && block.Start >= cursor {
+			d.raw(src[cursor:block.Start])
+			cursor = block.Start
+			if d.right {
+				d.raw(introRightMark)
+			} else {
+				d.raw(introCenterMark)
+			}
+			d.startCenter = false
+		}
+		cursor = d.inlines(doc, i, cursor, inCell || len(d.sectionStack) > emptyCount)
 	}
 	d.raw(src[cursor:])
-	return d
+}
+
+func (d *introDocument) inlines(doc *parser.Document, i, cursor int, inCell bool) int {
+	src := doc.Source()
+	items := doc.Inlines(i)
+	for j := firstIndex; j < len(items); j++ {
+		in := items[j]
+		if in.Start < cursor || in.End > len(src) || in.End < in.Start {
+			continue
+		}
+		// Markdown-looking examples inside inline HTML code are literal.
+		// Consume them before looking for image or link tokens.
+		if d.skip != emptyString {
+			closeTag := fmt.Sprintf(introTagClose, d.skip)
+			if in.Kind == parser.HTML && strings.EqualFold(in.Text, closeTag) {
+				if d.skip == introCode || d.skip == introKey {
+					d.raw(introLinked(literalMarkdown(html.UnescapeString(src[cursor:in.Start])), d.anchor))
+				} else if d.skip == introPre {
+					d.pre.WriteString(html.UnescapeString(src[cursor:in.Start]))
+				}
+				d.html(in.Text, true)
+				cursor = in.End
+			}
+			continue
+		}
+		switch in.Kind {
+		case parser.Link:
+			label := introLabel(items[j+singleItem : in.Next])
+			d.links = append(d.links, readme.Link{Href: in.Dest, Label: label})
+			if !in.Auto && d.linkedPictures(items[j+singleItem:in.Next], j+singleItem, in.Dest, src[cursor:in.Start]) {
+				cursor = in.End
+				j = in.Next - singleItem
+				continue
+			}
+			if in.Auto || label == in.Dest {
+				j = in.Next - singleItem
+				continue
+			}
+		case parser.Image:
+			d.raw(src[cursor:in.Start])
+			d.picture(in.Dest, introLabel(items[j+singleItem:in.Next]), d.anchor, emptyString)
+			cursor = in.End
+			j = in.Next - singleItem
+		case parser.FootnoteRef:
+			if inCell || d.centered || d.right {
+				d.raw(src[cursor:in.Start])
+				d.noteLink(in.Text)
+				cursor = in.End
+			}
+		case parser.HTML:
+			d.raw(src[cursor:in.Start])
+			d.html(in.Text, true)
+			cursor = in.End
+		case parser.Text:
+			d.raw(src[cursor:in.Start])
+			value := in.Text
+			if strings.Contains(value, emojiDelimiter) && src[in.Start:in.End] == value {
+				value = emojiToken.ReplaceAllStringFunc(value, introEmoji)
+			}
+			d.htmlText(value)
+			cursor = in.End
+		}
+	}
+	return cursor
+}
+
+// A block image cannot remain inside the source link's brackets. Keep
+// each adjacent caption linked as well as the image's separate action.
+func (d *introDocument) linkedPictures(children []parser.Inline, base int, href, before string) bool {
+	start := firstIndex
+	for i := firstIndex; i < len(children); i++ {
+		in := children[i]
+		htmlImage := in.Kind == parser.HTML && strings.HasPrefix(strings.ToLower(in.Text), introImgStart)
+		if in.Kind != parser.Image && !htmlImage {
+			continue
+		}
+		if start == firstIndex {
+			d.raw(before)
+		}
+		d.raw(introLinkedText(children[start:i], href))
+		start = in.Next - base
+		if htmlImage {
+			old := d.anchor
+			d.anchor = href
+			d.html(in.Text, true)
+			d.anchor = old
+		} else {
+			d.picture(in.Dest, introLabel(children[i+singleItem:start]), href, emptyString)
+		}
+		i = start - singleItem
+	}
+	if start == firstIndex {
+		return false
+	}
+	d.raw(introLinkedText(children[start:], href))
+	return true
+}
+
+func introLinkedText(items []parser.Inline, href string) string {
+	text := introLabel(items)
+	if text == emptyString {
+		return emptyString
+	}
+	return introLinked(literalMarkdown(text), href)
 }
 
 func renderIntroPieces(pieces []introPiece, results readme.Translation) string {

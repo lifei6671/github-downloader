@@ -348,7 +348,12 @@ func (v *desktopShell) detailMetadata(d appDetail) {
 			v.detailValue(keyDetailLanguage, c.Metadata.Language)
 		}
 		if len(c.Metadata.Topics) != emptyCount {
-			v.detailValue(keyDetailTopics, strings.Join(c.Metadata.Topics, catalogSeparator))
+			ui.Text(v.tr(keyDetailTopics)).Style(captionStyle, s.Shrink(dip0))
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Start), s.Gap(dip6), s.Shrink(dip0)).Children(func() {
+				for _, topic := range c.Metadata.Topics {
+					ui.Text(topic).Style(detailBadgeStyle(accentText, navSelectionColor), s.MaxWidth(s.Fill), s.SingleLine(false))
+				}
+			})
 		}
 	})
 	if d.repo != emptyString {

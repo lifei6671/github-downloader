@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lifei6671/github-downloader/internal/github"
@@ -401,6 +402,128 @@ func fixturePNG(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return data.Bytes()
+}
+
+const fixtureSecondImage = "second.png"
+
+func TestReadmeSiblingPictures(t *testing.T) {
+	const (
+		base        = "https://raw.githubusercontent.com"
+		other       = "/org/plugins/main/" + fixtureImage
+		blobURL     = "https://github.com/org/plugins/blob/main/" + fixtureImage + "?raw=true"
+		wrongOwner  = base + "/other/plugins/main/" + fixtureImage
+		wrongRef    = base + "/org/plugins/dev/" + fixtureImage
+		wrongHost   = base + ".example.org" + other
+		signed      = base + other + "?token=example"
+		credentials = "https://user@raw.githubusercontent.com" + other
+		escaped     = base + "/org/plugins/main/dir%2F" + fixtureImage
+		traversal   = base + "/org/plugins/main/../" + fixtureImage
+		document    = base + "/org/plugins/main/" + rootFile
+	)
+	data := fixturePNG(t)
+	var hits []string
+	svc := New(t.TempDir(), &github.Client{HTTP: fakeHTTP(func(r *http.Request) (*http.Response, error) {
+		hits = append(hits, r.URL.String())
+		return result(http.StatusOK, string(data)), nil
+	})}, nil)
+	b := Book{Target: target().Target, Ref: fixtureRef, verified: true, stamp: svc.start(fixtureID)}
+	budget := &ThumbnailBudget{}
+	for _, blocked := range []string{wrongOwner, wrongRef, wrongHost, signed, credentials, escaped, traversal, document} {
+		if b.ResolvePicture(blocked) != empty {
+			t.Fatal(blocked)
+		}
+		if _, err := svc.AutoThumbnail(t.Context(), b, blocked, budget); !errors.Is(err, ErrInvalid) {
+			t.Fatal(blocked, err)
+		}
+	}
+	file := b.ResolvePicture(blobURL)
+	if b.Resolve(document) != empty || file != base+other || file != b.ResolvePicture(base+other) {
+		t.Fatal(file)
+	}
+	for _, source := range []string{fixtureImage, file, file} {
+		if pic, err := svc.AutoThumbnail(t.Context(), b, source, budget); err != nil || pic.Image == nil {
+			t.Fatal(source, err)
+		}
+	}
+	if !slices.Equal(hits, []string{base + fixtureImageURL, base + other}) || budget.used != pair*len(data) || len(budget.files) != pair {
+		t.Fatal(hits, budget.used)
+	}
+}
+
+func TestReadmeThumbnailDownloadBudget(t *testing.T) {
+	data := fixturePNG(t)
+	hits := first
+	svc := New(t.TempDir(), &github.Client{HTTP: fakeHTTP(func(*http.Request) (*http.Response, error) {
+		hits++
+		return result(http.StatusOK, string(data)), nil
+	})}, nil)
+	b := Book{Target: target().Target, Ref: fixtureRef, verified: true, stamp: svc.start(fixtureID)}
+	ctx := t.Context()
+	file := svc.file(b.ID, imageKey, b.Repo, b.Ref, fixtureImage)
+	expired := page{Path: fixtureImage, Data: data, Digest: hash(data), Checked: time.Now().Add(-pictureTTL)}
+	svc.put(ctx, b.ID, b.stamp, file, expired)
+	budget := &ThumbnailBudget{used: AutoBytes - len(data)}
+	load := func(path string) (PictureData, error) { return svc.AutoThumbnail(ctx, b, path, budget) }
+	if local, err := svc.CachedThumbnail(ctx, b, fixtureImage, maxFile); err != nil || !local.Stale || hits != first {
+		t.Fatal(local, err, hits)
+	}
+	// Refresh consumes the last bytes once. Reopening a cached thumbnail
+	// must still succeed, including after its in-memory bitmap was evicted.
+	for range pair {
+		if pic, err := load(fixtureImage); err != nil || pic.Stale || pic.Image == nil || hits != one || budget.used != AutoBytes || budget.reserved != first {
+			t.Fatal(pic, err, hits, budget.used, budget.reserved)
+		}
+	}
+	if _, err := load(fixtureSecondImage); !errors.Is(err, ErrLarge) || hits != one {
+		t.Fatal(err, hits)
+	}
+	if _, err := svc.Image(ctx, b, fixtureSecondImage, false, maxFile); err != nil || hits != pair {
+		t.Fatal(err, hits)
+	}
+	if _, err := load(fixtureSecondImage); err != nil || hits != pair || len(budget.files) != one {
+		t.Fatal(err, hits, budget.files)
+	}
+	svc.put(ctx, b.ID, b.stamp, file, expired)
+	if pic, err := load(fixtureImage); err != nil || !pic.Stale || hits != pair {
+		t.Fatal(pic, err, hits)
+	}
+}
+
+func TestReadmeThumbnailReservationWaitAndCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		budget := &ThumbnailBudget{used: AutoBytes - maxFile}
+		limit, err := budget.reserve(t.Context(), fixtureImage)
+		if err != nil || limit != maxFile {
+			t.Fatal(err, limit)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, one)
+		go func() {
+			_, err := budget.reserve(ctx, fixtureSecondImage)
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) || len(budget.files) != one {
+			t.Fatal(err, budget.files)
+		}
+		go func() {
+			next, err := budget.reserve(t.Context(), fixtureSecondImage)
+			if err == nil {
+				if next != maxFile-one {
+					t.Error(next)
+				}
+				budget.finish(next, next)
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		budget.finish(limit, one)
+		if err := <-done; err != nil || budget.used != AutoBytes || budget.reserved != first {
+			t.Fatal(err, budget.used, budget.reserved)
+		}
+	})
 }
 
 func TestReadmeMissingImageBlocksLateThumbnail(t *testing.T) {
