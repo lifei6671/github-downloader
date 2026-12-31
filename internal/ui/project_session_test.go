@@ -22,6 +22,7 @@ type searchSessionFixture struct {
 	v            *desktopShell
 	parent       string
 	latestStatus int
+	stable       string
 	calls        map[string]int
 	translation  introMock
 	submitted    []downloader.Resource
@@ -30,7 +31,7 @@ type searchSessionFixture struct {
 func searchSession(t *testing.T) *searchSessionFixture {
 	t.Helper()
 	tt, v := projectFixture(t, languageChinese)
-	f := &searchSessionFixture{tt: tt, v: v, parent: introProjectParent, latestStatus: http.StatusOK, calls: make(map[string]int)}
+	f := &searchSessionFixture{tt: tt, v: v, parent: introProjectParent, latestStatus: http.StatusOK, stable: nativeProjectReleaseFixture(), calls: make(map[string]int)}
 	v.app.Introductions = readme.New(t.TempDir(), v.app.GitHub, &f.translation)
 	v.app.GitHub.HTTP = releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
 		f.calls[r.URL.Path]++
@@ -40,7 +41,7 @@ func searchSession(t *testing.T) *searchSessionFixture {
 		case fixtureProjectParent:
 			return projectResponse(http.StatusOK, f.parent), nil
 		case fixtureProjectLatest:
-			return projectResponse(f.latestStatus, fixtureProjectStable), nil
+			return projectResponse(f.latestStatus, f.stable), nil
 		case fixtureProjectReleases:
 			return projectResponse(http.StatusOK, fixtureProjectVersions), nil
 		case fixtureProjectTag:
@@ -144,7 +145,7 @@ func TestProjectSessionConflictAfterRefresh(t *testing.T) {
 		click(t, f.tt, f.v.tr(keyReleaseAssets)())
 		f.tt.Frame()
 	}
-	if f.calls[fixtureProjectLatest] != emptyCount || f.tt.HasExactText(fixtureProjectFile) {
+	if f.calls[fixtureProjectLatest] != emptyCount || f.tt.HasExactText(fixtureNativeProjectFile) {
 		t.Fatal(f.calls)
 	}
 }
@@ -157,7 +158,7 @@ func TestProjectSessionStaleVersionColdIntro(t *testing.T) {
 	}
 	f.open()
 	click(t, f.tt, f.v.tr(keyReleaseAssets)())
-	if f.calls[fixtureProjectParent] != singleItem || f.calls[fixtureProjectLatest] != singleItem || !f.tt.HasExactText(fixtureProjectFile) {
+	if f.calls[fixtureProjectParent] != singleItem || f.calls[fixtureProjectLatest] != singleItem || !f.tt.HasExactText(fixtureNativeProjectFile) {
 		t.Fatal(f.calls)
 	}
 }
@@ -459,7 +460,7 @@ func TestProjectSessionMatchingStableMenu(t *testing.T) {
 	git.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == fixtureProjectReleases {
 			f.calls[req.URL.Path]++
-			return projectResponse(http.StatusOK, strings.Replace(fixtureProjectVersions, fixtureProjectPreview, fixtureProjectStable, singleItem)), nil
+			return projectResponse(http.StatusOK, strings.Replace(fixtureProjectVersions, fixtureProjectPreview, f.stable, singleItem)), nil
 		}
 		return httpClient.Do(req)
 	})
@@ -510,6 +511,7 @@ func TestProjectSessionQuickReplacement(t *testing.T) {
 func TestProjectSessionBatchAdmission(t *testing.T) {
 	for _, withdrawn := range []bool{false, true} {
 		f := searchSession(t)
+		f.stable = fixtureProjectStable
 		r := f.seedRelease(t)
 		next := r.Assets[firstIndex]
 		next.ID = sampleID43

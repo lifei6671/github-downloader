@@ -214,7 +214,7 @@ func TestReleaseCatalogDigest(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	sum := strings.Repeat(testA, testDIP64)
-	asset := github.Asset{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes2, CatalogSHA256: sum}
+	asset := github.Asset{ID: sampleID1, Name: fixtureNativeProjectFile, Size: sampleBytes2, CatalogSHA256: sum}
 	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, Assets: []github.Asset{asset}}
 	v.showTestRelease(r)
 	tt.Frame()

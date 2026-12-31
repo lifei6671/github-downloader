@@ -51,6 +51,12 @@ const (
 	fixtureLastResults          = `{"total_count":3,"incomplete_results":false,"items":[{"id":44,"owner":{"login":"Third"},"name":"tool","full_name":"Third/tool","private":false}]}`
 )
 
+const fixtureNativeProjectFile = testTool + hyphen + runtime.GOOS + hyphen + runtime.GOARCH + extZip
+
+func nativeProjectReleaseFixture() string {
+	return strings.ReplaceAll(fixtureProjectStable, fixtureProjectFile, fixtureNativeProjectFile)
+}
+
 const exactResultPreview = "project-exact-"
 const projectPreviewTag = "v2026.12.29-nightly.abcdef987654321"
 const projectHeaderPreview = "project-header-%s-%.0f"
@@ -71,7 +77,7 @@ func TestExactProjectTitleOpensIntroduction(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := github.Release{Owner: q.Owner, Repo: q.Repo, Tag: testV2, Provider: sourceOfficialAPI,
-		Assets: []github.Asset{{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes100}}}
+		Assets: []github.Asset{{ID: sampleID1, Name: fixtureNativeProjectFile, Size: sampleBytes100}}}
 	v.query = func(input string) { v.acceptQuery(v.input.Peek(), input, r) }
 	for _, input := range []string{fixtureProjectPath, releaseURL(r)} {
 		v.queryRelease(input)
@@ -88,7 +94,7 @@ func TestExactProjectTitleOpensIntroduction(t *testing.T) {
 			t.Fatal(input, tt.Texts())
 		}
 		click(t, tt, v.tr(keyReleaseAssets)())
-		if !tt.HasExactText(testWinX64Zip) || !tt.HasExactText(v.tr(keyReleaseSuggested)()) || tt.HasExactText(introSampleEnglish) {
+		if !tt.HasExactText(fixtureNativeProjectFile) || !tt.HasExactText(v.tr(keyReleaseSuggested)()) || tt.HasExactText(introSampleEnglish) {
 			t.Fatal(input, tt.Texts())
 		}
 		tt.KeyPress(noModifiers, ui.KeyEscape)
@@ -1094,7 +1100,7 @@ func TestProjectUnifiedReleaseTabs(t *testing.T) {
 		case fixtureProjectParent:
 			return projectResponse(http.StatusOK, introProjectParent), nil
 		case fixtureProjectLatest:
-			return projectResponse(http.StatusOK, fixtureProjectStable), nil
+			return projectResponse(http.StatusOK, nativeProjectReleaseFixture()), nil
 		case fixtureProjectTag:
 			return projectResponse(http.StatusOK, fixtureProjectPreview), nil
 		case fixtureProjectReleases:
@@ -1156,7 +1162,7 @@ func TestProjectUnifiedReleaseTabs(t *testing.T) {
 	}
 	calls = nil
 	click(t, tt, v.tr(keyReleaseAssets)())
-	if !tt.HasExactText(fixtureProjectFile) {
+	if !tt.HasExactText(fixtureNativeProjectFile) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, v.tr(keyAppDetails)())
@@ -1185,7 +1191,7 @@ func TestProjectUnifiedReleaseTabs(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	if !tt.Checked(v.tr(keyAppDetails)()) || !tt.HasExactText(introSampleEnglish) ||
-		len(calls) != emptyCount || !p.release.Peek().Cached || p.tag != emptyString || !tt.HasExactText(fixtureProjectFile) {
+		len(calls) != emptyCount || !p.release.Peek().Cached || p.tag != emptyString || !tt.HasExactText(fixtureNativeProjectFile) {
 		t.Fatal(calls, tt.Texts())
 	}
 	menuPreview(t, tt, fixtureProjectImage+keyCached)
@@ -1435,7 +1441,6 @@ func TestExactQuickDownloadChangedVersion(t *testing.T) {
 func checkProjectQuickDownload(t *testing.T, exact bool, confirmedTag string) {
 	t.Helper()
 	tt, v := projectFixture(t, languageChinese)
-	native := strings.Join([]string{testTool, runtime.GOOS, runtime.GOARCH}, hyphen) + dot + zipFormat
 	var releaseCalls int
 	v.app.GitHub.HTTP = releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
@@ -1445,7 +1450,7 @@ func checkProjectQuickDownload(t *testing.T, exact bool, confirmedTag string) {
 			return projectResponse(http.StatusOK, fixtureProjectIdentity), nil
 		case fixtureProjectLatest:
 			releaseCalls++
-			body := strings.ReplaceAll(fixtureProjectStable, fixtureProjectFile, native)
+			body := nativeProjectReleaseFixture()
 			if releaseCalls > singleItem {
 				body = strings.ReplaceAll(body, testV2, confirmedTag)
 			}
@@ -1456,7 +1461,7 @@ func checkProjectQuickDownload(t *testing.T, exact bool, confirmedTag string) {
 	})
 	var downloaded downloader.Resource
 	v.download = func(resource downloader.Resource, name string) {
-		if name != native || downloaded.AssetID != unsetID {
+		if name != fixtureNativeProjectFile || downloaded.AssetID != unsetID {
 			t.Fatal(name, downloaded)
 		}
 		downloaded = resource
@@ -2262,7 +2267,6 @@ func TestProjectSearchLimitAndCancellation(t *testing.T) {
 
 func TestProjectDownloadFallbackFocus(t *testing.T) {
 	tt, v := projectFixture(t, languageEnglish)
-	native := strings.Join([]string{testTool, runtime.GOOS, runtime.GOARCH}, hyphen) + dot + zipFormat
 	failed := false
 	v.app.GitHub.HTTP = releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
@@ -2274,7 +2278,7 @@ func TestProjectDownloadFallbackFocus(t *testing.T) {
 			if failed {
 				return projectResponse(http.StatusServiceUnavailable, emptyString), nil
 			}
-			return projectResponse(http.StatusOK, strings.ReplaceAll(fixtureProjectStable, fixtureProjectFile, native)), nil
+			return projectResponse(http.StatusOK, nativeProjectReleaseFixture()), nil
 		}
 		return projectResponse(http.StatusNotFound, emptyString), nil
 	})
@@ -2311,8 +2315,7 @@ func TestProjectDownloadFallbackFocus(t *testing.T) {
 func TestExactDownloadCacheOrder(t *testing.T) {
 	for _, sameTag := range []bool{true, false} {
 		tt, v := projectFixture(t, languageChinese)
-		native := strings.Join([]string{testTool, runtime.GOOS, runtime.GOARCH}, hyphen) + dot + zipFormat
-		body := strings.ReplaceAll(fixtureProjectStable, fixtureProjectFile, native)
+		body := nativeProjectReleaseFixture()
 		v.app.GitHub.HTTP = releaseHTTPFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.Path {
 			case fixtureProjectParent:
