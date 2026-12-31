@@ -1,14 +1,16 @@
 --- a/ui/touch.go
 +++ b/ui/touch.go
-@@ -1058,1 +1058,7 @@
--		return xe.more.touch.drags&axis != 0
-+		if PullIndicator != nil && axis == panY {
-+			// The press delay can expire on the sheet before the list pans.
-+			if id, _ := f.panTarget(f.t.x0, f.t.y0, axis); id != 0 && f.pulls(id) && e.within(id, p) {
-+				return false
-+			}
+@@ -1144,4 +1144,10 @@
+ 		return false
+ 	}
++	if PullIndicator != nil && axis == panY {
++		// The press delay can expire on the sheet before the list pans.
++		if id, _ := f.panTarget(f.t.x0, f.t.y0, axis); id != 0 && f.pulls(id) && f.e.within(id, p) {
++			return false
 +		}
-+		return xe.more.touch.drags&axis != 0
++	}
+ 	return f.drags(p, f.t.x0, f.t.y0, axis)
+ }
 @@ -1433,1 +1439,7 @@
 -		if f.pulls(id) && was[1] <= 0 && o.over[1] <= 0 && was[0] == 0 && o.over[0] == 0 {
 +		if PullIndicator != nil && f.pulls(id) && (was[1] < 0 || o.over[1] < 0) {

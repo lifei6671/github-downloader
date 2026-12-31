@@ -8,13 +8,16 @@
 +
  	"github.com/egoist/mygo/internal/platform"
  	"github.com/egoist/mygo/internal/reactive"
-@@ -1211,6 +1212,37 @@
+@@ -1229,9 +1230,40 @@
  		if x := e.ext[id]; x != nil && x.onClick != nil && !e.disabledIn(id, 0) && e.shown(id) {
 +			if e.byFinger || e.ptr == PointerTouch {
 +				e.tapFeedback(id, x)
 +			}
  			e.click(x, e.pressMods)
  		}
+ 	}
+ 	if !canceled && e.tips != nil {
+ 		e.tips.clicked()
  	}
  	e.rehover()
 +}
@@ -206,43 +209,6 @@
 +		t.outside = nil
  		t.down, t.waiting, t.holds, t.lifted, t.selecting = false, false, 0, false, false
  		f.stopTimers()
---- a/ui/textedit.go
-+++ b/ui/textedit.go
-@@ -27,7 +27,8 @@
- // from the view give their layouts up (maxLaid), keeping their heights.
- type textEdit struct {
--	e   *engine
--	id  nodeID
--	gen uint32
-+	keyboardShows uint32
-+	e             *engine
-+	id            nodeID
-+	gen           uint32
- 	// value is the app's text, or buf its buffer: one of them.
- 	value *Signal[string]
---- a/ui/textedit_input.go
-+++ b/ui/textedit_input.go
-@@ -322,4 +322,5 @@
- 		Traits:        ed.textTraits(),
- 		NoInputMethod: ed.noInputMethod,
-+		ShowKeyboard:  ed.keyboardShows,
- 	}
- 	if ed.password {
---- a/ui/touch_text.go
-+++ b/ui/touch_text.go
-@@ -592,4 +592,12 @@
- 		return
- 	}
-+	// Back can dismiss the Android IME while the editor keeps focus.
-+	// Request it again only on a completed tap, including password fields.
-+	if id == t.tapFocus {
-+		if ed, ok := e.editor().(*textEdit); ok && !ed.readOnly {
-+			ed.keyboardShows++
-+			e.updateTextInput()
-+		}
-+	}
- 	c, ok := f.textClient()
- 	if !ok {
 --- /dev/null
 +++ b/ui/android_reshow_test.go
 @@ -0,0 +1,29 @@

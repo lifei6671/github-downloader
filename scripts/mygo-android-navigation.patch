@@ -86,15 +86,15 @@
 +            (w as? SurfaceWindow)?.awaitFirstFrame()
              below?.view?.visibility = View.INVISIBLE
          }
-@@ -279,8 +308,12 @@
+@@ -279,11 +308,12 @@
      private fun truncate(s: Stack, i: Int, animated: Boolean) {
          val gone = s.pages.subList(i, s.pages.size).toList()
 +        gone.last().hideIme()
-+        // A quick system Back must cancel the push's pending hide action.
-+        for (page in gone) page.view.animate().cancel()
          s.pages.subList(i, s.pages.size).clear()
          val below = s.pages.lastOrNull()
-+        below?.view?.animate()?.cancel()
+         // A page still sliding in would go on moving the one below aside, and hide it in the end.
+         for (p in gone) p.view.animate().cancel()
+         below?.view?.animate()?.cancel()
          below?.view?.visibility = View.VISIBLE
 -        below?.view?.translationX = 0f
 +        if (gone.last().view.scaleX == 1f) below?.view?.translationX = 0f

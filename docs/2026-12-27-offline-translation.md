@@ -277,7 +277,7 @@ flowchart TD
 
 按[现有 Android 方案](2026-12-26-android-adaptation.md)复用 MyGo 宿主与 Kotlin 插件。当前 [mygo.json](../mygo.json) 最低 API 29，同时构建 arm64-v8a 和 x86_64。Foxlet 测试需可运行 ARM64 原生库的环境。只有 x86_64 模拟器时，记录 Foxlet 未验证，不能用桌面输出代填。
 
-**构建验证。** 锁定的 MyGo beta.17 把[插件源码](../cmd/desktop/mygo-plugin.json)编入 `:mygo`。只按 [Foxlet 示例](https://github.com/yinvoke/foxlet-translate/blob/v0.5.0/docs/getting-started.md)给 `:app` 添加本地 AAR，插件编译时仍可能找不到类。先在[隔离构建](../scripts/build-android.sh)中验证固定 SHA-256 的 AAR，候选接法为 `:mygo` 编译期引用、`:app` 负责运行时打包。核对 JVM 17、协程依赖和 Release 混淆后调用。干净构建须明确断言 ARM64 引擎库存在，[现有页大小检查](../tests/android_page_size.py)只强制要求各 ABI 的主库存在。x86_64 不触发 Foxlet 类初始化或原生库加载。
+**构建验证。** 锁定的 MyGo beta.19 把[插件源码](../cmd/desktop/mygo-plugin.json)编入 `:mygo`。只按 [Foxlet 示例](https://github.com/yinvoke/foxlet-translate/blob/v0.5.0/docs/getting-started.md)给 `:app` 添加本地 AAR，插件编译时仍可能找不到类。先在[隔离构建](../scripts/build-android.sh)中验证固定 SHA-256 的 AAR，候选接法为 `:mygo` 编译期引用、`:app` 负责运行时打包。核对 JVM 17、协程依赖和 Release 混淆后调用。干净构建须明确断言 ARM64 引擎库存在，[现有页大小检查](../tests/android_page_size.py)只强制要求各 ABI 的主库存在。x86_64 不触发 Foxlet 类初始化或原生库加载。
 
 **一次整篇任务的边界**
 

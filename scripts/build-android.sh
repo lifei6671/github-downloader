@@ -8,7 +8,7 @@ out=$(cd "$out" && pwd)
 stage=$(mktemp -d "$out/.android.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
-# MyGo beta.17 uses name for both the Android label and desktop filenames.
+# MyGo beta.19 uses name for both the Android label and desktop filenames.
 # Keep the desktop update paths intact and reuse the desktop display name.
 jq -e '.name = .windows.displayName | select(.name != "" and .name == .macos.infoPlist.CFBundleDisplayName)' \
     mygo.json > "$stage/mygo.json"
@@ -24,7 +24,7 @@ if [ "${CHECK_ANDROID_SQLITE:-}" = 1 ]; then
     sh tests/android_sqlite.sh "$stage"
 fi
 
-# beta.17 hard-codes the floating Android refresh disc. Reuse its
+# beta.19 hard-codes the floating Android refresh disc. Reuse its
 # spring in the isolated build only, leaving the shared module untouched.
 mygo_dir=$(go mod download -json github.com/egoist/mygo | jq -er .Dir)
 cp -R "$mygo_dir" "$stage/mygo"

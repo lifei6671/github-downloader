@@ -47,7 +47,7 @@ registry add owner/repo --category development --tags editor,cli --yes
 
 ## 开发与构建
 
-依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.17、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。
+依赖锁定为 Go 1.27.5、MyGo v1.0.0-beta.19、modernc.org/sqlite v1.64.0。Windows 构建面向 x64。macOS 使用 Universal 包，包含 Apple Silicon 和 Intel 两种架构，本机运行验证见[验收记录](2026-12-13-implementation-status.md)。
 
 ### 桌面发布版商城快照
 
@@ -65,15 +65,19 @@ registry add owner/repo --category development --tags editor,cli --yes
 ./scripts/build-android.sh
 ```
 
-MyGo beta.17 直接用顶层 `name` 生成 Android 应用名称。脚本只在临时副本中改用桌面显示名 GitTrove，保留桌面更新依赖的文件名。包名、版本和图标仍取自根目录的 `mygo.json`。需要内置商城时，按 [M1 构建步骤](2026-12-26-android-m1.md#构建与证据) 指定快照目录。
+MyGo beta.19 直接用顶层 `name` 生成 Android 应用名称。脚本只在临时副本中改用桌面显示名 GitTrove，保留桌面更新依赖的文件名。包名、版本和图标仍取自根目录的 `mygo.json`。需要内置商城时，按 [M1 构建步骤](2026-12-26-android-m1.md#构建与证据) 指定快照目录。
 
 Android x86_64 必须通过上述脚本打包。SQLite 依赖的 `modernc.org/libc` 在该架构上复用 Linux 实现，清理数据库日志时直接调用 `unlink` 会触发 Android 的 `SIGSYS`。脚本在临时副本中应用 [x86_64 文件操作补丁](../scripts/libc-android-amd64.patch)，使用 `*at` 接口。直接运行 `mygo build` 会跳过补丁。更新 SQLite 或 libc 后，在装有 `strace` 的 Linux amd64 环境执行 `CHECK_ANDROID_SQLITE=1 ./scripts/build-android.sh`，检查[数据库迁移、写入与重开](../tests/android_sqlite.sh)时的实际系统调用，再用 x86_64 Android 冷启动、保存设置并重启核对。
 
-MyGo beta.17 的 Android 下拉刷新默认使用悬浮圆盘。构建脚本在临时目录中复制锁定版本的 MyGo，应用[下拉刷新补丁](../scripts/mygo-android-refresh.patch)，并为 Android 注册[列表指示器](../cmd/desktop/refresh_android.go)。列表顶部随下拉距离展开，松手后回弹。桌面构建和全局模块缓存不受影响。直接运行 `mygo build` 会沿用框架默认的下拉样式。升级 MyGo 时需检查补丁和历史版本弹窗内的慢速下拉手势。
+MyGo beta.19 的 Android 下拉刷新默认使用悬浮圆盘。构建脚本在临时目录中复制锁定版本的 MyGo，应用[下拉刷新补丁](../scripts/mygo-android-refresh.patch)，并为 Android 注册[列表指示器](../cmd/desktop/refresh_android.go)。列表顶部随下拉距离展开，松手后回弹。桌面构建和全局模块缓存不受影响。直接运行 `mygo build` 会沿用框架默认的下拉样式。升级 MyGo 时需检查补丁和历史版本弹窗内的慢速下拉手势。
 
 Android 导航宿主的 Kotlin 源码内嵌在 MyGo 命令中。脚本在同一临时副本中应用[导航转场补丁](../scripts/mygo-android-navigation.patch)，重新编译构建命令，不替换全局安装。直接用原版 `mygo build` 会跳过此补丁。
 
-升级 MyGo 时，在 Linux 构建环境执行 `CHECK_MYGO_PATCHES=1 ./scripts/build-android.sh`。Android CI 同样在打过补丁的 MyGo 副本中验证弹层内下拉刷新、短按反馈、再次唤起软键盘和密码框避让。应用仓库的 `go test ./...` 使用原版依赖，无法覆盖这些[触摸和键盘补丁](../scripts/mygo-android-press.patch)。
+MyGo beta.19 已在导航栈弹出页面时取消未结束的动画，也会在再次点击已聚焦的输入框时请求显示软键盘。项目直接使用这两项上游实现，保留[触摸和键盘补丁](../scripts/mygo-android-press.patch)中的回归测试。弹层内慢速下拉的手势处理放在 `dragsPress`，只在已按下的弹层与内部列表争用手势时让列表优先处理刷新。
+
+升级 MyGo 时，在 Linux 构建环境执行 `CHECK_MYGO_PATCHES=1 ./scripts/build-android.sh`。Android CI 同样在打过补丁的 MyGo 副本中验证弹层内下拉刷新、短按反馈、再次唤起软键盘和密码框避让。应用仓库的 `go test ./...` 使用原版依赖，无法覆盖这些补丁。
+
+2026-12-31 升级到 [MyGo beta.19](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.19) 时，在隔离源码副本中通过全量 Go 测试和静态检查。Windows x64 构建已核对依赖版本与更新文件清单。Android 通过 6 项补丁测试和 SQLite 检查，生成 ARM64、x86_64 双架构 APK 与 AAB，APK 通过调试签名和 16 KB 对齐检查。本次未验证 macOS、Android 真机或正式签名发布。
 
 页面栈使用 [Material 3 主题的缓动和时长](https://github.com/material-components/material-components-android/blob/master/docs/theming/Motion.md)。[系统关闭动画](https://developer.android.com/reference/android/animation/ValueAnimator#areAnimatorsEnabled())时跳过位移。升级 MyGo 时，在浅色和深色下录屏核对以下路径。
 
@@ -86,7 +90,7 @@ Android 导航宿主的 Kotlin 源码内嵌在 MyGo 命令中。脚本在同一�
 在安装了 Xcode Command Line Tools 的 Mac 上，从仓库根目录执行以下命令。
 
 ```sh
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.17 build -platform darwin/universal -skip-dmg
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.19 build -platform darwin/universal -skip-dmg
 open "build/darwin-universal/GitHub Downloader.app"
 ```
 
@@ -100,7 +104,7 @@ open "build/darwin-universal/GitHub Downloader.app"
 go test ./...
 go vet ./...
 go test -race ./internal/...
-go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.17 build -skip-installer
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.19 build -skip-installer
 go build -o build/github-downloader-cli.exe ./cmd/cli
 ```
 
@@ -108,7 +112,7 @@ go build -o build/github-downloader-cli.exe ./cmd/cli
 
 ### Windows x64 打包
 
-在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.17/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
+在仓库根目录执行 `go run ./scripts/release -out build/preview`，使用 [MyGo 官方工具](https://github.com/egoist/mygo/tree/v1.0.0-beta.19/cmd/mygo) 生成 NSIS 安装器、桌面免安装 ZIP、独立 CLI ZIP 和 `SHA256SUMS`。请选择尚不存在的输出目录。该命令仅在本地打包，不上传文件。
 
 推荐使用安装器按当前用户安装。免安装版需将整个目录解压到可写位置，保留 `.mygo-files` 及资源文件。默认两个版本共用用户配置和下载记录。
 

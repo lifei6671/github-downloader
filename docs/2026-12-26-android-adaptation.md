@@ -22,7 +22,7 @@ Android 首版定位为 **GitHub 开源应用商店**。以现有 GitTrove 内�
 
 | 依据 | 已知事实 | 对 Android 的影响 |
 | --- | --- | --- |
-| [go.mod](../go.mod)、[mygo.json](../mygo.json) | 锁定 Go 1.27.5、MyGo v1.0.0-beta.17，同一入口目录按构建约束区分桌面与 Android | 先验证锁定版本的移动构建与原生插件，保留桌面入口和版本来源 |
+| [go.mod](../go.mod)、[mygo.json](../mygo.json) | 锁定 Go 1.27.5、MyGo v1.0.0-beta.19，同一入口目录按构建约束区分桌面与 Android | 先验证锁定版本的移动构建与原生插件，保留桌面入口和版本来源 |
 | [应用组装](../internal/app/app.go#L49) | 应用服务可以接收数据目录，统一组装网络、存储、下载和应用库 | 使用 Android 私有目录，复用服务。检查桌面代理凭据、账号和启动恢复的初始化条件 |
 | [附件识别](../internal/assetmatch/classify.go#L59)、[推荐评分](../internal/assetmatch/match.go#L273) | 已识别 Android 文件，推荐评分只接受 Windows、Linux、macOS | 新增 Android 目标判定，不能依赖现有分数直接给出下载按钮 |
 | [文件发布](../internal/downloader/engine.go#L987) | 当前通过硬链接把临时文件发布到最终路径 | Android 公共下载目录需要独立发布流程，连同历史定位和崩溃恢复一起调整 |
