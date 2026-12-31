@@ -130,6 +130,9 @@ func TestInlineReleaseDownload(t *testing.T) {
 func checkDigestHover(t *testing.T, tt *ui.Tester, v *desktopShell, source, digest string) {
 	t.Helper()
 	label := v.tr(keyTaskSha)()
+	if v.page.Peek() == pageRelease {
+		label += doubleSpace + digest
+	}
 	hint := v.tr(source)() + lineBreak + digest
 	if !tt.HasExactText(label) || tt.HasText(v.tr(keyMarketDigestSource)()) || tt.HasText(v.tr(keyReleaseDigestSource)()) {
 		t.Fatal(tt.Texts())
@@ -211,7 +214,7 @@ func TestReleaseCatalogDigest(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.SetReduceMotion(true)
 	sum := strings.Repeat(testA, testDIP64)
-	asset := github.Asset{ID: sampleID1, Name: testWinX64Zip, Size: sampleBytes2, CatalogSHA256: sum}
+	asset := github.Asset{ID: sampleID1, Name: fixtureNativeProjectFile, Size: sampleBytes2, CatalogSHA256: sum}
 	r := github.Release{Owner: testO, Repo: testR, Tag: testV2, Assets: []github.Asset{asset}}
 	v.showTestRelease(r)
 	tt.Frame()
@@ -1075,6 +1078,12 @@ func TestMarketCardMenuOpensPicker(t *testing.T) {
 		title, found := tt.Find(item.Package.Name)
 		if !found {
 			t.Fatal(tt.Texts())
+		}
+		tt.RightClickAt(title.Center())
+		tt.Frame()
+		click(t, tt, v.tr(keyCopyName)())
+		if tt.Clipboard() != item.Package.Name {
+			t.Fatal(tt.Clipboard())
 		}
 		tt.RightClickAt(title.Center())
 		tt.Frame()

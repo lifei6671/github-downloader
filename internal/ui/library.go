@@ -525,16 +525,6 @@ func (v *desktopShell) cardArt(c library.Card, preview *movingCard) {
 	gridCardArt(c.Name(), bitmap, v.compactLibrary())
 }
 
-func inspectorArt(name string, bitmap func() *ui.Bitmap) {
-	ui.Box().IgnoreInput(true).Style(s.Width(dip40), s.Height(dip40), s.Justify(s.Center), s.Align(s.Center), s.Shrink(dip0)).Children(func() {
-		ui.Show(func() bool { return bitmap() != nil }, func() {
-			ui.Image(func() ui.ImageSource { return bitmap() }).Style(s.Width(dip36), s.Height(dip36))
-		}, func() {
-			ui.Text(strings.ToUpper(string([]rune(name + questionMark)[firstIndex]))).Style(s.FontSize(fontSize20), s.FontWeight(s.Semibold), s.TextColor(accentText))
-		})
-	})
-}
-
 // Reserve 6 DIP per side inside each grid cell.
 const (
 	appCellWidth  = 290
@@ -1744,10 +1734,6 @@ func (v *desktopShell) repoLink(repo string, disabled bool) {
 		Style(captionStyle, s.SingleLine(true), s.Background(insetColor), s.MinWidth(dip0), s.Shrink(flexUnit), s.Padding(dip4, dip6), s.Radius(dip6))
 }
 
-func (v *desktopShell) inspectorTabs(keys []string, tab *ui.Signal[string]) {
-	horizontalScroll(ui.Row()).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(downloadTabsStyle, s.Padding(dip2), s.Height(dip28), s.Radius(dip9), s.Shrink(dip0), s.AlignSelf(s.Start)).Children(func() { v.tabStrip(keys, tab, compactTabs) })
-}
-
 func (v *desktopShell) releaseAssetCount(r github.Release) string {
 	return v.assetCountLabel(len(r.Assets))
 }
@@ -1759,38 +1745,50 @@ func (v *desktopShell) assetCountLabel(count int) string {
 	return fmt.Sprintf(v.tr(keyReleaseAssetCount)(), count)
 }
 
-func (v *desktopShell) inspectorHeading(name, repo string, disabled bool, release func() github.Release, badge func() string) {
-	ui.Column().Style(flexible, s.Gap(dip5)).Children(func() {
-		ui.Row().Style(rowStyle).Children(func() {
-			ui.Text(name).Selectable().Hidden(func() bool {
-				return v.page.Get() == pageRelease && readingWidth(v.viewport.Get()) < dip960 && strings.HasSuffix(repo, pathSlash+name)
-			}).Style(dialogTitleStyle, s.MinWidth(dip0), s.Shrink(flexUnit), s.SingleLine(true)).TooltipTruncated()
-			v.repoLink(repo, disabled)
-			ui.Text(badge).Hidden(func() bool { return release().Tag == emptyString }).Style(badgeStyle(s.Palette.Success, pair(hexD8F5E5, hex123C31)), s.MaxWidth(dip125)).TooltipTruncated()
-		})
-		ui.Text(func() string {
-			r := release()
-			if r.Tag == emptyString {
-				return v.tr(keyUnknownVersion)()
-			}
-			parts := []string{v.releaseAssetCount(r)}
-			if !r.PublishedAt.IsZero() {
-				parts = append([]string{v.tr(keyReleaseDate)() + singleSpace + date(r.PublishedAt)}, parts...)
-			}
-			return strings.Join(parts, spacedSlash)
-		}).Style(captionStyle, s.Width(s.Fill), s.SingleLine(true)).TooltipTruncated()
+func (v *desktopShell) inspectorLink(release func() github.Release) {
+	ui.Show(func() bool { return releaseURL(release()) != emptyString }, func() {
+		v.ioAction(iconExternalLink, v.tr(keyReleaseGithub), func() { v.openPolicy(releaseURL(release())) }).Style(detailHeaderAction, s.Reverse(true))
 	})
 }
 
-func (v *desktopShell) inspectorLink(release func() github.Release, icon string) {
-	ui.Show(func() bool { return releaseURL(release()) != emptyString }, func() {
-		button := v.ioAction(icon, v.tr(keyReleaseGithub), func() { v.openPolicy(releaseURL(release())) }).Style(controlStyle)
-		if icon == iconExternalLink {
-			button.Style(detailHeaderAction, s.Reverse(true))
-		} else if icon != emptyString {
-			button.Style(projectActionStyle)
+func (assets inspectorAssets) version(release func() github.Release) func() detailVersion {
+	return ui.NewMemo(func() detailVersion {
+		r := release()
+		info := detailVersion{tag: r.Tag, published: r.PublishedAt, count: len(r.Assets)}
+		if index := assets.ranking.Get(); index != nil {
+			if len(index.rows) > emptyCount && index.rows[firstIndex].Recommended {
+				info.installer = index.rows[firstIndex].Asset
+			}
+			var names []string
+			for _, system := range marketSystems {
+				if len(index.targets[prefixRelease+string(system.platform)]) != emptyCount {
+					names = append(names, system.name)
+				}
+			}
+			info.platforms = strings.Join(names, spacedSlash)
 		}
+		return info
+	}).Get
+}
+
+func (v *desktopShell) releaseRecommendation(release func() github.Release, assets inspectorAssets, file github.Asset) {
+	state := func() assetStatus { return assets.status(file) }
+	v.detailRecommended(file, state, nil, func(st assetStatus) {
+		v.startRecommendation(release(), file, st)
 	})
+}
+
+func (v *desktopShell) startRecommendation(r github.Release, file github.Asset, st assetStatus) {
+	switch {
+	case st.state == downloader.StateCompleted:
+		pick := v.releaseSelection(r, file)
+		pick.Redownload = true
+		v.downloadBatch([]downloader.Selection{pick})
+	case st.available():
+		v.downloadRelease(r, file)
+	default:
+		v.resumeReleaseAsset(r, file, st)
+	}
 }
 
 func (v *desktopShell) appInspector(id, repositoryID int64, repo string, current func() *library.Card, tab *ui.Signal[string]) {
@@ -1846,26 +1844,9 @@ func (v *desktopShell) appInspector(id, repositoryID int64, repo string, current
 	}
 	assets := v.prepareInspectorAssets(release, func() *marketRelease { _, m := shared(); return m })
 	configurable := func() bool { return subscriptionReady(current()) && v.app != nil && v.app.Store != nil }
-	version := ui.NewMemo(func() detailVersion {
-		r := release()
-		info := detailVersion{tag: r.Tag, published: r.PublishedAt, count: len(r.Assets)}
-		if index := assets.ranking.Get(); index != nil {
-			if len(index.rows) > emptyCount && index.rows[firstIndex].Recommended {
-				info.installer = index.rows[firstIndex].Asset
-			}
-			var names []string
-			for _, system := range marketSystems {
-				if len(index.targets[prefixRelease+string(system.platform)]) != emptyCount {
-					names = append(names, system.name)
-				}
-			}
-			info.platforms = strings.Join(names, spacedSlash)
-		}
-		return info
-	})
 	v.applicationDetail(appDetail{
 		source: introLibrary,
-		tab:    tab, id: repositoryID, repo: repo, card: current, version: version.Get,
+		tab:    tab, id: repositoryID, repo: repo, card: current, version: assets.version(release),
 		release: release, canSubscribe: configurable,
 		refreshNotes: func() {
 			loading := func() bool { return request.Get().tag != emptyString || v.progress.Get().Current == id }
@@ -1887,7 +1868,7 @@ func (v *desktopShell) appInspector(id, repositoryID int64, repo string, current
 		actions: func() {
 			if repo != emptyString {
 				v.appReleasePicker(repo, repositoryID, current, release, selected, request)
-				v.inspectorLink(release, iconExternalLink)
+				v.inspectorLink(release)
 			}
 			ui.Show(func() bool { return current() != nil }, func() {
 				checking := func() bool { return v.progress.Get().Current == id }
@@ -1926,19 +1907,7 @@ func (v *desktopShell) appInspector(id, repositoryID int64, repo string, current
 				})
 				return
 			}
-			state := func() assetStatus { return assets.status(file) }
-			v.detailRecommended(file, state, nil, func(st assetStatus) {
-				switch {
-				case st.state == downloader.StateCompleted:
-					pick := v.releaseSelection(release(), file)
-					pick.Redownload = true
-					v.downloadBatch([]downloader.Selection{pick})
-				case st.available():
-					v.downloadRelease(release(), file)
-				default:
-					v.resumeReleaseAsset(release(), file, st)
-				}
-			})
+			v.releaseRecommendation(release, assets, file)
 		},
 		extra: func() {
 			ui.DynamicOn(current, func(c *library.Card) {
@@ -1950,7 +1919,7 @@ func (v *desktopShell) appInspector(id, repositoryID int64, repo string, current
 		files: func() {
 			list := assets
 			list.status = v.withAdmission(assets.status)
-			v.releaseAssets(release, tab, list, true, nil)
+			v.releaseAssets(release, tab, list, assetDetail, nil)
 		},
 	})
 	ui.Show(configurable, func() {

@@ -239,7 +239,7 @@ func (a *App) marketView(ctx context.Context, mode MarketLoad, async bool) (resu
 			return CatalogView{}, err
 		}
 		if id == unsetID {
-			// Maintenance already reported the failure. The next successful
+			// Maintenance already recorded the failure. The next successful
 			// sync will notify the view through CatalogChanges.
 			if mode != MarketRefresh {
 				return CatalogView{}, nil

@@ -45,21 +45,15 @@ func notesProse(body string) *introDocument {
 	return d
 }
 
-func (v *desktopShell) searchNotes(tab *ui.Signal[string], id int64, repo string, release func() github.Release) {
-	v.detailNotes(appDetail{
-		source: introSearch, tab: tab, id: id, repo: repo, release: release,
-		version: func() detailVersion {
-			r := release()
-			return detailVersion{tag: r.Tag, published: r.PublishedAt}
-		},
-	})
-}
-
 func (v *desktopShell) detailNotes(d appDetail) {
-	edge, toolbar := s.Of(), detailToolbar
 	if d.source == introSearch {
-		edge = s.Of(hairline, s.BorderColor(detailEdge))
-		toolbar = s.Of(detailToolbar, s.Background(detailBase), edge)
+		ui.Show(func() bool {
+			return d.tab.Get() == keyReleaseNotes && d.version().tag != emptyString && strings.TrimSpace(d.release().Body) == emptyString
+		}, func() {
+			ui.Column().Style(pageFill, detailPanel).Children(func() {
+				emptyState(iconFileText, v.tr(keyReleaseNotesEmpty))
+			})
+		})
 	}
 	// Build the Markdown view on first visit and preserve its scroll position across tabs.
 	engine := ui.NewSignal(v.prefs.Peek().Translator)
@@ -88,8 +82,8 @@ func (v *desktopShell) detailNotes(d appDetail) {
 			show := ui.NewSignal(false)
 			scroll := ui.NewScrollState()
 			ui.Watch(show.Get, func(_, _ bool) { scroll.ScrollTo(dip0, dip0) })
-			ui.Column().Hidden(func() bool { return d.tab.Get() != keyReleaseNotes }).Style(pageFill, detailPanel, edge).Children(func() {
-				ui.Row().Style(rowStyle, toolbar, s.Wrap(true)).Children(func() {
+			ui.Column().Hidden(func() bool { return d.tab.Get() != keyReleaseNotes }).Style(pageFill, detailPanel).Children(func() {
+				ui.Row().Style(rowStyle, detailToolbar, s.Wrap(true)).Children(func() {
 					v.notesHeading(d)
 					ui.Row().Style(s.Align(s.Center), s.Gap(dip8)).Children(func() {
 						if v.app != nil && v.app.Introductions != nil && (d.id > unsetID || d.source == introSearch) {
@@ -110,7 +104,7 @@ func (v *desktopShell) detailNotes(d appDetail) {
 								return translated.Get()
 							}
 							return id.body
-						}, v.openPolicy, func(block *markdown.CodeBlockView) { v.renderNotesCode(block, edge) })
+						}, v.openPolicy, func(block *markdown.CodeBlockView) { v.renderNotesCode(block, s.Of()) })
 					})
 				})
 			})
@@ -130,7 +124,7 @@ func (v *desktopShell) notesHeading(d appDetail) {
 				}
 				return strings.Join([]string{name, d.version().tag, v.tr(keyReleaseNotes)()}, singleSpace)
 			}).Style(headingStyle, s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
-			ui.Text(func() string { return v.releaseKind(d.release()) }).Style(badgeStyle(s.Palette.Success, pair(subMatchLight, subMatchDark)), s.When(func() bool { return d.source != introSearch }, s.BorderWidth(float32(dip0)))).Hidden(func() bool { return d.release().Provider != sourceOfficialAPI })
+			ui.Text(func() string { return v.releaseKind(d.release()) }).Style(detailBadgeStyle(s.Palette.Success, pair(subMatchLight, subMatchDark))).Hidden(func() bool { return d.release().Provider != sourceOfficialAPI })
 			ui.Text(func() string {
 				if at := d.version().published; !at.IsZero() {
 					return date(at)
@@ -174,7 +168,7 @@ func (v *desktopShell) notesTranslation(d appDetail, body string, engine *ui.Sig
 }
 
 func (v *desktopShell) notesTranslationControls(d appDetail, doc *introDocument, engine *ui.Signal[network.Translator], translated *ui.Signal[string], show *ui.Signal[bool]) {
-	target := readme.Target{ID: d.id, Repo: d.repo}
+	target := d.readmeTarget()
 	busy := ui.NewSignal(false)
 	var cancel context.CancelFunc
 	stop := func() {
@@ -202,10 +196,14 @@ func (v *desktopShell) notesTranslationControls(d appDetail, doc *introDocument,
 		cancel = end
 		busy.Set(true)
 		svc, e, release := v.app.Introductions, engine.Peek(), d.release()
+		var choice *github.SearchSelection
+		if d.selection != nil {
+			choice = d.selection.Peek()
+		}
 		v.background(func() {
 			out, err := translateNotes(ctx, svc, target, release, e, doc)
 			v.post(func() {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || choice != nil && v.projects.discardConflict(choice) {
 					return
 				}
 				stop()
@@ -231,27 +229,18 @@ func (v *desktopShell) notesTranslationControls(d appDetail, doc *introDocument,
 			translate()
 		}
 	})
-	action := detailHeaderAction
-	if d.source == introSearch {
-		action = detailAction
-	}
-	v.translationEngine(engine, d.source != introSearch).Style(action).Disabled(busy.Get)
+	v.translationEngine(engine).Style(detailHeaderAction).Disabled(busy.Get)
 	ui.Show(busy.Get, func() { v.translationCancel(stop, nil) }, func() {
-		ui.Button(func() string {
-			switch {
-			case show.Get():
-				return v.tr(keyIntroOriginal)()
-			case translated.Get() != emptyString:
-				return v.tr(keyIntroTranslation)()
-			default:
-				return v.tr(keyIntroTranslate)()
+		ui.Show(func() bool { return translated.Get() != emptyString }, func() {
+			active := keyIntroSource
+			if show.Peek() {
+				active = keyIntroChineseText
 			}
-		}).Style(action, s.TextColor(accentText), s.Background(insetColor)).OnClick(func() {
-			if translated.Peek() != emptyString {
-				show.Set(!show.Peek())
-				return
-			}
-			translate()
+			selection := ui.NewSignal(active)
+			v.languageTabs(selection, compactTabs, keyIntroSource, keyIntroChineseText)
+			ui.Watch(selection.Get, func(next, _ string) { show.Set(next == keyIntroChineseText) })
+		}, func() {
+			ui.Button(v.tr(keyIntroTranslate)).Style(detailHeaderAction, s.TextColor(accentText), s.Background(insetColor)).OnClick(translate)
 		})
 	})
 }

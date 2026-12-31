@@ -411,26 +411,9 @@ func (v *desktopShell) openSettings(key string) { v.settingsTab.Set(key); v.page
 
 func (v *desktopShell) downloadTabs(filter *ui.Signal[string]) {
 	keys := []string{keyAll, keyActive, keyWaiting, keyFailed, keyCompleted}
-	count := tabCounts(keys, func(k string) string { return fmt.Sprint(taskCount(v.tasks.Get(), k)) })
-	horizontalScroll(ui.Row()).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(downloadTabsStyle, s.Height(dip28), s.Radius(dip9), s.Padding(dip2)).Children(func() {
-		widths := make([]ui.Reader[ui.Size], len(keys))
-		font := s.Of(s.FontSize(fontSize12), s.FontWeight(s.Medium))
-		for i, key := range keys {
-			tab := ui.Button(emptyString).Label(v.tr(key)).Role(ui.RoleTab).Checked(func() bool { return filter.Get() == key }).Style(downloadTabStyle, font, s.Height(dip24), s.Radius(dip7), s.Dynamic(func() s.Attr {
-				if v.layout.Get().width < dip920 {
-					return s.Padding(dip0, dip6)
-				}
-				return s.Padding(dip0, dip10)
-			})).OnClick(func() { filter.Set(key) }).Children(func() {
-				ui.Row().Style(s.Gap(dip4), s.Align(s.Center)).Children(func() {
-					ui.Text(v.tr(key)).Style(font, s.SingleLine(true))
-					ui.Text(func() string { return count(key) }).Style(font, s.FontFeatures(tabularFigures))
-				})
-			})
-			widths[i] = tab.Size()
-		}
-		v.movingPill(keys, filter, widths, compactTabs, font, count)
-	})
+	size := toolbarTabs
+	size.count = tabCounts(keys, func(k string) string { return fmt.Sprint(taskCount(v.tasks.Get(), k)) })
+	horizontalScroll(v.platformFilterTabs(filter, size, keys, false)).Style(s.MinWidth(dip0), s.Shrink(flexUnit))
 }
 
 func disclosureArrow(open func() bool) {

@@ -215,6 +215,14 @@ func (v *desktopShell) filterTabs(selection *ui.Signal[string], size tabMetrics,
 }
 
 func (v *desktopShell) platformFilterTabs(selection *ui.Signal[string], size tabMetrics, keys []string, wrap bool) ui.Element {
+	if !wrap && size.inset == nil {
+		size.inset = func() float32 {
+			if v.appGridWidth() < dip880 {
+				return dip6
+			}
+			return dip8
+		}
+	}
 	size.softSelection = true
 	track := filterTabRow(size).Style(hairline, s.BorderColor(pair(hexFFFFFF66, hexFFFFFF16)),
 		s.Shadow(s.BoxShadow{Inset: true, Y: dip1, Color: pair(hexFFFFFFDF, hexFFFFFF16)},
@@ -256,14 +264,6 @@ func (v *desktopShell) platformTabGroups(system, arch *ui.Signal[string], size t
 				arch.Set(keyReleaseArch)
 			}
 		})
-	}
-	if size.inset == nil {
-		size.inset = func() float32 {
-			if v.appGridWidth() < dip880 {
-				return dip6
-			}
-			return dip8
-		}
 	}
 	group := func(field *ui.Signal[string], metrics tabMetrics, all string, options ...string) {
 		if targets == nil {
@@ -337,6 +337,15 @@ type inspectorAssets struct {
 	sources      func() []assetmatch.Match
 	files        func() []github.Asset
 	status       func(github.Asset) assetStatus
+	authorize    func([]github.Asset, func())
+}
+
+func (list inspectorAssets) submit(files []github.Asset, start func()) {
+	if list.authorize != nil {
+		list.authorize(files, start)
+		return
+	}
+	start()
 }
 
 func (v *desktopShell) prepareInspectorAssets(release func() github.Release, market func() *marketRelease) inspectorAssets {
@@ -351,10 +360,10 @@ func (v *desktopShell) prepareInspectorAssets(release func() github.Release, mar
 		return files
 	}, nil)
 	status := v.observeAssets(v.page.Peek(), release, assets.Get)
-	return inspectorAssets{system, arch, ranking, sources.Get, assets.Get, status}
+	return inspectorAssets{system: system, arch: arch, ranking: ranking, sources: sources.Get, files: assets.Get, status: status}
 }
 
-func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string], list inspectorAssets, detail bool, market *marketAssetActions) {
+func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *ui.Signal[string], list inspectorAssets, surface assetSurface, market *marketAssetActions) {
 	system, arch, ranking, status := list.system, list.arch, list.ranking, list.status
 	multi := ui.NewSignal(false)
 	search, searchOpen := ui.NewSignal(emptyString), ui.NewSignal(false)
@@ -478,7 +487,7 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			}
 			return v.tr(keyMultiSelect)()
 		}
-		ui.Button(emptyString).Label(modeLabel).Style(assetSecondary, assetActionStyle, s.When(func() bool { return detail }, detailHeaderAction)).OnClick(func() {
+		ui.Button(emptyString).Label(modeLabel).Style(detailHeaderAction).OnClick(func() {
 			if multi.Peek() {
 				clearPicks()
 			}
@@ -500,53 +509,49 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 		}
 		return nil
 	}
-	if detail {
-		ui.Row().Hidden(func() bool { return !hasTools() }).Style(rowStyle, detailToolbar, s.Wrap(true)).Children(func() {
-			v.platformTabGroups(system, arch, compactTabs, targets, market != nil)
-			total := func() int { return len(release().Assets) }
-			ui.Button(func() string { return fmt.Sprintf(v.tr(keyShowAllAssets)(), total()) }).Style(detailHeaderAction).Disabled(func() bool {
-				return system.Get() == keyReleasePlatform && arch.Get() == keyReleaseArch
-			}).OnClick(func() {
-				system.Set(keyReleasePlatform)
-				arch.Set(keyReleaseArch)
-			})
-			ui.Row().Style(s.Grow(flexUnit), s.Shrink(dip0), s.Align(s.Center), s.Justify(s.End), s.Gap(dip8)).Children(func() {
-				ui.Text(func() string {
-					return fmt.Sprintf(v.tr(keyReleaseCount)(), count()-len(groups.Get()[keyReleaseSources]), total())
-				}).Style(captionStyle, s.SingleLine(true)).Hidden(func() bool { return readingWidth(v.viewport.Get()) < dip860 })
-				modeButton()
-			})
-		})
-	} else {
-		var field *ui.TextInputElement
-		find := func() {
-			if searchOpen.Peek() && field != nil {
-				field.Focus()
-				field.SetTextSelection(firstIndex, len([]rune(search.Peek())))
-				return
-			}
-			searchOpen.Set(true)
+	var field *ui.TextInputElement
+	find := func() {
+		if searchOpen.Peek() && field != nil {
+			field.Focus()
+			field.SetTextSelection(firstIndex, len([]rune(search.Peek())))
+			return
 		}
+		searchOpen.Set(true)
+	}
+	var trigger ui.Element
+	if surface == assetQuery {
 		ui.Show(func() bool { return activeTab.Get() == keyReleaseAssets && hasTools() }, func() { ui.Shortcut(ui.Cmd, ui.KeyF, find) })
-		var trigger ui.Element
-		ui.Row().Hidden(func() bool { return !hasTools() }).Style(rowStyle, s.Padding(dip0, dip10, dip0, dip0), s.Shrink(dip0), s.Wrap(true), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(dip8)).Children(func() {
-				ui.Show(func() bool {
-					return strings.TrimSpace(search.Get()) != emptyString || system.Get() != keyReleasePlatform || arch.Get() != keyReleaseArch
-				}, func() {
-					ui.Button(func() string { return fmt.Sprintf(v.tr(keyShowAllAssets)(), len(list.files())) }).Style(quietButtonStyle, s.Height(dip26), s.FontSize(fontSize12), s.Padding(dip0, dip6), s.TextColor(accentText)).OnClick(func() {
-						search.Set(emptyString)
-						system.Set(keyReleasePlatform)
-						arch.Set(keyReleaseArch)
-					})
-				}, func() {
-					ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseCount)(), count(), len(list.files())) }).Style(captionStyle)
-				})
-				modeButton()
-				trigger = iconButton(iconSearch, v.tr(keyFindAsset), find).KeyShortcuts(ui.Cmd, ui.KeyF)
-			})
-			v.platformTabs(system, arch, compactTabs, targets, false)
+	}
+	ui.Row().Hidden(func() bool { return !hasTools() }).Style(rowStyle, detailToolbar, s.Wrap(true)).Children(func() {
+		v.platformTabGroups(system, arch, compactTabs, targets, market != nil)
+		total := func() int {
+			if surface == assetQuery {
+				return len(list.files())
+			}
+			return len(release().Assets)
+		}
+		ui.Button(func() string { return fmt.Sprintf(v.tr(keyShowAllAssets)(), total()) }).Style(detailHeaderAction).Disabled(func() bool {
+			return strings.TrimSpace(search.Get()) == emptyString && system.Get() == keyReleasePlatform && arch.Get() == keyReleaseArch
+		}).OnClick(func() {
+			search.Set(emptyString)
+			system.Set(keyReleasePlatform)
+			arch.Set(keyReleaseArch)
 		})
+		ui.Row().Style(s.Grow(flexUnit), s.Shrink(dip0), s.Align(s.Center), s.Justify(s.End), s.Gap(dip8)).Children(func() {
+			ui.Text(func() string {
+				visible := count()
+				if surface != assetQuery {
+					visible -= len(groups.Get()[keyReleaseSources])
+				}
+				return fmt.Sprintf(v.tr(keyReleaseCount)(), visible, total())
+			}).Style(captionStyle, s.SingleLine(true)).Hidden(func() bool { return readingWidth(v.viewport.Get()) < dip860 })
+			modeButton()
+			if surface == assetQuery {
+				trigger = iconButton(iconSearch, v.tr(keyFindAsset), find).KeyShortcuts(ui.Cmd, ui.KeyF)
+			}
+		})
+	})
+	if surface == assetQuery {
 		ui.Show(searchOpen.Get, func() {
 			closeSearch := func() {
 				search.Set(emptyString)
@@ -594,16 +599,20 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			market.selection(visible, selected, checked.Get, clearPicks)
 			return
 		}
-		v.selectionBar(visible, selected, checked.Get, status, detail, func(picked []github.Asset) {
+		v.selectionBar(visible, selected, checked.Get, status, func(picked []github.Asset) {
 			items := make([]downloader.Selection, emptyCount, len(picked))
 			for _, a := range picked {
 				items = append(items, v.releaseSelection(release(), a))
 			}
-			v.downloadBatch(items)
+			list.submit(picked, func() {
+				for _, a := range picked {
+					if !status(a).available() {
+						return
+					}
+				}
+				v.downloadBatch(items)
+			})
 		})
-	}
-	if !detail {
-		ui.Show(multi.Get, selection)
 	}
 	ui.Show(func() bool { return count() == emptyCount }, func() {
 		emptyState(iconSearch, func() string {
@@ -652,24 +661,34 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 					market.action(market.files[row.Asset], state, button)
 					return
 				}
-				v.assetAction(state, func() { v.downloadRelease(release(), row.Asset) }, func(st assetStatus) {
-					v.resumeReleaseAsset(release(), row.Asset, st)
-				}, button, detail)
+				v.assetAction(state, func() {
+					list.submit([]github.Asset{row.Asset}, func() {
+						if state().available() {
+							v.downloadRelease(release(), row.Asset)
+						}
+					})
+				}, func(st assetStatus) {
+					list.submit([]github.Asset{row.Asset}, func() {
+						if now := state(); now.state == st.state && now.id == st.id {
+							v.resumeReleaseAsset(release(), row.Asset, now)
+						}
+					})
+				}, button, surface)
 			})
 		}
-		v.assetItem(row, key == keyReleaseSources, detail, market, toggle, action)
+		v.assetItem(row, key == keyReleaseSources, true, market, toggle, action)
 	}
 	heading := func(key string) {
 		rows := func() []assetmatch.Match { return groups.Get()[key] }
 		if key == keyReleaseSuggested || key == keyReleasePackages {
-			ui.Row().Style(rowStyle, s.Padding(dip2, dip4), s.When(func() bool { return detail }, s.Padding(dip8, dip0, dip4, dip0))).Children(func() {
+			ui.Row().Style(rowStyle, s.Padding(dip8, dip0, dip4, dip0)).Children(func() {
 				ui.Text(func() string {
 					if key == keyReleasePackages && len(groups.Get()[keyReleaseSuggested]) > emptyCount {
 						return v.tr(keyReleaseOthers)()
 					}
 					return v.tr(key)()
-				}).Style(captionStyle, s.FontWeight(s.Medium), s.When(func() bool { return detail }, headingStyle))
-				if detail && key == keyReleaseSuggested {
+				}).Style(headingStyle)
+				if key == keyReleaseSuggested {
 					badge := keyReleaseRecommended
 					if market != nil {
 						badge = keyMarketRuleMatch
@@ -677,29 +696,21 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 					ui.Text(v.tr(badge)).Style(detailBadgeStyle(accentText, navSelectionColor)).Tooltip(v.tr(keyReleaseRecommendedHint))
 					return
 				}
-				if !detail {
-					space()
-				}
 				ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseItems)(), len(rows())) }).Style(captionStyle)
 			})
 			return
 		}
 		open := expanded[key]
-		ui.Button(emptyString).Label(v.tr(key)).Expanded(open.Get).Style(quietButtonStyle, rowStyle, s.Height(dip32), s.Radius(dip12), s.Padding(dip0, dip12), s.Background(pair(hexF6F7FF, hex202635)), s.When(func() bool { return detail }, detailSoftControl, s.Background(detailBase), s.Height(dip40))).OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
-			if detail {
-				disclosureArrow(open.Get)
-			}
-			ui.Text(v.tr(key)).Style(captionStyle, s.FontWeight(s.Medium), s.When(func() bool { return detail }, labelStyle))
+		ui.Button(emptyString).Label(v.tr(key)).Expanded(open.Get).Style(quietButtonStyle, rowStyle, s.Padding(dip0, dip12), detailSoftControl, s.Background(detailBase), s.Height(dip40)).OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
+			disclosureArrow(open.Get)
+			ui.Text(v.tr(key)).Style(labelStyle)
 			space()
 			ui.Text(func() string { return fmt.Sprintf(v.tr(keyReleaseItems)(), len(rows())) }).Style(captionStyle)
-			if !detail {
-				disclosureArrow(open.Get)
-			}
 		})
 	}
 	// Use the same headers, actions and selection model for long releases.
 	// Base the choice on the full release so typing never switches list types.
-	listStyle := s.Of(flexible, s.Padding(dip0), insetScrollStyle, s.When(func() bool { return detail }, s.Padding(dip10, dip20+scrollTrack, dip16, dip20)))
+	listStyle := s.Of(flexible, insetScrollStyle, s.Padding(dip10, dip20+scrollTrack, dip16, dip20))
 	ui.Show(func() bool { return len(list.files()) > largeRelease }, func() {
 		type entry struct {
 			group  string
@@ -752,11 +763,9 @@ func (v *desktopShell) releaseAssets(release func() github.Release, activeTab *u
 			})
 		})
 	})
-	if detail {
-		ui.Show(multi.Get, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Shrink(dip0), s.Padding(dip10, dip16), s.Background(detailBarFill), s.Radius(dip0, dip0, dip16, dip16)).Children(selection)
-		})
-	}
+	ui.Show(multi.Get, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Shrink(dip0), s.Padding(dip10, dip16), s.Background(detailBarFill), s.Radius(dip0, dip0, dip16, dip16)).Children(selection)
+	})
 }
 
 func (v *desktopShell) assetRow(row assetmatch.Match, source bool, toggle func(), action func(s.Attr)) {

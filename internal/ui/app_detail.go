@@ -77,6 +77,8 @@ type appDetail struct {
 	card                               func() *library.Card
 	version                            func() detailVersion
 	release                            func() github.Release
+	chooseTab                          func(string)
+	selection                          *ui.Signal[*github.SearchSelection]
 	refreshNotes                       func()
 	canSubscribe                       func() bool
 	art, actions, status, files, extra func()
@@ -86,12 +88,28 @@ type appDetail struct {
 func (v *desktopShell) wideDetail() bool { return readingWidth(v.viewport.Get()) >= dip860 }
 
 func (v *desktopShell) applicationDetail(d appDetail) {
+	if d.chooseTab == nil {
+		d.chooseTab = d.tab.Set
+	}
 	wide := v.wideDetail
 	ui.Column().Style(detailPanel, s.Width(s.Fill), s.Shrink(dip0)).Children(func() {
-		v.detailHeader(d, wide)
+		v.detailHeader(d, func() bool {
+			// Search has both refresh and save actions next to the version picker.
+			return wide() && (d.source != introSearch || readingWidth(v.viewport.Get()) >= dip1000)
+		})
 		v.detailTabs(d)
 	})
 	v.detailOverview(d, wide)
+	if d.source == introSearch {
+		ui.Show(func() bool {
+			return d.tab.Get() != keyAppDetails && d.version().tag == emptyString
+		}, func() {
+			ui.Row().Style(pageFill, detailPanel, s.Align(s.Center), s.Justify(s.Center), s.Gap(dip12)).Children(func() {
+				ui.Text(v.tr(keyProjectLoading)).Style(captionStyle)
+				ui.Show(func() bool { return !v.window.Preferences().ReduceMotion }, projectLoadingWave)
+			})
+		})
+	}
 	v.detailNotes(d)
 	ui.Show(func() bool { return d.version().tag != emptyString }, func() {
 		// The asset scrollbar extends into the dialog padding. Clipping the card blocks dragging it.
@@ -105,12 +123,13 @@ func (v *desktopShell) detailHeader(d appDetail, wide func() bool) {
 		ui.Row().Style(s.Align(s.Center), s.Gap(dip16), s.When(wide, flexible)).Children(func() {
 			d.art()
 			ui.Column().Style(flexible, s.Gap(dip5)).Children(func() {
-				ui.Text(func() string {
+				title := ui.Text(func() string {
 					if c := d.card(); c != nil {
 						return c.Name()
 					}
 					return d.repo
 				}).Selectable().Style(dialogTitleStyle, s.FontSize(fontSize20), s.SingleLine(true)).TooltipTruncated()
+				v.detailRepoMenu(title, d.repo)
 				ui.Row().Style(s.Align(s.Center), s.Gap(dip8)).Children(func() {
 					v.detailRepo(d.repo)
 					ui.Text(func() string {
@@ -138,6 +157,9 @@ func (v *desktopShell) detailTabs(d appDetail) {
 	type options struct{ notes, assets, sub bool }
 	ui.Row().Style(rowStyle, s.Shrink(dip0), s.Wrap(true), s.Background(detailBarFill), s.Padding(dip8, dip18)).Children(func() {
 		ui.DynamicOn(func() options {
+			if d.source == introSearch {
+				return options{notes: true, assets: true}
+			}
 			return options{strings.TrimSpace(d.release().Body) != emptyString, d.version().tag != emptyString, d.canSubscribe != nil && d.canSubscribe()}
 		}, func(o options) {
 			keys := []string{keyAppDetails}
@@ -156,7 +178,7 @@ func (v *desktopShell) detailTabs(d appDetail) {
 			} else if d.tab.Peek() == subTab {
 				d.tab.Set(keyAppDetails)
 			}
-			metrics := tabMetrics{height: dip32, radius: dip16, gap: dip4, fontSize: fontSize13, inset: func() float32 { return dip16 }}
+			metrics := tabMetrics{choose: d.chooseTab, height: dip32, radius: dip16, gap: dip4, fontSize: fontSize13, inset: func() float32 { return dip16 }}
 			ui.Row().Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Style(s.Align(s.Center), s.Height(dip36), s.Gap(metrics.gap), s.Shrink(dip0)).Children(func() { v.tabStrip(keys, d.tab, metrics) })
 		})
 		d.status()
@@ -238,7 +260,7 @@ func (v *desktopShell) detailOverview(d appDetail, wide func() bool) {
 					return emptyString
 				}
 				if v.app != nil && v.app.Introductions != nil && d.repo != emptyString {
-					v.introduction(d.tab, d.id, d.repo, d.source, description)
+					v.introduction(d, description)
 				} else {
 					ui.Column().Style(s.Padding(dip16), s.Gap(dip12)).Children(func() {
 						ui.Text(v.tr(keyIntro)).Style(headingStyle)
@@ -281,7 +303,7 @@ func (v *desktopShell) detailSummary(d appDetail, wide func() bool) {
 					})
 				}
 				d.download(r.installer)
-				ui.Button(func() string { return fmt.Sprintf(v.tr(keyDetailFiles)(), r.count) }).Style(detailLinkAction, s.Width(s.Fill)).OnClick(func() { d.tab.Set(keyReleaseAssets) })
+				ui.Button(func() string { return fmt.Sprintf(v.tr(keyDetailFiles)(), r.count) }).Style(detailLinkAction, s.Width(s.Fill)).OnClick(func() { d.chooseTab(keyReleaseAssets) })
 			})
 		})
 		ui.Column().Style(column, s.Gap(dip5), s.When(wide, s.Gap(dip8))).Children(func() {
@@ -354,7 +376,19 @@ func (v *desktopShell) detailValue(key, value string) {
 }
 
 func (v *desktopShell) detailRepo(repo string) {
-	selectableLink(func() string { return repo }, func() { v.openPolicy(githubBaseURL + repo) }, s.Palette.TextMuted).
+	link := selectableLink(func() string { return repo }, func() { v.openPolicy(githubBaseURL + repo) }, s.Palette.TextMuted).
 		Label(v.tr(keyOpenRepo)).Disabled(repo == emptyString).Tooltip(repo).
 		Style(s.Font(monospaceFont), s.FontSize(fontSize12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit))
+	v.detailRepoMenu(link, repo)
+}
+
+func (v *desktopShell) detailRepoMenu(target ui.Element, repo string) {
+	if repo == emptyString {
+		return
+	}
+	libraryMenu(ui.ContextMenuBase(target, ui.NewSignal(false)), func(m *ui.MenuParts) {
+		menuAction(m, v.tr(keyCopyRepoName)(), iconClipboard).OnClick(v.menuCopy(repo))
+		menuAction(m, v.tr(keyOpenGithubRepo)(), iconGitHub).OnClick(func() { v.openPolicy(githubBaseURL + repo) })
+		menuAction(m, v.tr(keyOpenGithubReleases)(), iconExternalLink).OnClick(func() { v.openPolicy(githubBaseURL + repo + pathReleases) })
+	})
 }

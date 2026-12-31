@@ -86,7 +86,7 @@ func TestProjectFocusedEscapeRestoresLoadedRows(t *testing.T) {
 	tt.Frame()
 	if p.filter.scope() != scopeAll || p.filter.busy.Peek() || f.checks != emptyCount ||
 		len(p.matches.Peek().Items) != wantCount2*app.SearchDisplaySize ||
-		tt.HasText(v.tr(keyAssetStatusUnknown)()) || tt.HasText(v.tr(keyAssetRetry)()) {
+		tt.HasText(removedAssetStatus) || tt.HasText(v.tr(keyAssetRetry)()) {
 		t.Fatal(f, tt.Texts())
 	}
 }

@@ -2,7 +2,7 @@
   "name": "GitHub Downloader",
   "slug": "github-downloader",
   "identifier": "com.lifei6671.githubdownloader",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "updates": {
     "github": "lifei6671/github-downloader",
     "changelog": "UPDATE_NOTES.md",

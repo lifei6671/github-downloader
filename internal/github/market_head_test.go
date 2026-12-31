@@ -28,6 +28,7 @@ type signedMarketFixture struct {
 type rejectedThenLimited struct{ *marketFixture }
 
 const (
+	testRenewal     = "renew unchanged signed index"
 	headRetryHeader = "Retry-After"
 	headRetryDelay  = "120"
 )
@@ -97,6 +98,27 @@ func TestMarketSignedDiscovery(t *testing.T) {
 	if _, err = verifyMarketHead(source.data, pin, now); !errors.Is(err, ErrMarketHead) {
 		t.Fatal(err)
 	}
+	t.Run(testRenewal, func(t *testing.T) {
+		original := marketPublicKey
+		marketPublicKey = base64.StdEncoding.EncodeToString(key)
+		defer func() { marketPublicKey = original }()
+		renewed := h
+		renewed.Sequence++
+		fixture := &signedMarketFixture{marketFixture: &marketFixture{t: t}, data: sign(renewed)}
+		client := CatalogReader{Market: fixture, HTTP: fixture}
+		prior := b
+		prior.SnapshotHash = h.Index
+		// This fixture has no metadata transport. Any attempt to re-read
+		// the root index fails, and a web or API fallback is recorded.
+		got, err := client.Fetch(t.Context(), ProjectCatalog, prior)
+		if err != nil || got.SignedHead != string(fixture.data) || got.Data != nil || got.CatalogIndex != nil || len(fixture.calls) != emptyCount {
+			t.Fatal(err, fixture.calls)
+		}
+		prior.IndexSHA = emptyString
+		if _, err = client.Fetch(t.Context(), ProjectCatalog, prior); !errors.Is(err, ErrCatalog) {
+			t.Fatal(err)
+		}
+	})
 	for _, change := range []func(*marketStatement){
 		func(v *marketStatement) { v.Sequence-- },
 		func(v *marketStatement) { v.Commit = strings.ToUpper(v.Commit) },

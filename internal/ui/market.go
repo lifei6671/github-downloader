@@ -123,7 +123,7 @@ func (d *catalogUI) loadMarket(mode app.MarketLoad, done func(error)) {
 				}()
 			}
 			d.changes = revision
-			if err != nil {
+			if err != nil && mode == app.MarketRefresh {
 				key := catalogProblem(err)
 				if key == catInvalid {
 					key = keyMarketRefreshFailed
@@ -599,11 +599,14 @@ func (d *catalogUI) marketCard(i *app.CatalogItem, owned func() *library.Card, p
 	pending := func() bool { return d.pending.Has(id) }
 	menu := func(m *ui.MenuParts) {
 		if card := owned(); card != nil {
-			v.categories.cardMenu(m, *card)
+			v.categories.cardMenuFor(m, *card, p.Name, marketRepo(p))
 			return
 		}
 		menuAction(m, v.tr(keyAppDetails)(), iconInformation).Disabled(d.busy).OnClick(open)
 		menuAction(m, v.tr(keyMarketDownload)(), keyDownload).Disabled(d.busy).OnClick(chooseFile)
+		menuDivider(m)
+		v.copyAppMenu(m, p.Name, marketRepo(p))
+		menuDivider(m)
 		menuAction(m, v.tr(keyMarketSave)(), iconAdd).Disabled(pending).OnClick(func() { d.addMarket(i) })
 	}
 	libraryMenu(ui.ContextMenuBase(panel, ui.NewSignal(false)), menu)

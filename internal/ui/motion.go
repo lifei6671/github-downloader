@@ -86,9 +86,11 @@ type tabMetrics struct {
 	height, radius, gap, fontSize float32
 	softSelection                 bool
 	inset                         func() float32
+	count                         func(string) string
 	label                         func(string) string
 	tooltip                       func(string) string
 	disabled                      func(string) bool
+	choose                        func(string)
 	rows                          *tabRows
 }
 
@@ -197,7 +199,19 @@ func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], size
 			s.Pressed(s.Background(s.Transparent), s.TextColor(accentText)))
 	}
 	for i, key := range keys {
-		tab := ui.Button(func() string { return v.tabLabel(key, size) }).Role(ui.RoleTab).Checked(func() bool { return selected.Get() == key }).Style(downloadTabStyle, s.Height(size.height), s.Radius(size.radius), font, s.Dynamic(func() s.Attr {
+		label := func() string { return v.tabLabel(key, size) }
+		var tab ui.Element
+		if size.count == nil {
+			tab = ui.Button(label)
+		} else {
+			tab = ui.Button(emptyString).Label(label).Children(func() {
+				ui.Row().Style(s.Gap(dip4), s.Align(s.Center)).Children(func() {
+					ui.Text(label).Style(font, s.SingleLine(true))
+					ui.Text(func() string { return size.count(key) }).Style(font, s.FontFeatures(tabularFigures))
+				})
+			})
+		}
+		tab.Role(ui.RoleTab).Checked(func() bool { return selected.Get() == key }).Style(downloadTabStyle, s.Height(size.height), s.Radius(size.radius), font, s.Dynamic(func() s.Attr {
 			left, right := float32(dip8), float32(dip8)
 			if selected == v.page {
 				left, right = v.navPadding(key, len(keys))
@@ -206,7 +220,13 @@ func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], size
 				right = left
 			}
 			return s.Of(s.Padding(dip0, right, dip2*lift, left), hover)
-		})).OnClick(func() { selected.Set(key) })
+		})).OnClick(func() {
+			if size.choose != nil {
+				size.choose(key)
+			} else {
+				selected.Set(key)
+			}
+		})
 		if size.disabled != nil {
 			tab.Disabled(func() bool { return size.disabled(key) }).Style(s.Disabled(s.Opacity(ratio0p5)))
 		}
@@ -221,7 +241,7 @@ func (v *desktopShell) tabStrip(keys []string, selected *ui.Signal[string], size
 		}
 		widths[i] = tab.Size()
 	}
-	v.movingPill(keys, selected, widths, size, font, nil)
+	v.movingPill(keys, selected, widths, size, font, size.count)
 	if selected == v.page {
 		v.updateBadge(s.Of(s.Position(s.Absolute), s.Top(dip12), s.Dynamic(func() s.Attr {
 			return s.Right(size.gap + v.navInset())

@@ -186,6 +186,9 @@ func (f *testCatalog) CachedTrackedLatest(_ context.Context, _, _ string, _ int6
 	}
 	return f.release, f.release.Tag != emptyString
 }
+func (f *testCatalog) RepositoryForAdd(ctx context.Context, owner, repo string, _ int64) (github.Repository, error) {
+	return f.RepositoryIfChanged(ctx, owner, repo, github.Repository{})
+}
 func (f *testCatalog) RepositoryIfChanged(ctx context.Context, owner, name string, _ github.Repository) (github.Repository, error) {
 	f.repo++
 	if f.onRepository != nil {

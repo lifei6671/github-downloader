@@ -272,6 +272,13 @@ func (a *App) readSource(ctx context.Context, name string, s store.CatalogSource
 			return CatalogPreview{}, err
 		}
 		prior.SignedHead = checkpoint.Head
+		if checkpoint.Head != emptyString && checkpoint.Commit == prior.Commit && prior.SnapshotHash != emptyString {
+			proof, err := archivedMarketProof(s, checkpoint)
+			if err != nil {
+				return CatalogPreview{}, err
+			}
+			prior.IndexSHA = proof.IndexSHA
+		}
 	}
 	step := time.Now()
 	f, e := reader.Fetch(ctx, name, prior)
@@ -298,7 +305,7 @@ func (a *App) readSource(ctx context.Context, name string, s store.CatalogSource
 		if e == nil {
 			p, e = parsedCatalogPreview(s, old, f.Data, next)
 		}
-	} else if f.Commit != previousCommit || prior.Name != f.Name || f.SignedHead != prior.SignedHead {
+	} else if f.Commit != previousCommit || prior.Name != f.Name {
 		// Persist a changed extension commit or canonical name even when the list is reused.
 		p, e = parsedCatalogPreview(s, old, s.Snapshot, old)
 	}
@@ -317,7 +324,9 @@ func (a *App) readSource(ctx context.Context, name string, s store.CatalogSource
 			if e = github.CheckMarketArchive(f.SignedHead, f.Commit, f.CatalogIndex); e != nil {
 				return CatalogPreview{}, e
 			}
-			p.binding.MarketRelease = &store.MarketRelease{Head: f.SignedHead, Commit: f.Commit, Index: f.CatalogIndex}
+			if f.SignedHead != checkpoint.Head {
+				p.binding.MarketRelease = &store.MarketRelease{Head: f.SignedHead, Commit: f.Commit, Index: f.CatalogIndex}
+			}
 		}
 		if same && len(f.CatalogIndex) == emptyCount {
 			saved, err := a.marketProof(ctx, f.Commit)

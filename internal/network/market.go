@@ -7,8 +7,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,6 +47,21 @@ var ErrMarketFile = errors.New(marketInvalid)
 var errMarketDigest = errors.New(routeDigest)
 
 type marketConnectKey struct{}
+type marketPhaseKey struct{}
+
+// The connection timer starts before slot acquisition. A later HTTP retry
+// shares the active header timer, including time spent waiting to retry.
+type marketPhase struct {
+	deadline atomic.Pointer[time.Time]
+}
+
+func (p *marketPhase) start(ctx context.Context, budget time.Duration) {
+	end := time.Now().Add(budget)
+	if parent, ok := ctx.Deadline(); ok && parent.Before(end) {
+		end = parent
+	}
+	p.deadline.Store(&end)
+}
 
 // MarketRequest scopes file timeouts and forbids GitHub API sends on every hop.
 func MarketRequest(ctx context.Context) context.Context {
@@ -55,9 +73,13 @@ func IsMarketRequest(ctx context.Context) bool { return ctx.Value(marketConnectK
 // The caller bounds the entire transfer. Reset the first-byte deadline on
 // connection reuse or establishment, then only time out stalled reads.
 func (s *Service) doMarketRead(req *http.Request, connect, header, idle time.Duration) (*http.Response, error) {
-	ctx, cancel := context.WithCancelCause(req.Context())
+	phase := new(marketPhase)
+	phase.start(req.Context(), connect)
+	ctx := context.WithValue(req.Context(), marketPhaseKey{}, phase)
+	ctx, cancel := context.WithCancelCause(ctx)
 	body := newMarketBody(ctx, cancel, connect, idle)
 	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+		phase.start(ctx, header)
 		body.timer.Reset(header)
 	}}
 	res, err := s.do(req.WithContext(httptrace.WithClientTrace(ctx, trace)), nil)
@@ -164,6 +186,9 @@ func (m *MarketRoutes) verified(ctx context.Context, commit, file string, limit 
 			resultErr = errors.Join(resultErr, failure)
 		}
 	}()
+	// Keep tried addresses local to this file. A transport dial may finish
+	// after cancellation, so never share an ordinary map between dialers.
+	var tried sync.Map
 	routes := m.routes[:]
 	if m.service.ProxyEnabled() {
 		routes = m.routes.ProxyRoutes()
@@ -191,14 +216,17 @@ func (m *MarketRoutes) verified(ctx context.Context, commit, file string, limit 
 			}
 			continue
 		}
-		if route == PreferredIP && len(m.service.candidates(iconHost)) == emptyCount {
+		path := assetPath{route: route, entryHost: iconHost, marketDials: &tried}
+		if route == PreferredIP && !slices.ContainsFunc(m.service.candidates(iconHost), path.marketAddressAvailable) {
 			continue
 		}
 		// The two official paths must not borrow a pooled connection from
 		// another path. Explicit proxies own resolution and use a single hop.
-		path := assetPath{route: route, entryHost: iconHost}
 		attempt := context.WithValue(ctx, assetRouteKey{}, path)
 		data, err := m.read(attempt, commit, file, limit, digest, RelaySource{})
+		if failure != nil && errors.Is(err, errNoUsableDNSCandidates) {
+			continue
+		}
 		// A trusted digest proves this file exists at this commit even if
 		// a Raw edge has not caught up. Never retry a denial or cooldown.
 		if !RawFallback(ctx, err) {

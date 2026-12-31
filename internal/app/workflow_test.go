@@ -152,6 +152,7 @@ func TestPreferencesReconcileAndClear(t *testing.T) {
 	p.Directory = dir
 	p.CloseToTray = true
 	p.RestoreWorkspace = true
+	p.SearchScope = SearchWithReleases
 	p.CompactLibrary = true
 	p.CompactMarket = true
 	p.AutoTranslateIntro = true

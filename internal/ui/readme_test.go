@@ -778,7 +778,9 @@ func TestReadmePersonalNoRelease(t *testing.T) {
 func TestReadmeProjectInspector(t *testing.T) {
 	tt, v := projectFixture(t, languageEnglish)
 	tt.Resize(testDIP820, testDIP600)
+	var paths []string
 	v.app.GitHub.HTTP = releaseHTTPFunc(func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
 		switch r.URL.Path {
 		case fixtureSearchEndpoint:
 			return projectResponse(http.StatusOK, fixtureProjectResults), nil
@@ -798,15 +800,33 @@ func TestReadmeProjectInspector(t *testing.T) {
 	tt.ClickAt(v.projects.list.buttons[sampleID42].LayoutBounds().Center())
 	tt.Advance(time.Second)
 	tt.Frame()
-	click(t, tt, v.tr(keyIntro)())
+	// A cold version lookup verifies the repository and reads latest once.
+	click(t, tt, v.tr(keyReleaseNotes)())
+	click(t, tt, v.tr(keyReleaseAssets)())
+	if len(paths) != wantCount3 || paths[firstIndex] != fixtureSearchEndpoint || paths[indexStep] != fixtureProjectParent || paths[wantCount2] != fixtureProjectLatest {
+		t.Fatal(paths)
+	}
+	paths = nil
+	click(t, tt, v.tr(keyAppDetails)())
 	tt.Frame()
-	if !tt.HasExactText(introSampleEnglish) {
-		t.Fatal(tt.Texts())
+	// The initial version lookup already verified visibility and default branch.
+	if !tt.HasExactText(introSampleEnglish) || len(paths) != singleItem || !strings.HasSuffix(paths[firstIndex], pathSlash+introSampleName) {
+		t.Fatal(paths, tt.Texts())
 	}
 	click(t, tt, v.tr(keyReleaseAssets)())
 	tt.Frame()
 	if tt.HasExactText(introSampleEnglish) {
-		t.Fatal(tt.Texts())
+		t.Fatal(paths, tt.Texts())
+	}
+	paths = nil
+	click(t, tt, v.tr(keyAppDetails)())
+	click(t, tt, v.tr(keyDismiss)())
+	tt.Frame()
+	tt.ClickAt(v.projects.list.buttons[sampleID42].LayoutBounds().Center())
+	tt.Advance(time.Second)
+	tt.Frame()
+	if len(paths) != emptyCount || !tt.HasExactText(fixtureProjectFile) {
+		t.Fatal(paths, tt.Texts())
 	}
 }
 

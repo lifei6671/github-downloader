@@ -268,4 +268,14 @@ func TestMarketReleaseAndCatalogAtomic(t *testing.T) {
 	if saved.Commit != c.Commit || string(saved.Index) != catalogHashB || saved.Head != sampleEmptyObject {
 		t.Fatal(saved)
 	}
+	current, err := db.CatalogSource(ctx)
+	requireOK(t, err)
+	current.MarketRelease = &MarketRelease{Head: catalogHashA, Commit: current.Commit, Index: saved.Index}
+	requireOK(t, db.CheckCatalog(ctx, current))
+	requireOK(t, db.Get(ctx, MarketReleaseKey, &saved))
+	after, err := db.CatalogSource(ctx)
+	requireOK(t, err)
+	if saved.Head != catalogHashA || after.Generation != current.Generation+oneRow || after.Hash != current.Hash {
+		t.Fatal(saved, after.Generation)
+	}
 }

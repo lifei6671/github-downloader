@@ -521,11 +521,17 @@ func TestAssetHistoryAndRecoveryActions(t *testing.T) {
 	v.showTestRelease(r)
 	v.cards.Set([]library.Card{card})
 	tt.Frame()
-	if !tt.HasText(v.tr(keyAssetDownloaded)()) || !tt.HasText(v.tr(keyOpenDir)()) {
+	if !tt.HasText(v.tr(keyAssetDownloaded)()) || !tt.HasText(v.tr(keyOpenDir)()) || !tt.HasExactText(v.tr(keyOpenDownload)()) {
 		t.Fatal(tt.Texts())
 	}
+	menuPreview(t, tt, keyOpenDownload)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
+	}
+	click(t, tt, v.tr(keyOpenDownload)())
+	tt.Frame()
+	if tt.HasExactText(v.tr(keyOpenDownload)()) || !tt.HasText(v.tr(keyAssetMissing)()) {
+		t.Fatal(tt.Texts())
 	}
 	v.page.Set(pageDownloads)
 	tt.Frame()

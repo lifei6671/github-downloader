@@ -106,6 +106,26 @@ func menuAction(m *ui.MenuParts, label, icon string) ui.Element {
 	return menuRow(m.Item(), label, icon, s.Palette.TextMuted)
 }
 
+const (
+	keyOpenGithubRepo     = "open_github_repo"
+	keyOpenGithubReleases = "open_github_releases"
+	keyCopyRepoName       = "copy_repo_name"
+	keyCopyName           = "copy_name"
+	keyCopyRepository     = "copy_repository"
+)
+
+func (v *desktopShell) menuCopy(value string) func() {
+	return func() {
+		v.window.WriteClipboard(value)
+		v.notice(keyCopied)
+	}
+}
+
+func (v *desktopShell) copyAppMenu(m *ui.MenuParts, name, repo string) {
+	menuAction(m, v.tr(keyCopyName)(), iconClipboard).OnClick(v.menuCopy(name))
+	menuAction(m, v.tr(keyCopyRepository)(), iconGitHub).OnClick(v.menuCopy(repo))
+}
+
 func menuDelete(m *ui.MenuParts, label string) ui.Element {
 	return menuRow(m.Item(), label, iconDeleteBin, s.Palette.Danger).Style(s.TextColor(s.Palette.Danger))
 }

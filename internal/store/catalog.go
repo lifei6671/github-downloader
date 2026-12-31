@@ -157,7 +157,7 @@ func catalogChanged(res sql.Result, e error) error {
 }
 func (s *Store) CheckCatalog(ctx context.Context, c CatalogSource) (err error) {
 	args := []any{timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason, c.ETag, c.Modified, c.Enabled, c.ID, c.Generation}
-	if c.MarketProof == nil && c.RejectedArtwork == nil {
+	if c.MarketProof == nil && c.MarketRelease == nil && c.RejectedArtwork == nil {
 		return catalogChanged(s.db.ExecContext(ctx, sqlUpdateCheck, args...))
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

@@ -299,6 +299,12 @@ func (c *Client) RepositoryIfChanged(ctx context.Context, owner, repo string, pr
 	return c.repositoryIfChanged(ctx, owner, repo, previous, c.account(), unsetID)
 }
 
+// RepositoryForAdd checks the ID already displayed in the dialog in the
+// same request that supplies the library metadata.
+func (c *Client) RepositoryForAdd(ctx context.Context, owner, repo string, id int64) (Repository, error) {
+	return c.repositoryIfChanged(ctx, owner, repo, Repository{}, c.account(), id)
+}
+
 // MovedRepository resolves a known ID without following Location. The destination
 // must independently confirm the public ID in the same account generation.
 func (c *Client) MovedRepository(ctx context.Context, id int64) (Repository, error) {
@@ -338,6 +344,7 @@ func (c *Client) repositoryIfChanged(ctx context.Context, owner, repo string, pr
 	ctx, cancel := context.WithTimeout(network.Background(ctx), releaseTimeout)
 	defer cancel()
 	full := owner + slash + repo
+	revision := c.repositoryRevision(owner, repo).rejection
 	req, err := apiRequest(network.FirstHop(ctx), repositoryAPIBase+full)
 	if err != nil {
 		return Repository{}, err
@@ -346,9 +353,15 @@ func (c *Client) repositoryIfChanged(ctx context.Context, owner, repo string, pr
 	if conditional {
 		setValidators(req, previous.ETag, previous.LastModified)
 	}
+	reject := func(err error) error {
+		if expectedID == unsetID || !(errors.Is(err, ErrSubscriptionIdentity) || RepositoryUnavailable(err) || ReleaseAccessDenied(err)) {
+			return err
+		}
+		return errors.Join(ErrSubscriptionIdentity, err, c.rejectRepositoryAt(ctx, owner, repo, expectedID, revision))
+	}
 	res, err := c.rest(req, a)
 	if err != nil {
-		return Repository{}, err
+		return Repository{}, reject(err)
 	}
 	defer func() {
 		if closeErr := res.Body.Close(); closeErr != nil {
@@ -362,10 +375,10 @@ func (c *Client) repositoryIfChanged(ctx context.Context, owner, repo string, pr
 	}
 	var wire publicRepository
 	if err := decodeAPI(res, &wire); err != nil {
-		return Repository{}, err
+		return Repository{}, reject(err)
 	}
 	if expectedID != unsetID && (!wire.public() || wire.ID != expectedID || !strings.EqualFold(full, wire.FullName)) {
-		return Repository{}, ErrSubscriptionIdentity
+		return Repository{}, reject(ErrSubscriptionIdentity)
 	}
 	if a.Active && (!wire.public() || c.account().Generation != a.Generation) {
 		c.discardPreview(owner, repo)
@@ -383,7 +396,7 @@ func (c *Client) repositoryIfChanged(ctx context.Context, owner, repo string, pr
 	r.LastModified = res.Header.Get(headerLastModified)
 	r.FetchedAt = time.Now()
 	if wire.public() {
-		if err := c.confirmRepositoryIdentity(ctx, o, n, r.ID); err != nil {
+		if err := c.confirmRepositoryIdentity(ctx, o, n, r.ID, revision); err != nil {
 			return Repository{}, err
 		}
 		c.verifiedParent(ctx, c.previewFor(o, n, r.ID, a))

@@ -64,11 +64,11 @@ func TestDetailNotesTranslation(t *testing.T) {
 	if !tt.HasText(introTranslated) || mock.calls != singleItem {
 		t.Fatal(mock.calls, tt.Texts())
 	}
-	click(t, tt, v.tr(keyIntroOriginal)())
+	click(t, tt, v.tr(keyIntroSource)())
 	if !tt.HasText(introSampleEnglish) {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, v.tr(keyIntroTranslation)())
+	click(t, tt, v.tr(keyIntroChineseText)())
 	if mock.calls != singleItem || !tt.HasText(introTranslated) {
 		t.Fatal(mock.calls, tt.Texts())
 	}
@@ -278,7 +278,7 @@ func TestSearchReleaseNotesTranslation(t *testing.T) {
 	if mock.calls != singleItem || !tt.HasText(introTranslated) || !tt.HasText(notesTestCode) {
 		t.Fatal(mock.calls, tt.Texts())
 	}
-	click(t, tt, v.tr(keyIntroOriginal)())
+	click(t, tt, v.tr(keyIntroSource)())
 	if !tt.HasText(introSampleEnglish) {
 		t.Fatal(tt.Texts())
 	}

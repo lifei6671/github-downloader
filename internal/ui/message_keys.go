@@ -543,6 +543,7 @@ const (
 	keyReleaseNoMatches       = "release_no_matches"
 	keyReleaseNoVersions      = "release_no_versions"
 	keyReleaseNotes           = "release_notes"
+	keyReleaseNotesEmpty      = "release_notes_empty"
 	keyReleaseOther           = "release_other"
 	keyReleaseOthers          = "release_others"
 	keyReleasePackages        = "release_packages"

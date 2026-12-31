@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	auth "github.com/lifei6671/github-downloader/internal/auth/github"
 	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/store"
 )
 
 // SearchSelection owns a private preview. Browsing cannot update the library's
@@ -17,18 +20,28 @@ import (
 type SearchSelection struct {
 	ID          int64
 	Owner, Repo string
-	// CachedEmpty is a snapshot for the initial "view releases" action only.
+	// Initial snapshots only. A subsequent lookup must recheck freshness.
+	CachedLatest *Release
 	CachedEmpty  bool
 	source       SubscriptionSource
 	shared       *Client
+	parentMu     sync.Mutex // Only the parent lookup is shared, never the document or release transfer.
+	parent       Repository
 	check        atomic.Pointer[ReleaseCheck]
+	revision     uint64
 	invalid      atomic.Bool
 	emptyThrough atomic.Int64
+	firstMenu    atomic.Pointer[searchMenuPage]
+}
+
+type searchMenuPage struct {
+	ReleaseListPage
+	missingLatest bool
 }
 
 func (c *Client) searchSelection(owner, repo string, id int64) *SearchSelection {
 	return &SearchSelection{
-		Owner: owner, Repo: repo, ID: id, shared: c,
+		Owner: owner, Repo: repo, ID: id, shared: c, revision: c.repositoryRevision(owner, repo).rejection,
 		source: SubscriptionSource{
 			client:  &Client{HTTP: c.HTTP, Account: c.Account},
 			account: c.account(), owner: owner, repo: repo, foreground: true,
@@ -67,8 +80,7 @@ func (c *Client) SelectRepository(ctx context.Context, owner, repo string, id in
 		return nil, ErrSubscriptionIdentity
 	}
 	s := c.searchSelection(owner, repo, id)
-	_, cached := c.CachedRepositoryRelease(ctx, owner, repo, id, emptyString, false)
-	s.CachedEmpty = !cached && c.cachedEmptyReleases(ctx, owner, repo, id)
+	cached := s.loadSnapshots(ctx)
 	if err := s.ready(ctx); err != nil {
 		return nil, err
 	}
@@ -82,12 +94,25 @@ func (c *Client) SelectRepository(ctx context.Context, owner, repo string, id in
 	if err != nil {
 		return nil, err
 	}
+	s.parent = parent
 	s.ID = parent.ID
 	s.Owner, s.Repo, _ = strings.Cut(parent.FullName, slash)
 	if id == unsetID {
-		s.CachedEmpty = c.cachedEmptyReleases(ctx, s.Owner, s.Repo, s.ID)
+		s.loadSnapshots(ctx)
 	}
 	return s, nil
+}
+
+func (s *SearchSelection) loadSnapshots(ctx context.Context) bool {
+	if s.ID == unsetID {
+		return false
+	}
+	latest, cached := s.shared.CachedRepositoryRelease(ctx, s.Owner, s.Repo, s.ID, emptyString, false)
+	if cached && !latest.Fallback && s.shared.PreviewFresh(ctx, s.Owner, s.Repo, latest.FetchedAt) {
+		s.CachedLatest = &latest
+	}
+	s.CachedEmpty = !cached && s.StillEmpty(ctx)
+	return cached
 }
 
 // StillEmpty includes empty results first observed while the README was open.
@@ -101,13 +126,18 @@ func (r Release) FreshForUse() bool {
 	return !r.Fallback && freshPreview(r.FetchedAt, ReleaseCacheTTL)
 }
 
+// Rejected is independent of the account and document-cache generations.
+func (s *SearchSelection) Rejected() bool {
+	return s.invalid.Load() || s.revision != s.shared.repositoryRevision(s.Owner, s.Repo).rejection
+}
+
 // Valid rejects a previous account generation even after re-login.
 func (s *SearchSelection) Valid() bool {
-	return !s.invalid.Load() && s.source.Valid()
+	return !s.Rejected() && s.source.Valid()
 }
 
 func (s *SearchSelection) ready(ctx context.Context) error {
-	if s.invalid.Load() {
+	if s.Rejected() {
 		return ErrSubscriptionIdentity
 	}
 	if !s.source.Valid() {
@@ -143,11 +173,11 @@ func RepositoryUnavailable(err error) bool {
 }
 
 func (s *SearchSelection) rejectParent(ctx context.Context, cause error) error {
-	if s.ID != unsetID && s.shared.Store != nil {
-		key := parentConflictKey(s.Owner, s.Repo, s.ID)
-		cause = errors.Join(cause, s.shared.Store.Put(ctx, key, true))
+	s.invalid.Store(true)
+	if s.ID == unsetID {
+		return cause
 	}
-	return s.revoke(ctx, cause)
+	return errors.Join(cause, s.shared.rejectRepositoryAt(ctx, s.Owner, s.Repo, s.ID, s.revision))
 }
 
 type verifiedSearchParent struct{}
@@ -172,11 +202,11 @@ func (s *SearchSelection) verify(ctx context.Context) (Repository, error) {
 	if !parent.public() || parent.ID <= unsetID || (s.ID != unsetID && s.ID != parent.ID) || !strings.EqualFold(parent.FullName, s.Owner+slash+s.Repo) {
 		return Repository{}, s.rejectParent(ctx, ErrSubscriptionIdentity)
 	}
-	if err := s.shared.confirmRepositoryIdentity(ctx, s.Owner, s.Repo, parent.ID); err != nil {
+	if err := s.shared.confirmRepositoryIdentity(ctx, s.Owner, s.Repo, parent.ID, s.revision); err != nil {
 		return Repository{}, err
 	}
+	parent.FetchedAt = time.Now().UTC()
 	if receive, ok := ctx.Value(verifiedSearchParent{}).(func(Repository) error); ok {
-		parent.FetchedAt = time.Now().UTC()
 		if err := receive(parent.Repository); err != nil {
 			return Repository{}, err
 		}
@@ -186,6 +216,39 @@ func (s *SearchSelection) verify(ctx context.Context) (Repository, error) {
 
 func (s *SearchSelection) query(tag string) Query {
 	return repositoryQuery(s.Owner, s.Repo, s.ID, tag, false)
+}
+
+// CheckIdentity applies conflicts discovered by other readers since the dialog
+// opened. An old check must never override evidence of an identity change.
+func (s *SearchSelection) CheckIdentity(ctx context.Context) error {
+	if err := s.ready(ctx); err != nil {
+		return err
+	}
+	err := s.shared.CheckRepositoryIdentity(ctx, s.Owner, s.Repo, s.ID)
+	if errors.Is(err, ErrSubscriptionIdentity) {
+		s.invalid.Store(true)
+	}
+	return err
+}
+
+func (s *SearchSelection) releaseCheck(ctx context.Context, recheck bool) (*ReleaseCheck, error) {
+	s.parentMu.Lock()
+	defer s.parentMu.Unlock()
+	if err := s.ready(ctx); err != nil {
+		return nil, err
+	}
+	check := s.check.Swap(nil)
+	if !recheck && check != nil && s.shared.previewFresh(ctx, s.Owner, s.Repo, check.started, releaseCheckTTL-releaseTimeout) {
+		return check, s.CheckIdentity(ctx)
+	}
+	// A new operation may resolve a persisted conflict only with live proof.
+	// The revision check above still rejects any pre-conflict session.
+	parent, err := s.verify(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.parent = parent
+	return NewReleaseCheck(), nil
 }
 
 func (s *SearchSelection) read(ctx context.Context, recheck bool, fn func(context.Context) error) error {
@@ -200,14 +263,9 @@ func (s *SearchSelection) read(ctx context.Context, recheck bool, fn func(contex
 		defer stop()
 		ctx = bound
 	}
-	// Consume a live check once. A missing latest can pass it to the
-	// first-page picker, but opening a new menu must verify the ID again.
-	check := s.check.Swap(nil)
-	if check == nil || recheck || !freshPreview(check.started, releaseCheckTTL-releaseTimeout) {
-		if _, err := s.verify(ctx); err != nil {
-			return err
-		}
-		check = NewReleaseCheck()
+	check, err := s.releaseCheck(ctx, recheck)
+	if err != nil {
+		return err
 	}
 	ctx = check.Context(ctx)
 	private := s.source.client
@@ -218,7 +276,7 @@ func (s *SearchSelection) read(ctx context.Context, recheck bool, fn func(contex
 		}
 		return err
 	}
-	return s.ready(ctx)
+	return s.CheckIdentity(ctx)
 }
 
 func (s *SearchSelection) cached(ctx context.Context, tag string, stale bool) (Release, bool) {
@@ -245,10 +303,9 @@ func (s *SearchSelection) LatestSince(ctx context.Context, displayed time.Time) 
 func (s *SearchSelection) release(ctx context.Context, tag string, refresh bool, notBefore time.Time) (Release, error) {
 	if !refresh {
 		if cached, ok := s.cached(ctx, tag, false); ok && !cached.FetchedAt.Before(notBefore) {
-			if err := s.ready(ctx); err != nil {
+			if err := s.CheckIdentity(ctx); err != nil {
 				return Release{}, err
 			}
-			s.check.Store(nil)
 			return cached, nil
 		}
 	}
@@ -282,7 +339,7 @@ func (s *SearchSelection) release(ctx context.Context, tag string, refresh bool,
 		// have revoked the snapshot while this request was running.
 		if CanReuseRelease(ctx, err) {
 			if cached, ok := s.cached(ctx, tag, true); ok && !cached.FetchedAt.Before(notBefore) {
-				if denied := s.ready(ctx); denied != nil {
+				if denied := s.CheckIdentity(ctx); denied != nil {
 					return Release{}, denied
 				}
 				cached.Fallback = true
@@ -311,6 +368,10 @@ func (s *SearchSelection) readMenu(ctx context.Context, page, size int) (Release
 			list, err = s.source.client.fetchListPage(ctx, s.query(emptyString), s.source.account, page, size, emptyString, emptyString)
 			smaller, retry := smallerListSize(size, err)
 			if !retry {
+				if err == nil && page == previewFirstPage {
+					// The header menu may be the first half of a latest lookup.
+					s.check.Store(currentCheck(ctx))
+				}
 				return err
 			}
 			page = (page-previewFirstPage)*size/smaller + previewFirstPage
@@ -345,14 +406,140 @@ func (s *SearchSelection) readMenu(ctx context.Context, page, size int) (Release
 	return list, nil
 }
 
+// LatestOrMenu remembers a missing stable head only after its lookup.
+// Opening the menu alone cannot prove that there is no stable release.
+func (s *SearchSelection) LatestOrMenu(ctx context.Context) (Release, *ReleaseListPage, error) {
+	if list, err := s.cachedMenu(ctx, true); err != nil || list != nil {
+		return Release{}, list, err
+	}
+	r, err := s.Release(ctx, emptyString, false)
+	if errors.Is(err, ErrSubscriptionIdentity) || !releaseNotFound(err) {
+		return r, nil, err
+	}
+	list, err := s.Menu(ctx, previewFirstPage, ReleasesPageSize)
+	s.check.Store(nil)
+	if err != nil {
+		return Release{}, nil, err
+	}
+	if !list.ConfirmedEmpty {
+		s.firstMenu.Store(&searchMenuPage{ReleaseListPage: list, missingLatest: true})
+	}
+	return Release{}, &list, nil
+}
+
+func (s *SearchSelection) cachedMenu(ctx context.Context, requireMissing bool) (*ReleaseListPage, error) {
+	page := s.firstMenu.Load()
+	if page == nil || requireMissing && !page.missingLatest {
+		return nil, nil
+	}
+	if err := s.CheckIdentity(ctx); err != nil {
+		return nil, err
+	}
+	if !s.shared.previewFresh(ctx, s.Owner, s.Repo, page.FetchedAt, pickerPageTTL) {
+		return nil, nil
+	}
+	if latest, ok := s.cached(ctx, emptyString, false); ok && latest.FetchedAt.After(page.FetchedAt) {
+		// A successful lookup of the same release does not invalidate its
+		// menu. A new head or a previous 404 does change the result.
+		if page.missingLatest || !slices.ContainsFunc(page.Items, func(row Release) bool {
+			return row.ID == latest.ID && row.Tag == latest.Tag && row.Prerelease == latest.Prerelease && row.UpdatedAt.Equal(latest.UpdatedAt)
+		}) {
+			return nil, nil
+		}
+	}
+	// A tag can disappear after the list arrived. Check all withdrawals in
+	// one local read, without changing the page held by another consumer.
+	list := page.ReleaseListPage
+	list.Items = slices.Clone(list.Items)
+	if db := s.shared.Store; db != nil {
+		keys := make([]string, len(list.Items))
+		for i, item := range list.Items {
+			keys[i] = withdrawnReleaseKey(s.Owner, s.Repo, s.ID, item.Tag)
+		}
+		values := make(store.Settings, len(keys))
+		if err := db.ReadSettings(ctx, keys, values); err != nil {
+			return nil, err
+		}
+		visible := list.Items[:emptyCount]
+		for i, item := range list.Items {
+			if values[keys[i]] != nil {
+				var at time.Time
+				if err := values.Get(keys[i], &at); err != nil {
+					return nil, err
+				}
+				if !list.FetchedAt.After(at) {
+					continue
+				}
+			}
+			visible = append(visible, item)
+		}
+		list.Items = visible
+	}
+	return &list, nil
+}
+
 // Menu returns only visible releases. A draft-only page may still have a next page.
 func (s *SearchSelection) Menu(ctx context.Context, page, size int) (ReleaseListPage, error) {
+	first := page == previewFirstPage && size == ReleasesPageSize
+	if first {
+		list, err := s.cachedMenu(ctx, false)
+		if err != nil {
+			return ReleaseListPage{}, err
+		}
+		if list != nil {
+			return *list, nil
+		}
+	}
 	list, err := s.readMenu(ctx, page, size)
 	if err != nil {
 		return ReleaseListPage{}, err
 	}
 	list.summarize()
+	if first && !list.ConfirmedEmpty {
+		s.firstMenu.Store(&searchMenuPage{ReleaseListPage: list})
+	}
 	return list, nil
+}
+
+// DownloadReplacement checks only local records. Nil means the displayed
+// snapshot can be used. A newer, different release requires a manual choice.
+func (c *Client) DownloadReplacement(ctx context.Context, r Release, tag string, recommended bool) (*Release, error) {
+	if recommended && (!r.FreshForUse() || !c.PreviewFresh(ctx, r.Owner, r.Repo, r.FetchedAt)) {
+		return nil, ErrReleaseWithdrawn
+	}
+	if r.RepositoryID == unsetID {
+		if recommended {
+			return nil, ErrReleaseWithdrawn
+		}
+		return nil, ctx.Err()
+	}
+	if err := c.CheckRepositoryIdentity(ctx, r.Owner, r.Repo, r.RepositoryID); err != nil {
+		return nil, err
+	}
+	if err := c.CheckRepositoryRelease(ctx, r, tag, false); err != nil {
+		return nil, err
+	}
+	// Prefer the current stable head if it moved. For the same tag an
+	// exact or mixed lookup can have observed a newer set of files.
+	current := r
+	if tag == emptyString {
+		if head, ok := c.CachedRepositoryRelease(ctx, r.Owner, r.Repo, r.RepositoryID, tag, false); ok && head.FetchedAt.After(r.FetchedAt) {
+			current = head
+		}
+	}
+	if exact, ok := c.CachedRepositoryRelease(ctx, r.Owner, r.Repo, r.RepositoryID, current.Tag, false); ok && exact.FetchedAt.After(current.FetchedAt) {
+		current = exact
+	}
+	if current.ID == r.ID && current.Tag == r.Tag && current.UpdatedAt.Equal(r.UpdatedAt) && current.Prerelease == r.Prerelease && slices.Equal(current.Assets, r.Assets) {
+		return nil, ctx.Err()
+	}
+	if !current.FreshForUse() || !c.PreviewFresh(ctx, current.Owner, current.Repo, current.FetchedAt) || tag == emptyString && current.Prerelease {
+		return nil, ErrReleaseWithdrawn
+	}
+	if err := c.CheckRepositoryRelease(ctx, current, tag, false); err != nil {
+		return nil, err
+	}
+	return &current, ctx.Err()
 }
 
 // Publish stores an accepted detail only under its verified ID. A chosen tag

@@ -189,7 +189,11 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 	if e != nil {
 		return CatalogFile{}, e
 	}
-	if binding.SignedHead == prior.SignedHead && binding.RepoID == prior.RepoID && (market || binding.Name == prior.Name) && prior.Representation == CatalogMedia && binding.Commit == prior.Commit {
+	// A renewal changes the envelope, not the immutable publication. The
+	// caller supplies IndexSHA only after checking the archive and snapshot.
+	renewal := market && prior.SignedHead != emptyString && binding.SignedHead != emptyString &&
+		prior.SnapshotHash != emptyString && prior.IndexSHA != emptyString && prior.IndexSHA == binding.IndexSHA
+	if (binding.SignedHead == prior.SignedHead || renewal) && binding.RepoID == prior.RepoID && (market || binding.Name == prior.Name) && prior.Representation == CatalogMedia && binding.Commit == prior.Commit {
 		return CatalogFile{CatalogBinding: binding}, nil
 	}
 	file := CatalogFile{CatalogBinding: binding}

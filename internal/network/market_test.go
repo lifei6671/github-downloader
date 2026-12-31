@@ -1,8 +1,10 @@
 package network
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -22,6 +24,8 @@ import (
 
 const (
 	marketWebRetrySamples = 3
+	marketMissingResponse = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+	marketSlowDial        = 1700 * time.Millisecond
 	marketTestCommit      = "0123456789abcdef0123456789abcdef01234567"
 	marketTestData        = "verified public marketplace bytes"
 	marketWrongData       = "<html>error</html>"
@@ -205,6 +209,166 @@ func TestMarketOfficialOrderAndAccessPolicy(t *testing.T) {
 	if _, err := m.Catalog(ctx, marketTestCommit, marketDigest()); !errors.Is(err, context.Canceled) || calls != singleItem {
 		t.Fatal(err, calls)
 	}
+}
+
+// A stalled TLS handshake must not starve the working address or trigger
+// a second HTTP request. Exercise both discovery paths with real TLS on pipes.
+func TestMarketConnectSharesBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cert, roots := testCertificate(t, githubHost, iconHost)
+		for _, host := range []string{githubHost, iconHost} {
+			s := isolatedDNS(t)
+			s.SystemDNS = false
+			s.Hosts = &Hosts{snapshot: HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{host: {test8888, test8844}}}}
+			s.transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+			s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr(test8888), netip.MustParseAddr(test9999), netip.MustParseAddr(test1111)}, nil
+			}
+			var addresses []string
+			s.dialSocket = func(ctx context.Context, _, addr string) (net.Conn, error) {
+				addresses = append(addresses, addr)
+				client, server := net.Pipe()
+				if addr != test1111443 {
+					t.Cleanup(func() { server.Close() })
+					return client, nil
+				}
+				go func() {
+					defer server.Close()
+					conn := tls.Server(server, &tls.Config{Certificates: []tls.Certificate{cert}})
+					r, err := http.ReadRequest(bufio.NewReader(conn))
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					r.Body.Close()
+					if r.Host != host || r.Method != http.MethodGet {
+						t.Error(r.Host, r.Method)
+					}
+					if _, err := io.WriteString(conn, proxyAssetHeaders+testAbcdef); err != nil {
+						t.Error(err)
+					}
+				}()
+				return client, nil
+			}
+			s.SetAPILog(func(e RouteEvent) { t.Error(e) })
+			start := time.Now()
+			limit := marketRawIdleTimeout
+			var data []byte
+			var err error
+			if host == iconHost {
+				data, err = s.MarketRoutes().Head(t.Context(), func([]byte) error { return nil })
+			} else {
+				limit = marketWebConnectTimeout
+				req, e := http.NewRequestWithContext(MarketRequest(t.Context()), http.MethodGet, marketTestPage, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				res, e := s.Do(req)
+				if e != nil {
+					t.Fatal(host, e, time.Since(start))
+				}
+				data, err = io.ReadAll(res.Body)
+				res.Body.Close()
+			}
+			if err != nil || string(data) != testAbcdef || time.Since(start) >= limit {
+				t.Fatal(host, err, time.Since(start))
+			}
+			want := []string{test8888443, test8844443, net.JoinHostPort(test9999, httpsPort), test1111443}
+			if !slices.Equal(addresses, want) {
+				t.Fatal(addresses)
+			}
+		}
+	})
+}
+
+func TestMarketRemainingConnectTime(t *testing.T) {
+	for _, queued := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			s := isolatedDNS(t)
+			s.SystemDNS = false
+			s.Hosts = &Hosts{snapshot: HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{iconHost: {test8888, test8844}}}}
+			s.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, errors.New(testOffline) }
+			ctx := t.Context()
+			if queued {
+				s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					time.Sleep(marketPreferredTimeout)
+					return s.transport.RoundTrip(r)
+				})
+			} else {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, marketRawIdleTimeout-marketPreferredTimeout)
+				defer cancel()
+			}
+			var attempts []string
+			s.dialSocket = func(ctx context.Context, _, addr string) (net.Conn, error) {
+				attempts = append(attempts, addr)
+				if addr == test8888443 {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return nil, errors.New(testOffline)
+			}
+			_, err := s.MarketRoutes().Head(ctx, func([]byte) error { return nil })
+			synctest.Wait()
+			if err == nil || !slices.Equal(attempts, []string{test8888443, test8844443}) || s.marketCooling(iconHost, test8888) {
+				t.Fatal(queued, attempts, err)
+			}
+		})
+	}
+}
+
+func TestMarketOneAddressAcrossRoutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cert, roots := testCertificate(t, iconHost)
+		for _, order := range []AssetOrder{officialFirstOrder(), {SystemDNS, PreferredIP, ThirdParty}} {
+			s := isolatedDNS(t)
+			s.SystemDNS = false
+			s.SetAssetOrder(order)
+			s.Hosts = &Hosts{snapshot: HostsSnapshot{ConfirmedAt: time.Now(), Entries: map[string][]string{iconHost: {test8888}}}}
+			s.transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+			s.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr(test8888)}, nil
+			}
+			s.SetAPILog(func(e RouteEvent) { t.Error(e) })
+			var calls int
+			s.dialSocket = func(ctx context.Context, _, addr string) (net.Conn, error) {
+				select {
+				case <-time.After(marketSlowDial):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				client, server := net.Pipe()
+				go func() {
+					defer server.Close()
+					conn := tls.Server(server, &tls.Config{Certificates: []tls.Certificate{cert}})
+					req, err := http.ReadRequest(bufio.NewReader(conn))
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					req.Body.Close()
+					calls++
+					_, err = io.WriteString(conn, marketMissingResponse)
+					if err != nil {
+						t.Error(err)
+					}
+				}()
+				return client, nil
+			}
+			_, err := s.MarketRoutes().Head(t.Context(), func([]byte) error { return nil })
+			synctest.Wait()
+			var status *StatusError
+			if !errors.As(err, &status) || status.Status != http.StatusNotFound || calls != singleItem || s.marketCooling(iconHost, test8888) {
+				t.Error(order, calls, err)
+			}
+			calls = emptyCount
+			_, err = s.MarketRoutes().Metadata(t.Context(), marketTestCommit, CatalogRootIndex, marketDigest())
+			synctest.Wait()
+			if !errors.As(err, &status) || status.Status != http.StatusNotFound || calls != singleItem {
+				t.Error(order, calls, err)
+			}
+		}
+	})
 }
 
 func TestMarketPreferredTLSBudget(t *testing.T) {

@@ -19,7 +19,17 @@ type Workspace struct {
 	Category    int64
 }
 
+// SearchScope is the last explicitly chosen project filter, independent of workspace restoration.
+type SearchScope string
+
+const (
+	SearchWithAssets   SearchScope = emptyString
+	SearchWithReleases SearchScope = "releases"
+	SearchAllProjects  SearchScope = "all"
+)
+
 type Preferences struct {
+	SearchScope                            SearchScope
 	CompactLibrary, CompactMarket          bool
 	AutoTranslateIntro, AutoTranslateNotes bool
 	Translator                             network.Translator
@@ -244,9 +254,11 @@ func (a *App) RunMaintenance(ctx context.Context, report func(error), runner Sub
 		if ctx.Err() != nil {
 			return
 		}
+		// Only an explicit refresh should surface its result in the desktop.
+		// Record failures even when opening the source failed before tracing.
 		wg.Go(func() {
 			if err := a.refreshMarket(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				report(err)
+				a.RecordEvent(eventMarketMaintenance, err)
 			}
 		})
 		wg.Go(func() {

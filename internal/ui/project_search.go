@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"runtime"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -61,10 +63,14 @@ type projectSearch struct {
 	release                         *ui.Signal[github.Release]
 	picker                          *ui.Signal[*projectPicker]
 	target                          int64
+	selectedRow                     app.Project
+	detailTab                       *ui.Signal[string]
+	previewOnly                     bool
 	action                          projectAction
 	quick                           *ui.Signal[map[int64]downloader.Resource]
 	tag                             string
 	committed                       chan struct{}
+	publishing                      sync.Map // normalized repository path -> completion of its newest accepted write
 }
 
 type projectPicker struct {
@@ -74,7 +80,7 @@ type projectPicker struct {
 
 func (v *desktopShell) initProjectSearch() {
 	p := &projectSearch{
-		v: v, dirty: true, filter: newProjectFilter(),
+		v: v, dirty: true, filter: newProjectFilter(v.prefs.Peek().SearchScope),
 		localBusy: ui.NewSignal(false), localFailed: ui.NewSignal(false),
 		loading: ui.NewSignal(false), retry: ui.NewSignal(false),
 		phase:   ui.NewSignal(searchQuiet),
@@ -89,6 +95,8 @@ func (v *desktopShell) initProjectSearch() {
 		if prev != nil && now == nil {
 			p.cancelChoice()
 			p.release = nil
+			p.detailTab = nil
+			p.previewOnly = false
 			if v.page.Peek() == pageRelease && v.input.Peek() == p.text && p.input.Kind == app.SearchKeyword {
 				p.restoreFocus()
 			}
@@ -169,13 +177,17 @@ func (p *projectSearch) stopPreview() {
 }
 
 func (p *projectSearch) cancelChoice() {
+	p.picker.Set(nil)
+	p.finishChoice()
+}
+
+func (p *projectSearch) finishChoice() {
 	if p.stopChoice != nil {
 		p.stopChoice()
 		p.stopChoice = nil
 	}
 	p.checkingExact.Set(false)
 	p.choosing.Set(unsetID)
-	p.picker.Set(nil)
 }
 
 func (p *projectSearch) cancelPage() {
@@ -475,6 +487,7 @@ func (p *projectSearch) failure(err error, search bool) string {
 func (p *projectSearch) choose(row app.Project, action projectAction) {
 	p.cancelPage()
 	p.target = projectKey(row)
+	p.selectedRow = row
 	p.action = action
 	p.lookup(nil, row, emptyString, false)
 }
@@ -504,6 +517,20 @@ func nativeProjectAsset(r github.Release, system, arch, language string) (github
 	return rows[firstIndex].Asset, true
 }
 
+// A dialog may reopen before its accepted preview reaches the cache.
+// Wait off the UI thread for this path only, never for unrelated reads.
+func (p *projectSearch) selectRepository(ctx context.Context, row app.Project) (*app.SearchSelection, error) {
+	key := strings.ToLower(row.Owner + pathSlash + row.Repo)
+	if pending, ok := p.publishing.Load(key); ok {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-pending.(chan struct{}):
+		}
+	}
+	return p.v.app.SelectRepository(ctx, row.Owner, row.Repo, row.ID)
+}
+
 // An exact lookup can return a release without a verified repository ID.
 // Bind the repository and reselect the asset from its current stable release.
 func (p *projectSearch) verifyExactDownload(row app.Project, displayed github.Release, expected github.Asset) {
@@ -518,16 +545,19 @@ func (p *projectSearch) verifyExactDownload(row app.Project, displayed github.Re
 		var choice *app.SearchSelection
 		var err error
 		if displayed.RepositoryID == unsetID {
-			choice, err = v.app.SelectRepository(ctx, row.Owner, row.Repo, row.ID)
+			choice, err = p.selectRepository(ctx, row)
 			if err == nil {
 				r, err = choice.LatestSince(ctx, displayed.FetchedAt)
 			}
 		}
 		// Refresh invalidation and withdrawal are persisted independently of TTL.
 		git := v.app.GitHub
-		usable := err == nil && git.PreviewFresh(ctx, r.Owner, r.Repo, r.FetchedAt) &&
-			git.CheckRepositoryIdentity(ctx, r.Owner, r.Repo, r.RepositoryID) == nil &&
-			git.CheckRepositoryRelease(ctx, r, emptyString, false) == nil
+		revision := git.DownloadRevision(r.Owner, r.Repo)
+		var replacement *github.Release
+		var checkErr error
+		if err == nil {
+			replacement, checkErr = git.DownloadReplacement(ctx, r, emptyString, true)
+		}
 		v.post(func() {
 			if ctx.Err() != nil {
 				return
@@ -545,7 +575,12 @@ func (p *projectSearch) verifyExactDownload(row app.Project, displayed github.Re
 			if choice != nil && !choice.Valid() {
 				return
 			}
-			if !usable {
+			if checkErr != nil || revision != git.DownloadRevision(r.Owner, r.Repo) {
+				p.exactOpen.Set(true)
+				return
+			}
+			if replacement != nil {
+				v.release.Set(*replacement)
 				p.exactOpen.Set(true)
 				return
 			}
@@ -596,31 +631,45 @@ func (p *projectSearch) lookup(selection *app.SearchSelection, row app.Project, 
 		if ctx.Err() != nil || !sameSearchAccount(account, v.app.Account.Snapshot()) {
 			err = auth.ErrChanged
 		} else if choice == nil {
-			choice, err = v.app.SelectRepository(ctx, row.Owner, row.Repo, row.ID)
+			choice, err = p.selectRepository(ctx, row)
 		}
 		var r github.Release
 		var menu *projectPicker
 		empty := err == nil && tag == emptyString && !refresh && (selection == nil && choice.CachedEmpty || selection != nil && choice.StillEmpty(ctx))
 		if err == nil && action != projectAbout && !empty {
-			r, err = choice.Release(ctx, tag, refresh)
-			var status *network.StatusError
-			if !refresh && tag == emptyString && !errors.Is(err, github.ErrSubscriptionIdentity) && errors.As(err, &status) && status.Status == http.StatusNotFound {
-				menu = &projectPicker{choice: choice}
-				menu.list, err = choice.Menu(ctx, firstMenuPage, github.ReleasesPageSize)
-				empty = menu.list.ConfirmedEmpty
+			if !refresh && tag == emptyString {
+				var list *github.ReleaseListPage
+				r, list, err = choice.LatestOrMenu(ctx)
+				if list != nil {
+					menu = &projectPicker{choice: choice, list: *list}
+					empty = list.ConfirmedEmpty || !list.More && len(list.Items) == emptyCount
+				}
+			} else {
+				r, err = choice.Release(ctx, tag, refresh)
 			}
 		}
 		var asset github.Asset
 		var quick bool
+		var revision uint64
 		if action == projectDownload && err == nil && !empty && menu == nil {
 			asset, quick = quickProjectAsset(r, runtime.GOOS, runtime.GOARCH, language)
+			if quick {
+				revision = v.app.GitHub.DownloadRevision(r.Owner, r.Repo)
+				var replacement *github.Release
+				replacement, err = v.app.GitHub.DownloadReplacement(ctx, r, tag, true)
+				if replacement != nil {
+					r, quick = *replacement, false
+				}
+			}
 		}
 		retain := refresh && dialog != nil && github.CanReuseRelease(ctx, err)
 		v.post(func() {
 			if ctx.Err() != nil {
 				return
 			}
-			p.cancelChoice()
+			// Publish the selection, release or picker before declaring the
+			// lookup idle. An idle dialog with none of them has no release to show.
+			defer p.finishChoice()
 			if p.detail.Peek() != dialog || !sameSearchAccount(account, v.app.Account.Snapshot()) || errors.Is(err, auth.ErrChanged) {
 				return
 			}
@@ -639,12 +688,24 @@ func (p *projectSearch) lookup(selection *app.SearchSelection, row app.Project, 
 				return
 			}
 			if !choice.Valid() {
+				p.discardConflict(choice)
 				return
 			}
 			if action == projectAbout {
 				// README access is independent of the existence of a release.
-				p.release = ui.NewSignalFunc(github.Release{Owner: choice.Owner, Repo: choice.Repo, RepositoryID: choice.ID}, nil)
+				p.tag = emptyString
+				r = github.Release{Owner: choice.Owner, Repo: choice.Repo, RepositoryID: choice.ID}
+				p.previewOnly = choice.CachedLatest != nil
+				if p.previewOnly {
+					r = *choice.CachedLatest
+				}
+				p.release = ui.NewSignalFunc(r, nil)
 				p.detail.Set(choice)
+				return
+			}
+			// A late result may populate the selection cache, but must not
+			// interrupt a reader who already returned to the introduction.
+			if dialog != nil && (menu != nil || empty) && p.detailTab != nil && p.detailTab.Peek() == keyAppDetails {
 				return
 			}
 			if empty {
@@ -656,6 +717,10 @@ func (p *projectSearch) lookup(selection *app.SearchSelection, row app.Project, 
 				return
 			}
 			if quick {
+				if revision != v.app.GitHub.DownloadRevision(r.Owner, r.Repo) {
+					v.alert(v.tr(keyResourceChanged)())
+					return
+				}
 				p.recordRelease(choice, r)
 				p.startQuickDownload(r, asset)
 				return
@@ -668,6 +733,16 @@ func (p *projectSearch) lookup(selection *app.SearchSelection, row app.Project, 
 func (p *projectSearch) noRelease(choice *app.SearchSelection) {
 	message := fmt.Sprintf(p.v.tr(keyProjectNoRelease)(), choice.Owner+pathSlash+choice.Repo)
 	p.v.window.AddToast(ui.Toast{ID: keyProjectNoRelease, Title: message, Timeout: noticeToastTimeout})
+}
+
+// Only an identity rejection can invalidate an open search from another
+// reader. Clearing a document or canceling translation must not close it.
+func (p *projectSearch) discardConflict(choice *app.SearchSelection) bool {
+	if choice == nil || p.detail.Peek() != choice || !choice.Rejected() {
+		return false
+	}
+	p.choiceFailed(github.ErrSubscriptionIdentity)
+	return true
 }
 
 func (p *projectSearch) choiceFailed(err error) {
@@ -686,6 +761,7 @@ func (p *projectSearch) choiceFailed(err error) {
 
 func (p *projectSearch) accept(choice *app.SearchSelection, r github.Release, tag string) {
 	p.tag = tag
+	p.previewOnly = false
 	if p.detail.Peek() == nil {
 		p.release = ui.NewSignalFunc(r, nil)
 		p.detail.Set(choice)
@@ -700,7 +776,10 @@ func (p *projectSearch) recordRelease(choice *app.SearchSelection, r github.Rele
 	// UI acceptance orders history writes independently of subsequent navigation.
 	prev, done := p.committed, make(chan struct{})
 	p.committed = done
+	key := strings.ToLower(choice.Owner + pathSlash + choice.Repo)
+	p.publishing.Store(key, done)
 	v.background(func() {
+		defer p.publishing.CompareAndDelete(key, done)
 		defer close(done)
 		if prev != nil {
 			<-prev
