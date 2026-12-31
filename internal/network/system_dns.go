@@ -227,6 +227,9 @@ func (s *Service) queryDNS(host string, a *assetSetup) *dnsQuery {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 	}
+	if a != nil && a.dnsLeft <= noDelay {
+		return nil
+	}
 	d := &s.dns
 	d.mu.Lock()
 	defer d.mu.Unlock()

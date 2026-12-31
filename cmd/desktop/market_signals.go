@@ -17,11 +17,17 @@ type marketSignals struct {
 }
 
 func canApplyCachedMarket(current *app.CatalogChoice, view *app.CatalogView, err error) bool {
-	// Discovery can fail after the app repairs the verified snapshot's
-	// extensions. Keep the mounted list for partial or unrelated results.
+	// A committed refresh may carry an independent relay or metadata error.
+	// Without that evidence, discovery repair only applies to the same snapshot.
 	b := view.Binding
-	return current == nil || errors.Is(err, github.ErrMarketDiscovery) &&
-		current.SourceID == b.ID && current.Commit == b.Commit && current.Snapshot == b.Hash
+	if current == nil {
+		return true
+	}
+	if current.SourceID != b.ID {
+		return false
+	}
+	return view.MarketUpdated || errors.Is(err, github.ErrMarketDiscovery) &&
+		current.Commit == b.Commit && current.Snapshot == b.Hash
 }
 
 func (m marketSignals) accept(next app.MarketStats) bool {

@@ -118,7 +118,7 @@ type MarketRoutes struct {
 func (s *Service) MarketRoutes() *MarketRoutes {
 	m := &MarketRoutes{service: s, routes: s.AssetOrder()}
 	if s.hasEnabledRelay() {
-		m.order = s.RelayOrder()
+		m.order = slices.DeleteFunc(s.RelayOrder(), IsExtensionRelay)
 	}
 	return m
 }
@@ -287,9 +287,7 @@ func (m *MarketRoutes) relayFile(ctx context.Context, commit, file string, limit
 	remaining := marketRelayWait
 	var failure error
 	for len(sources) > emptyCount && relayCtx.Err() == nil {
-		m.service.mu.Lock()
-		wake := m.service.relayWake
-		m.service.mu.Unlock()
+		wake := m.service.budget.waiter()
 		pending := sources[:firstIndex]
 		for _, source := range sources {
 			if relayCtx.Err() != nil {
@@ -374,7 +372,7 @@ func (m *MarketRoutes) read(ctx context.Context, commit, file string, limit int6
 		bulk := marketBulkFile(file)
 		s.mu.Lock()
 		state := s.relays[source.ID]
-		allowed := state != nil && state.status.RelaySource == source && (!bulk || !time.Now().Before(state.marketUntil)) && s.relayAllowedLocked(state, false)
+		allowed := !IsExtensionRelay(source.ID) && state != nil && state.status.RelaySource == source && (!bulk || !time.Now().Before(state.marketUntil)) && s.relayAllowedLocked(state, false)
 		s.mu.Unlock()
 		if !allowed {
 			return nil, errNoAvailableRelay

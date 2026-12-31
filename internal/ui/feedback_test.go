@@ -201,7 +201,7 @@ func TestTaskDetailsAnchorSourceAndActions(t *testing.T) {
 			t.Fatal(msgActionsMovedWithTheExpandingPanel)
 		}
 	}
-	for _, label := range []string{testGHProxy3, v.tr(keyVerified)(), task.Path, task.Resource.Tag, hash} {
+	for _, label := range []string{v.tr(keyRelayBuiltin)(), v.tr(keyVerified)(), task.Path, task.Resource.Tag, hash} {
 		if !tt.HasText(label) {
 			t.Fatal(msgMissingTaskInformation, label)
 		}

@@ -21,13 +21,3 @@ const (
 	testSystemDns                                      = "--system-dns"
 	testUnknown                                        = "unknown"
 )
-
-// Shared values
-const (
-	fourthIndex = 3
-)
-
-// Test inputs and expectations
-const (
-	wantCount4 = 4
-)

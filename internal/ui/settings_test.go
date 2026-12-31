@@ -242,7 +242,7 @@ func TestRelaySaveFailureKeepsEffectiveSwitch(t *testing.T) {
 	v.post = func(f func()) { f() }
 	var reported error
 	v.report = func(err error) { reported = err }
-	label := network.RelaySources()[firstIndex].Name
+	label := v.tr(keyRelayBuiltin)()
 	click(t, tt, label)
 	if !errors.Is(reported, context.Canceled) || !v.prefs.Peek().Relays[firstIndex].Enabled || !a.Preferences().Relays[firstIndex].Enabled {
 		t.Fatalf(msgFailedSaveChangedRelaySettings, reported)

@@ -180,7 +180,7 @@ func TestAccountAvatarIsolation(t *testing.T) {
 func TestCoreQuotaIsolation(t *testing.T) {
 	s := New(nil, true)
 	defer s.Close()
-	b := &s.budget
+	b := s.budget
 	now := time.Now()
 	account := context.WithValue(t.Context(), principalKey{}, int64(sampleCount123))
 	r := budgetResponse(nil, http.StatusForbidden)
@@ -364,7 +364,7 @@ func TestMarketAccountRefScopeAndAPILog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = (budgetTransport{budget: &s.budget}).RoundTrip(req); !errors.Is(err, ErrBudget) {
+	if _, err = (budgetTransport{budget: s.budget}).RoundTrip(req); !errors.Is(err, ErrBudget) {
 		t.Fatal(err)
 	}
 	if len(events) != sampleCount2 || events[secondIndex].API != APIBlocked || events[secondIndex].Authenticated || events[secondIndex].Stage != apiRepository {

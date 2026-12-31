@@ -31,6 +31,7 @@ const (
 	keyRelayPreview      = "relay_preview"
 	keyRelayInvalid      = "relay_invalid"
 	keyRelayDuplicate    = "relay_duplicate"
+	keyBuiltinDuplicate  = "relay_builtin_duplicate"
 	keyRelayLabel        = "relay_label"
 	keyRelayAutoName     = "relay_auto_name"
 	keyRelayExample      = "relay_example"
@@ -92,6 +93,8 @@ func (v *desktopShell) relayEditor() func(network.RelayChoice) {
 				return parsedAddress{issue: keyRelayWrongURL}
 			case err != nil:
 				return parsedAddress{issue: keyRelayInvalid}
+			case network.IsFixedRelayEndpoint(ep):
+				return parsedAddress{issue: keyBuiltinDuplicate}
 			case ep.Format == network.RelayQuery:
 				ep.Query = strings.TrimSpace(query.Get())
 				if !network.ValidRelayQueryKey(ep.Query) {

@@ -73,6 +73,9 @@ const marketFirstRetry = time.Minute
 func (a *App) stopMarketRefresh() {
 	a.catalog.mu.Lock()
 	defer a.catalog.mu.Unlock()
+	if a.catalog.repairCancel != nil {
+		a.catalog.repairCancel()
+	}
 	a.stopArtworkLocked()
 	// Retire pending retries before dropping their attachment constraints.
 	a.catalog.marketSession++
@@ -146,7 +149,7 @@ func (a *App) bindMarket(ctx context.Context, mode MarketLoad) error {
 	}
 	source := store.CatalogSource{Name: github.ProjectCatalog, Enabled: true}
 	run := a.startCatalogLocked(ctx, source, mode == MarketRefresh)
-	err := a.waitCatalog(ctx, run)
+	_, err := a.waitCatalog(ctx, run)
 	if mode == marketMaintenance && err != nil && ctx.Err() == nil && run.viewJoined {
 		// A still-attached view owns feedback, including manual refresh.
 		return nil
@@ -191,9 +194,9 @@ func (a *App) saveInitialMarket(ctx context.Context, p CatalogPreview) error {
 	if err := a.Store.ReplaceCatalog(ctx, p.binding, p.items); err != nil {
 		return err
 	}
-	a.acceptMarketIndexLocked(ctx, p)
+	_, err := a.acceptMarketIndexLocked(ctx, p)
 	a.catalog.changes.Add(singleItem)
-	return nil
+	return err
 }
 
 // MarketCached follows local catalog changes without rebinding or refreshing the catalog.
@@ -227,18 +230,20 @@ func (a *App) marketView(ctx context.Context, mode MarketLoad, async bool) (resu
 		return CatalogView{}, err
 	}
 	var refreshErr error
+	var updatedCommit string
 	if id == unsetID {
 		if mode == MarketCached {
 			return CatalogView{}, nil
 		}
-		if err := a.bindMarket(ctx, mode); err != nil {
-			return CatalogView{}, err
-		}
+		refreshErr = a.bindMarket(ctx, mode)
 		id, err = a.marketSource(ctx)
 		if err != nil {
 			return CatalogView{}, err
 		}
 		if id == unsetID {
+			if refreshErr != nil {
+				return CatalogView{}, refreshErr
+			}
 			// Maintenance already recorded the failure. The next successful
 			// sync will notify the view through CatalogChanges.
 			if mode != MarketRefresh {
@@ -259,7 +264,7 @@ func (a *App) marketView(ctx context.Context, mode MarketLoad, async bool) (resu
 			}
 		}
 		if mode == MarketRefresh {
-			refreshErr = a.RefreshCatalog(ctx, true, id)
+			updatedCommit, refreshErr = a.refreshCatalog(ctx, true, id)
 		}
 	}
 	step := time.Now()
@@ -281,5 +286,6 @@ func (a *App) marketView(ctx context.Context, mode MarketLoad, async bool) (resu
 	if err != nil {
 		return view, err
 	}
+	view.MarketUpdated = updatedCommit != emptyString && view.Binding.Enabled && view.Binding.Commit == updatedCommit
 	return view, refreshErr
 }

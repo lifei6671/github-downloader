@@ -68,15 +68,13 @@ type RelayStatus struct {
 	CoolingUntil  time.Time `json:"cooling_until"`
 }
 
-type relayGroup struct {
-	slot    chan struct{}
-	cooling time.Time
-}
 type relayState struct {
 	*relayGroup
 	disabled    bool
 	status      RelayStatus
 	marketUntil time.Time
+	choice      RelayChoice
+	health      relayHealth
 }
 
 func DefaultRelays() []RelayChoice {
@@ -87,45 +85,30 @@ func DefaultRelays() []RelayChoice {
 	return result
 }
 
-func (s *Service) groupLocked(id string) *relayGroup {
-	group := s.relayGroups[id]
-	if group == nil {
-		group = &relayGroup{slot: make(chan struct{}, signalBuffer)}
-		s.relayGroups[id] = group
-	}
-	return group
-}
-
-func (s *Service) SetRelayChoices(choices []RelayChoice) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := make(map[string]*relayState, len(choices))
-	s.relayOrder = make([]string, emptyCount, len(choices))
-	for _, choice := range choices {
-		if choice.TargetsGitHubAPI() {
-			continue
-		}
-		source := choice.Source()
-		state := s.relays[source.ID]
-		if state == nil {
-			state = &relayState{relayGroup: s.groupLocked(source.Group)}
-		}
-		state.disabled = !choice.Enabled
-		state.status.RelaySource = source
-		next[source.ID] = state
-		s.relayOrder = append(s.relayOrder, source.ID)
-	}
-	s.relays = next
-	s.revokeRelaysLocked()
-	s.wakeRelaysLocked()
-}
-
 func (s *Service) relayAllowedLocked(state *relayState, probe bool) bool {
 	if id := state.status.ID; id != emptyString && s.relays[id] != state {
 		return false
 	}
-	if probe {
-		return !time.Now().Before(state.cooling)
+	if probe && !IsBuiltinRelay(state.status.ID) {
+		now := time.Now()
+		if state.status.ID == emptyString {
+			// Draft probes have no saved ID to invalidate on regrouping.
+			// Check the shared mapping again after queuing and before dialing.
+			s.budget.mu.Lock()
+			current := s.budget.operators[state.status.Host]
+			s.budget.mu.Unlock()
+			if current != state.status.Group {
+				return false
+			}
+			// An explicit draft keeps its own authorization even at a
+			// reviewed address, but not an exemption from its cooldown.
+			for _, saved := range s.relays {
+				if saved.status.Endpoint == state.status.Endpoint && (!saved.health.probeable() || now.Before(saved.status.CoolingUntil)) {
+					return false
+				}
+			}
+		}
+		return state.health.probeable() && !now.Before(state.status.CoolingUntil) && !now.Before(s.draftCooldown[state.status.Endpoint]) && !now.Before(state.until()) && !state.isolated()
 	}
 	return s.relayEnabled && state.available(time.Now())
 }
@@ -146,8 +129,8 @@ func (s *Service) RelayStatuses() []RelayStatus {
 		state := s.relays[id]
 		item := state.status
 		item.Enabled = !state.disabled
-		if state.cooling.After(item.CoolingUntil) {
-			item.CoolingUntil = state.cooling
+		if until := state.until(); until.After(item.CoolingUntil) {
+			item.CoolingUntil = until
 		}
 		result = append(result, item)
 	}
@@ -155,13 +138,12 @@ func (s *Service) RelayStatuses() []RelayStatus {
 }
 
 func (s *Service) initRelay() {
-	s.relayGroups = make(map[string]*relayGroup)
-	s.relayWake = make(chan struct{})
 	s.SetRelayChoices(DefaultRelays())
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
 	t.DialContext = s.dial
 	t.DialTLSContext = nil
+	t.IdleConnTimeout = assetIdleTimeout
 	t.DisableCompression = true
 	t.TLSHandshakeTimeout = handshakeSeconds * time.Second
 	t.ResponseHeaderTimeout = responseHeaderSeconds * time.Second
@@ -198,20 +180,12 @@ func validateOriginalAsset(u *url.URL) error {
 	return nil
 }
 func (s *Service) FallbackEnabled() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.relayEnabled }
-func (s *Service) SetFallbackEnabled(enabled bool) {
-	s.mu.Lock()
-	s.relayEnabled = enabled
-	if !enabled {
-		s.revokeRelaysLocked()
-	}
-	s.wakeRelaysLocked()
-	s.mu.Unlock()
-	if !enabled {
-		s.relayTransport.CloseIdleConnections()
-	}
-}
 
 type AssetPolicy struct {
+	TaskID           string
+	Size, Offset     int64
+	Round            *RelayRound
+	SaveRound        func(RelayRound) error
 	ManualRetry      bool
 	Order            AssetOrder
 	RelayOrder       []string
@@ -227,7 +201,7 @@ type AssetPolicy struct {
 }
 
 func (state *relayState) available(now time.Time) bool {
-	return state != nil && !state.disabled && !now.Before(state.status.CoolingUntil) && !now.Before(state.cooling)
+	return state != nil && !state.disabled && !now.Before(state.status.CoolingUntil) && !now.Before(state.until()) && (state.choice.ExpiresAt.IsZero() || now.Before(state.choice.ExpiresAt)) && !state.isolated()
 }
 
 // Only reserve connection time for sources this task can actually try.
@@ -253,11 +227,16 @@ func (s *Service) RelayOrder() []string {
 	defer s.mu.Unlock()
 	order := slices.Clone(s.relayOrder)
 	builtins := RelaySources()
-	if len(order) != len(builtins) {
+	if len(order) < len(builtins) {
 		return order
 	}
 	for i, src := range builtins {
 		if src.ID != order[i] {
+			return order
+		}
+	}
+	for _, id := range order[len(builtins):] {
+		if !IsExtensionRelay(id) {
 			return order
 		}
 	}
@@ -268,21 +247,13 @@ func (s *Service) RelayOrder() []string {
 	return order
 }
 
-func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Response, sourceID string, err error) {
+func (s *Service) doRelays(req *http.Request, stage *relayStage, sources []RelaySource) (res *http.Response, sourceID string, err error) {
 	setup := req.Context().Value(setupKey{}).(*assetSetup)
-	sources := s.availableRelays(policy.RelayOrder, policy.FailedSource)
-	if !s.ProxyEnabled() && s.dns.maintained() {
-		for _, src := range sources {
-			if len(s.dns.cached(src.Host)) == emptyCount {
-				s.queryDNS(src.Host, setup)
-			}
-		}
-	}
+	firstRoute := !setup.attempted
+	policy := stage.policy
 	lastSource := sourceOfficial
 	for len(sources) > emptyCount {
-		s.mu.Lock()
-		wake := s.relayWake
-		s.mu.Unlock()
+		wake := s.budget.waiter()
 		var pending []RelaySource
 		for _, source := range sources {
 			if req.Context().Err() != nil {
@@ -290,30 +261,67 @@ func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Res
 			}
 			s.mu.Lock()
 			state := s.relays[source.ID]
-			skip := !state.available(time.Now())
+			reason := state.exclusion(policy.requirements(stage.resume), time.Now())
 			enabled := s.relayEnabled
 			s.mu.Unlock()
-			if !enabled || skip {
+			if !enabled || reason != emptyString {
+				if !enabled {
+					reason = excludeUnavailable
+				}
+				policy.Round.exclude(reason)
 				continue
 			}
+			dnsAvailable := !setup.dnsExhausted()
+			if !dnsAvailable && !s.ProxyEnabled() && len(s.dns.cached(source.Host)) == emptyCount && (source.Endpoint.Host != emptyString || len(s.candidates(source.Host)) == emptyCount) {
+				policy.Round.exclude(excludeBudget)
+				continue
+			}
+			stage.active = nil
 			res, version, requestErr := s.requestRelay(req, source, state, false, policy.ValidatorSource)
-			if errors.Is(requestErr, errNoAvailableRelay) {
+			attempt := stage.active
+			sent := res != nil || attempt != nil && attempt.sent.Load()
+			if sent && policy.Round.FirstSend == emptyString {
+				policy.Round.FirstSend = source.ID
+			}
+			if stage.persistErr != nil {
+				attempt.finish(RelayNeutral)
+				return nil, source.ID, stage.persistErr
+			}
+			if errors.Is(requestErr, errNoAvailableRelay) || errors.Is(requestErr, errRelayLimit) {
+				policy.Round.exclude(excludeUnavailable)
+				attempt.finish(RelayNeutral)
 				continue
 			}
 			if errors.Is(requestErr, errRelayBusy) {
+				policy.Round.exclude(excludeBusy)
 				pending = append(pending, source)
 				continue
 			}
 			lastSource, err = source.ID, requestErr
 			if IsProxyFailure(err) {
+				attempt.finish(RelayNeutral)
 				return nil, lastSource, err
 			}
+			exhaustedDNS := err != nil && dnsAvailable && setup.dnsExhausted()
+			if stage.rotating || err == nil {
+				s.rotationResult(stage, attempt, sent, err)
+			} else if firstRoute && stage.starts == singleItem && (exhaustedDNS || req.Context().Err() != nil) {
+				// A cached alternative can still start with no DNS time left.
+				// Settle only after the whole block has had its chance.
+				defer s.rotationResult(stage, attempt, sent, err)
+			}
 			if err != nil {
+				if req.Context().Err() != nil || errors.Is(err, ErrBudget) || errors.Is(err, context.DeadlineExceeded) && stage.queue <= noDelay || exhaustedDNS {
+					attempt.finish(RelayNeutral)
+				} else {
+					attempt.finish(RelayInterrupted)
+				}
 				RouteFallback(req.Context(), err)
 				continue
 			}
 			// Relay eligibility already requires a trusted full SHA-256.
 			if res.StatusCode == http.StatusOK && req.Header.Get(headerRange) != emptyString {
+				attempt.finish(RelayNeutral)
 				if err := res.Body.Close(); err != nil {
 					return nil, source.ID, err
 				}
@@ -323,12 +331,25 @@ func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Res
 			}
 			if res.StatusCode == http.StatusOK || res.StatusCode == http.StatusPartialContent {
 				setup.relayExit = version
+				if attempt != nil {
+					res.Body = &assetBody{cancelBody: &cancelBody{ReadCloser: res.Body, cancel: func() {}}, attempt: attempt}
+				}
 				return res, source.ID, nil
 			}
-			// A missing resource only rejects this endpoint. Limits and access denials
-			// stop all aliases of that operator, while independent operators remain usable.
-			if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests || (&StatusError{Status: res.StatusCode}).Retryable() {
+			redirect := IsExtensionRelay(source.ID) && relayRedirect(res, req)
+			if redirect {
+				attempt.finish(relayUnsupported)
+			} else {
+				attempt.finish(RelayNeutral)
+			}
+			// Access denials, throttling and ambiguous redirects remain terminal.
+			if res.Header.Get(headerRetryAfter) == emptyString && (redirect || res.StatusCode == http.StatusRequestEntityTooLarge || res.StatusCode == http.StatusNotFound || (&StatusError{Status: res.StatusCode}).Retryable()) {
 				err = errors.Join(&StatusError{Status: res.StatusCode}, res.Body.Close())
+				if res.StatusCode == http.StatusRequestEntityTooLarge {
+					if saveErr := stage.rejectSize(source); saveErr != nil {
+						return nil, source.ID, saveErr
+					}
+				}
 				RouteFallback(req.Context(), err)
 				continue
 			}
@@ -338,12 +359,16 @@ func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Res
 			break
 		}
 		resume := pauseAssetSetup(req.Context())
+		wait, done := stage.waitContext(req.Context())
 		select {
 		case <-wake:
+		case <-wait.Done():
+			done()
 			resume()
-		case <-req.Context().Done():
-			return nil, lastSource, req.Context().Err()
+			return nil, lastSource, wait.Err()
 		}
+		done()
+		resume()
 		sources = pending
 	}
 	if err == nil {
@@ -352,33 +377,23 @@ func (s *Service) doRelays(req *http.Request, policy AssetPolicy) (res *http.Res
 	return nil, lastSource, err
 }
 
-func (s *Service) wakeRelaysLocked() { close(s.relayWake); s.relayWake = make(chan struct{}) }
-
 var errRelayBusy = errors.New(errMsgAttachmentFallbackBusy)
 var errNoAvailableRelay = errors.New(errMsgNoAvailableAttachmentFallback)
 
 type customRelayHostKey struct{}
+type relayIdentityKey struct{}
 
 func (s *Service) requestRelay(req *http.Request, source RelaySource, state *relayState, probe bool, validatorSource string) (*http.Response, uint64, error) {
 	var version uint64
-	if probe {
-		select {
-		case state.slot <- struct{}{}:
-		case <-req.Context().Done():
-			return nil, version, req.Context().Err()
+	reservation := &operatorReservation{group: state.relayGroup, wait: probe}
+	release := sync.OnceFunc(func() {
+		if reservation.held {
+			state.release()
 		}
-	} else {
-		select {
-		case state.slot <- struct{}{}:
-		default:
-			return nil, version, errRelayBusy
-		}
-	}
-	var once sync.Once
-	release := func() { once.Do(func() { <-state.slot; s.mu.Lock(); s.wakeRelaysLocked(); s.mu.Unlock() }) }
+	})
 	// A queued request may outlive a configuration change.
 	s.mu.Lock()
-	allowed := s.relayAllowedLocked(state, probe)
+	allowed := s.relayAllowedLocked(state, probe) && (state.status.ID == emptyString || state.status.RelaySource == source)
 	s.mu.Unlock()
 	if !allowed {
 		release()
@@ -386,7 +401,8 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 	}
 	target := httpsPrefix + source.Host + slash + req.URL.String()
 	custom := source.Endpoint.Host != emptyString
-	parent := req.Context()
+	parent := context.WithValue(req.Context(), reservationKey{}, reservation)
+	parent = context.WithValue(parent, relayIdentityKey{}, source.ID)
 	if custom {
 		target = source.Endpoint.target(req.URL)
 		parent = context.WithValue(parent, customRelayHostKey{}, source.Host)
@@ -415,7 +431,9 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 	start := time.Now()
 	client := *s.relayClient
 	market := req.URL.Host == iconHost
-	if custom || market {
+	if IsExtensionRelay(source.ID) {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	} else if custom || market {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New(errMsgRelayRedirectRefused) }
 	}
 	if custom {
@@ -427,9 +445,59 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 		}
 	}
 	transport := client.Transport
-	client.Transport = budgetTransport{&s.budget, roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		return s.openRoute(r, state, probe, func(r *http.Request, p *proxyExit, current uint64) (*http.Response, error) {
+	client.Transport = budgetTransport{s.budget, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return s.openRoute(r, state, probe, func(r *http.Request, p *proxyExit, current uint64) (response *http.Response, sendErr error) {
 			version = current
+			stage, _ := r.Context().Value(relayStageKey{}).(*relayStage)
+			var remaining int64
+			if stage != nil {
+				remaining = stage.policy.Size - stage.policy.Offset
+			} else if req.URL.String() == probeURL {
+				remaining = probeReadLimit
+			}
+			usage, err := s.budget.reserveUsage(r.Context(), source, remaining, time.Now())
+			if err != nil {
+				return nil, err
+			}
+			if usage != nil {
+				r = usage.trace(r)
+				defer func() {
+					if response == nil {
+						sendErr = errors.Join(sendErr, usage.Close())
+						return
+					}
+					usage.sent.Store(true)
+					usage.ReadCloser = response.Body
+					usage.length = response.ContentLength
+					response.Body = usage
+				}()
+			}
+			if stage != nil {
+				if stage.active != nil {
+					if stage.active.sent.Load() && stage.policy.Round.FirstSend == emptyString {
+						stage.policy.Round.FirstSend = stage.active.src.ID
+					}
+					stage.active.finish(RelayNeutral)
+				}
+				attempt, err := s.startAttempt(stage, source, state, current)
+				if err != nil {
+					return nil, err
+				}
+				stage.active = attempt
+				if err = r.Context().Err(); err != nil {
+					return nil, err
+				}
+				if err = stage.charge(source); err != nil {
+					return nil, err
+				}
+				stage.starts++
+				attempt.sample.at = time.Now()
+				r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+					if info.Err == nil {
+						attempt.sent.Store(true)
+					}
+				}}))
+			}
 			if p != nil {
 				return p.relay.RoundTrip(r)
 			}
@@ -454,7 +522,7 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 		setup.attempting()
 	}
 	res, err := client.Do(proxyReq)
-	if IsProxyFailure(err) || errors.Is(err, errNoAvailableRelay) {
+	if IsProxyFailure(err) || errors.Is(err, errNoAvailableRelay) || errors.Is(err, errRelayBusy) || errors.Is(err, errRelayLimit) {
 		cancel()
 		release()
 		return nil, version, safeError(err)
@@ -462,21 +530,19 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 	if err != nil && req.Context().Err() == nil && ctx.Err() != nil {
 		err = context.DeadlineExceeded
 	}
-	o := Observation{Host: source.Host, Route: sourceThirdParty, Duration: time.Since(start)}
+	o := Observation{RelayID: source.ID, Host: source.Host, Route: sourceThirdParty, Duration: time.Since(start)}
 	s.mu.Lock()
 	if err == nil {
 		o.Status = res.StatusCode
 		now := time.Now()
 		until := retryAfterTime(res.Header.Get(headerRetryAfter), now)
-		if market && res.StatusCode >= http.StatusBadRequest && !until.IsZero() {
-			if until.After(state.cooling) {
-				state.cooling = until
+		if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable && !(market && !until.IsZero()) {
+			if minimum := now.Add(time.Minute); minimum.After(until) {
+				until = minimum
 			}
-		} else if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
-			state.cooling = now.Add(time.Minute)
-			if until.After(state.cooling) {
-				state.cooling = until
-			}
+		}
+		if res.StatusCode >= http.StatusBadRequest && until.After(now) {
+			state.deferHost(source.Host, until)
 		}
 	}
 	if !market && version == s.exitVersion {
@@ -486,14 +552,27 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 		state.status.Status = noHTTPStatus
 		if err != nil {
 			state.status.Error = codeRequestFailed
-			if req.Context().Err() == nil {
+			if req.Context().Err() == nil && req.Context().Value(relayStageKey{}) == nil {
 				state.status.CoolingUntil = time.Now().Add(time.Minute)
+				state.health.settled = state.health.next
 			}
 		} else {
 			state.status.Status = res.StatusCode
 			if res.StatusCode != http.StatusServiceUnavailable && (&StatusError{Status: res.StatusCode}).Retryable() {
 				state.status.CoolingUntil = time.Now().Add(time.Minute)
+				state.health.settled = state.health.next
 			}
+		}
+		if state.status.ID == emptyString && !state.status.CoolingUntil.IsZero() {
+			if s.draftCooldown == nil {
+				s.draftCooldown = make(map[RelayEndpoint]time.Time)
+			}
+			for ep, until := range s.draftCooldown {
+				if !time.Now().Before(until) {
+					delete(s.draftCooldown, ep)
+				}
+			}
+			s.draftCooldown[state.status.Endpoint] = state.status.CoolingUntil
 		}
 	}
 	s.mu.Unlock()
@@ -505,49 +584,81 @@ func (s *Service) requestRelay(req *http.Request, source RelaySource, state *rel
 		return nil, version, fmt.Errorf(errMsgAttachmentFallbackFailed, source.ID, safeError(err))
 	}
 	s.recordForExit(o, version)
-	res.Body = &relayBody{ReadCloser: res.Body, done: func() { cancel(); release() }, complete: func() {
-		if market || probe || (res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent) {
-			return
-		}
-		s.mu.Lock()
-		if version == s.exitVersion && s.relays[source.ID] == state && !state.disabled && s.relayEnabled {
-			s.relayPreferred = source.ID
-		}
-		s.mu.Unlock()
-	}}
+	res.Body = &relayBody{ReadCloser: res.Body, done: func() { cancel(); release() }}
 	return res, version, nil
 }
 
 // ProbeRelay is an explicit small Range check, not a full-file integrity claim.
 // It uses the same endpoint, TLS, concurrency and cooldown policy as downloads.
 func (s *Service) ProbeRelay(ctx context.Context, id string) error {
+	return s.probeChoice(ctx, id, false)
+}
+
+func (s *Service) ProbeEnabledRelay(ctx context.Context, id string) error {
+	return s.probeChoice(ctx, id, true)
+}
+
+func (s *Service) probeChoice(ctx context.Context, id string, batch bool) error {
 	s.mu.Lock()
-	state := s.relays[id]
+	var state *relayState
+	if id == BuiltinRelayID && s.relayEnabled {
+		for _, candidate := range s.relayOrder {
+			item := s.relays[candidate]
+			if _, blocked := item.conflict(); !blocked && IsBuiltinRelay(candidate) && item.available(time.Now()) && item.fits(probeAssetBytes) && item.health.probeable() && len(item.slot) == emptyCount {
+				state = item
+				break
+			}
+		}
+	} else if IsCustomRelay(id) {
+		state = s.relays[id]
+		if state == nil || !state.health.probeable() || batch && (!s.relayEnabled || !state.available(time.Now())) {
+			state = nil
+		}
+	}
 	if state == nil {
 		s.mu.Unlock()
 		return errors.New(errMsgUnknownAttachmentFallback)
 	}
 	src := state.status.RelaySource
 	s.mu.Unlock()
-	return s.probeRelay(ctx, src, state)
+	return s.probeRelay(ctx, src, state, !batch && IsCustomRelay(id))
 }
+
+const probeAssetBytes = 1959950
 
 // ProbeRelayDraft shares the operator limit but never enters the saved list.
 func (s *Service) ProbeRelayDraft(ctx context.Context, ep RelayEndpoint) error {
+	if IsFixedRelayEndpoint(ep) {
+		return ErrDuplicateRelay
+	}
 	if !ep.valid() {
 		return ErrRelayAddress
 	}
 	src := (RelayChoice{ID: customRelayPrefix, Endpoint: ep}).Source()
 	src.ID = emptyString
 	s.mu.Lock()
-	state := &relayState{relayGroup: s.groupLocked(src.Group)}
+	for _, saved := range s.relays {
+		if saved.status.Endpoint == ep && IsCustomRelay(saved.status.ID) {
+			source := saved.status.RelaySource
+			s.mu.Unlock()
+			return s.probeRelay(ctx, source, saved, true)
+		}
+	}
+	s.budget.mu.Lock()
+	if group := s.budget.operators[src.Host]; group != emptyString {
+		src.Group = group
+	}
+	// Register even a previously unknown host so a later alias merge
+	// drains this probe's reservation before allowing another request.
+	state := &relayState{relayGroup: s.budget.bindGroupLocked(src), status: RelayStatus{RelaySource: src}}
+	s.budget.mu.Unlock()
 	s.mu.Unlock()
-	return s.probeRelay(ctx, src, state)
+	return s.probeRelay(ctx, src, state, true)
 }
 
 var ErrRelayRange = errors.New(errMsgRelayRangeCheckFailed)
 
-func (s *Service) probeRelay(ctx context.Context, source RelaySource, state *relayState) error {
+func (s *Service) probeRelay(ctx context.Context, source RelaySource, state *relayState, explicitCustom bool) error {
 	ctx, cancel := context.WithTimeout(ctx, relayProbeSeconds*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
@@ -555,7 +666,7 @@ func (s *Service) probeRelay(ctx context.Context, source RelaySource, state *rel
 		return err
 	}
 	req.Header.Set(headerRange, probeRange)
-	res, version, err := s.requestRelay(req, source, state, true, emptyString)
+	res, version, err := s.requestRelay(req, source, state, explicitCustom, emptyString)
 	if IsProxyFailure(err) {
 		return err
 	}
@@ -589,18 +700,10 @@ func (s *Service) probeRelay(ctx context.Context, source RelaySource, state *rel
 
 type relayBody struct {
 	io.ReadCloser
-	once     sync.Once
-	done     func()
-	complete func()
+	once sync.Once
+	done func()
 }
 
-func (b *relayBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	if err == io.EOF && b.complete != nil {
-		b.complete()
-	}
-	return n, err
-}
 func (b *relayBody) Close() error { err := b.ReadCloser.Close(); b.once.Do(b.done); return err }
 
 const (
@@ -609,6 +712,7 @@ const (
 	probeByteCount       = 16384
 	probeReadLimit       = 16385
 	relayIdleConnections = 4
+	assetIdleTimeout     = 60 * time.Second
 	relayIdlePerHost     = 1
 	relayProbeSeconds    = 20
 	relayRedirectLimit   = 3

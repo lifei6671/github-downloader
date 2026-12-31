@@ -62,6 +62,9 @@ func readMarketArtwork(ctx context.Context, reader github.CatalogReader, commit,
 	ctx, cancel := context.WithTimeout(network.MarketRequest(ctx), marketIconTimeout)
 	defer cancel()
 	proof := reader.Proof
+	if proof.Commit == commit && proof.IndexSHA != emptyString {
+		ctx = network.WithMarketFile(ctx)
+	}
 	if index != nil && (proof.IconsIndex == nil && proof.Icons != nil || verifyArtworkFile(proof.IconsIndex, index) != nil) {
 		index = nil
 	}
@@ -122,8 +125,14 @@ func (c *catalogSync) acceptsPack(commit string, proof github.MarketProof) bool 
 }
 
 // Called with catalog.mu held after the matching list was committed.
-func (a *App) acceptMarketIndexLocked(ctx context.Context, p CatalogPreview) {
+// Report successful metadata writes even if another file failed.
+func (a *App) acceptMarketIndexLocked(ctx context.Context, p CatalogPreview) (bool, error) {
 	c := &a.catalog
+	if p.discoveryErr != nil && p.publicationHead != emptyString {
+		// The immutable files were authenticated and committed even though
+		// discovery failed. Artwork must follow the newly installed commit.
+		c.repairCommit = p.binding.Commit
+	}
 	if p.binding.RejectedArtwork != nil {
 		c.artworkRevocations++
 	}
@@ -147,13 +156,18 @@ func (a *App) acceptMarketIndexLocked(ctx context.Context, p CatalogPreview) {
 	} else if p.iconIndex != nil {
 		c.iconIndex = p.iconIndex
 	}
-	a.saveMarketListings(ctx, p)
-	a.saveMarketIndexStats(ctx, p.statsUpdate)
+	listings := a.saveMarketListings(ctx, p)
+	stats := a.saveMarketIndexStats(ctx, p.statsUpdate)
 	if p.binding.Schema == catalog.SchemaVersion && p.items != nil {
 		if err := a.savePublishedMarketStats(ctx, p); err != nil {
 			a.RecordEvent(marketStatsEvent, err)
 		}
 	}
+	repaired := p.listings != nil && listings == nil || p.statsUpdate != nil && stats == nil
+	if p.metadata != nil {
+		return repaired, errors.Join(p.metadata.listings.finish(ctx, a, listings), p.metadata.stats.finish(ctx, a, stats))
+	}
+	return repaired, nil
 }
 
 // Maintenance can advance without ever opening the list. Commit a rejection
@@ -464,6 +478,9 @@ func (a *App) loadArtwork(ctx context.Context, s store.CatalogSource, mode Marke
 	}
 	reader := a.marketReader()
 	reader.Proof = proof
+	if a.currentRelayState().root.Head != emptyString && proof.IndexSHA != emptyString {
+		reader.MetadataCache = a.Store
+	}
 	if previous.matches(s, revision) && previous.provisional && index == nil {
 		index, err = reader.MarketIconIndex(ctx, s.Commit)
 		if err != nil {

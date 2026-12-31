@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lifei6671/github-downloader/internal/catalog"
 	"github.com/lifei6671/github-downloader/internal/downloader"
@@ -499,4 +500,37 @@ func TestRejectedControlsPreserveGrantAndCheckpoint(t *testing.T) {
 		t.Fatal(err, shown)
 	}
 	assertGrant(Ticket{})
+}
+func TestIdlePoolsRequireContinuousMonitoring(t *testing.T) {
+	now := time.Now()
+	c := &Controller{pools: map[route]*pool{}}
+	add := func(key route, when time.Time, monitored bool) *pool {
+		p := &pool{service: network.New(nil, true), monitored: monitored, idleSince: when}
+		c.pools[key] = p
+		return p
+	}
+	first := route{firstNetwork, firstEpoch}
+	second := route{vpnNetwork, firstEpoch}
+	latest := route{firstNetwork, firstEpoch + oneGeneration}
+	add(first, now.Add(-time.Minute), true)
+	add(second, now.Add(-time.Second), true)
+	active := add(latest, now, true)
+	c.trimPools(now)
+	if len(c.pools) != maxIdlePools || c.pools[first] != nil {
+		t.Fatal(c.pools)
+	}
+	active.users = oneTicket
+	if err := c.Handle(Event{Action: invalidatePools, Epoch: firstEpoch}); err != nil {
+		t.Fatal(err)
+	}
+	c.trimPools(now.Add(poolTTL))
+	if len(c.pools) != oneTicket || c.pools[latest] != active {
+		t.Fatal(c.pools)
+	}
+	active.users = unset
+	add(second, now, false)
+	c.trimPools(now.Add(poolTTL))
+	if len(c.pools) != unset {
+		t.Fatal(c.pools)
+	}
 }

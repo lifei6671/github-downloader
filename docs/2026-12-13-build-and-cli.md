@@ -53,7 +53,9 @@ registry add owner/repo --category development --tags editor,cli --yes
 
 `go run ./scripts/release` 默认匿名读取[官方商城发布分支](https://github.com/lifei6671/github-downloader-registry/tree/catalog)，按同一提交获取目录、图标和发行资料。存在分片索引时逐片校验并还原完整包，仅在没有索引时读取旧版 `icons.json`。身份、摘要、目录或附件信息校验失败会中止打包。发布快照中的图标和发行资料均不得整组为空，允许个别应用缺少图标或资料。
 
-发布工作流先执行 `go run ./scripts/release -prepare-market build/registry-snapshot.zip`，用新数据库验证断网启动，再由 Windows 和 macOS 使用同一份 `-market build/registry-snapshot.zip` 构建。手动复用时仅使用可信构建生成的快照，输出文件须尚不存在。构建脚本临时将快照放入 `cmd/desktop`，编译结束后移除，并核对桌面可执行文件包含相同字节。快照不提交到版本库，也不嵌入 CLI。
+发布工作流先执行 `go run ./scripts/release -prepare-market build/registry-snapshot.zip`，用新数据库验证断网启动，再由 Windows 和 macOS 使用同一份 `-market build/registry-snapshot.zip` 构建。两条命令均通过 Git 读取 Registry 受保护分支 `catalog-signatures` 的 `record.json`，要求签名原文匹配最新已确认记录。签名过期、存在待确认记录、没有累计撤销版本或通道正文与描述符不符时停止。首次 P1 正式构建前须先完成 Registry 的签名历史初始化和首份含撤销记录的发布。签名续期后重新准备快照。
+
+手动复用时仅使用可信构建生成的快照，输出文件须尚不存在。构建脚本临时将快照放入 `cmd/desktop`，编译结束后移除，并核对桌面可执行文件包含相同字节。CLI 单独嵌入签名入口、根和适用的通道正文。随包材料不提交到版本库。
 
 直接使用 Go 或 MyGo 进行开发构建时无需访问商城源，未嵌入快照的开发版沿用首次在线同步。
 
@@ -174,12 +176,24 @@ go test ./tests -run TestOfficialDownloadResume -v -count=1
 
 ## 附件回退
 
-桌面端和 CLI 对新用户默认开启第三方通道，升级保留原设置。可在「应用设置 → 网络优化」中关闭，在「下载通道」调整顺序。内置通道和实测结果见 [DevSidecar 通道融合](2026-12-11-devsidecar-proxies.md)。在「下载通道 → 添加自定义通道」中填写名称和 HTTPS 地址。新项默认关闭。CLI 的 `fallback` 按保存顺序列出所有服务，`sources` 中的 `enabled` 表示单项开关。复制对应 `id`，用 `relay-test <id>` 检测单个服务。显式检测允许测试关闭的通道，不修改开关。`fallback on/off` 只修改总开关。
+桌面端和 CLI 的新库默认开启第三方通道、预选内置组。总开关和内置组均开启时自动应用签名更新。升级保留总开关、原站禁用项和已有排序。自定义通道仍在「下载通道 → 添加自定义通道」配置，新增和更换地址后默认关闭。[更新规则](2026-12-30-relay-discovery-and-publication.md#51-p0-内置通道整体授权与旧设置迁移)也适用于同一数据目录中的 CLI。
+
+| 命令 | 行为 |
+| --- | --- |
+| `fallback [on\|off]` | 查看或仅修改总开关。`sources` 按显示顺序列出一个内置组和各自定义项，`enabled` 表示单项预选，`updates` 表示总开关和内置组均已启用 |
+| `relay-builtin [on\|off]` | 查看或修改内置组开关。更新跟随启用状态，无需另行确认 |
+| `relay-refresh` | 单次刷新签名入口及撤销，仅在授权允许时补取通道文件。关闭软件推荐也可主动刷新，不下载商城主体。返回实际状态、已装清单版本和最新版本 |
+| `relay-test builtin` | 总开关和组均开启后检测一个合格站点。无合格项或使用旧内置 ID 时不出站且非零退出 |
+| `relay-test CUSTOM_ID` | 只检测指定的自定义通道，允许测试未开启的项，保持开关不变 |
+
+旧脚本应改用 `builtin` 作为内置组 ID，移除逐站循环。任务和诊断只展示组级来源，内置组的主机、IP 和政策地址留空。内部恢复仍使用原始身份。
 
 ```powershell
 build/github-downloader-cli.exe fallback
 build/github-downloader-cli.exe fallback on
-build/github-downloader-cli.exe relay-test ghproxy-net
+build/github-downloader-cli.exe relay-builtin on
+build/github-downloader-cli.exe relay-refresh
+build/github-downloader-cli.exe relay-test builtin
 build/github-downloader-cli.exe fallback off
 ```
 

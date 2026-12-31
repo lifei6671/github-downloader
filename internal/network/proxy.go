@@ -169,15 +169,12 @@ func (s *Service) SetProxy(ep ProxyEndpoint, login ProxyLogin, unavailable bool)
 	s.dns.mu.Unlock()
 	s.invalidateLocal()
 	for opening := range s.opening {
-		opening.cancel(errExitChanged)
+		if !opening.connected {
+			opening.cancel(errExitChanged)
+		}
 	}
-	for _, state := range s.relays {
-		// Operator restrictions live on relayGroup and survive exit changes.
-		state.status = RelayStatus{RelaySource: state.status.RelaySource}
-		state.marketUntil = time.Time{}
-	}
+	s.resetRelayHealthLocked()
 	s.recentAPIProbe = Check{}
-	s.relayPreferred = emptyString
 	s.recent = nil
 	s.latency = nil
 	s.mu.Unlock()
@@ -191,12 +188,13 @@ func (s *Service) SetProxy(ep ProxyEndpoint, login ProxyLogin, unavailable bool)
 
 type routeContextKey struct{}
 
-// Track each connection acquisition. Between GotConn and the next GetConn
-// the transport may be using the connection for an active request.
+// Exit changes stop connection acquisition. A relay withdrawal also stops
+// a connected request until its response headers have been accepted.
 type routeOpen struct {
-	relay  *relayState
-	probe  bool
-	cancel context.CancelCauseFunc
+	relay     *relayState
+	probe     bool
+	cancel    context.CancelCauseFunc
+	connected bool
 }
 
 func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, send func(*http.Request, *proxyExit, uint64) (*http.Response, error)) (*http.Response, error) {
@@ -208,17 +206,15 @@ func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, se
 		}
 		exit, version := s.proxy, s.exitVersion
 		ctx, cancel := context.WithCancelCause(req.Context())
-		opening := &routeOpen{relay, probe, cancel}
+		opening := &routeOpen{relay: relay, probe: probe, cancel: cancel}
 		s.opening[opening] = struct{}{}
 		dial, hop := beginHop(ctx, req, relay, exit != nil)
 		s.mu.Unlock()
-		release := func() {
-			s.mu.Lock()
-			delete(s.opening, opening)
-			s.mu.Unlock()
-		}
+		// Abort an implicit replay before net/http can dial or reuse another
+		// connection. Re-enter send once so both round and operator debits
+		// precede every attempt, even when the first write got no response.
+		requested := false
 		trace := &httptrace.ClientTrace{
-			// A failed keep-alive can make net/http retry inside one RoundTrip.
 			GetConn: func(string) {
 				s.mu.Lock()
 				defer s.mu.Unlock()
@@ -227,32 +223,46 @@ func (s *Service) openRoute(req *http.Request, relay *relayState, probe bool, se
 					cancel(errNoAvailableRelay)
 				case version != s.exitVersion:
 					cancel(errExitChanged)
+				case relay != nil && requested:
+					cancel(errRelayReplay)
 				default:
-					s.opening[opening] = struct{}{}
+					requested = true
+					opening.connected = false
 				}
 			},
 			GotConn: func(info httptrace.GotConnInfo) {
+				s.mu.Lock()
+				opening.connected = true
+				if relay != nil && !s.relayAllowedLocked(relay, probe) {
+					cancel(errNoAvailableRelay)
+				}
+				s.mu.Unlock()
 				hop.got(info)
 				if exit == nil {
 					handshakeReady(info.Conn)
 				}
-				release()
 			},
 		}
 		dial = context.WithValue(dial, routeContextKey{}, ctx)
 		res, err := send(req.WithContext(httptrace.WithClientTrace(dial, trace)), exit, version)
-		release()
+		// Check and detach under the same lock as revokeRelaysLocked.
+		s.mu.Lock()
+		if relay != nil && res != nil && !s.relayAllowedLocked(relay, probe) {
+			cancel(errNoAvailableRelay)
+		}
+		delete(s.opening, opening)
+		s.mu.Unlock()
 		if setup, ok := ctx.Value(setupKey{}).(*assetSetup); ok {
 			setup.finishDNS()
 		}
 		cause := context.Cause(ctx)
-		if cause == errExitChanged || cause == errNoAvailableRelay {
+		if cause == errExitChanged || cause == errNoAvailableRelay || cause == errRelayReplay {
 			hop.finish(ctx, res, cause)
 			if res != nil {
 				res.Body.Close()
 			}
 			cancel(nil)
-			if cause == errExitChanged && attempt == firstIndex && req.Context().Err() == nil && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+			if (cause == errExitChanged || cause == errRelayReplay) && attempt == firstIndex && req.Context().Err() == nil && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
 				RouteFallback(ctx, cause)
 				continue
 			}
@@ -516,7 +526,7 @@ func (s *Service) TestProxy(ctx context.Context, ep ProxyEndpoint, login ProxyLo
 	if err != nil {
 		return err
 	}
-	res, err := (budgetTransport{&s.budget, test.proxy.official}).RoundTrip(req)
+	res, err := (budgetTransport{s.budget, test.proxy.official}).RoundTrip(req)
 	if err != nil {
 		return err
 	}

@@ -91,7 +91,8 @@ func TestAndroidBoundRoutes(t *testing.T) {
 		}
 	})
 	t.Run(relayCheck, func(t *testing.T) {
-		if err := s.ProbeRelay(t.Context(), RelayID); err != nil {
+		s.SetFallbackEnabled(true)
+		if err := s.ProbeRelay(t.Context(), BuiltinRelayID); err != nil {
 			t.Fatal(err)
 		}
 	})

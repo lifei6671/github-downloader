@@ -148,16 +148,19 @@ func TestRelayDoesNotGuessIntegrityFromMIMEAndRespectsCooldown(t *testing.T) {
 	s.relayClient.Transport = diagnosticTransport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{headerRetryAfter: {test120}, headerContentType: {htmlMediaType}}, Body: io.NopCloser(strings.NewReader(testLimited)), Request: r}, nil
 	})
-	if _, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA}); err == nil {
-		t.Fatal(msgAllLimitedServicesSucceeded)
-	}
-	if time.Until(s.relays[RelayID].cooling) < time.Minute || time.Until(s.relays[relayGhproxyNet].cooling) < time.Minute {
-		t.Fatal(msgRetryAfterNotHonoredByServiceGroup)
+	for _, id := range []string{RelayID, relayGhproxyNet} {
+		limited, src, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA})
+		if err != nil || src != id || limited.StatusCode != http.StatusTooManyRequests {
+			t.Fatal(msgAllLimitedServicesSucceeded, src, err)
+		}
+		limited.Body.Close()
+		if time.Until(s.relays[id].cooling) < time.Minute {
+			t.Fatal(msgRetryAfterNotHonoredByServiceGroup)
+		}
 	}
 	if _, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA}); err == nil || len(s.relays[RelayID].slot) != emptyCount {
 		t.Fatal(msgCoolingServiceRetried)
 	}
-
 	for _, raw := range []string{httpsPrefix + RelayHost + testHttpsApiGithubComReposAB, httpsPrefix + RelayHost + testHttpsGithubComABReleasesDownloadV1ATokenX, fixtureRelayDoesNotGuessIntegrityFromMIMEAndRespectsCooldown2} {
 		u, parseErr := url.Parse(raw)
 		if parseErr != nil {

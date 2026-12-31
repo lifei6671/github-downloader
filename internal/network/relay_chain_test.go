@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,10 @@ func TestRelayChainOrderResourceFailureAndPreferredCompletion(t *testing.T) {
 	if strings.Join(hosts, comma) != testGhProxyOrgCdnGhProxyOrgEdgeoneGhProxyOrgGhproxyNe {
 		t.Fatal(hosts)
 	}
+	if s.RelayOrder()[firstIndex] != RelayID {
+		t.Fatal(s.RelayOrder())
+	}
+	FinishAsset(res, RelayVerified)
 	hosts = nil
 	res, id, err = s.DoAsset(req, AssetPolicy{SHA256: testSHA})
 	if err != nil {
@@ -56,7 +61,7 @@ func TestRelayChainOrderResourceFailureAndPreferredCompletion(t *testing.T) {
 	}
 }
 
-func TestRelayOperatorLimitSkipsAliasesButNotIndependentService(t *testing.T) {
+func TestRelayOperatorLimitStopsCurrentTaskButDoesNotCoolIndependentService(t *testing.T) {
 	s, _ := relayFixture(t, sampleCount0, errors.New(testOffline))
 	var hosts []string
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
@@ -78,7 +83,7 @@ func TestRelayOperatorLimitSkipsAliasesButNotIndependentService(t *testing.T) {
 	if err := res.Body.Close(); err != nil {
 		t.Error(err)
 	}
-	if id != relayGhproxyNet || strings.Join(hosts, comma) != testGhProxyOrgGhproxyNet {
+	if res.StatusCode != http.StatusTooManyRequests || id != RelayID || !slices.Equal(hosts, []string{RelayHost}) {
 		t.Fatal(id, hosts)
 	}
 	statuses := s.RelayStatuses()
@@ -139,6 +144,9 @@ func TestRelayCancellationDoesNotFanOutAndStreamLivesAfterHeaders(t *testing.T) 
 	if _, _, err := s.DoAsset(req, AssetPolicy{SHA256: testSHA}); !errors.Is(err, context.Canceled) || calls != wantCount1 {
 		t.Fatal(err, calls)
 	}
+	if stalls := s.relays[RelayID].health.rotation.stalls; stalls != emptyCount {
+		t.Fatal(stalls)
+	}
 	s.relayClient.Transport = diagnosticTransport(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: &contextBody{ctx: req.Context()}, Request: req}, nil
 	})
@@ -150,6 +158,7 @@ func TestRelayCancellationDoesNotFanOutAndStreamLivesAfterHeaders(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.SetRelayChoices(nil)
 	if _, err = res.Body.Read(make([]byte, sampleCount1)); err != io.EOF {
 		t.Fatal(msgHeaderBudgetCancelledLiveBody, err)
 	}
@@ -179,16 +188,24 @@ func TestExplicitRelayProbeDoesNotEnableDownloadsAndRejectsBadContent(t *testing
 		}
 		return &http.Response{StatusCode: http.StatusPartialContent, Header: http.Header{headerContentRange: {probeContentRange}}, Body: io.NopCloser(strings.NewReader(testWrong)), Request: req}, nil
 	})
-	if err := s.ProbeRelay(context.Background(), relayGhproxyNet); err == nil {
+	if err := s.ProbeRelay(t.Context(), BuiltinRelayID); err == nil || calls != emptyCount {
+		t.Fatal(err, calls)
+	}
+	s.SetFallbackEnabled(true)
+	s.SetRelayChoices(DefaultRelays()[fourthIndex:])
+	if err := s.ProbeRelay(t.Context(), relayGhproxyNet); err == nil || calls != emptyCount {
+		t.Fatal(err, calls)
+	}
+	if err := s.ProbeRelay(context.Background(), BuiltinRelayID); err == nil {
 		t.Fatal(msgInvalidRangeContentAccepted)
 	}
-	if s.FallbackEnabled() || calls != wantCount1 {
+	if !s.FallbackEnabled() || calls != wantCount1 {
 		t.Fatal(msgProbeAlteredConsentOrTriedOtherEndpoints)
 	}
 	if err := s.ProbeRelay(context.Background(), testUnknown); err == nil || calls != wantCount1 {
 		t.Fatal(msgUnknownServiceContacted)
 	}
-	item := s.RelayStatuses()[fourthIndex]
+	item := s.RelayStatuses()[firstIndex]
 	if item.RangeReadable || item.Error == emptyString {
 		t.Fatal(item)
 	}

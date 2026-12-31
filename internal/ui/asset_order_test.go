@@ -13,9 +13,26 @@ import (
 	"github.com/lifei6671/github-downloader/internal/network"
 )
 
+func withSortableRelay(t *testing.T, v *desktopShell) {
+	t.Helper()
+	p := v.prefs.Peek()
+	ep, err := network.ParseRelayEndpoint(sampleMirrorPrefix, network.RelayURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Relays = append(slices.Clone(p.Relays), (network.RelayChoice{}).Edit(sampleMirrorName, ep, false))
+	v.prefs.Set(p)
+}
+
+const (
+	dragBuiltin = testOrderDropPersistsAfterRestart + "内置通道"
+	dragCustom  = testOrderDropPersistsAfterRestart + sampleMirrorName
+)
+
 func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateSamples(v)
+	withSortableRelay(t, v)
 	v.page.Set(pageOverview)
 	tt.Resize(testDIP1280, testDIP900)
 	tt.Frame()
@@ -51,7 +68,7 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 		relay, hasRelay := tt.Find(v.tr(keyDiagRelays)())
 		ip, hasIP := tt.Find(v.tr(keyRoutePreferred)())
 		dns, hasDNS := tt.Find(v.tr(keyRouteDirect)())
-		host, hasHost := tt.Find(network.RelayHost)
+		host, hasHost := tt.Find(v.tr(keyRelayBuiltin)())
 		if !hasRelay || !hasIP || !hasDNS || !hasHost || (relay.X < ip.X) != relayFirst ||
 			ip.X >= dns.X || relay.X >= dns.X || host.Center().X < relay.X || host.Center().X > relay.X+relay.W {
 			t.Fatal(relay, ip, dns, host)
@@ -67,7 +84,7 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 		t.Fatal(got, v.page.Peek())
 	}
 	checkColumns(false)
-	for _, label := range []string{wantRouteOrder, wantRoutePreferred, wantNetworkOff, wantDiagRelays, network.RelayHost, testReleaseAssets} {
+	for _, label := range []string{wantRouteOrder, wantRoutePreferred, wantNetworkOff, wantDiagRelays, v.tr(keyRelayBuiltin)(), testReleaseAssets} {
 		click(t, tt, label)
 		if v.page.Peek() != pageSettings || v.settingsTab.Peek() != pageChannels || !tt.HasText(wantRouteOrder) {
 			t.Fatal(msgMissingOrderSettings, label)
@@ -85,12 +102,12 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 		t.Fatal(msgDragBackFailed)
 	}
 	original := v.prefs.Peek().Relays
-	drag(testGHProxy, testGHProxyNet, true)
+	drag(dragBuiltin, dragCustom, true)
 	if !slices.Equal(original, v.prefs.Peek().Relays) {
 		t.Fatal(msgCancelledServiceDragPersisted)
 	}
-	drag(testGHProxy, testGHProxyNet, false)
-	if got := v.prefs.Peek().Relays; got[fourthIndex] != original[firstIndex] || got[firstIndex] != original[secondIndex] {
+	drag(dragBuiltin, dragCustom, false)
+	if got := v.prefs.Peek().Relays; !slices.Equal(got[secondIndex:], original[:len(original)-indexStep]) || got[firstIndex] != original[len(original)-indexStep] {
 		t.Fatal(got)
 	}
 	click(t, tt, wantRestoreDefaultsAction)
@@ -102,6 +119,7 @@ func TestDragDownloadRoutesAndOpenSettings(t *testing.T) {
 func TestOrderHandleInput(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateSamples(v)
+	withSortableRelay(t, v)
 	tt.Resize(testDIP1280, testDIP900)
 	v.page.Set(pageOverview)
 	check := func(label string) {
@@ -117,8 +135,8 @@ func TestOrderHandleInput(t *testing.T) {
 	check(testIP)
 	v.openSettings(pageChannels)
 	check(testIP)
-	check(testGHProxy)
-	if err := tt.Focus(testGHProxy); err != nil {
+	check(dragBuiltin)
+	if err := tt.Focus(dragBuiltin); err != nil {
 		t.Fatal(err)
 	}
 	first := v.prefs.Peek().Relays[firstIndex]
@@ -132,6 +150,7 @@ func TestOrderHandleInput(t *testing.T) {
 func TestOrderHandlesFollowAndSnap(t *testing.T) {
 	tt, v := shellFixture(t)
 	populateSamples(v)
+	withSortableRelay(t, v)
 	tt.Resize(testDIP1280, testDIP900)
 	v.page.Set(pageOverview)
 	tt.Frame()
@@ -145,6 +164,7 @@ func TestOrderHandlesFollowAndSnap(t *testing.T) {
 		}
 		return r.Center()
 	}
+	original := v.prefs.Peek().Relays
 	drag := func(label, target, body string, vertical bool) {
 		t.Helper()
 		a, b := find(label), find(target)
@@ -155,7 +175,7 @@ func TestOrderHandlesFollowAndSnap(t *testing.T) {
 		}
 		tt.Drag(find(body), b)
 		tt.Frame()
-		if v.prefs.Peek().AssetOrder != network.DefaultAssetOrder() || !slices.Equal(v.prefs.Peek().Relays, network.DefaultRelays()) {
+		if v.prefs.Peek().AssetOrder != network.DefaultAssetOrder() || !slices.Equal(v.prefs.Peek().Relays, original) {
 			t.Fatal(msgDraggedWithoutHandle, body)
 		}
 		tt.MoveTo(a)
@@ -197,7 +217,7 @@ func TestOrderHandlesFollowAndSnap(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	drag(testIP, testDNS, wantShortMapping, false)
-	drag(testGHProxy, testGHProxyCDN, testGhProxyOrg, true)
+	drag(dragBuiltin, dragCustom, v.tr(keyRelayBuiltin)(), true)
 }
 
 func TestOrderDropPersistsAfterRestart(t *testing.T) {
@@ -226,11 +246,12 @@ func TestOrderDropPersistsAfterRestart(t *testing.T) {
 		v.app = a
 		v.ctx = t.Context()
 		v.prefs.Set(a.Preferences())
+		withSortableRelay(t, v)
 		v.post = func(f func()) { f() }
 		var save func()
 		v.background = func(f func()) { save = f }
 		tt.Frame()
-		for _, labels := range [][pairLength]string{{wantRouteRelayStep, wantShortMapping}, {testGHProxyNet2, testGHProxy2}} {
+		for _, labels := range [][pairLength]string{{wantRouteRelayStep, wantShortMapping}, {sampleMirrorName, v.tr(keyRelayBuiltin)()}} {
 			src, ok := tt.Find(testOrderDropPersistsAfterRestart + labels[firstIndex])
 			dst, ok2 := tt.Find(testOrderDropPersistsAfterRestart + labels[secondIndex])
 			if !ok || !ok2 {
@@ -257,7 +278,7 @@ func TestOrderDropPersistsAfterRestart(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if p := reopened.Preferences(); p.AssetOrder != (network.AssetOrder{network.PreferredIP, network.ThirdParty, network.SystemDNS}) || p.Relays[firstIndex] != network.DefaultRelays()[fourthIndex] || !reflect.DeepEqual(p, v.prefs.Peek()) {
+	if p := reopened.Preferences(); p.AssetOrder != (network.AssetOrder{network.PreferredIP, network.ThirdParty, network.SystemDNS}) || p.Relays[firstIndex].Name != sampleMirrorName || !slices.Equal(p.Relays[secondIndex:], network.DefaultRelays()) || !reflect.DeepEqual(p, v.prefs.Peek()) {
 		t.Fatal(msgIncorrectStoredOrder, p)
 	}
 }

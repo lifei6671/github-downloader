@@ -490,19 +490,12 @@ func (p *phone) configure() {
 		pref := a.Preferences()
 		a.Network.ApplyProxyTo(n)
 		n.SetMappingEnabled(pref.Mapping)
-		enabled := a.Network.FallbackEnabled()
-		if !enabled {
-			n.SetFallbackEnabled(false)
-		}
 		n.SetAssetOrder(pref.AssetOrder)
-		n.SetRelayChoices(pref.Relays)
-		if enabled {
-			n.SetFallbackEnabled(true)
-		}
 	}
 	p.controller.Configure(func(ctx context.Context, db *store.Store, handle, epoch int64) (*network.Service, error) {
 		n, err := network.NewBound(ctx, db, handle, epoch)
 		if err == nil {
+			n.ShareBudget(a.Network)
 			apply(n)
 		}
 		return n, err

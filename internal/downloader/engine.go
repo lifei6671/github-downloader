@@ -74,10 +74,15 @@ type Task struct {
 	State                string
 	Committed            int64
 	PrefixSHA256         string
-	Validator            string
-	FinalSHA256          string
-	Error                string
-	Source               string
+	// Empty for nonzero legacy checkpoints of unknown provenance. Never
+	// infer ownership from the last response's validator or source.
+	PrefixSource string              `json:",omitempty"`
+	PrefixOrigin network.RelayOrigin `json:",omitzero"`
+	RelayRound   network.RelayRound  `json:",omitzero"`
+	Validator    string
+	FinalSHA256  string
+	Error        string
+	Source       string
 	// Desktop queue intent survives exit, but never an explicit pause.
 	ResumeOnStartup bool `json:",omitempty"`
 	// A rejected download must stay on official paths across pauses and restarts.
@@ -493,6 +498,9 @@ func (e *Engine) prepareRun(ctx context.Context, id string, progress func(Task),
 	// carry an unconsumed restart across a network interruption.
 	restart = restart && (t.State == StateFailed && t.Error == network.ErrNoRange.Error() ||
 		job != noGrant && job == t.GrantJob && t.State == StatePaused)
+	if job != noGrant && job != t.GrantJob {
+		t.RelayRound = t.RelayRound.NextRound()
+	}
 	t.GrantJob = job
 	if !queue && e.maxActive != unlimitedDownloads && len(e.running) >= e.maxActive {
 		return func() error { return ErrCapacity }
@@ -521,6 +529,9 @@ func (e *Engine) run(ctx context.Context, t Task, worker *running, progress func
 	}()
 	desktop := queue && worker.bound == nil
 	manualRetry := desktop && t.State == StateFailed
+	if worker.bound == nil && (restart || t.State == StateFailed || !t.ResumeOnStartup) {
+		t.RelayRound = t.RelayRound.NextRound()
+	}
 	if retry := t.State == StateFailed; retry || desktop && !t.ResumeOnStartup {
 		t.ResumeOnStartup = desktop
 		if !queue {
@@ -574,7 +585,12 @@ func (e *Engine) run(ctx context.Context, t Task, worker *running, progress func
 		if client, ok := transport.(interface{ AssetOrder() network.AssetOrder }); ok {
 			order = client.AssetOrder()
 		}
-		policy := network.AssetPolicy{SHA256: t.Resource.SHA256, Order: order, ManualRetry: manualRetry}
+		policy := network.AssetPolicy{TaskID: t.ID, Round: &t.RelayRound, SHA256: t.Resource.SHA256, Order: order, ManualRetry: manualRetry}
+		policy.SaveRound = func(next network.RelayRound) error {
+			snapshot := t
+			snapshot.RelayRound = next
+			return e.save(ctx, snapshot)
+		}
 		if client, ok := transport.(interface{ RelayOrder() []string }); ok {
 			policy.RelayOrder = client.RelayOrder()
 		}
@@ -637,6 +653,8 @@ func (e *Engine) reset(ctx context.Context, t *Task) error {
 	t.Generation++
 	t.TempPath = tempPath(*t)
 	t.Committed = emptyBytes
+	t.PrefixSource = emptyString
+	t.PrefixOrigin = network.RelayOrigin{}
 	t.PrefixSHA256 = emptyHash()
 	t.Validator = emptyString
 	t.FinalSHA256 = emptyString
@@ -680,7 +698,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 	}
 	// A relay can be rejected before we have a digest. Its source belongs to
 	// the rejected generation and is cleared by reset, including after restart.
-	rejectedRelay := t.OfficialOnly && network.IsRelay(t.Source)
+	rejectedRelay := t.OfficialOnly && t.Source != emptyString && t.Source != sourceOfficial
 	if rejectedRelay || (t.FinalSHA256 != emptyString && !t.acceptsDigest()) {
 		t.OfficialOnly = true
 		if err := e.reset(ctx, t); err != nil {
@@ -744,9 +762,33 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 	if _, err = f.Seek(t.Committed, io.SeekStart); err != nil {
 		return err
 	}
-	finish := func() error {
-		if err := e.verify(ctx, t, f, progress); err != nil {
-			return err
+	finish := func(res *http.Response) error {
+		verifyErr := e.verify(ctx, t, f, progress)
+		singleRelay := t.Committed > emptyBytes && network.IsRelay(t.PrefixSource)
+		if verifyErr == nil && res != nil && singleRelay && t.PrefixSource == t.Source {
+			network.FinishAsset(res, network.RelayVerified)
+		}
+		if t.FinalSHA256 != emptyString && t.Resource.officialDigest() && t.FinalSHA256 != t.Resource.SHA256 {
+			t.OfficialOnly = true
+			if singleRelay {
+				switch {
+				case confirmsRelayErrorPage(f):
+					if res != nil && t.PrefixSource == t.Source {
+						network.FinishAsset(res, network.RelayErrorPage)
+					}
+				case res != nil && t.PrefixSource == t.Source:
+					network.FinishAsset(res, network.RelayDigestMismatch)
+				default:
+					if client, ok := transport.(interface {
+						RejectRelayPrefix(string, network.RelayOrigin)
+					}); ok {
+						client.RejectRelayPrefix(t.PrefixSource, t.PrefixOrigin)
+					}
+				}
+			}
+		}
+		if verifyErr != nil {
+			return verifyErr
 		}
 		if err := closeTemp(); err != nil {
 			return err
@@ -761,7 +803,7 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		return e.publish(ctx, t)
 	}
 	if t.Resource.Size >= emptyBytes && t.Committed == t.Resource.Size {
-		return finish()
+		return finish(nil)
 	}
 	// Local publication may have reset a corrupt checkpoint. Only a fresh
 	// Android grant can download the replacement, never the default client.
@@ -792,7 +834,11 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		} else if !policy.AfterBodyFailure && t.Committed > emptyBytes {
 			notify(Resuming)
 		}
-		policy.ValidatorSource = t.Source
+		policy.ValidatorSource = network.RouteRelayID(t.Source)
+		policy.Size, policy.Offset = t.Resource.Size, t.Committed
+		if t.SizeInferred {
+			policy.Size = unknownSize
+		}
 		res, source, err := openAsset(transport, req, policy)
 		if err != nil {
 			cancel()
@@ -802,6 +848,9 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 			// DoAsset has already spent the request's connection and retry budget.
 			return err
 		}
+		// Every exit settles the attempt. Transport slots are released
+		// separately so hashing never holds an HTTP reservation.
+		defer network.FinishAsset(res, network.RelayNeutral)
 		closeResponse := func(cause error) error {
 			closeErr := res.Body.Close()
 			cancel()
@@ -837,19 +886,24 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		}
 		if err = validateResponse(res, t); err != nil {
 			if network.IsRelay(source) {
-				t.Source = source
+				outcome := network.RelayBadLength
+				if errors.Is(err, errInvalidContentRange) {
+					outcome = network.RelayBadRange
+				}
+				network.FinishAsset(res, outcome)
+				t.Source = network.StoredRelayID(source)
 				t.OfficialOnly = true
 			}
 			return closeResponse(err)
 		}
-		if source != t.Source {
+		if source != network.RouteRelayID(t.Source) {
 			t.Validator = emptyString
 		}
 		if strings.HasPrefix(etag, doubleQuote) && !strings.HasPrefix(etag, weakETagPrefix) {
 			t.Validator = etag
 		}
 		t.State = StateDownloading
-		t.Source = source
+		t.Source = network.StoredRelayID(source)
 		t.Error = emptyString
 		if err = e.save(ctx, *t); err != nil {
 			return closeResponse(err)
@@ -859,13 +913,18 @@ func (e *Engine) transfer(ctx context.Context, t *Task, progress func(Task), res
 		timer.Stop()
 		err = closeResponse(err)
 		if err == nil {
-			return finish()
+			return finish(res)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		var bodyError *responseReadError
-		if !errors.As(err, &bodyError) || attempt == lastTransferAttempt {
+		if errors.As(err, &bodyError) {
+			network.FinishAsset(res, network.RelayInterrupted)
+		} else if t.OfficialOnly && network.IsRelay(t.Source) {
+			network.FinishAsset(res, network.RelayBadLength)
+		}
+		if bodyError == nil || attempt == lastTransferAttempt {
 			return err
 		}
 		var status *network.StatusError
@@ -918,6 +977,8 @@ type responseReadError struct{ error }
 
 func (e *responseReadError) Unwrap() error { return e.error }
 
+var errInvalidContentRange = errors.New(errMsgInvalidContentRange)
+
 func validateResponse(res *http.Response, t *Task) error {
 	if enc := res.Header.Get(headerContentEncoding); enc != emptyString && enc != identityEncoding {
 		return errors.New(errMsgEncodedDownloadResponseRefused)
@@ -928,7 +989,7 @@ func validateResponse(res *http.Response, t *Task) error {
 	if res.StatusCode == http.StatusPartialContent {
 		var start, end, total int64
 		if n, err := fmt.Sscanf(res.Header.Get(headerContentRange), contentRangeFormat, &start, &end, &total); err != nil || n != contentRangeFields || start != t.Committed || end < start || total <= end || end != total-lastIndexOffset {
-			return errors.New(errMsgInvalidContentRange)
+			return errInvalidContentRange
 		}
 		if t.Resource.Size >= emptyBytes && t.Resource.Size != total {
 			return errors.New(errMsgResourceLengthChanged)
@@ -949,11 +1010,23 @@ func validateResponse(res *http.Response, t *Task) error {
 	return nil
 }
 
-func (e *Engine) checkpoint(ctx context.Context, t *Task, f *os.File, h hash.Hash, offset int64) error {
+const mixedPrefixSource = "mixed"
+
+func (e *Engine) checkpoint(ctx context.Context, t *Task, f *os.File, h hash.Hash, offset int64, res *http.Response) error {
 	if err := f.Sync(); err != nil {
 		return err
 	}
 	next := *t
+	if offset > t.Committed {
+		switch {
+		case t.Committed == emptyBytes:
+			next.PrefixSource = t.Source
+			next.PrefixOrigin = network.AssetOrigin(res)
+		case t.PrefixSource != emptyString && t.PrefixSource != t.Source:
+			next.PrefixSource = mixedPrefixSource
+			next.PrefixOrigin = network.RelayOrigin{}
+		}
+	}
 	next.Committed = offset
 	next.PrefixSHA256 = hex.EncodeToString(h.Sum(nil))
 	if err := e.save(ctx, next); err != nil {
@@ -978,7 +1051,7 @@ func (e *Engine) copyBody(ctx context.Context, t *Task, f *os.File, h hash.Hash,
 		}
 		n, readErr := res.Body.Read(chunk)
 		if ctx.Err() != nil {
-			if err := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset); err != nil {
+			if err := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset, res); err != nil {
 				return err
 			}
 			return ctx.Err()
@@ -987,9 +1060,10 @@ func (e *Engine) copyBody(ctx context.Context, t *Task, f *os.File, h hash.Hash,
 			// Charge actual bytes (a body read can be short). Time spent
 			// waiting for local bandwidth is not an idle network connection.
 			if limit != nil {
+				network.AssetLimited(res)
 				idle.Stop()
 				if err := limit.wait(ctx, n); err != nil {
-					if saveErr := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset); saveErr != nil {
+					if saveErr := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset, res); saveErr != nil {
 						return saveErr
 					}
 					return err
@@ -1023,8 +1097,8 @@ func (e *Engine) copyBody(ctx context.Context, t *Task, f *os.File, h hash.Hash,
 				return err
 			}
 			offset += int64(n)
-			if time.Since(last) >= checkpointSeconds*time.Second {
-				if err := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset); err != nil {
+			if readErr == nil && time.Since(last) >= checkpointSeconds*time.Second {
+				if err := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset, res); err != nil {
 					return err
 				}
 				last = time.Now()
@@ -1042,11 +1116,22 @@ func (e *Engine) copyBody(ctx context.Context, t *Task, f *os.File, h hash.Hash,
 			}
 		}
 		if readErr != nil {
-			if err := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset); err != nil {
+			// A 200 starts at byte zero. Commit its rejection with the EOF
+			// checkpoint so recovery cannot append a Range to a gateway page.
+			short := readErr == io.EOF && t.Resource.Size >= emptyBytes && offset != t.Resource.Size
+			errorPage := short && res.StatusCode == http.StatusOK && network.IsRelay(t.Source) && confirmsRelayErrorPage(f)
+			if errorPage {
+				t.OfficialOnly = true
+				network.FinishAsset(res, network.RelayErrorPage)
+			}
+			if err := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset, res); err != nil {
 				return err
 			}
+			if errorPage {
+				return errors.New(errMsgResourceLengthMismatch)
+			}
 			if readErr == io.EOF {
-				if t.Resource.Size >= emptyBytes && offset != t.Resource.Size {
+				if short {
 					return &responseReadError{io.ErrUnexpectedEOF}
 				}
 				t.Resource.Size = offset
@@ -1055,7 +1140,7 @@ func (e *Engine) copyBody(ctx context.Context, t *Task, f *os.File, h hash.Hash,
 			return &responseReadError{readErr}
 		}
 		if ctx.Err() != nil {
-			if err := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset); err != nil {
+			if err := e.checkpoint(context.WithoutCancel(ctx), t, f, h, offset, res); err != nil {
 				return err
 			}
 			return ctx.Err()

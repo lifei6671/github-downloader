@@ -650,8 +650,11 @@ func (v *desktopShell) timingDetail(check func() network.Check) {
 	ui.Row().Style(rowStyle, s.Background(insetColor), s.Radius(dip12), s.Padding(dip8, dip12)).Children(func() {
 		ui.Text(func() string {
 			label := v.tr(keyDiagIndependent)()
-			for _, r := range v.relays.Get() {
+			for _, r := range v.prefs.Get().VisibleRelayStatuses(v.relays.Get()) {
 				if r.RangeReadable || r.Error != emptyString || r.Status > noHTTPStatus {
+					if r.ID == network.BuiltinRelayID {
+						r.Name = v.tr(keyRelayBuiltin)()
+					}
 					return label + doubleSpace + r.Name + tripleSpace + v.relayStatusText(r.ID)
 				}
 			}

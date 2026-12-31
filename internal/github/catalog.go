@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lifei6671/github-downloader/internal/network"
+	"github.com/lifei6671/github-downloader/internal/store"
 )
 
 const (
@@ -76,11 +77,14 @@ type RawCatalogReader func(context.Context, string, string, network.CatalogResou
 
 // Only ordinary subscriptions and registry verification use REST.
 type CatalogReader struct {
-	HTTP HTTPDoer
-	Raw  RawCatalogReader
+	signedOnly bool
+	HTTP       HTTPDoer
+	Raw        RawCatalogReader
 	// Only the built-in marketplace uses the verified public index and parts.
 	Market MarketFiles
 	Proof  MarketProof
+	// Set only for metadata bound by a verified marketplace root.
+	MetadataCache *store.Store
 }
 
 const repositoryByID = network.RepositoryByIDBase
@@ -189,6 +193,11 @@ func (c CatalogReader) Fetch(ctx context.Context, input string, prior CatalogBin
 	if e != nil {
 		return CatalogFile{}, e
 	}
+	return c.fetchBinding(ctx, prior, binding, market)
+}
+
+func (c CatalogReader) fetchBinding(ctx context.Context, prior, binding CatalogBinding, market bool) (CatalogFile, error) {
+	var e error
 	// A renewal changes the envelope, not the immutable publication. The
 	// caller supplies IndexSHA only after checking the archive and snapshot.
 	renewal := market && prior.SignedHead != emptyString && binding.SignedHead != emptyString &&

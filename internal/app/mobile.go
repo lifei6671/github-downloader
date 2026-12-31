@@ -559,11 +559,28 @@ func sameMobileFiles(a, b []github.Asset) bool {
 // RefreshMobileMarket only refreshes an existing due binding. The caller
 // should reload an accepted repair even when discovering a new head failed.
 func (a *App) RefreshMobileMarket(ctx context.Context, s store.CatalogSource) (bool, error) {
-	if !a.Preferences().Recommendations || !s.IsMarket() || !catalogRefreshDue(s, a.catalogNow()) {
+	if !a.Preferences().Recommendations || !s.IsMarket() {
 		return false, nil
 	}
-	err := a.RefreshCatalog(ctx, false, s.ID)
-	reload := err == nil || errors.Is(err, github.ErrMarketDiscovery) && a.marketRepairAccepted(s.Commit)
+	if !catalogRefreshDue(s, a.catalogNow()) {
+		if s.Enabled && a.relayRepairDue(ctx) {
+			return false, a.repairRelays(ctx)
+		}
+		return false, nil
+	}
+	updatedCommit, err := a.refreshCatalog(ctx, false, s.ID)
+	if err == nil {
+		return true, nil
+	}
+	current, readErr := a.Store.CatalogSource(ctx, s.ID)
+	if readErr != nil {
+		return false, errors.Join(err, readErr)
+	}
+	// A signed metadata repair can change the list without advancing its
+	// commit. Other file errors still need to reach the caller.
+	reload := current.Enabled && current.IsMarket() && (current.Commit != s.Commit ||
+		updatedCommit != emptyString && updatedCommit == current.Commit ||
+		errors.Is(err, github.ErrMarketDiscovery) && a.marketRepairAccepted(current.Commit))
 	return reload, err
 }
 

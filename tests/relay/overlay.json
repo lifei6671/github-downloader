@@ -1,0 +1,7 @@
+{
+  "Replace": {
+    "internal/app/relay_floors_test.go": "tests/relay/testdata/floors_test.go",
+    "internal/github/relay_disposable_key.go": "tests/relay/testdata/disposable.go",
+    "internal/app/relay_integration_test.go": "tests/relay/testdata/integration_test.go"
+  }
+}

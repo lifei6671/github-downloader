@@ -25,11 +25,17 @@ const (
 	seedIconIndex    = string(network.CatalogIconIndex)
 	seedIcons        = "icons.json"
 	seedListings     = string(network.CatalogListings)
+	seedRelays       = string(network.CatalogRelays)
 )
 
 // SetMarketSeed is called by the desktop before starting any workers.
-// Opening the database or disabling recommendations never reads the archive.
-func (a *App) SetMarketSeed(files fs.FS) { a.catalog.seed = files }
+// The relay proof is independent of the user's marketplace preference.
+func (a *App) SetMarketSeed(files fs.FS) {
+	a.catalog.seed = files
+	if err := a.readBundledRelays(files); err != nil {
+		a.suspendBundledRelays(context.Background(), err)
+	}
+}
 
 // PrepareMarketSeed fetches a single immutable publication with the same
 // public client and partition checks used by the desktop.
@@ -46,6 +52,19 @@ func PrepareMarketSeed(ctx context.Context, reader github.CatalogReader) ([]byte
 		return nil, err
 	}
 	snapshot := catalog.Digest(f.Data)
+	var relays []byte
+	if f.SignedHead != emptyString {
+		d, e := describeRelays(f.CatalogIndex)
+		if e != nil || d.InvalidFile {
+			return nil, github.ErrMarketHead
+		}
+		if d.File != nil {
+			relays, e = readRelayFile(ctx, reader, f.Commit, *d.File)
+			if e != nil {
+				return nil, e
+			}
+		}
+	}
 	reader.Proof = publicationProof(f, snapshot)
 	index, err := readStatsIndex(f.CatalogIndex, store.MarketCatalog, snapshot)
 	if err != nil {
@@ -83,6 +102,7 @@ func PrepareMarketSeed(ctx context.Context, reader github.CatalogReader) ([]byte
 		data []byte
 	}{
 		{seedSource, meta}, {seedCatalog, f.Data}, {seedCatalogIndex, f.CatalogIndex},
+		{seedRelays, relays},
 		{seedStats, stats}, {seedIconIndex, art.Index}, {seedIcons, art.Data}, {seedListings, listings},
 	} {
 		if entry.data == nil {
@@ -119,6 +139,9 @@ func ValidateMarketSeed(data []byte) error {
 	}
 	p, err := readMarketSeed(z, time.Time{})
 	if err != nil {
+		return err
+	}
+	if _, err = relaySeedFromZip(z, time.Now()); err != nil {
 		return err
 	}
 	if p.statsUpdate != nil && p.statsUpdate.err != nil {
@@ -303,16 +326,19 @@ func validateSeedApps(c catalog.Catalog, pack catalog.IconPack) error {
 	return nil
 }
 
-func (a *App) initialMarket(ctx context.Context, s store.CatalogSource) (CatalogPreview, error) {
+func (a *App) initialMarket(ctx context.Context, s store.CatalogSource, relays *relayBatch) (CatalogPreview, error) {
+	remote := func() (CatalogPreview, error) {
+		return a.readSourceFiles(ctx, s.Name, s, a.marketReader(), relays)
+	}
 	if saved, e := a.marketRelease(ctx); e != nil {
 		return CatalogPreview{}, e
 	} else if saved.Head != emptyString {
-		return a.readSource(ctx, s.Name, s, a.marketReader())
+		return remote()
 	}
 	f, err := a.catalog.seed.Open(MarketSeedFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		// Plain development builds have no seed.
-		return a.readSource(ctx, s.Name, s, a.marketReader())
+		return remote()
 	}
 	if err != nil {
 		return CatalogPreview{}, err
@@ -321,6 +347,14 @@ func (a *App) initialMarket(ctx context.Context, s store.CatalogSource) (Catalog
 	z, err := openMarketSeed(f)
 	if err != nil {
 		return CatalogPreview{}, err
+	}
+	// A relay-only refresh may already have advanced the signed floor while
+	// recommendations were disabled. Never try to install the older bundle.
+	if latest := a.currentRelayState(); latest.root.Head != emptyString {
+		b, err := readSeedBinding(z)
+		if err != nil || latest.root.Head != b.SignedHead || latest.saved.Suspended || latest.corrupt {
+			return remote()
+		}
 	}
 	return readMarketSeed(z, a.catalogNow())
 }

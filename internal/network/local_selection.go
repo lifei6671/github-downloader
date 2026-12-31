@@ -220,7 +220,8 @@ func (s *Service) CheckLocalNetwork(ctx context.Context) error {
 		return nil
 	}
 	now := time.Now().Round(stripMonotonic)
-	changed := l.fingerprint != emptyString && (key != l.fingerprint || now.Sub(l.last) > fingerprintSeconds*time.Second || now.Before(l.last))
+	networkChanged := l.fingerprint != emptyString && (key != l.fingerprint || now.Sub(l.last) > fingerprintSeconds*time.Second || now.Before(l.last))
+	changed := networkChanged
 	if changed {
 		l.reset()
 		s.dns.clear(emptyString)
@@ -239,6 +240,13 @@ func (s *Service) CheckLocalNetwork(ctx context.Context) error {
 		err = s.saveLocal(ctx, l.choices, l.alternates)
 	}
 	l.mu.Unlock()
+	if networkChanged {
+		s.mu.Lock()
+		s.exitVersion++
+		s.resetRelayHealthLocked()
+		s.mu.Unlock()
+		s.relayTransport.CloseIdleConnections()
+	}
 	if changed {
 		s.RefreshRoutes()
 	}
@@ -873,7 +881,7 @@ func (s *Service) sampleLocal(ctx context.Context, host, ip string) (time.Durati
 		return noLatency, noHTTPStatus, err
 	}
 	req.Header.Set(headerUserAgent, userAgent)
-	res, err := (budgetTransport{&s.budget, t}).RoundTrip(req)
+	res, err := (budgetTransport{s.budget, t}).RoundTrip(req)
 	if err != nil {
 		return noLatency, noHTTPStatus, err
 	}

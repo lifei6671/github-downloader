@@ -85,23 +85,28 @@ func (a *App) fetchMarketListings(ctx context.Context, reader github.CatalogRead
 	if !slices.ContainsFunc(c.Packages, func(pkg catalog.Package) bool { return known[pkg.ID] == emptyCount }) {
 		return nil
 	}
+	dates, _ := a.readMarketListings(ctx, reader, s, c)
+	return dates
+}
+
+func (a *App) readMarketListings(ctx context.Context, reader github.CatalogReader, s store.CatalogSource, c catalog.Catalog) (map[string]int64, error) {
 	ctx, cancel := marketMetadataContext(ctx)
 	defer cancel()
 	if ctx.Err() != nil {
-		return nil
+		return nil, ctx.Err()
 	}
 	raw, err := reader.MarketListings(ctx, s.Commit)
 	if err == nil && raw != nil {
 		var dates map[string]int64
 		dates, err = catalog.ReadListings(raw, s.Hash, c)
 		if err == nil {
-			return dates
+			return dates, nil
 		}
 	}
 	if err != nil {
 		a.RecordEvent(marketListingsEvent, err)
 	}
-	return nil
+	return nil, err
 }
 
 // Reserve time to commit the verified catalog even if optional Raw metadata stalls.
@@ -114,10 +119,12 @@ func marketMetadataContext(ctx context.Context) (context.Context, context.Cancel
 }
 
 // Called under catalog.mu only after the corresponding catalog write succeeds.
-func (a *App) saveMarketListings(ctx context.Context, p CatalogPreview) {
+func (a *App) saveMarketListings(ctx context.Context, p CatalogPreview) error {
 	if p.listings != nil {
 		if err := a.Store.Put(ctx, marketListingDatesKey, p.listings); err != nil {
 			a.RecordEvent(marketListingsEvent, err)
+			return err
 		}
 	}
+	return nil
 }

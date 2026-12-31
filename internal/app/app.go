@@ -26,6 +26,8 @@ type App struct {
 	backup        backupManager
 	proxy         proxyState
 	catalog       catalogSync
+	relays        relayState
+	relayFiles    relayTransfers
 	search        projectSearchCache
 	recentMu      sync.Mutex
 	Account       *auth.Service
@@ -152,8 +154,17 @@ func openApp(ctx context.Context, dataDir, filename string, systemDNS, mobile bo
 	engine.RouteLog = a.recordRoute
 	net.SetAPILog(a.recordRoute)
 	a.prefs.baseline = systemDNS
-	if err := a.load(ctx); err != nil {
+	if err := a.restoreRelays(ctx); err != nil {
+		a.RecordEvent(relayUpdateEvent, err)
+	}
+	if err := a.loadPreferences(ctx); err != nil {
 		return nil, errors.Join(err, a.Close())
+	}
+	if err := a.restoreInstalledRelays(ctx); err != nil {
+		a.suspendBundledRelays(ctx, err)
+	}
+	if err := a.restoreCLISeed(ctx); err != nil {
+		a.suspendBundledRelays(ctx, err)
 	}
 	presets := func(lang string) store.CategoryPresets {
 		return store.CategoryPresets{Previous: legacyCategories(lang), Current: DefaultCategories(lang)}
@@ -200,6 +211,7 @@ func (a *App) Close() error {
 	a.search.reset()
 	a.search.mu.Unlock()
 	a.closeCatalog()
+	a.relayFiles.close()
 	a.Account.Close()
 	a.Downloads.Shutdown()
 	a.Network.Close()
@@ -212,6 +224,9 @@ func (a *App) SetFallback(ctx context.Context, enabled bool) error {
 		return err
 	}
 	a.Network.SetFallbackEnabled(enabled && !a.prefs.baseline)
+	if enabled {
+		a.scheduleRelayRepair(ctx)
+	}
 	return nil
 }
 

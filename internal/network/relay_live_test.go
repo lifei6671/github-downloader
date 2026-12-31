@@ -78,7 +78,7 @@ func liveRelayResume(t *testing.T, source RelaySource) {
 			s.relays[other.ID].status.CoolingUntil = time.Now().Add(time.Hour)
 		}
 	}
-	if err := s.ProbeRelay(ctx, source.ID); err != nil {
+	if err := s.ProbeRelay(ctx, BuiltinRelayID); err != nil {
 		t.Fatal(err)
 	}
 

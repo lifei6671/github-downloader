@@ -238,12 +238,13 @@ const (
 	labelRelay       = "android_relay"
 	labelFirst       = "android_first"
 
-	labelLanguage        = "android_language"
-	labelSaveFailed      = "android_save_failed"
-	labelWifiApplyFailed = "android_wifi_apply_failed"
-	labelChooseRelay     = "android_choose_relay"
-	labelUpdateChanged   = "android_update_changed"
-	labelUpdateFailed    = "android_update_failed"
+	labelLanguage         = "android_language"
+	labelSaveFailed       = "android_save_failed"
+	labelWifiApplyFailed  = "android_wifi_apply_failed"
+	labelRelayRefresh     = "relay_refresh"
+	labelBuiltinDuplicate = "relay_builtin_duplicate"
+	labelUpdateChanged    = "android_update_changed"
+	labelUpdateFailed     = "android_update_failed"
 
 	labelCompleted = "android_completed"
 

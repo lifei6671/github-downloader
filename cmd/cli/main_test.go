@@ -147,10 +147,10 @@ func TestRelayInventoryAndExplicitCheckArguments(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &data); err != nil {
 		t.Fatal(err)
 	}
-	if !data.Enabled || len(data.Sources) != wantCount4 || data.Sources[fourthIndex].ID != testGhproxyNet {
+	if !data.Enabled || len(data.Sources) != singleItem || data.Sources[commandIndex].ID != network.BuiltinRelayID || data.Sources[commandIndex].Host != emptyString || strings.Contains(out.String(), network.RelayID) {
 		t.Fatal(data)
 	}
-	for _, args := range [][]string{{commandRelayTest}, {commandRelayTest, testUnknown}, {commandRelayTest, testGhproxyNet, testExtra}} {
+	for _, args := range [][]string{{commandRelayTest}, {commandRelayTest, testUnknown}, {commandRelayTest, testGhproxyNet}, {commandRelayTest, testGhproxyNet, testExtra}} {
 		out.Reset()
 		if err := run(append([]string{testDataDir, dir}, args...), &out, &diagnostics); err == nil {
 			t.Fatal(msgInvalidCheckAccepted, args)

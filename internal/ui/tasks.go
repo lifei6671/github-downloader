@@ -1114,8 +1114,8 @@ func (v *desktopShell) taskSource(source string) string {
 		}
 		return fmt.Sprintf(v.tr(keyTaskRelay)(), v.tr(keyRelayRemoved)())
 	}
-	if name := network.RelayName(source); name != emptyString {
-		return fmt.Sprintf(v.tr(keyTaskRelay)(), name)
+	if network.IsBuiltinRelay(source) {
+		return v.tr(keyRelayBuiltin)()
 	}
 	return emptyString
 }

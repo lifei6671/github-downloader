@@ -198,7 +198,7 @@ func (c config) build(out string, signed bool, tag, market string) error {
 	if err := os.MkdirAll(cli, releaseDirMode); err != nil {
 		return err
 	}
-	if err := buildCLI(work, filepath.Join(cli, c.Slug+cliSuffix), target); err != nil {
+	if err := buildCLIWithRelays(work, filepath.Join(cli, c.Slug+cliSuffix), target, seed); err != nil {
 		return err
 	}
 	for _, name := range []string{licensesDir, noticesFile} {

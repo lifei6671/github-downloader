@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0 # the downgrade test builds the previous released engine
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.27.5'
@@ -30,6 +32,12 @@ jobs:
           if ($unformatted) { throw "Files need gofmt: $unformatted" }
       - run: go vet ./...
       - run: go test ./...
+      - name: Signed relay refresh and recovery
+        run: go test -race '-overlay=tests/relay/overlay.json' ./internal/app -run '^TestSignedRelay'
+      - name: Relay experiment acceptance criteria
+        run: python -B tests/relay/test_paired.py
+      - name: Replay relay checkpoints with v0.7.1
+        run: python -B tests/relay/downgrade.py
       - run: go test -race ./internal/... ./cmd/registry
       - if: ${{ !inputs.registry_only }}
         run: go build -o build/github-downloader-cli.exe ./cmd/cli

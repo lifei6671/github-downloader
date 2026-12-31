@@ -18,6 +18,7 @@ private const val TICKET = "ticket"
 private const val CHANNEL = "transfers"
 private const val PAUSE = "dev.mygo.PAUSE"
 private const val EXECUTION = "Execution"
+private const val POOL_TTL_MS = 180_000L
 
 private fun networkRequest() = NetworkRequest.Builder()
     .removeCapability(NET_CAPABILITY_NOT_VPN)
@@ -74,6 +75,7 @@ private class Lease(val ticket: JSONObject, val service: Service, val params: Jo
     fun emit(action: String, path: Path? = null, epoch: Long = 0) {
         PluginHost.emit("gittrove", "transfer", JSONObject(ticket.toString())
             .put(EXECUTION, execution).put("Action", action).put("Epoch", epoch)
+            .put("Monitored", path != null)
             .put("Default", path?.default?.json()).put("Assigned", path?.assigned?.json()))
     }
 }
@@ -145,6 +147,7 @@ internal object Transfers {
     }
 
     private fun refresh() {
+        recheckRetained()
         if (!ready || leases.isEmpty()) return
         val default = link(cm.activeNetwork)
         val changes = leases.values.mapNotNull { lease ->
@@ -172,9 +175,44 @@ internal object Transfers {
         }
         override fun onLost(network: Network) {
             blocked.remove(network)
+            recheckRetained(network)
             refresh()
         }
     }
+    // Keep observing network capabilities while Go can still reuse a bound pool.
+    // Only the route is retained, never its JobParameters, service or ticket.
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private var observing = false
+    private val retained = mutableMapOf<Network, Path>()
+    private val stopObserving = Runnable {
+        if (leases.isEmpty() && observing) {
+            invalidate()
+            observing = false
+            cm.unregisterNetworkCallback(defaults)
+            cm.unregisterNetworkCallback(networks)
+            blocked.clear()
+        }
+    }
+
+    private fun invalidate() {
+        if (ready) PluginHost.emit("gittrove", "transfer",
+            JSONObject().put("Action", "network-invalid").put("Epoch", epoch))
+        retained.clear()
+        epoch++
+    }
+
+    private fun recheckRetained(lost: Network? = null) {
+        val changed = retained.any { (network, path) ->
+            (lost != null && (network == lost || path.default?.network == lost)) ||
+                link(cm.activeNetwork) != path.default || link(network) != path.assigned
+        }
+        if (!changed) return
+        if (leases.isEmpty()) {
+            handler.removeCallbacks(stopObserving)
+            stopObserving.run()
+        } else invalidate()
+    }
+
     private val defaults = Observer()
     private val networks = Observer()
 
@@ -189,10 +227,25 @@ internal object Transfers {
         }
         Log.i(TAG, "notification job=${lease.id} ms=${SystemClock.elapsedRealtime()-started} uidt=${params!=null && !ticket.optBoolean("Automatic")} ready=$ready")
         HostImpl.startHeadless(service.applicationContext)
-        if (leases.isEmpty()) {
-            val handler = Handler(Looper.getMainLooper())
-            cm.registerDefaultNetworkCallback(defaults, handler)
-            cm.registerNetworkCallback(networkRequest(), networks, handler)
+        handler.removeCallbacks(stopObserving)
+        if (!observing) {
+            epoch++
+            var defaultRegistered = false
+            try {
+                cm.registerDefaultNetworkCallback(defaults, handler)
+                defaultRegistered = true
+                cm.registerNetworkCallback(networkRequest(), networks, handler)
+            } catch (failure: RuntimeException) {
+                if (defaultRegistered) cm.unregisterNetworkCallback(defaults)
+                invalidate()
+                // A partial registration cannot guarantee path continuity.
+                // End the grant through the same native lifecycle as a pause.
+                leases[lease.id] = lease
+                stop(lease.id, false)
+                rejected(ticket)
+                return
+            }
+            observing = true
         }
         leases[lease.id] = lease
         refresh()
@@ -208,10 +261,12 @@ internal object Transfers {
         val lease = leases.remove(id) ?: return false
         Log.i(TAG, "end job=$id system=$system reschedule=$reschedule")
         lease.retire()
-        if (leases.isEmpty()) {
-            cm.unregisterNetworkCallback(defaults)
-            cm.unregisterNetworkCallback(networks)
-            blocked.clear()
+        val path = lease.route
+        val assigned = path?.assigned
+        if (path != null && assigned != null && assigned.usable) retained[assigned.network] = path
+        if (leases.isEmpty() && observing) {
+            if (retained.isEmpty()) stopObserving.run()
+            else handler.postDelayed(stopObserving, POOL_TTL_MS)
         }
         if (reschedule) {
             // Revoke the old path now. Only a fresh onStartJob may supply a network.

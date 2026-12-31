@@ -94,7 +94,7 @@ func TestOverviewNavigationAndRealActions(t *testing.T) {
 		t.Fatal(msgIPPageDidNotUseCurrentHostSnapshot)
 	}
 	click(t, tt, wantChannels)
-	if !tt.HasText(testGHProxy2) {
+	if !tt.HasText(v.tr(keyRelayBuiltin)()) {
 		t.Fatal(msgProxyPageLostReviewedService)
 	}
 	// The settings categories and main navigation remain reachable.
@@ -223,31 +223,73 @@ func TestReviewedFallbackRequiresExplicitToggle(t *testing.T) {
 	}
 }
 
+func TestRelayRefreshInBuiltinActions(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.openSettings(pageChannels)
+	tt.Frame()
+	var queued int
+	v.background = func(func()) { queued++ }
+	for _, width := range []float32{testDIP1440, testDIP900} {
+		if width == testDIP900 {
+			v.language.Set(languageEnglish)
+		}
+		tt.Resize(width, testDIP900)
+		tt.Frame()
+		if !tt.HasExactText(v.tr(keyRelayBuiltin)()) {
+			t.Fatal(tt.Texts())
+		}
+		check, found := tt.AccessByRole(ui.RoleButton, v.tr(keyCheck)()+singleSpace+v.tr(keyRelayBuiltin)())
+		refresh, ok := tt.AccessByRole(ui.RoleButton, v.tr(keyRelayRefresh)())
+		if !found || !ok || check.Bounds.Center().Y != refresh.Bounds.Center().Y ||
+			refresh.Bounds.X < check.Bounds.X+check.Bounds.W || refresh.Bounds.X+refresh.Bounds.W > width {
+			t.Fatal(width, check.Bounds, refresh.Bounds)
+		}
+	}
+	click(t, tt, v.tr(keyRelayRefresh)())
+	click(t, tt, v.tr(keyRelayRefresh)())
+	if queued != singleItem || v.fallback.Peek() || !v.prefs.Peek().BuiltinEnabled() {
+		t.Fatal(msgExplicitChannelChoiceNotDispatched, queued, tt.Texts())
+	}
+}
+
 func TestRelayRowsShowRealCheckAndCooldownWithoutEnablingFallback(t *testing.T) {
 	tt, v := shellFixture(t)
 	v.openSettings(pageChannels)
 	tt.Frame()
 	for _, source := range network.RelaySources() {
-		if !tt.HasText(source.Name) || !tt.HasText(source.Host) {
+		if tt.HasText(source.Name) || tt.HasText(source.Host) {
 			t.Fatal(msgMissingEndpoint, source)
 		}
 	}
 	called := emptyString
 	v.probeRelay = func(id string) { called = id }
-	click(t, tt, testGHProxyNet3)
-	if called != testGhproxyNet || v.fallback.Peek() {
+	check := v.tr(keyCheck)() + singleSpace + v.tr(keyRelayBuiltin)()
+	click(t, tt, check)
+	if called != emptyString || v.fallback.Peek() {
+		t.Fatal(msgProbeChangedConsentOrSelectedWrongEndpoint, called)
+	}
+	v.fallback.Set(true)
+	tt.Frame()
+	click(t, tt, check)
+	if called != network.BuiltinRelayID || !v.fallback.Peek() {
 		t.Fatal(msgProbeChangedConsentOrSelectedWrongEndpoint, called)
 	}
 	now := time.Now()
 	v.clock.Set(now)
-	v.relays.Set([]network.RelayStatus{{RelaySource: network.RelaySources()[firstIndex], RangeReadable: true}, {RelaySource: network.RelaySources()[secondIndex], CoolingUntil: now.Add(time.Minute)}})
+	v.relays.Set([]network.RelayStatus{{RelaySource: network.RelaySources()[firstIndex], Enabled: true, CheckedAt: now, RangeReadable: true}, {RelaySource: network.RelaySources()[secondIndex], Enabled: true, CoolingUntil: now.Add(time.Minute)}})
 	tt.Frame()
-	if !tt.HasText(wantRelayRangeReadable) || v.relayStatusText(testGhProxyCdn) != testRelayRowsShowRealCheckAndCooldownWithoutEnablingFallback+now.Add(time.Minute).Format(clockSecondsLayout) {
+	if !tt.HasText(wantRelayRangeReadable) {
+		t.Fatal(msgRealStatusNotRendered)
+	}
+	v.relays.Set(v.relays.Peek()[secondIndex:])
+	tt.Frame()
+	if v.relayStatusText(network.BuiltinRelayID) != testRelayRowsShowRealCheckAndCooldownWithoutEnablingFallback+now.Add(time.Minute).Format(clockSecondsLayout) {
 		t.Fatal(msgRealStatusNotRendered)
 	}
 	v.clock.Set(now.Add(testMinutes2 * time.Minute))
 	tt.Frame()
-	if v.relayStatusText(testGhProxyCdn) != wantNotChecked {
+	if v.relayStatusText(network.BuiltinRelayID) != wantNotChecked {
 		t.Fatal(msgCooldownDidNotExpire)
 	}
 }
@@ -307,10 +349,10 @@ func TestOverviewUsesMeasuredRoutesAndConfiguredRelays(t *testing.T) {
 	if !tt.HasText(textTUNFakeIP) || !tt.HasText(wantRouteBaseline) {
 		t.Fatal(tt.Texts())
 	}
-	if got := v.relayRows(); len(got) != len(v.prefs.Peek().Relays) || got[firstIndex].status != wantFallbackDisabled {
+	if got := v.relayRows(); len(got) != wantCount1 || got[firstIndex].id != network.BuiltinRelayID || got[firstIndex].status != wantFallbackDisabled {
 		t.Fatal(got)
 	}
-	click(t, tt, network.RelayHost)
+	click(t, tt, v.tr(keyRelayBuiltin)())
 	if v.settingsTab.Peek() != pageChannels {
 		t.Fatal(msgRelayGroupDidNotOpenSettings)
 	}

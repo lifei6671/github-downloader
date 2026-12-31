@@ -41,6 +41,7 @@ go.work.sum
 # Local build output
 /data/
 /cmd/desktop/registry-snapshot.zip
+/internal/app/relay_seed/signed.json
 build/
 .mygo/
 mygo-update*.key

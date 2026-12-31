@@ -245,7 +245,10 @@ func (v *desktopShell) preferredHosts() map[string]manualIP {
 
 func (v *desktopShell) checkRelaysButton() {
 	v.ioButton(v.tr(keyCheckRelays), func() {
-		choices := v.prefs.Peek().Relays
+		choices := slices.DeleteFunc(v.prefs.Peek().VisibleRelays(), func(c network.RelayChoice) bool { return !c.Enabled })
+		if !v.fallback.Peek() || len(choices) == emptyCount {
+			return
+		}
 		v.probing.Set(choices[firstIndex].ID)
 		v.work(func() {
 			for _, choice := range choices {
@@ -253,8 +256,8 @@ func (v *desktopShell) checkRelaysButton() {
 					break
 				}
 				v.post(func() { v.probing.Set(choice.ID) })
-				// Individual failures are displayed per endpoint.
-				if err := v.app.Network.ProbeRelay(v.ctx, choice.ID); err != nil {
+				// The group reports a single result, like each custom route.
+				if err := v.app.Network.ProbeEnabledRelay(v.ctx, choice.ID); err != nil {
 					v.app.RecordEvent(eventProbeRelay, err)
 					if network.IsProxyFailure(err) {
 						v.post(func() { v.alert(errorText(v.language.Peek(), err, false)) })
@@ -265,11 +268,37 @@ func (v *desktopShell) checkRelaysButton() {
 			items := v.app.Network.RelayStatuses()
 			v.post(func() { v.relays.Set(items); v.probing.Set(emptyString) })
 		})
-	}).Style(v.pageActionStyle()).Disabled(func() bool { return v.probing.Get() != emptyString })
+	}).Style(v.pageActionStyle()).Disabled(func() bool {
+		return v.probing.Get() != emptyString || !v.routeEnabled(network.ThirdParty) || v.saving.Get() || v.fallbackBusy.Get()
+	})
 }
+
+func (v *desktopShell) relaySource(choice network.RelayChoice) network.RelaySource {
+	if choice.ID == network.BuiltinRelayID {
+		return network.RelaySource{ID: choice.ID, Name: v.tr(keyRelayBuiltin)()}
+	}
+	return choice.Source()
+}
+
+func (v *desktopShell) refreshBuiltinRelays(done func(string)) {
+	v.work(func() {
+		err := v.app.RefreshRelays(v.ctx)
+		status := v.app.RelayUpdateStatus()
+		items := v.app.Network.RelayStatuses()
+		v.post(func() {
+			v.relays.Set(items)
+			if err != nil {
+				v.alert(v.tr(string(status.Result(err)))())
+				return
+			}
+			done(string(status.Result(nil)))
+		})
+	})
+}
+
 func (v *desktopShell) relayList(count int, edit func(network.RelayChoice)) {
 	wide := func() bool { return v.layout.Get().settingsWidth >= dip840 }
-	columns := s.Columns(s.Tracks(s.Fixed(dip94), s.Fr(columnWeight3), s.Fr(columnWeight2), s.Fixed(dip68), s.Fixed(dip164)))
+	columns := s.Columns(s.Tracks(s.Fixed(dip94), s.Fr(columnWeight3), s.Fr(columnWeight2), s.Fixed(dip68), s.Fixed(dip198)))
 	ui.Column().Style(panelStyle, s.Padding(dip4, dip8)).Children(func() {
 		ui.Show(wide, func() {
 			ui.Box().Style(s.Width(s.Fill), columns, s.Gap(dip10), s.Padding(dip12, dip10)).Children(func() {
@@ -291,20 +320,23 @@ func (v *desktopShell) relayList(count int, edit func(network.RelayChoice)) {
 		list := ui.Column().Style(s.Width(s.Fill))
 		d := v.orderDrag(true, count, firstIndex, func(from, to int) {
 			p := v.prefs.Peek()
-			p.Relays = slices.Clone(p.Relays)
-			moveItem(p.Relays, from, to)
+			p.MoveRelay(from, to)
 			v.savePreferences(p)
 		})
 		d.bind(list)
 		list.Children(func() {
 			ui.For(func() []row {
 				list := []row{}
-				for i, c := range v.prefs.Get().Relays {
+				for i, c := range v.prefs.Get().VisibleRelays() {
 					list = append(list, row{c, i})
 				}
 				return list
 			}, func(r row) row { return r }, func(r row) {
-				source := r.Source()
+				source := v.relaySource(r.RelayChoice)
+				name := func() string { return source.Name }
+				if r.ID == network.BuiltinRelayID {
+					name = v.tr(keyRelayBuiltin)
+				}
 				ui.Box().Style(s.Width(s.Fill), d.style(r.Pos), s.Gap(dip10), s.Align(s.Center), s.Padding(dip10), s.BorderWidth(float32(hairlineWidth), dip0, dip0, dip0), s.BorderColor(separatorColor), s.Dynamic(func() s.Attr {
 					if wide() {
 						return s.Of(columns, s.Height(dip62))
@@ -312,12 +344,12 @@ func (v *desktopShell) relayList(count int, edit func(network.RelayChoice)) {
 					return s.Of(s.Height(dip98), s.Columns(s.Tracks(s.Fixed(dip150), s.Fr(flexUnit), s.Fixed(dip48))))
 				})).Children(func() {
 					ui.Row().Style(s.Gap(dip6), s.Align(s.Center)).Children(func() {
-						d.grip(r.Pos, func() string { return source.Name })
+						d.grip(r.Pos, name)
 						ui.Text(func() string { return fmt.Sprint(d.position(r.Pos) + indexStep) }).Style(captionStyle, s.Width(dip18))
 					})
 					ui.Column().Style(s.Width(s.Fill), s.Gap(dip3)).Children(func() {
-						ui.Text(source.Name).Style(labelStyle, s.SingleLine(true)).TooltipTruncated()
-						if source.Name != source.Host {
+						ui.Text(name).Style(labelStyle, s.SingleLine(true)).TooltipTruncated()
+						if source.Host != emptyString && source.Name != source.Host {
 							ui.Text(source.Host).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true)).Tooltip(source.Host)
 						}
 					})
@@ -342,11 +374,9 @@ func (v *desktopShell) relayList(count int, edit func(network.RelayChoice)) {
 							return s.Background(pair(hex848DA2, hex6E778D))
 						}
 						return s.Of()
-					})).Label(source.Name).Disabled(v.saving).OnChange(func() {
+					})).Label(name).Disabled(v.saving).OnChange(func() {
 						p := v.prefs.Peek()
-						p.Relays = slices.Clone(p.Relays)
-
-						p.Relays[r.Pos].Enabled = on.Peek()
+						p.SetRelayEnabled(r.ID, on.Peek())
 						on.Set(r.Enabled)
 						v.savePreferences(p)
 					})
@@ -356,12 +386,17 @@ func (v *desktopShell) relayList(count int, edit func(network.RelayChoice)) {
 						}
 						return s.Of()
 					})).Children(func() {
-						v.ioButton(v.tr(keyCheck), func() { v.probeRelay(r.ID) }).Label(func() string { return v.tr(keyCheck)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Height(dip30), s.Padding(dip0, dip6), s.FontSize(fontSize13), s.TextColor(accentText)).Disabled(func() bool { return v.probing.Get() != emptyString })
-						if network.IsCustomRelay(r.ID) {
-							ui.Button(v.tr(keyRelayModify)).Label(func() string { return v.tr(keyRelayModify)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Height(dip30), s.Padding(dip0, dip6), s.FontSize(fontSize13), s.TextColor(accentText)).Disabled(v.saving).OnClick(func() { edit(r.RelayChoice) })
-							return
+						action := s.Of(quietButtonStyle, s.Height(dip30), s.Padding(dip0, dip6), s.FontSize(fontSize13), s.TextColor(accentText))
+						v.ioButton(v.tr(keyCheck), func() { v.probeRelay(r.ID) }).Label(func() string { return v.tr(keyCheck)() + singleSpace + name() }).Style(action).Disabled(func() bool {
+							return v.probing.Get() != emptyString || v.saving.Get() || r.ID == network.BuiltinRelayID && (!r.Enabled || !v.fallback.Get() || v.fallbackBusy.Get())
+						})
+						if r.ID == network.BuiltinRelayID {
+							v.feedbackButton(v.tr(keyRelayRefresh), v.refreshBuiltinRelays).Style(action, s.Width(dip130)).Disabled(func() bool {
+								return v.saving.Get() || v.fallbackBusy.Get()
+							})
+						} else if network.IsCustomRelay(r.ID) {
+							ui.Button(v.tr(keyRelayModify)).Label(func() string { return v.tr(keyRelayModify)() + singleSpace + source.Name }).Style(action).Disabled(v.saving).OnClick(func() { edit(r.RelayChoice) })
 						}
-						v.ioButton(v.tr(keyServicePolicy), func() { v.openPolicy(source.PolicyURL) }).Label(func() string { return v.tr(keyServicePolicy)() + singleSpace + source.Name }).Style(quietButtonStyle, s.Cursor(s.CursorPointer), s.Height(dip30), s.Padding(dip0, dip6), s.FontSize(fontSize13), s.TextColor(accentText))
 					})
 				})
 			})

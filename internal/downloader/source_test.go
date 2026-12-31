@@ -182,6 +182,32 @@ func TestRemovedCustomRelayRecovery(t *testing.T) {
 	}
 }
 
+func TestManualRetryKeepsFileSizeRefusalAcrossReopen(t *testing.T) {
+	const refusedEndpoint = "https://mirror.example.org/gh/url?"
+	e, s, path := fixture(t, nil)
+	client := &retryClient{Client: s.Client(), relayData: testGood}
+	task, err := e.Enqueue(t.Context(), Resource{URL: urlGithubComORReleasesDownloadV1Data, Size: sampleBytes4, SHA256: digest(testGood), DigestSource: sourceOfficialAPI}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.State = StateFailed
+	task.RelayRound = network.RelayRound{TooLarge: refusedEndpoint, Attempts: wantCount2}
+	if err := e.db.SaveTask(t.Context(), task.ID, task); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(t.Context(), e.db, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Shutdown()
+	if err := reopened.RunQueued(t.Context(), task.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if round := client.policy.Round; round == nil || *round != (network.RelayRound{TooLarge: refusedEndpoint}) {
+		t.Fatal(round)
+	}
+}
+
 func TestNonOfficialDigestStaysOfficialOnly(t *testing.T) {
 	e, s, path := fixture(t, nil)
 	client := &retryClient{Client: s.Client()}
@@ -456,7 +482,7 @@ func TestBodyFailureCarriesSourceAndSafeOffsetToNextEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	task = e.Tasks()[firstIndex]
-	if task.Source != testGhproxyNet || task.FinalSHA256 != digest(testAbcdef) || client.calls != wantCount2 {
+	if task.PrefixSource != mixedPrefixSource || task.Source != testGhproxyNet || task.FinalSHA256 != digest(testAbcdef) || client.calls != wantCount2 {
 		t.Fatal(task, client.calls)
 	}
 }
@@ -464,3 +490,101 @@ func TestBodyFailureCarriesSourceAndSafeOffsetToNextEndpoint(t *testing.T) {
 const (
 	sampleRevision1 = 1
 )
+
+type recoveredPrefixClient struct {
+	*retryClient
+	rejected string
+	origin   network.RelayOrigin
+}
+
+func (c *recoveredPrefixClient) RejectRelayPrefix(id string, origin network.RelayOrigin) {
+	c.rejected, c.origin = id, origin
+}
+
+const (
+	recoveredExtension = "reviewed-recovered"
+	recoveredDomain    = "recovered.example.org"
+)
+
+func TestCompleteRecoveredRelayCheckpointRejectsSingleOriginOnly(t *testing.T) {
+	alias := network.StoredRelayID(recoveredExtension)
+	origin := network.RelayOrigin{ID: recoveredExtension, Revision: sampleRevision1, Sequence: sampleRevision2, Endpoint: network.RelayEndpoint{Host: recoveredDomain, Format: network.RelayURL}}
+	for _, tc := range []struct {
+		prefix, body, expected, rejected string
+	}{
+		{alias, testOops, testGood, alias},
+		{mixedPrefixSource, testOops, testGood, emptyString},
+		{emptyString, testOops, testGood, emptyString},
+		{alias, fixtureHTMLAttachmentUsesDigestInsteadOfMIMEGuess, testGood, emptyString},
+		{alias, fixtureHTMLAttachmentUsesDigestInsteadOfMIMEGuess, fixtureHTMLAttachmentUsesDigestInsteadOfMIMEGuess, emptyString},
+	} {
+		e, server, path := fixture(t, nil)
+		client := &recoveredPrefixClient{retryClient: &retryClient{Client: server.Client()}}
+		task, err := e.Enqueue(t.Context(), Resource{URL: urlGithubComORReleasesDownloadV1Data, Size: int64(len(tc.body)), SHA256: digest(tc.expected), DigestSource: sourceOfficialAPI}, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task.State, task.Committed, task.PrefixSHA256 = StateDownloading, task.Resource.Size, digest(tc.body)
+		task.PrefixSource, task.Source, task.PrefixOrigin = tc.prefix, alias, origin
+		if err = os.WriteFile(task.TempPath, []byte(tc.body), privateFileMode); err != nil {
+			t.Fatal(err)
+		}
+		if err = e.save(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := New(t.Context(), e.db, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = reopened.RunQueued(t.Context(), task.ID, nil)
+		got := reopened.Tasks()[firstIndex]
+		reopened.Shutdown()
+		failed := tc.expected != tc.body
+		if (err != nil) != failed || got.OfficialOnly != failed || client.calls != emptyCount || client.rejected != tc.rejected || client.rejected != emptyString && client.origin != origin {
+			t.Fatal(tc, err, got, client.rejected, client.origin)
+		}
+	}
+}
+
+func TestShortChunkedErrorPageRecoveryBeforeTerminalSave(t *testing.T) {
+	e, server, path := fixture(t, nil)
+	client := &retryClient{Client: server.Client(), relayData: fixtureHTMLAttachmentUsesDigestInsteadOfMIMEGuess, chunked: true}
+	task, err := e.Enqueue(t.Context(), Resource{URL: urlGithubComORReleasesDownloadV1Data, Size: int64(len(htmlAttachmentBody)), SHA256: digest(htmlAttachmentBody), DigestSource: sourceOfficialAPI}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stop at the transfer boundary, before run can persist the terminal state.
+	policy := network.AssetPolicy{Order: client.AssetOrder(), SHA256: task.Resource.SHA256}
+	if err := e.transfer(t.Context(), &task, nil, noRestarts, policy, client); err == nil || !task.OfficialOnly {
+		t.Fatal(err, task)
+	}
+	reopened, err := New(t.Context(), e.db, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Shutdown()
+	recovered := reopened.Tasks()[firstIndex]
+	if !recovered.OfficialOnly || recovered.State != StatePaused {
+		t.Fatal(recovered.State, recovered.Committed, recovered.OfficialOnly)
+	}
+	client.err = io.ErrClosedPipe
+	if err := reopened.RunQueued(t.Context(), task.ID, nil); !errors.Is(err, client.err) ||
+		!client.policy.OfficialOnly || client.policy.Offset != emptyBytes || reopened.Tasks()[firstIndex].Generation != task.Generation+singleItem {
+		t.Fatal(err, client.policy)
+	}
+}
+
+func TestShortChunkedErrorPageCannotBecomeResumePrefix(t *testing.T) {
+	e, server, path := fixture(t, nil)
+	client := &retryClient{Client: server.Client(), relayData: fixtureHTMLAttachmentUsesDigestInsteadOfMIMEGuess, chunked: true}
+	e.http = client
+	task, err := e.Enqueue(t.Context(), Resource{URL: urlGithubComORReleasesDownloadV1Data, Size: int64(len(htmlAttachmentBody)), SHA256: digest(htmlAttachmentBody), DigestSource: sourceOfficialAPI}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = e.RunQueued(t.Context(), task.ID, nil)
+	got := e.Tasks()[firstIndex]
+	if err == nil || got.State != StateFailed || !got.OfficialOnly || client.calls != wantCount1 {
+		t.Fatal(err, got, client.calls)
+	}
+}

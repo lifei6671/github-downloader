@@ -225,7 +225,7 @@ func (a *App) RestoreBackup(ctx context.Context, p *BackupPreview, replace, pref
 		next := p.incoming.Preferences.apply(current)
 		stopMarket = current.Recommendations && !next.Recommendations
 		saved, reset = a.preparePreferences(next)
-		values = map[string]any{preferencesKey: saved}
+		values = a.relayPreferenceValuesLocked(saved, a.projectRelaysLocked(next))
 	}
 	a.Library.Interrupt()
 	_, err = a.Store.RestoreLibrary(ctx, p.incoming.Library, replace, values, false, &p.local.Library, reset)

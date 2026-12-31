@@ -45,6 +45,7 @@ const (
 	sqlInsertSource   = `INSERT INTO catalog_sources(local,repo_id,owner_id,canonical,commit_sha,representation,etag,modified,catalog_id,revision,schema_version,match_version,snapshot_hash,snapshot,success,due,retry,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 	sqlUpdateSource   = `UPDATE catalog_sources SET generation=generation+1,canonical=?,commit_sha=?,representation=?,etag=?,modified=?,revision=?,schema_version=?,match_version=?,snapshot_hash=?,snapshot=?,enabled=?,success=?,due=?,retry=?,reason=? WHERE id=? AND generation=? AND repo_id=? AND owner_id=? AND catalog_id=? AND (revision<? OR (revision=? AND snapshot_hash=?))`
 	sqlUpdateCheck    = `UPDATE catalog_sources SET success=?,due=?,retry=?,reason=?,etag=?,modified=?,enabled=?,generation=generation+1 WHERE id=? AND generation=?`
+	sqlTouchMarket    = `UPDATE catalog_sources SET success=?,due=?,retry=?,reason=? WHERE id=? AND generation=? AND commit_sha=? AND enabled=1`
 	sqlRemoveSource   = `DELETE FROM catalog_sources WHERE id=? AND generation=?`
 	sqlIndexIDs       = `SELECT package_id FROM catalog_packages WHERE source_id=?`
 	sqlDropIndexEntry = `DELETE FROM catalog_packages WHERE source_id=? AND package_id=?`
@@ -155,6 +156,13 @@ func catalogChanged(res sql.Result, e error) error {
 	}
 	return nil
 }
+
+// TouchMarket records a check with no change to the installed publication.
+// Existing download selections still refer to exactly the same generation.
+func (s *Store) TouchMarket(ctx context.Context, c CatalogSource) error {
+	return catalogChanged(s.db.ExecContext(ctx, sqlTouchMarket, timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason, c.ID, c.Generation, c.Commit))
+}
+
 func (s *Store) CheckCatalog(ctx context.Context, c CatalogSource) (err error) {
 	args := []any{timestamp(c.Success), timestamp(c.Due), timestamp(c.Retry), c.Reason, c.ETag, c.Modified, c.Enabled, c.ID, c.Generation}
 	if c.MarketProof == nil && c.MarketRelease == nil && c.RejectedArtwork == nil {

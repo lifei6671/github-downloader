@@ -17,7 +17,8 @@ const (
 	sampleQueryKey      = "link"
 	sampleInvalidKey    = "bad&name"
 	sampleMirrorHost    = "mirror.example.org"
-	sampleMirrorPrefix  = "https://" + sampleMirrorHost + "/gh/"
+	sampleHTTPSPrefix   = "https://"
+	sampleMirrorPrefix  = sampleHTTPSPrefix + sampleMirrorHost + "/gh/"
 	msgRelayPreview     = "missing live example or incorrect mirror validation"
 
 	msgRelayNotSaved = "custom relay was not saved independently"
@@ -58,6 +59,25 @@ func TestCustomRelayPrefixOnly(t *testing.T) {
 	tt.Type(githubBaseURL)
 	tt.Frame()
 	if !tt.HasText(v.tr(keyRelayWrongURL)()) {
+		t.Fatal(msgRelayPreview)
+	}
+}
+
+func TestCustomRelayDuplicateBuiltin(t *testing.T) {
+	tt, v := shellWithTheme(t, false)
+	tt.SetReduceMotion(true)
+	v.openSettings(pageChannels)
+	tt.Frame()
+	click(t, tt, v.tr(keyRelayAdd)())
+	click(t, tt, v.tr(keyRelayAddress)())
+	tt.Type(sampleHTTPSPrefix + network.RelayHost)
+	tt.Frame()
+	if !tt.HasText(v.tr(keyBuiltinDuplicate)()) || tt.HasText(network.RelayName(network.RelayID)) {
+		t.Fatal(msgRelayPreview, tt.Texts())
+	}
+	click(t, tt, v.tr(keyRelayPath)())
+	tt.Frame()
+	if tt.HasText(v.tr(keyBuiltinDuplicate)()) {
 		t.Fatal(msgRelayPreview)
 	}
 }

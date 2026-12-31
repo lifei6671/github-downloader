@@ -144,7 +144,7 @@ func (s *Service) Translate(ctx context.Context, engine Translator, body []byte)
 			return transport.RoundTrip(h)
 		})
 	}
-	res, err := (budgetTransport{&s.budget, roundTripFunc(send)}).RoundTrip(req)
+	res, err := (budgetTransport{s.budget, roundTripFunc(send)}).RoundTrip(req)
 	if err != nil {
 		return nil, RetryAt(err), ErrTranslation
 	}

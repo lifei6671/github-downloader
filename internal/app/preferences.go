@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,7 @@ const (
 )
 
 type Preferences struct {
+	relayExclusions                        []string
 	SearchScope                            SearchScope
 	CompactLibrary, CompactMarket          bool
 	AutoTranslateIntro, AutoTranslateNotes bool
@@ -98,12 +100,14 @@ func (a *App) subscriptionPreferences() storedPreferences {
 	defer a.prefs.mu.RUnlock()
 	p := a.prefs.value
 	p.Relays = slices.Clone(p.Relays)
+	p.relayExclusions = slices.Clone(p.relayExclusions)
 	return p
 }
 
-func (a *App) load(ctx context.Context) error {
+func (a *App) loadPreferences(ctx context.Context) error {
 	saved := struct {
 		storedPreferences
+		Relays       json.RawMessage
 		UseAliDoH    *bool
 		DoHProvider  string
 		DoHProviders *network.DoHSelection
@@ -111,12 +115,15 @@ func (a *App) load(ctx context.Context) error {
 	if a.mobile {
 		saved.MaxActive = MinActive
 	}
-	if err := a.Store.Get(ctx, preferencesKey, &saved); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	values := store.Settings{}
+	if err := a.Store.ReadSettings(ctx, []string{preferencesKey, relayGroupKey}, values); err != nil {
+		return err
+	}
+	if err := values.Get(preferencesKey, &saved); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	p := saved.Preferences
-	// Discard just the retired endpoint, keeping the order of all other channels.
-	p.Relays = slices.DeleteFunc(p.Relays, network.RelayChoice.TargetsGitHubAPI)
+	migrated := a.loadRelayChoices(&p, saved.Relays, values)
 	// Old builds saved a master switch even when individual choices were inactive.
 	if saved.UseAliDoH == nil || *saved.UseAliDoH {
 		switch {
@@ -134,6 +141,12 @@ func (a *App) load(ctx context.Context) error {
 		return errors.New(errMsgInvalidSavedPreferences)
 	}
 	saved.Preferences = p
+	if migrated {
+		projection := a.projectRelaysLocked(p)
+		if err := a.Store.SavePreferences(ctx, a.relayPreferenceValuesLocked(saved.storedPreferences, projection), false); err != nil {
+			return err
+		}
+	}
 	a.apply(saved.storedPreferences)
 	return nil
 }
@@ -158,21 +171,17 @@ func (a *App) savePreferences(ctx context.Context, p Preferences, mobile *Mobile
 		return errors.New(errMsgInvalidPreferences)
 	}
 	a.prefs.mu.Lock()
+	wasAuthorized := a.relayUpdatesEnabledLocked()
 	p.Relays = slices.Clone(p.Relays)
 	stopMarket := a.prefs.value.Recommendations && !p.Recommendations
 	saved, reset := a.preparePreferences(p)
-	var err error
-	if reset || mobile != nil {
-		values := map[string]any{preferencesKey: saved}
-		if mobile != nil {
-			values[MobileWiFiKey] = mobile.WiFi
-			values[store.MobilePolicyKey] = mobile.Policy
-			values[fallbackSettingsKey] = mobile.Fallback
-		}
-		err = a.Store.SavePreferences(ctx, values, reset)
-	} else {
-		err = a.Store.Put(ctx, preferencesKey, saved)
+	values := a.relayPreferenceValuesLocked(saved, a.projectRelaysLocked(p))
+	if mobile != nil {
+		values[MobileWiFiKey] = mobile.WiFi
+		values[store.MobilePolicyKey] = mobile.Policy
+		values[fallbackSettingsKey] = mobile.Fallback
 	}
+	err := a.Store.SavePreferences(ctx, values, reset)
 	if err == nil {
 		if mobile != nil && !mobile.Fallback {
 			a.Network.SetFallbackEnabled(false)
@@ -188,6 +197,9 @@ func (a *App) savePreferences(ctx context.Context, p Preferences, mobile *Mobile
 	}
 	if stopMarket {
 		a.stopMarketRefresh()
+	}
+	if !wasAuthorized {
+		a.scheduleRelayRepair(ctx)
 	}
 	return nil
 }
@@ -213,9 +225,7 @@ func (a *App) apply(p storedPreferences) {
 		a.prefs.mobileGeneration++
 	}
 	a.Network.SetMappingEnabled(p.Mapping && !a.prefs.baseline)
-	if !slices.Equal(old.Relays, p.Relays) {
-		a.Network.SetRelayChoices(p.Relays)
-	}
+	a.applyRelaysLocked(p.Preferences)
 	if !a.prefs.baseline {
 		a.Network.SetAssetOrder(p.AssetOrder)
 	}
@@ -246,6 +256,9 @@ func (a *App) RunMaintenance(ctx context.Context, report func(error), runner Sub
 	defer ticker.Stop()
 	var retry time.Time
 	for {
+		if a.relayRepairDue(ctx) {
+			wg.Go(func() { a.repairRelays(ctx) })
+		}
 		if a.MappingDue() && time.Now().After(retry) {
 			if err := a.Hosts.Refresh(ctx); err != nil {
 				retry = time.Now().Add(refreshRetryMinutes * time.Minute)

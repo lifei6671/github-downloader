@@ -174,7 +174,7 @@ func TestSystemChoiceRequiresVerificationAndPreservesKnownExpiry(t *testing.T) {
 	}
 }
 
-func TestDNSOnlyWarmsAuthorizedRelayGroup(t *testing.T) {
+func TestNoDNSPrefetchForRelays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, calls := relayFixture(t, http.StatusOK, nil)
 		s.dns.expiry = func(string) map[netip.Addr]time.Time { return nil }
@@ -207,12 +207,12 @@ func TestDNSOnlyWarmsAuthorizedRelayGroup(t *testing.T) {
 				t.Fatal(err)
 			}
 			synctest.Wait()
-			if int(lookups.Load()) != *calls {
+			if lookups.Load() != emptyCount {
 				t.Fatal(lookups.Load(), *calls)
 			}
 		}
-		if lookups.Load() != wantCount1 {
-			t.Fatal(lookups.Load())
+		if *calls != wantCount1 {
+			t.Fatal(*calls)
 		}
 	})
 }

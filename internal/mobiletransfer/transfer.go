@@ -22,6 +22,9 @@ type Action string
 const (
 	Schedule         Action = "schedule"
 	Grant            Action = "grant"
+	invalidatePools  Action = "network-invalid"
+	poolTTL                 = 180 * time.Second
+	maxIdlePools            = 2
 	Waiting          Action = "waiting"
 	NetworkWait      Action = "network_wait"
 	Stopped          Action = "stopped"
@@ -62,6 +65,7 @@ type Ticket struct {
 type Event struct {
 	Ticket
 	Action            Action
+	Monitored         bool `json:",omitempty"`
 	Default, Assigned Link
 	Epoch             int64
 	Text              string
@@ -98,8 +102,11 @@ type ledger struct {
 }
 type route struct{ handle, epoch int64 }
 type pool struct {
-	service *network.Service
-	users   int
+	service   *network.Service
+	users     int
+	monitored bool
+	idleSince time.Time
+	expiry    *time.Timer
 }
 type worker struct {
 	ticket  Ticket
@@ -108,17 +115,18 @@ type worker struct {
 	revoked bool
 }
 type Controller struct {
-	engine  *downloader.Engine
-	db      *store.Store
-	dir     string
-	saved   ledger
-	workers map[string]*worker
-	granted map[string]Event
-	pools   map[route]*pool
-	bind    func(context.Context, *store.Store, int64, int64) (*network.Service, error)
-	send    func(Event) error
-	post    func(func())
-	update  func(downloader.Task, Ticket, Action)
+	engine         *downloader.Engine
+	db             *store.Store
+	dir            string
+	saved          ledger
+	workers        map[string]*worker
+	granted        map[string]Event
+	pools          map[route]*pool
+	invalidThrough int64
+	bind           func(context.Context, *store.Store, int64, int64) (*network.Service, error)
+	send           func(Event) error
+	post           func(func())
+	update         func(downloader.Task, Ticket, Action)
 }
 
 // Open never activates desktop startup recovery or installs a default client.
@@ -382,6 +390,11 @@ func (c *Controller) start(ctx context.Context, selection downloader.Selection, 
 }
 
 func (c *Controller) Handle(e Event) error {
+	if e.Action == invalidatePools {
+		c.invalidThrough = max(c.invalidThrough, e.Epoch)
+		c.trimPools(time.Now())
+		return nil
+	}
 	t, ok := c.saved.Jobs[e.ID]
 	if !ok || e.Job != t.Job || e.Generation != t.Generation {
 		return nil
@@ -435,6 +448,7 @@ func (c *Controller) admit(e Event) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	key := route{e.Assigned.Handle, e.Epoch}
+	c.trimPools(time.Now())
 	p := c.pools[key]
 	if p == nil {
 		svc, err := c.bind(ctx, c.db, e.Assigned.Handle, e.Epoch)
@@ -442,9 +456,14 @@ func (c *Controller) admit(e Event) error {
 			cancel()
 			return errors.Join(err, c.end(e.Ticket, Finish))
 		}
-		p = &pool{service: svc}
+		p = &pool{service: svc, monitored: e.Monitored}
 		c.pools[key] = p
 	}
+	if p.expiry != nil {
+		p.expiry.Stop()
+		p.expiry = nil
+	}
+	p.idleSince = time.Time{}
 	p.users++
 	w := &worker{ticket: e.Ticket, cancel: cancel, key: key}
 	c.workers[e.ID] = w
@@ -471,6 +490,37 @@ func (c *Controller) admit(e Event) error {
 	return nil
 }
 
+// The host serializes grant admission, invalidation, release and expiry.
+// Timer callbacks never close a pool directly: a previously idle key can
+// already have a new borrower or point at an entirely different service.
+func (c *Controller) trimPools(now time.Time) {
+	closePool := func(key route, p *pool) {
+		delete(c.pools, key)
+		if p.expiry != nil {
+			p.expiry.Stop()
+		}
+		go p.service.Close()
+	}
+	var oldest route
+	var idle int
+	for key, p := range c.pools {
+		if p.users != unset {
+			continue
+		}
+		if !p.monitored || key.epoch <= c.invalidThrough || now.Sub(p.idleSince) >= poolTTL {
+			closePool(key, p)
+			continue
+		}
+		if idle == unset || p.idleSince.Before(c.pools[oldest].idleSince) {
+			oldest = key
+		}
+		idle++
+	}
+	if idle > maxIdlePools {
+		closePool(oldest, c.pools[oldest])
+	}
+}
+
 func (c *Controller) complete(w *worker, runErr error) error {
 	w.cancel()
 	id := w.ticket.ID
@@ -478,8 +528,14 @@ func (c *Controller) complete(w *worker, runErr error) error {
 	p := c.pools[w.key]
 	p.users--
 	if p.users == unset {
-		delete(c.pools, w.key)
-		go p.service.Close()
+		p.idleSince = time.Now()
+		if w.revoked || errors.Is(runErr, network.ErrBinding) {
+			p.monitored = false
+		}
+		c.trimPools(p.idleSince)
+		if c.pools[w.key] == p {
+			p.expiry = time.AfterFunc(poolTTL, func() { c.post(func() { c.trimPools(time.Now()) }) })
+		}
 	}
 	task := c.task(id)
 	log.Printf(recordFormat, w.ticket.Job, id, task.State, task.Committed, task.FinalSHA256, task.Error)

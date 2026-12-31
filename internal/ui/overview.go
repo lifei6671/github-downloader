@@ -401,8 +401,11 @@ func (v *desktopShell) domainRows(dns bool) []routeRow {
 
 func (v *desktopShell) relayRows() []routeRow {
 	var rows []routeRow
-	for _, choice := range v.prefs.Get().Relays {
-		src := choice.Source()
+	for _, choice := range v.prefs.Get().VisibleRelays() {
+		src := v.relaySource(choice)
+		if src.ID == network.BuiltinRelayID {
+			src.Host, src.Name = src.Name, emptyString
+		}
 		result := v.relayResult(src.ID)
 		if !v.fallback.Get() || !choice.Enabled {
 			result.text, result.ink = v.tr(keyFallbackDisabled)(), s.Palette.TextMuted
@@ -557,7 +560,7 @@ func (v *desktopShell) channels() {
 			ui.Show(func() bool { return !v.fallback.Get() }, func() {
 				ui.Text(func() string {
 					n := firstIndex
-					for _, relay := range v.prefs.Get().Relays {
+					for _, relay := range v.prefs.Get().VisibleRelays() {
 						if relay.Enabled {
 							n++
 						}
@@ -569,7 +572,7 @@ func (v *desktopShell) channels() {
 		})
 		ui.Text(v.tr(keyChannelsNote)).Style(captionStyle, s.Width(s.Fill))
 	})
-	ui.DynamicOn(func() int { return len(v.prefs.Get().Relays) }, func(count int) { v.relayList(count, edit) })
+	ui.DynamicOn(func() int { return len(v.prefs.Get().VisibleRelays()) }, func(count int) { v.relayList(count, edit) })
 }
 
 type relayPresentation struct {
@@ -583,7 +586,7 @@ func (v *desktopShell) relayResult(id string) relayPresentation {
 	if v.probing.Get() == id {
 		return relayPresentation{text: v.tr(keyChecking)(), ink: latencyInk.moderate, fill: latencyFill.moderate}
 	}
-	for _, item := range v.relays.Get() {
+	for _, item := range v.prefs.Get().VisibleRelayStatuses(v.relays.Get()) {
 		if item.ID != id {
 			continue
 		}

@@ -31,7 +31,7 @@ func TestCustomRelayPreferences(t *testing.T) {
 	if err = a.Store.Put(ctx, preferencesKey, map[string]any{testRelaySettings: old, testRelayOrder: order}); err != nil {
 		t.Fatal(err)
 	}
-	if err = a.load(ctx); err != nil {
+	if err = a.loadPreferences(ctx); err != nil {
 		t.Fatal(err)
 	}
 	p := a.Preferences()

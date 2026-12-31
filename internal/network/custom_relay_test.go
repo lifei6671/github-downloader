@@ -251,7 +251,8 @@ func TestCustomRelayRevokedWhileQueued(t *testing.T) {
 			done <- err
 		}()
 		synctest.Wait()
-		if len(s.relays[c.ID].slot) != singleItem {
+		// Global saturation must not consume a waiting operator slot.
+		if len(s.relays[c.ID].slot) != emptyCount {
 			t.Fatal(mirrorMismatch)
 		}
 		s.SetRelayChoices(mirrorChoices(customChoice(t, mirrorPrefix)))

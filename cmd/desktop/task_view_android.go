@@ -115,8 +115,8 @@ func (p *phone) taskSource(source string) string {
 		}
 		return fmt.Sprintf(p.tr(taskRelay), p.tr(taskRemoved))
 	}
-	if name := network.RelayName(source); name != emptyString {
-		return fmt.Sprintf(p.tr(taskRelay), name)
+	if network.IsBuiltinRelay(source) {
+		return p.tr(labelBuiltins)
 	}
 	return p.tr(labelUndetermined)
 }

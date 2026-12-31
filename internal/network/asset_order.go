@@ -12,7 +12,12 @@ import (
 	"time"
 )
 
-const assetRequestTimeout = 12 * time.Second
+const (
+	assetRequestTimeout      = 12 * time.Second
+	assetSetupTimeoutMessage = "asset connection budget exhausted"
+)
+
+var errAssetSetupTimeout = errors.New(assetSetupTimeoutMessage)
 
 // AssetOrder controls attachments and digest-bound marketplace files.
 // Diagnostics and relay host resolution use their own routing rules.
@@ -164,6 +169,7 @@ type assetPath struct {
 	entryHost    string
 	remaining    []AssetRoute
 	relayOrder   []string
+	relayNeeds   relayRequirements
 	failedSource string
 	marketDials  *sync.Map
 }
@@ -181,7 +187,10 @@ func (s *Service) readyRelay(path assetPath) bool {
 	if len(path.relayOrder) == emptyCount || !slices.Contains(path.remaining, ThirdParty) {
 		return false
 	}
-	for _, source := range s.availableRelays(path.relayOrder, path.failedSource) {
+	s.mu.Lock()
+	sources := s.eligibleRelaysLocked(path.relayOrder, path.failedSource, path.relayNeeds, nil)
+	s.mu.Unlock()
+	for _, source := range sources {
 		if len(s.dns.cached(source.Host)) != emptyCount {
 			return true
 		}
@@ -214,6 +223,7 @@ func AssetResponseRoute(res *http.Response) AssetRoute {
 
 // BodyFailed keeps stream failures on the exit that produced the response.
 func (p *AssetPolicy) BodyFailed(res *http.Response, source string) {
+	FinishAsset(res, RelayInterrupted)
 	p.AfterBodyFailure = true
 	p.FailedSource = source
 	p.FailedRoute = AssetResponseRoute(res)
@@ -253,10 +263,11 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	if err := validateRequest(req); err != nil {
 		return nil, sourceOfficial, err
 	}
-	ctx, cancel := context.WithCancel(req.Context())
+	ctx, abort := context.WithCancelCause(req.Context())
+	cancel := func() { abort(nil) }
 	setup := &assetSetup{
 		dnsLeft: resolverTimeout, queries: make(map[string]*dnsQuery), failedDials: make(map[string]bool),
-		deadline: time.Now().Add(assetRequestTimeout), timer: time.AfterFunc(assetRequestTimeout, cancel),
+		deadline: time.Now().Add(assetRequestTimeout), timer: time.AfterFunc(assetRequestTimeout, func() { abort(errAssetSetupTimeout) }),
 		onSwitch: policy.OnSwitch, manualRetry: policy.ManualRetry && !policy.AfterBodyFailure,
 	}
 	res, source, err := s.doAsset(req.WithContext(context.WithValue(ctx, setupKey{}, setup)), policy)
@@ -268,6 +279,7 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		var closeErr error
 		if res != nil {
 			closeErr = res.Body.Close()
+			FinishAsset(res, RelayNeutral)
 		}
 		if req.Context().Err() != nil {
 			err = req.Context().Err()
@@ -280,7 +292,12 @@ func (s *Service) DoAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		}
 		return nil, source, err
 	}
-	res.Body = &cancelBody{ReadCloser: res.Body, cancel: cancel}
+	if body, ok := res.Body.(*assetBody); ok {
+		old := body.cancel
+		body.cancel = func() { old(); cancel() }
+	} else {
+		res.Body = &cancelBody{ReadCloser: res.Body, cancel: cancel}
+	}
 	return res, source, nil
 }
 
@@ -307,13 +324,6 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 	if policy.AfterBodyFailure {
 		failed := policy.FailedRoute
 		if IsRelay(policy.FailedSource) {
-			s.mu.Lock()
-			if state := s.relays[policy.FailedSource]; state != nil && policy.failedExit == s.exitVersion {
-				state.status.Error = codeBodyFailed
-				state.status.RangeReadable = false
-				state.status.CoolingUntil = time.Now().Add(time.Minute)
-			}
-			s.mu.Unlock()
 			// Resume at the same group, skipping the failed endpoint.
 			i := slices.Index(routes, ThirdParty)
 			officialExhausted = i > firstIndex && s.ProxyEnabled()
@@ -344,8 +354,9 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 			if !eligible {
 				continue
 			}
-			res, id, err := s.doRelays(req, policy)
-			if IsProxyFailure(err) {
+			res, id, err := s.openRelays(req, policy, !officialExhausted && i+indexStep < len(routes))
+			var saveErr *roundSaveError
+			if IsProxyFailure(err) || errors.As(err, &saveErr) {
 				return nil, id, err
 			}
 			if err == nil {
@@ -366,6 +377,7 @@ func (s *Service) doAsset(req *http.Request, policy AssetPolicy) (*http.Response
 		path := assetPath{route: route, entryHost: req.URL.Hostname(), remaining: routes[i+indexStep:]}
 		if eligible {
 			path.relayOrder, path.failedSource = policy.RelayOrder, policy.FailedSource
+			path.relayNeeds = policy.requirements(req.Header.Get(headerRange) != emptyString)
 		}
 		attempt := officialReq.WithContext(context.WithValue(req.Context(), assetRouteKey{}, path))
 		setup.attempting()

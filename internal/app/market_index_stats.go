@@ -304,9 +304,9 @@ func (a *App) fetchMarketStats(parent context.Context, reader github.CatalogRead
 
 // Called under catalog.mu after accepting the matching catalog. Persist the
 // marker last so a crash cannot label a missing update as complete.
-func (a *App) saveMarketIndexStats(ctx context.Context, update *marketStatsUpdate) {
+func (a *App) saveMarketIndexStats(ctx context.Context, update *marketStatsUpdate) error {
 	if update == nil {
-		return
+		return nil
 	}
 	b := update.binding
 	err := update.err
@@ -317,9 +317,11 @@ func (a *App) saveMarketIndexStats(ctx context.Context, update *marketStatsUpdat
 		b.Pending = true
 		a.RecordEvent(marketStatsEvent, err)
 	}
-	if err = a.Store.Put(ctx, marketStatsIndexKey, b); err != nil {
-		a.RecordEvent(marketStatsEvent, err)
+	if write := a.Store.Put(ctx, marketStatsIndexKey, b); write != nil {
+		a.RecordEvent(marketStatsEvent, write)
+		return errors.Join(err, write)
 	}
+	return err
 }
 
 func (a *App) independentMarketStats(ctx context.Context, s store.CatalogSource) bool {

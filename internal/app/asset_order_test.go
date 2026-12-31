@@ -44,7 +44,7 @@ func TestDownloadOrderPreference(t *testing.T) {
 	if err = a.Store.Put(ctx, preferencesKey, map[string]any{wantLanguageLabel: languageEnglish}); err != nil {
 		t.Fatal(err)
 	}
-	if err = a.load(ctx); err != nil || a.Preferences().AssetOrder != want || a.Preferences().Language != languageEnglish {
+	if err = a.loadPreferences(ctx); err != nil || a.Preferences().AssetOrder != want || a.Preferences().Language != languageEnglish {
 		t.Fatal(a.Preferences(), err)
 	}
 	p := a.Preferences()

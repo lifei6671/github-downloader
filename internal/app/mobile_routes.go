@@ -1,8 +1,6 @@
 package app
 
 import (
-	"slices"
-
 	"github.com/lifei6671/github-downloader/internal/network"
 )
 
@@ -17,14 +15,15 @@ const (
 // The phone has one editable prefix. Keep the ID when unchanged so that
 // resuming an old transfer never confuses two different services.
 func (p *Preferences) SetMobileChannel(mode MobileChannel, address string) error {
+	draft := *p
+	draft.SetBuiltinEnabled(mode == BuiltinChannels)
 	var prefix network.RelayChoice
 	choices := make([]network.RelayChoice, emptyCount, len(p.Relays))
-	for _, r := range p.Relays {
+	for _, r := range draft.Relays {
 		if network.IsCustomRelay(r.ID) {
 			prefix = r
 			continue
 		}
-		r.Enabled = mode == BuiltinChannels && r.Enabled
 		choices = append(choices, r)
 	}
 	if mode == PrefixChannel {
@@ -33,8 +32,6 @@ func (p *Preferences) SetMobileChannel(mode MobileChannel, address string) error
 			return network.ErrRelayAddress
 		}
 		prefix = prefix.Edit(ep.Host, ep, true)
-	} else if mode == BuiltinChannels && !slices.ContainsFunc(choices, func(c network.RelayChoice) bool { return c.Enabled }) {
-		return network.ErrRelayAddress
 	}
 	if prefix.ID != emptyString {
 		prefix.Enabled = mode == PrefixChannel
@@ -43,6 +40,13 @@ func (p *Preferences) SetMobileChannel(mode MobileChannel, address string) error
 	if err := network.ValidateRelays(choices); err != nil {
 		return err
 	}
-	p.Relays = choices
+	draft.Relays = choices
+	p.CopyRelaySettings(draft)
 	return nil
+}
+
+// CopyRelaySettings keeps channel choices and their exclusions together.
+func (p *Preferences) CopyRelaySettings(draft Preferences) {
+	p.Relays = draft.Relays
+	p.relayExclusions = draft.relayExclusions
 }

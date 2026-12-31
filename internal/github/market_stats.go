@@ -9,6 +9,8 @@ import (
 	"github.com/lifei6671/github-downloader/internal/network"
 )
 
+const verifiedMetadataKey = "market/verified/v1/"
+
 // MarketProof describes the checked index of a signed or web-verified commit.
 // Old publications can omit any of these descriptors.
 type MarketProof struct {
@@ -62,6 +64,18 @@ func (c CatalogReader) metadataFile(ctx context.Context, commit string, kind net
 	}
 	var data []byte
 	var err error
+	// One replaceable slot per fixed file kind. Count and digest are
+	// rechecked on every read. Business decoders still verify the snapshot.
+	cacheKey := verifiedMetadataKey + string(kind)
+	if c.MetadataCache != nil {
+		err = c.MetadataCache.Get(ctx, cacheKey, &data)
+		if err == nil && file.Verify(data) == nil {
+			return data, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
 	if _, ok := c.Market.(marketTransfer); ok {
 		data, err = c.verifiedMetadata(ctx, commit, kind, file.SHA256)
 	} else if kind == network.CatalogIconIndex && c.Market != nil {
@@ -76,6 +90,11 @@ func (c CatalogReader) metadataFile(ctx context.Context, commit string, kind net
 	}
 	if err = file.Verify(data); err != nil {
 		return nil, err
+	}
+	if c.MetadataCache != nil {
+		if err = c.MetadataCache.Put(ctx, cacheKey, data); err != nil {
+			return nil, err
+		}
 	}
 	return data, nil
 }

@@ -151,7 +151,7 @@ func TestSearchAllowanceAndCooldown(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	search := context.WithValue(t.Context(), searchRequest{}, true)
 	account := context.WithValue(search, principalKey{}, int64(sampleCount77))
-	b := &s.budget
+	b := s.budget
 	limited := budgetResponse(nil, http.StatusForbidden)
 	limited.Header.Set(headerXRateLimitRemaining, zeroText)
 	b.observe(apiHost, limited, now)

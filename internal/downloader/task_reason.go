@@ -20,6 +20,16 @@ const (
 	ReasonUnknown     = "download_failed"
 )
 
+// PublicTaskReason is safe for the command line, including errors wrapping a
+// third-party request. Keep the local admission failures distinguishable.
+func PublicTaskReason(err error) string {
+	switch err.Error() {
+	case errMsgUnknownTask, errMsgTaskControllerIsStopping, errMsgTaskAlreadyRunning, errMsgTaskIsFinished, ErrCapacity.Error():
+		return err.Error()
+	}
+	return taskReason(err)
+}
+
 func taskReason(err error) string {
 	var status *network.StatusError
 	var dns *net.DNSError

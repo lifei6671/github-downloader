@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -58,16 +59,11 @@ func (p *phone) channelOptions() (func() string, func()) {
 			on := ui.NewSignal(enabled.Get())
 			official := ui.NewSignal(pref.AssetOrder[first] != network.ThirdParty)
 			mode := ui.NewSignal(selected.Get())
-			if !on.Get() {
-				mode.Set(app.DirectChannel)
-			}
 			input := ui.NewSignal(emptyString)
-			services := make([]*ui.Signal[bool], len(pref.Relays))
-			for i, r := range pref.Relays {
+			saving := ui.NewSignal(false)
+			for _, r := range pref.Relays {
 				if network.IsCustomRelay(r.ID) {
 					input.Set(r.Endpoint.Base())
-				} else {
-					services[i] = ui.NewSignal(r.Enabled)
 				}
 			}
 			dirty := false
@@ -78,33 +74,29 @@ func (p *phone) channelOptions() (func() string, func()) {
 				active, kind := on.Get(), mode.Get()
 				draft := pref
 				if active {
-					draft.Relays = slices.Clone(pref.Relays)
-					for i, v := range services {
-						if v != nil {
-							draft.Relays[i].Enabled = v.Get()
-						}
-					}
 					draft.AssetOrder = network.DefaultAssetOrder()
 					if official.Get() {
 						draft.AssetOrder = network.AssetOrder{network.PreferredIP, network.SystemDNS, network.ThirdParty}
 					}
 					if err := draft.SetMobileChannel(kind, input.Get()); err != nil {
-						key := labelBadPrefix
-						if kind == app.BuiltinChannels {
-							key = labelChooseRelay
-						}
 						if writes.reject() {
 							restore()
 						}
-						p.actionError(p.tr(key))
+						if errors.Is(err, network.ErrDuplicateRelay) {
+							p.actionError(p.tr(labelBuiltinDuplicate))
+						} else {
+							p.actionError(p.tr(labelBadPrefix))
+						}
 						return
 					}
 				}
 				writes.start()
+				saving.Set(true)
 				p.saveSetting(labelChannels, func(d *app.Preferences, m *app.MobileSettings) {
 					m.Fallback = active
 					if active {
-						d.Relays, d.AssetOrder = draft.Relays, draft.AssetOrder
+						d.CopyRelaySettings(draft)
+						d.AssetOrder = draft.AssetOrder
 					}
 				}, func(ok bool) {
 					if ok {
@@ -117,40 +109,27 @@ func (p *phone) channelOptions() (func() string, func()) {
 					if writes.finish(ok) && ctx.Err() == nil && !dirty {
 						restore()
 					}
+					saving.Set(writes.pending != first)
 				})
 			}
 			resetOn := watchChange(on, save)
 			resetMode := watchChange(mode, func() {
-				// Let the user fill a new prefix or pick the first built-in site.
-				if mode.Get() == app.PrefixChannel && input.Get() == emptyString ||
-					mode.Get() == app.BuiltinChannels && !slices.ContainsFunc(services, func(v *ui.Signal[bool]) bool { return v != nil && v.Get() }) {
+				if mode.Get() == app.PrefixChannel && input.Get() == emptyString {
 					dirty = true
 					return
 				}
 				save()
 			})
 			resetOfficial := watchChange(official, save)
-			resetSites := make([]func(bool), len(services))
-			for i, v := range services {
-				if v != nil {
-					resetSites[i] = watchChange(v, save)
-				}
-			}
 			resetInput := watchChange(input, func() { dirty = true })
 			restore = func() {
 				resetOn(enabled.Get())
-				kind := selected.Get()
-				if !enabled.Get() {
-					kind = app.DirectChannel
-				}
-				resetMode(kind)
+				resetMode(selected.Get())
 				resetOfficial(pref.AssetOrder[first] != network.ThirdParty)
 				prefix := emptyString
-				for i, r := range pref.Relays {
+				for _, r := range pref.Relays {
 					if network.IsCustomRelay(r.ID) {
 						prefix = r.Endpoint.Base()
-					} else {
-						resetSites[i](r.Enabled)
 					}
 				}
 				resetInput(prefix)
@@ -172,24 +151,30 @@ func (p *phone) channelOptions() (func() string, func()) {
 				settingCheck(on)
 			})
 			p.channelPicker(on, mode, input, finish)
+			p.relayRefreshButton(ctx, saving)
 			ui.Show(func() bool { return on.Get() && mode.Get() != app.DirectChannel }, func() {
 				ui.Show(func() bool { return mode.Get() == app.BuiltinChannels }, func() {
-					ui.Column().Style(settingPanel).Children(func() {
-						separated := false
-						for i, service := range services {
-							if service == nil {
-								continue
-							}
-							if separated {
-								settingDivider()
-							}
-							separated = true
-							name := network.RelayName(pref.Relays[i].ID)
-							ui.CheckboxBase(service).Label(name).Style(settingRow).Children(func() {
-								ui.Text(name).Style(settingTitle, flex)
-								settingCheck(service)
+					testing := ui.NewSignal(false)
+					probe, passed := p.checkButton(labelProbeChannel, testing)
+					probe.Disabled(func() bool { return testing.Get() || saving.Get() }).OnClick(func() {
+						testing.Set(true)
+						go func() {
+							err := p.app.Network.ProbeRelay(ctx, network.BuiltinRelayID)
+							mygo.RunOnMain(func() {
+								if ctx.Err() != nil {
+									return
+								}
+								testing.Set(false)
+								if !on.Get() || mode.Get() != app.BuiltinChannels {
+									return
+								}
+								if err != nil {
+									p.actionError(p.failureMessage(err, labelProbeFailed))
+								} else {
+									passed()
+								}
 							})
-						}
+						}()
 					})
 				}, func() {
 					testing := ui.NewSignal(false)
@@ -199,6 +184,10 @@ func (p *phone) channelOptions() (func() string, func()) {
 						ep, err := network.ParseRelayEndpoint(address, network.RelayURL)
 						if err != nil || ep.Format != network.RelayURL {
 							p.actionError(p.tr(labelBadPrefix))
+							return
+						}
+						if network.IsFixedRelayEndpoint(ep) {
+							p.actionError(p.tr(labelBuiltinDuplicate))
 							return
 						}
 						testing.Set(true)
@@ -230,6 +219,45 @@ func (p *phone) channelOptions() (func() string, func()) {
 	return summary, open
 }
 
+func (p *phone) relayRefreshButton(ctx context.Context, saving *ui.Signal[bool]) {
+	busy := ui.NewSignal(false)
+	disabled := func() bool { return busy.Get() || saving.Get() }
+	confirmed, done := confirmation(busy)
+	result := ui.NewSignal(emptyString)
+	title := func() string {
+		if busy.Get() {
+			return p.tr(labelChecking)
+		}
+		if confirmed() {
+			return p.tr(result.Get())
+		}
+		return p.tr(labelRelayRefresh)
+	}
+	ui.Column().Style(settingPanel).Children(func() {
+		button(emptyString).Label(title).Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Disabled(disabled).OnClick(func() {
+			busy.Set(true)
+			go func() {
+				err := p.app.RefreshRelays(ctx)
+				status := p.app.RelayUpdateStatus()
+				mygo.RunOnMain(func() {
+					if ctx.Err() != nil {
+						return
+					}
+					busy.Set(false)
+					if err != nil {
+						p.actionError(p.tr(string(status.Result(err))))
+						return
+					}
+					result.Set(string(status.Result(nil)))
+					done()
+				})
+			}()
+		}).Children(func() {
+			ui.Text(title).ContentTransition(resultChange).Style(settingTitle, iconMotion)
+		})
+	})
+}
+
 func (p *phone) channelPicker(on *ui.Signal[bool], mode *ui.Signal[app.MobileChannel], input *ui.Signal[string], finish func()) {
 	option := func(kind app.MobileChannel, key, hint string) {
 		selected := func() bool { return mode.Get() == kind }
@@ -255,10 +283,8 @@ func (p *phone) channelPicker(on *ui.Signal[bool], mode *ui.Signal[app.MobileCha
 			option(app.DirectChannel, labelDirectChoice, officialDomain)
 			settingDivider()
 			option(app.PrefixChannel, labelPrefix, p.tr(labelPrefixHint))
-			ui.Show(on.Get, func() {
-				settingDivider()
-				option(app.BuiltinChannels, labelBuiltins, p.tr(labelBuiltinHint))
-			})
+			settingDivider()
+			option(app.BuiltinChannels, labelBuiltins, p.tr(labelBuiltinHint))
 		}).Label(p.tr(labelPickChannel)).Style(s.Width(s.Fill), s.Gap(first))
 	})
 	ui.Column().Style(s.Width(s.Fill), s.Gap(segmentInset), s.MarginTop(segmentInset)).Children(func() {

@@ -27,7 +27,7 @@ func TestLegacyDoHSelection(t *testing.T) {
 		if err := a.Store.Put(ctx, preferencesKey, old); err != nil {
 			t.Fatal(err)
 		}
-		if err := a.load(ctx); err != nil {
+		if err := a.loadPreferences(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if p := a.Preferences(); p.DoHProviders != want {
@@ -39,7 +39,7 @@ func TestLegacyDoHSelection(t *testing.T) {
 		if err := a.Store.Put(ctx, preferencesKey, old); err != nil {
 			t.Fatal(err)
 		}
-		if err := a.load(ctx); err != nil {
+		if err := a.loadPreferences(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if got := a.Preferences().DoHProviders; got != (network.DoHSelection{on, false, on}) {

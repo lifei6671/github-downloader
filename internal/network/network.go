@@ -29,6 +29,7 @@ var ErrSyntheticDNS = errors.New(errMsgTUNFakeIPConnectionFailed)
 
 // Observation contains safe diagnostics; signed URLs are never retained.
 type Observation struct {
+	RelayID    string        `json:"-"`
 	At         time.Time     `json:"at"`
 	Host       string        `json:"host"`
 	IP         string        `json:"ip"`
@@ -42,13 +43,19 @@ type Observation struct {
 
 // Service shares official connections and a short-lived failure cache.
 type Service struct {
+	// Enabled only by paired network tests. Shipping builds observe proposals.
+	trialRanking   bool
+	assetPools     map[poolKey]assetPool
 	boundKey       string
 	proxy          *proxyExit
 	exitVersion    uint64
 	opening        map[*routeOpen]struct{}
 	dns            dnsCache
 	local          localSelection
-	budget         requestBudget
+	budget         *requestBudget
+	parent         *Service
+	children       map[*Service]struct{}
+	choices        []RelayChoice
 	Hosts          *Hosts
 	SystemDNS      bool
 	client         *http.Client
@@ -65,10 +72,10 @@ type Service struct {
 	assetOrder     AssetOrder
 	relayEnabled   bool
 	relays         map[string]*relayState
-	relayGroups    map[string]*relayGroup
+
 	relayOrder     []string
 	relayPreferred string
-	relayWake      chan struct{}
+	draftCooldown  map[RelayEndpoint]time.Time
 }
 
 func New(hosts *Hosts, systemDNS bool) *Service {
@@ -77,6 +84,8 @@ func New(hosts *Hosts, systemDNS bool) *Service {
 	s.dns.entries = make(map[string]*dnsEntry)
 	s.dns.slots = make(chan struct{}, maxDoHRequests)
 	s.dns.expiry = systemExpiry
+	s.budget = &requestBudget{groups: make(map[string]*relayGroup), wake: make(chan struct{}), isolation: make(map[string]relayConflict)}
+	s.budget.usage.limits = declaredRelayLimits
 	s.budget.global = make(chan struct{}, maxRequests)
 	s.budget.doh = make(chan struct{}, maxDoHRequests)
 	s.budget.byHost = make(map[string]chan struct{})
@@ -89,6 +98,7 @@ func New(hosts *Hosts, systemDNS bool) *Service {
 	t.DialTLSContext = s.dialTLS
 	s.dialSocket = (&net.Dialer{Timeout: dialSeconds * time.Second, KeepAlive: keepAliveSeconds * time.Second}).DialContext
 	s.lookup = net.DefaultResolver.LookupNetIP
+	t.IdleConnTimeout = assetIdleTimeout
 	t.DisableCompression = true
 	t.ForceAttemptHTTP2 = true
 	t.TLSHandshakeTimeout = handshakeSeconds * time.Second
@@ -163,7 +173,11 @@ func (s *Service) Close() {
 	s.flushLocal()
 	s.RefreshRoutes()
 	s.relayTransport.CloseIdleConnections()
-	if s.budget.flush != nil {
+	if s.parent != nil {
+		s.parent.mu.Lock()
+		delete(s.parent.children, s)
+		s.parent.mu.Unlock()
+	} else if s.budget.flush != nil {
 		s.budget.flush()
 	}
 }
@@ -266,7 +280,7 @@ func (s *Service) allowTUN(host string) bool {
 	defer s.mu.Unlock()
 	for _, source := range RelaySources() {
 		if source.Host == host {
-			return s.relayEnabled && !s.relays[source.ID].disabled
+			return s.relayEnabled && s.relays[source.ID] != nil && !s.relays[source.ID].disabled
 		}
 	}
 	return false
@@ -292,6 +306,9 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 	// request must not keep trying addresses in the background.
 	request, _ := ctx.Value(routeContextKey{}).(context.Context)
 	if request != nil {
+		if err := request.Err(); err != nil {
+			return nil, err
+		}
 		var finish context.CancelFunc
 		ctx, finish = routeDialContext(ctx, request)
 		defer finish()
@@ -411,7 +428,8 @@ func (s *Service) connectProbe(ctx context.Context, network, address string, sec
 					refresh = s.queryDNS(host, setup)
 				}
 			}
-			s.record(Observation{Host: host, IP: ip, Route: connectionAttemptKey, Error: codeConnectOrTlsFailed})
+			id, _ := ctx.Value(relayIdentityKey{}).(string)
+			s.record(Observation{RelayID: id, Host: host, IP: ip, Route: connectionAttemptKey, Error: codeConnectOrTlsFailed})
 		}
 		if tun && err != nil {
 			return nil, fmt.Errorf(wrappedErrorFormat, ErrSyntheticDNS, err)
@@ -588,7 +606,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 	path, _ := req.Context().Value(assetRouteKey{}).(assetPath)
 	// Keep a pooled connection from another path from defeating a new order.
 	direct := client.Transport
-	if (probe != nil || path.route != emptyString) && direct == s.transport {
+	if (probe != nil || path.marketDials != nil) && direct == s.transport {
 		isolated := s.transport.Clone()
 		isolated.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 			if path.route != emptyString {
@@ -631,7 +649,7 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 			}
 		}
 		// Select the exit after acquiring a slot, including on redirects and retries.
-		client.Transport = budgetTransport{&s.budget, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		client.Transport = budgetTransport{s.budget, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			return s.openRoute(r, nil, false, func(r *http.Request, exit *proxyExit, current uint64) (*http.Response, error) {
 				version = current
 				observationMu.Lock()
@@ -642,6 +660,11 @@ func (s *Service) do(req *http.Request, probe *endpointProbe) (*http.Response, e
 				observationMu.Unlock()
 				if exit != nil {
 					return exit.official.RoundTrip(r)
+				}
+				if path.route != emptyString && direct == s.transport {
+					selected, release := s.assetTransport(r, path)
+					defer release()
+					return selected.RoundTrip(r)
 				}
 				return direct.RoundTrip(r)
 			})

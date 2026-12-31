@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type RelayFormat string
@@ -17,6 +18,8 @@ const (
 	RelayPath            RelayFormat = "path"
 	RelayQuery           RelayFormat = "query"
 	customRelayPrefix                = "custom-"
+	BuiltinRelayID                   = "builtin"
+	extensionPrefix                  = "reviewed-"
 	urlToken                         = "{url}"
 	pathToken                        = "{path}"
 	relayBraces                      = "{}"
@@ -129,9 +132,32 @@ func (e RelayEndpoint) Preview() string {
 	return e.target(u)
 }
 
-func IsCustomRelay(id string) bool { return strings.HasPrefix(id, customRelayPrefix) }
+func IsFixedRelayEndpoint(ep RelayEndpoint) bool {
+	return ep.Format == RelayURL && ep.Prefix == slash && ep.Query == emptyString && relayHost(ep.Host)
+}
+
+func IsCustomRelay(id string) bool {
+	return strings.HasPrefix(id, customRelayPrefix) && !strings.HasPrefix(id, customRelayPrefix+extensionPrefix)
+}
+func IsExtensionRelay(id string) bool { return strings.HasPrefix(id, extensionPrefix) }
+func IsBuiltinRelay(id string) bool   { return id == BuiltinRelayID || !IsCustomRelay(id) && IsRelay(id) }
+
+// Extensions use a reserved custom- namespace on disk so older clients still
+// recognize a rejected checkpoint as third-party content.
+func StoredRelayID(id string) string {
+	if IsExtensionRelay(id) {
+		return customRelayPrefix + id
+	}
+	return id
+}
+func RouteRelayID(id string) string {
+	if strings.HasPrefix(id, customRelayPrefix+extensionPrefix) {
+		return strings.TrimPrefix(id, customRelayPrefix)
+	}
+	return id
+}
 func IsRelay(id string) bool {
-	if IsCustomRelay(id) {
+	if IsCustomRelay(id) || IsExtensionRelay(RouteRelayID(id)) {
 		return true
 	}
 	for _, src := range RelaySources() {
@@ -147,6 +173,13 @@ type RelayChoice struct {
 	Enabled  bool
 	Name     string        `json:",omitempty"`
 	Endpoint RelayEndpoint `json:",omitzero"`
+	// Runtime only. Decoding user preferences can never grant an extension.
+	Group         string    `json:"-"`
+	MaxFileBytes  int64     `json:"-"`
+	ExpiresAt     time.Time `json:"-"`
+	Sequence      int64     `json:"-"`
+	Revision      int64     `json:"-"`
+	CorrectionFor string    `json:"-"`
 }
 
 // Older preferences allowed an API endpoint as a custom relay.
@@ -155,6 +188,9 @@ func (c RelayChoice) TargetsGitHubAPI() bool {
 }
 
 func (c RelayChoice) Source() RelaySource {
+	if IsExtensionRelay(c.ID) && c.Endpoint.valid() && c.Endpoint.Format == RelayURL && c.Endpoint.Prefix == slash && c.Group != emptyString && c.MaxFileBytes >= emptyCount {
+		return RelaySource{ID: c.ID, Host: c.Endpoint.Host, Group: c.Group, Endpoint: c.Endpoint}
+	}
 	if !IsCustomRelay(c.ID) {
 		for _, src := range RelaySources() {
 			if c.ID == src.ID {

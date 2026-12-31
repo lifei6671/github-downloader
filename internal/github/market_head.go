@@ -142,10 +142,10 @@ func (c CatalogReader) discoverWithKey(ctx context.Context, prior string, key ed
 			}
 			return CatalogBinding{}, ErrMarketHead
 		}
-		if prior != emptyString || !network.RawFallback(ctx, err) {
+		if c.signedOnly || prior != emptyString || !network.RawFallback(ctx, err) {
 			return CatalogBinding{}, err
 		}
-	} else if prior != emptyString {
+	} else if c.signedOnly || prior != emptyString {
 		return CatalogBinding{}, ErrMarketHead
 	}
 	// Only installations that have never accepted a signed publication may

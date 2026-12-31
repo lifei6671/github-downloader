@@ -55,7 +55,24 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 	defer func() { result = errors.Join(result, a.Close()) }()
 	jsonOut := json.NewEncoder(out)
 	jsonOut.SetIndent(emptyString, doubleSpace)
-	if settings, unavailable := a.ProxySettings(); settings.Enabled && args[commandIndex] != commandTasks && args[commandIndex] != commandFallback && args[commandIndex] != commandCandidate {
+	switch args[commandIndex] {
+	case commandTasks:
+		return jsonOut.Encode(visibleTasks(a.Downloads.Tasks()))
+	case commandFallback, commandRelayBuiltin:
+		return editRelays(ctx, a, jsonOut, args, tr)
+	case commandRelayTest:
+		if len(args) != singleArgCount {
+			return errors.New(tr(keyCliRelayTestArgs))
+		}
+		id := args[firstArgIndex]
+		if network.IsBuiltinRelay(id) && id != network.BuiltinRelayID {
+			return errors.New(tr(keyCliRelayMigrated))
+		}
+		if id != network.BuiltinRelayID && !network.IsCustomRelay(id) {
+			return errors.New(tr(keyCliRelayTestArgs))
+		}
+	}
+	if settings, unavailable := a.ProxySettings(); settings.Enabled && args[commandIndex] != commandCandidate {
 		switch {
 		case *system:
 			return errors.New(tr(keyProxyConflict))
@@ -71,28 +88,24 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 		}
 		return jsonOut.Encode(a.Hosts.Snapshot())
 	}
-	if args[commandIndex] == commandTasks {
-		return jsonOut.Encode(a.Downloads.Tasks())
-	}
-	if args[commandIndex] == commandFallback {
-		if len(args) == singleArgCount && (args[firstArgIndex] == optionOn || args[firstArgIndex] == optionOff) {
-			if err := a.SetFallback(ctx, args[firstArgIndex] == optionOn); err != nil {
-				return err
-			}
-		} else if len(args) != singleItem {
-			return errors.New(tr(keyCliFallbackArgs))
+	if args[commandIndex] == commandRelayRefresh {
+		if len(args) != singleItem {
+			return errors.New(tr(keyCliUsage))
 		}
-		return jsonOut.Encode(map[string]any{fieldID: network.RelayID, fieldEnabled: a.Network.FallbackEnabled(), fieldCapability: capabilityReleaseAsset, fieldRequiresSHA256: true, fieldPolicyURL: network.RelayPolicyURL, fieldSources: a.Network.RelayStatuses()})
+		err := a.RefreshRelays(ctx)
+		status := a.RelayUpdateStatus()
+		result := status.Result(err)
+		if err != nil {
+			err = errors.New(tr(string(result)))
+		}
+		return errors.Join(err, jsonOut.Encode(map[string]any{fieldResult: result, fieldRevision: status.Revision, fieldLatest: status.Latest, fieldEnabled: status.Authorized}))
 	}
 	if args[commandIndex] == commandRelayTest {
-		if len(args) != singleArgCount {
-			return errors.New(tr(keyCliRelayTestArgs))
-		}
 		err := a.Network.ProbeRelay(ctx, args[firstArgIndex])
-		if outputErr := jsonOut.Encode(a.Network.RelayStatuses()); outputErr != nil {
-			return errors.Join(err, outputErr)
+		if err != nil && args[firstArgIndex] == network.BuiltinRelayID {
+			err = errors.New(tr(keyCliRelayFailed))
 		}
-		return err
+		return errors.Join(err, jsonOut.Encode(a.Preferences().VisibleRelayStatuses(a.Network.RelayStatuses())))
 	}
 	if args[commandIndex] == commandCandidate {
 		if len(args) < overrideMinArgs {
@@ -144,7 +157,7 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 			return err
 		}
 		if err := a.Downloads.Run(ctx, task.ID, nil); err != nil {
-			return err
+			return errors.New(tr(downloader.PublicTaskReason(err)))
 		}
 		if err := a.FinishDownload(ctx, task.ID); err != nil {
 			return err
@@ -154,7 +167,7 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 			return errors.New(tr(keyCliResumeArgs))
 		}
 		if err := a.Downloads.Run(ctx, args[firstArgIndex], nil); err != nil {
-			return err
+			return errors.New(tr(downloader.PublicTaskReason(err)))
 		}
 		if err := a.FinishDownload(ctx, args[firstArgIndex]); err != nil {
 			return err
@@ -165,7 +178,7 @@ func run(args []string, out, diagnostics io.Writer) (result error) {
 	return jsonOut.Encode(struct {
 		Tasks       []downloader.Task `json:"tasks"`
 		Diagnostics any               `json:"diagnostics"`
-	}{a.Downloads.Tasks(), a.Network.Observations()})
+	}{visibleTasks(a.Downloads.Tasks()), visibleDiagnostics(a.Network.Observations())})
 }
 
 const (

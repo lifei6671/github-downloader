@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -19,22 +20,71 @@ const (
 	marketHelp        = "Use a prepared registry snapshot instead of fetching one"
 	marketTimeout     = 3 * time.Minute
 	commandDir        = "cmd"
+	appSourceDir      = "internal/app"
 	errMissingMarket  = "desktop executable is missing the registry snapshot"
+	registryRemote    = "https://github.com/" + github.ProjectCatalog + ".git"
+	archivePrefix     = "catalog-signatures-*"
+	archiveBranch     = "catalog-signatures"
+	archiveRecord     = "record.json"
+	gitProgram        = "git"
+	gitClone          = "clone"
+	gitBranch         = "--branch"
+	gitShallow        = "--depth=1"
+	gitNoTags         = "--no-tags"
 )
 
-func marketSnapshot(path string) ([]byte, error) {
-	if path != emptyString {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		return data, app.ValidateMarketSeed(data)
+func buildCLIWithRelays(work, path, target string, seed []byte) (err error) {
+	data, err := app.PrepareRelaySeed(seed)
+	if err != nil {
+		return err
 	}
+	staged := filepath.Join(appSourceDir, app.RelaySeedPath)
+	if err = writeSnapshot(staged, data); err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.Remove(staged)) }()
+	return buildCLI(work, path, target)
+}
+
+func marketSnapshot(path string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), marketTimeout)
 	defer cancel()
-	svc := network.New(&network.Hosts{}, true)
-	defer svc.Close()
-	return app.PrepareMarketSeed(ctx, github.CatalogReader{HTTP: svc, Raw: svc.RawCatalog, Market: svc.MarketRoutes()})
+	var data []byte
+	var err error
+	if path != emptyString {
+		data, err = os.ReadFile(path)
+		if err == nil {
+			err = app.ValidateMarketSeed(data)
+		}
+	} else {
+		svc := network.New(&network.Hosts{}, true)
+		defer svc.Close()
+		reader := github.CatalogReader{HTTP: svc, Raw: svc.RawCatalog, Market: svc.MarketRoutes()}
+		data, err = app.PrepareMarketSeed(ctx, reader.RequireSignature())
+	}
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(emptyString, archivePrefix)
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	// Use the protected Git ref, independent of the potentially stale Raw
+	// response. A missing log or pending publication blocks packaging.
+	cmd := exec.CommandContext(ctx, gitProgram, gitClone, gitShallow, gitNoTags, gitBranch, archiveBranch, registryRemote, dir)
+	cmd.Stderr = os.Stderr
+	if err = cmd.Run(); err != nil {
+		return nil, err
+	}
+	record, err := os.ReadFile(filepath.Join(dir, archiveRecord))
+	if err != nil {
+		return nil, err
+	}
+	if err = app.ConfirmReleaseSeed(data, record); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // Never overwrite or reuse a snapshot left behind by another build.

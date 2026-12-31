@@ -153,19 +153,28 @@ func requestResource(ctx context.Context) apiResource {
 }
 
 type requestBudget struct {
-	apiLog       func(RouteEvent)
-	mu           sync.Mutex
-	primary      map[int64]Quota
-	search       map[int64]Quota
-	graph        map[int64]Quota
-	reserveUntil time.Time
-	cooldown     map[string]time.Time
-	slots        [requestPriorityCount]chan struct{}
-	doh          chan struct{}
-	global       chan struct{}
-	byHost       map[string]chan struct{}
-	changed      chan struct{}
-	flush        func()
+	usage            relayUsage
+	groups           map[string]*relayGroup
+	operators        map[string]string
+	wake             chan struct{}
+	isolation        map[string]relayConflict
+	correctionTrial  map[string]*relayAttempt
+	foreground       int
+	marketActive     int
+	marketBackground int
+	apiLog           func(RouteEvent)
+	mu               sync.Mutex
+	primary          map[int64]Quota
+	search           map[int64]Quota
+	graph            map[int64]Quota
+	reserveUntil     time.Time
+	cooldown         map[string]time.Time
+	slots            [requestPriorityCount]chan struct{}
+	doh              chan struct{}
+	global           chan struct{}
+	byHost           map[string]chan struct{}
+	changed          chan struct{}
+	flush            func()
 }
 
 // The caller holds b.mu. A missing map is an unknown allowance.
@@ -200,35 +209,129 @@ func (b *requestBudget) acquire(ctx context.Context, host string) (func(), error
 	return b.acquireSlots(ctx, host, limit)
 }
 
-func (b *requestBudget) acquireSlots(ctx context.Context, host string, limit chan struct{}) (func(), error) {
+type marketFileKey struct{}
+
+// WithMarketFile identifies independent files bound by a verified root.
+// Discovery, root reads and non-market background work do not get this lane.
+func WithMarketFile(ctx context.Context) context.Context {
+	return context.WithValue(ctx, marketFileKey{}, true)
+}
+
+func (b *requestBudget) waiter() <-chan struct{} {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.wake
+}
+
+func (b *requestBudget) signalLocked() {
+	close(b.wake)
+	b.wake = make(chan struct{})
+}
+
+func (b *requestBudget) acquireSlots(ctx context.Context, host string, limit chan struct{}) (func(), error) {
+	defer pauseAssetSetup(ctx)()
+	if stage, _ := ctx.Value(relayStageKey{}).(*relayStage); stage != nil {
+		var done func()
+		ctx, done = stage.waitContext(ctx)
+		defer done()
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	perHost := b.byHost[host]
 	if perHost == nil {
 		perHost = make(chan struct{}, maxHostRequests)
 		b.byHost[host] = perHost
 	}
-	b.mu.Unlock()
-	slots := []chan struct{}{perHost, b.global}
-	if limit != nil {
-		slots = append([]chan struct{}{limit}, slots...)
-	}
-	defer pauseAssetSetup(ctx)()
-	for i, slot := range slots {
-		select {
-		case slot <- struct{}{}:
-		case <-ctx.Done():
-			for _, acquired := range slots[:i] {
-				<-acquired
+	op, _ := ctx.Value(reservationKey{}).(*operatorReservation)
+	foreground := limit == nil
+	// Both manual and automatic files count toward the same ceiling.
+	// Nested DoH lookups have their own limit and are not additional files.
+	market := (foreground || limit == b.slots[firstIndex]) && ctx.Value(marketFileKey{}) != nil
+	backgroundFile := market && !foreground
+	waited := false
+	if foreground {
+		b.foreground++
+		defer func() {
+			b.foreground--
+			if waited {
+				b.signalLocked()
 			}
-			return nil, ctx.Err()
-		}
+		}()
 	}
-	return func() {
-		for _, slot := range slots {
-			<-slot
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-	}, nil
+		// A regroup notification can invalidate a queued reservation
+		// while its old slot is still busy. Never wait on the stale group.
+		if op != nil && b.groups[b.operators[host]] != op.group {
+			return nil, errNoAvailableRelay
+		}
+		// Only background files share the ordinary background token.
+		extra := backgroundFile && b.marketBackground > emptyCount
+		var blocked chan struct{}
+		switch {
+		case op != nil && !op.held && (len(op.group.slot) != emptyCount || len(op.group.draining) != emptyCount):
+			if !op.wait {
+				return nil, errRelayBusy
+			}
+		case market && b.marketActive >= marketFileSlots:
+		case extra && (b.foreground > emptyCount || len(perHost) >= maxHostRequests-singleItem || len(b.global) >= maxRequests-singleItem):
+		case !extra && limit != nil && len(limit) == cap(limit):
+			blocked = limit
+		case len(perHost) == cap(perHost):
+			blocked = perHost
+		case len(b.global) == cap(b.global):
+			blocked = b.global
+		default:
+			if op != nil && !op.held {
+				if !op.group.reserveLocked() {
+					return nil, errRelayBusy
+				}
+				op.held = true
+			}
+			if limit != nil && !extra {
+				limit <- struct{}{}
+			}
+			if market {
+				b.marketActive++
+			}
+			if backgroundFile {
+				b.marketBackground++
+			}
+			perHost <- struct{}{}
+			b.global <- struct{}{}
+			return func() {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				<-b.global
+				<-perHost
+				if market {
+					b.marketActive--
+				}
+				if backgroundFile {
+					b.marketBackground--
+				}
+				if limit != nil && (!backgroundFile || b.marketBackground == emptyCount) {
+					<-limit
+				}
+				b.signalLocked()
+			}, nil
+		}
+		waited = true
+		wake := b.wake
+		b.mu.Unlock()
+		select {
+		case blocked <- struct{}{}:
+			<-blocked
+		case <-wake:
+		case <-ctx.Done():
+		}
+		b.mu.Lock()
+	}
 }
+
+const marketFileSlots = 2
 
 func (b *requestBudget) take(ctx context.Context, host string, now time.Time) error {
 	b.mu.Lock()

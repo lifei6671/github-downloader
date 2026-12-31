@@ -114,6 +114,8 @@ ReleaseResult 包含版本和附件、provider ID、来源类型、获取时间�
 <a id="market-files"></a>
 ### 内置商城文件
 
+签名根中的 `extensions.relay_revocations` 独立于商城正文生效。仅在已授权时从签名绑定的官方 Raw 提交读取 `relays.json`，按 `extensions.relays` 校验版本、长度和摘要，最大 64 KiB。扩展只允许固定 HTTPS 地址接收合格的 Release 附件，不参与下述任何商城文件传输。授权、签名、撤销、完整替换和降级边界见[通道方案第 4 节](2026-12-30-relay-discovery-and-publication.md#4-p1-清单契约签名发布与增量同步)。
+
 只有开启第三方通道后，客户端才可使用用户已选的站点。允许中转的文件及其校验依据如下。
 
 | 文件 | 中转条件与校验依据 |

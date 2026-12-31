@@ -212,7 +212,12 @@ func (s *Service) RefreshRoutes() {
 	s.recentAPIProbe = Check{}
 	reads := s.accountReads
 	s.accountReads = accountReadPool{}
+	pools := s.assetPools
+	s.assetPools = nil
 	s.mu.Unlock()
+	for _, pool := range pools {
+		pool.transport.CloseIdleConnections()
+	}
 	if reads.transport != nil {
 		reads.transport.CloseIdleConnections()
 	}

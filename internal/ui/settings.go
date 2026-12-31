@@ -357,7 +357,7 @@ func (v *desktopShell) networkSettings() {
 			ui.Text(func() string {
 				n := firstIndex
 				if v.fallback.Get() {
-					for _, r := range v.prefs.Get().Relays {
+					for _, r := range v.prefs.Get().VisibleRelays() {
 						if r.Enabled {
 							n++
 						}
@@ -384,7 +384,7 @@ func (v *desktopShell) networkSettings() {
 	ui.Column().Style(panelStyle).Children(func() {
 		v.settingsHeading(keyNetworkRelated)
 		v.preferenceRow(pageIPs, func() string { return fmt.Sprintf(v.tr(keyNetworkIpsHint)(), v.mappingCount()) }, func() { v.settingLink(keyManageIps, func() { v.settingsTab.Set(pageIPs) }) })
-		v.preferenceRow(pageChannels, func() string { return fmt.Sprintf(v.tr(keyNetworkRoutesHint)(), len(v.prefs.Get().Relays)) }, func() { v.settingLink(keyManageRoutes, func() { v.settingsTab.Set(pageChannels) }) })
+		v.preferenceRow(pageChannels, func() string { return fmt.Sprintf(v.tr(keyNetworkRoutesHint)(), len(v.prefs.Get().VisibleRelays())) }, func() { v.settingLink(keyManageRoutes, func() { v.settingsTab.Set(pageChannels) }) })
 	})
 	open := ui.NewSignal(false)
 	ui.Column().Style(panelStyle).Children(func() {
@@ -601,7 +601,7 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 				if !v.proxyActive() {
 					v.proxyDraftEnabled.Set(false)
 				}
-				if reflect.DeepEqual(v.prefs.Peek(), app.Defaults()) && !v.login.Peek() && !v.fallback.Peek() && !v.proxyActive() {
+				if reflect.DeepEqual(v.prefs.Peek(), v.defaultSettings()) && !v.login.Peek() && !v.fallback.Peek() && !v.proxyActive() {
 					done(keyDefaultsRestored)
 				}
 			}
@@ -638,9 +638,17 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 	})
 }
 
+// Resetting application settings turns off the master switch. It must not
+// silently expand the set of endpoints permitted on the next enable.
+func (v *desktopShell) defaultSettings() app.Preferences {
+	p := app.Defaults()
+	p.CopyRelaySettings(v.prefs.Peek())
+	return p
+}
+
 func (v *desktopShell) runCleanup(key string, running *ui.Signal[bool], done func(string)) {
 	if key == keyRestoreDefaults {
-		v.savePreferencesThen(app.Defaults(), func() {
+		v.savePreferencesThen(v.defaultSettings(), func() {
 			v.projects.filter.tab.Set(keyFilterAssets)
 		})
 		if v.login.Peek() {

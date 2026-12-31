@@ -193,6 +193,23 @@ func TestMarketDiscoveryRepairKeepsSnapshot(t *testing.T) {
 	}
 }
 
+func TestMarketAppliesCommittedRefreshWithRelayError(t *testing.T) {
+	var view app.CatalogView
+	view.Binding.ID, view.Binding.Commit, view.Binding.Hash = one, searchTestTerm, searchTestNextTerm
+	current := app.CatalogChoice{SourceID: view.Binding.ID, Commit: searchTestInvalid, Snapshot: searchTestInvalid}
+	if canApplyCachedMarket(&current, &view, app.ErrCatalogWait) {
+		t.Fatal(current)
+	}
+	view.MarketUpdated = true
+	if !canApplyCachedMarket(&current, &view, app.ErrCatalogWait) {
+		t.Fatal(view.Binding.Commit)
+	}
+	current.SourceID++
+	if canApplyCachedMarket(&current, &view, app.ErrCatalogWait) {
+		t.Fatal(current.SourceID)
+	}
+}
+
 func TestMarketSignalsRemoveRevokedArtwork(t *testing.T) {
 	now := time.Now()
 	old := app.MarketStats{ID: one, FullName: searchTestPath, Stars: new(int64(one)), StarsAt: now, Language: searchTestTerm, LanguageAt: now}
