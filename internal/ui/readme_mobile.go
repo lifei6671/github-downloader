@@ -51,7 +51,6 @@ func NewMobileReader(parent context.Context, svc *readme.Service, target readme.
 		text: options.Text, open: options.Open, code: options.Code, preview: options.Preview, failure: options.Failure, imageFailure: options.ImageFailure,
 	}
 	p := newIntroPage(host, target)
-	p.embedded = true
 	p.scroll, p.offsets = ui.NewScrollState(), map[string]float32{}
 	return &MobileReader{parent: parent, page: p}
 }

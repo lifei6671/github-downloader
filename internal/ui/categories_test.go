@@ -1501,8 +1501,12 @@ func TestCategoryMenuKeyboard(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	tt.SetPreferences(ui.Preferences{ReduceTransparency: true, ReduceMotion: true})
 	tt.RightClickAt(categoryPoint(t, tt, testMotrix))
-	for range sampleCount4 {
+	for _, key := range []string{keyAppDetails, keySeeVersions, keyCopyName, keyCopyRepository, keyPinApp, keyMoveToCategory} {
 		tt.Key(noModifiers, ui.KeyDown)
+		tt.Frame()
+		if !tt.Focused(v.tr(key)()) {
+			t.Fatal(key, tt.Texts())
+		}
 	}
 	tt.Key(noModifiers, ui.KeyRight)
 	tt.Frame()

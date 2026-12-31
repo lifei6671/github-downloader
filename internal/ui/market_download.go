@@ -515,7 +515,7 @@ func (q *marketDownload) filePicker(r *marketRelease) {
 					ui.Checkbox(checked, emptyString).Label(func() string { return fmt.Sprintf(v.tr(keySelectAsset)(), f.Name) }).Style(s.Padding(dip8)).OnChange(func() { q.selected.Set(f.ID, checked.Peek()) })
 				}, func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(dip8), s.Shrink(dip0)).Disabled(func() bool { return state().available() && disabled() }).Children(func() {
-						v.assetAction(state, func() { q.enqueue([]int64{f.ID}) }, func(st assetStatus) { q.d.resumeMarket(*r.plan, f.ID, st) }, button, false)
+						v.assetAction(state, func() { q.enqueue([]int64{f.ID}) }, func(st assetStatus) { q.d.resumeMarket(*r.plan, f.ID, st) }, button, assetQuick)
 					})
 				})
 			})

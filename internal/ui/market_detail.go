@@ -247,7 +247,7 @@ func (d *catalogUI) marketDetail(i *app.CatalogItem) {
 			} else {
 				ui.Text(v.tr(keyMarketLocked)).Style(captionStyle)
 			}
-			v.inspectorLink(release, iconExternalLink)
+			v.inspectorLink(release)
 			v.progressButton(iconRestart, func() string {
 				if state() == keyMarketLive {
 					return v.tr(keyMarketQuery)()
@@ -379,7 +379,7 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, latest *ui
 					return
 				}
 				d.resumeMarket(*plan, a.ID, st)
-			}, s.Of(button, s.Height(dip32)), true)
+			}, s.Of(button, s.Height(dip32)), assetDetail)
 		})
 	}
 	actions.selection = func(visible, selected func() []github.Asset, checks func() map[github.Asset]*ui.Signal[bool], clear func()) {
@@ -423,7 +423,7 @@ func (d *catalogUI) marketFiles(i *app.CatalogItem, r *marketRelease, latest *ui
 	}
 	files := func() []github.Asset { return release.Assets }
 	list := inspectorAssets{system: system, arch: arch, ranking: ui.NewSignal(index), files: files, status: d.attachmentStatus(current, files)}
-	v.releaseAssets(current, tab, list, true, actions)
+	v.releaseAssets(current, tab, list, assetDetail, actions)
 }
 
 func (d *catalogUI) rememberRelease(i *app.CatalogItem, r *marketRelease) {

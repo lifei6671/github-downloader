@@ -644,7 +644,10 @@ func TestMarketCards(t *testing.T) {
 		if !tt.HasText(v.tr(keyPinApp)()) || !tt.HasText(v.tr(keyMoveToCategory)()) {
 			t.Fatal(tt.Texts())
 		}
-		tt.Key(noModifiers, ui.KeyEscape)
+		click(t, tt, v.tr(keyCopyName)())
+		if tt.Clipboard() != p.Name {
+			t.Fatal(tt.Clipboard(), p.Name)
+		}
 		tt.Frame()
 
 		// A later poll must not change the displayed publication time.

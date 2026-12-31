@@ -20,6 +20,7 @@ const logLimit = 1 << 20
 
 const (
 	eventRoute             = "network_route"
+	eventMarketMaintenance = "market_maintenance"
 	eventReadme            = "readme_load"
 	fieldReadme            = "readme"
 	codeReadmeRecovered    = "recovered"

@@ -418,11 +418,8 @@ func (st assetStatus) canStart() bool {
 	return st.canEnqueue() || st.state == downloader.StateFailed || st.state == downloader.StatePaused
 }
 
-func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, checks func() map[github.Asset]*ui.Signal[bool], status func(github.Asset) assetStatus, detail bool, submit func([]github.Asset)) {
-	secondary, primary := s.Of(assetSecondary, assetActionStyle), s.Of(primaryStyle, assetActionStyle)
-	if detail {
-		secondary, primary = detailHeaderAction, detailPrimaryButton
-	}
+func (v *desktopShell) selectionBar(visible, selected func() []github.Asset, checks func() map[github.Asset]*ui.Signal[bool], status func(github.Asset) assetStatus, submit func([]github.Asset)) {
+	secondary, primary := detailHeaderAction, detailPrimaryButton
 	picked := ui.NewMemoFunc(selected, nil)
 	// Queued files lose their checkmarks. Keep the submitted selection until
 	// the user selects more files or this batch has no unfinished work.
@@ -548,7 +545,16 @@ func (v *desktopShell) resumeAsset(st assetStatus) {
 	}
 }
 
-func (v *desktopShell) assetAction(status func() assetStatus, download func(), resume func(assetStatus), button s.Attr, detail bool) {
+type assetSurface uint8
+
+const (
+	assetQuery assetSurface = iota
+	assetDetail
+	assetQuick
+)
+
+func (v *desktopShell) assetAction(status func() assetStatus, download func(), resume func(assetStatus), button s.Attr, surface assetSurface) {
+	detail := surface != assetQuick
 	secondary := s.Of(assetSecondary, assetActionStyle)
 	if detail {
 		secondary = detailHeaderAction
@@ -585,8 +591,12 @@ func (v *desktopShell) assetAction(status func() assetStatus, download func(), r
 			return s.Of(badgeStyle(ink, fill), s.When(func() bool { return detail }, s.BorderWidth(float32(dip0))))
 		}
 		if st.copies != nil && (st.state == downloader.StateCompleted || st.state == downloader.StateFailed || st.state == downloader.StatePaused) {
-			v.ioButton(v.tr(keyAssetDownloaded), func() { v.inspectAssetFiles(*st.copies, true) }).Tooltip(v.tr(keyShowFile)).Style(quietButtonStyle, badge(downloader.StateCompleted))
-			if detail {
+			if surface == assetQuery {
+				ui.Text(v.tr(keyAssetDownloaded)).Style(badge(downloader.StateCompleted))
+			} else {
+				v.ioButton(v.tr(keyAssetDownloaded), func() { v.inspectAssetFiles(*st.copies, true) }).Tooltip(v.tr(keyShowFile)).Style(quietButtonStyle, badge(downloader.StateCompleted))
+			}
+			if surface != assetQuick {
 				v.openAttachment(*st.copies, secondary)
 			}
 		}

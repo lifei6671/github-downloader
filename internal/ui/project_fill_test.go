@@ -460,7 +460,7 @@ func TestProjectAssetInterruptedSkipsUncheckedBatches(t *testing.T) {
 	})
 	click(t, tt, v.tr(keyFilterAssets)())
 	if f.checks != singleItem || len(p.matches.Peek().Items) != app.SearchDisplaySize ||
-		p.hasMoreProjects() || !tt.HasText(v.tr(keyAssetStatusUnknown)()) || !tt.HasText(v.tr(keyAssetRetry)()) {
+		p.hasMoreProjects() || tt.HasText(removedAssetStatus) || !tt.HasText(v.tr(keyAssetRetry)()) {
 		t.Fatal(f, p.hasMoreProjects(), tt.Texts())
 	}
 	v.app.GitHub.HTTP = releaseHTTPFunc(f.respond)
@@ -468,7 +468,7 @@ func TestProjectAssetInterruptedSkipsUncheckedBatches(t *testing.T) {
 	rows := p.matches.Peek().Items
 	if f.searches != singleItem || f.checks != wantCount2*app.SearchDisplaySize || len(rows) != app.SearchDisplaySize ||
 		rows[firstIndex].ID != sampleID1 || rows[indexStep].ID != app.SearchDisplaySize+indexStep ||
-		!p.hasMoreProjects() || tt.HasText(v.tr(keyAssetStatusUnknown)()) {
+		!p.hasMoreProjects() || tt.HasText(removedAssetStatus) {
 		t.Fatal(f, tt.Texts())
 	}
 }

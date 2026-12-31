@@ -232,6 +232,26 @@ func TestCompactAppGrids(t *testing.T) {
 	}
 }
 
+func TestCardCopyActions(t *testing.T) {
+	tt, v := categoryFixture(t, false)
+	card := v.categories.filtered()[firstIndex]
+	for _, compact := range []bool{false, true} {
+		p := v.prefs.Peek()
+		p.CompactLibrary = compact
+		v.prefs.Set(p)
+		tt.Frame()
+		for key, want := range map[string]string{keyCopyName: card.Name(), keyCopyRepository: card.Repo} {
+			tt.RightClickAt(categoryPoint(t, tt, card.Name()))
+			tt.Frame()
+			menuPreview(t, tt, keyCopyName)
+			click(t, tt, v.tr(key)())
+			if tt.Clipboard() != want || v.inspecting.Peek().id != unsetID || v.categories.dragging.Peek() {
+				t.Fatal(key, tt.Clipboard(), tt.Texts())
+			}
+		}
+	}
+}
+
 func TestSelectableCardTitle(t *testing.T) {
 	tt, v := categoryFixture(t, false)
 	a := &v.categories

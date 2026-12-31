@@ -25,6 +25,7 @@ type Client interface {
 	Authenticated() bool
 	AccountGeneration() uint64
 	BackgroundAPIRetryAt() (time.Time, bool)
+	RepositoryForAdd(context.Context, string, string, int64) (github.Repository, error)
 	RepositoryIfChanged(context.Context, string, string, github.Repository) (github.Repository, error)
 	MovedRepository(context.Context, int64) (github.Repository, error)
 	CheckLatest(context.Context, string, string) (string, error)
@@ -576,7 +577,7 @@ func (l *Library) AddVerified(ctx context.Context, q github.Query, categoryID, e
 	if found {
 		return unsetID, ErrAlreadyAdded
 	}
-	r, err := l.client.RepositoryIfChanged(ctx, q.Owner, q.Repo, github.Repository{})
+	r, err := l.client.RepositoryForAdd(ctx, q.Owner, q.Repo, expectedID)
 	if err != nil {
 		return unsetID, err
 	}

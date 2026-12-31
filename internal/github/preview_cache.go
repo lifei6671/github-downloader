@@ -315,7 +315,11 @@ func (c *Client) expirePreview(ctx context.Context, owner, repo string) error {
 	if c.Store == nil {
 		return nil
 	}
-	return c.Store.Put(ctx, previewInvalidationPrefix+previewPath(owner, repo), time.Now().UTC())
+	err := c.Store.Put(ctx, previewInvalidationPrefix+previewPath(owner, repo), time.Now().UTC())
+	if err == nil {
+		c.invalidateDownloads(owner, repo, false)
+	}
+	return err
 }
 
 func (c *Client) PreviewFresh(ctx context.Context, owner, repo string, at time.Time) bool {

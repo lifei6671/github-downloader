@@ -97,8 +97,15 @@ func TestTaskDetailCopySafeFields(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	menuPreview(t, tt, testTaskReleasePreview+languageEnglish)
+	tag, ok := tt.Find(task.Resource.Tag)
+	options, found := tt.Find(v.tr(keyTaskCopyRelease)())
+	if !ok || !found || tag.W <= dip0 || tag.X+tag.W > options.X || options.X+options.W > testDIP820 {
+		t.Fatal(tag, options, tt.Texts())
+	}
+	if tt.HasExactText(v.tr(keyCopyVersion)()) {
+		t.Fatal(tt.Texts())
+	}
 	for key, want := range map[string]string{
-		keyCopyVersion:     task.Resource.Tag,
 		keyCopyReason:      v.taskError(task.Error),
 		keyTaskCopyPath:    task.Path,
 		keyTaskCopyRelease: testO + pathSlash + testR + singleSpace + testOlderRelease,
@@ -115,6 +122,119 @@ func TestTaskDetailCopySafeFields(t *testing.T) {
 	}
 }
 
+func TestTaskContextMenu(t *testing.T) {
+	tt, v := shellFixture(t)
+	tt.SetReduceMotion(true)
+	v.page.Set(pageDownloads)
+	hash := strings.Repeat(testAb, testDIP32)
+	task := downloader.Task{ID: testA, State: downloader.StateCompleted, Path: testDownloadsToolZip, FinalSHA256: hash,
+		Resource: downloader.Resource{Owner: testO, Repo: testR, Tag: testOlderRelease, URL: testTaskOriginalAsset, SHA256: hash, DigestSource: sourceOfficialAPI}}
+	var opened, resumed, restarted string
+	var batch []downloader.Selection
+	v.openPolicy = func(link string) { opened = link }
+	v.resume = func(id string) { resumed = id }
+	v.restartDownload = func(id string) { restarted = id }
+	v.downloadBatch = func(items []downloader.Selection) { batch = items }
+	set := func() {
+		v.tasks.Set([]downloader.Task{task})
+		tt.Frame()
+		tt.Frame()
+	}
+	menu := func() {
+		t.Helper()
+		r, ok := tt.Find(filepath.Base(task.Path))
+		if !ok {
+			t.Fatal(tt.Texts())
+		}
+		tt.RightClickAt(r.Center())
+		tt.Frame()
+		if !tt.HasExactText(v.tr(keyTaskCopyPath)()) || tt.HasExactText(v.tr(keyTaskVersion)()) {
+			t.Fatal(tt.Texts())
+		}
+	}
+	set()
+	menu()
+	menuPreview(t, tt, t.Name()+languageChinese)
+	if !tt.HasExactText(v.tr(keyOpenDownload)()) || !tt.HasExactText(v.tr(keyTaskOpenDir)()) || tt.HasExactText(v.tr(keyAssetRetry)()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyDownloadAgain)())
+	if len(batch) != singleItem || !batch[firstIndex].Redownload || batch[firstIndex].Resource != task.Resource || batch[firstIndex].Name != filepath.Base(task.Path) {
+		t.Fatal(batch)
+	}
+	tt.Resize(testDIP820, testDIP600)
+	v.language.Set(languageEnglish)
+	tt.Frame()
+	menu()
+	menuPreview(t, tt, t.Name()+languageEnglish)
+	click(t, tt, v.tr(keyOpenGithubRepo)())
+	repo := testO + pathSlash + testR
+	if opened != githubBaseURL+repo {
+		t.Fatal(opened)
+	}
+	for key, value := range map[string]string{
+		keyCopyVersion: task.Resource.Tag, keyCopyRepoName: repo, keyTaskCopyPath: task.Path,
+		keyTaskCopyHash: hash, keyTaskCopyLink: task.Resource.URL,
+	} {
+		menu()
+		click(t, tt, v.tr(key)())
+		if tt.Clipboard() != value {
+			t.Fatal(key, tt.Clipboard())
+		}
+	}
+	menu()
+	task.State, task.Error, task.FinalSHA256 = downloader.StateFailed, sampleHTTP503, emptyString
+	set()
+	if tt.HasExactText(v.tr(keyTaskCopyPath)()) {
+		t.Fatal(tt.Texts())
+	}
+	menu()
+	if tt.HasExactText(v.tr(keyOpenDownload)()) || tt.HasExactText(v.tr(keyTaskCopyHash)()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyAssetRetry)())
+	if resumed != task.ID {
+		t.Fatal(resumed)
+	}
+	task.Error = network.ErrNoRange.Error()
+	set()
+	menu()
+	click(t, tt, v.tr(keyDownloadAgain)())
+	if restarted != task.ID {
+		t.Fatal(restarted)
+	}
+	var paused string
+	v.pause = func(id string) { paused = id }
+	task.State, task.Error = downloader.StateDownloading, emptyString
+	set()
+	menu()
+	task.Transferred = sampleBytes43
+	set()
+	click(t, tt, v.tr(keyPause)())
+	if paused != task.ID {
+		t.Fatal(paused)
+	}
+	task.State, resumed = downloader.StatePaused, emptyString
+	set()
+	menu()
+	click(t, tt, v.tr(keyResume)())
+	if resumed != task.ID {
+		t.Fatal(resumed)
+	}
+	task.State, task.Error = downloader.StateCanceled, emptyString
+	task.CatalogOrigin, task.ExpectedSHA256 = testTool, hash
+	batch = nil
+	set()
+	menu()
+	if tt.HasExactText(v.tr(keyOpenDownload)()) || tt.HasExactText(v.tr(keyAssetRetry)()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyDownloadAgain)())
+	if len(batch) != singleItem || !batch[firstIndex].Redownload || batch[firstIndex].CatalogOrigin != task.CatalogOrigin || batch[firstIndex].ExpectedSHA256 != hash {
+		t.Fatal(batch)
+	}
+}
+
 func TestTaskDirectLinkActions(t *testing.T) {
 	tt, v := shellFixture(t)
 	tt.Resize(testDIP820, testDIP600)
@@ -125,6 +245,19 @@ func TestTaskDirectLinkActions(t *testing.T) {
 	v.tasks.Set([]downloader.Task{task})
 	tt.Frame()
 	tt.Frame()
+	row, ok := tt.Find(filepath.Base(task.Path))
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	tt.RightClickAt(row.Center())
+	tt.Frame()
+	if tt.HasExactText(v.tr(keyCopyVersion)()) || tt.HasExactText(v.tr(keyTaskCopyHash)()) {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, v.tr(keyCopyRepoName)())
+	if tt.Clipboard() != testO+pathSlash+testR {
+		t.Fatal(tt.Clipboard())
+	}
 	click(t, tt, v.tr(keyTaskDetails)())
 	for _, key := range []string{keyTaskCopyRelease, keyCopyVersion, keyReleaseGithub} {
 		if _, ok := tt.Find(v.tr(key)()); ok {
@@ -139,7 +272,7 @@ func TestTaskDirectLinkActions(t *testing.T) {
 
 func TestTaskDownloadLink(t *testing.T) {
 	for _, raw := range []string{urlGithubComORArchiveRefsTagsV1Zip, urlGithubComORReleasesDownloadV1AppZip} {
-		if link := taskDownloadLink(raw); link != raw {
+		if link, repo := taskDownloadLink(raw); link != raw || repo != testO+pathSlash+testR {
 			t.Fatal(link)
 		}
 	}
@@ -148,7 +281,7 @@ func TestTaskDownloadLink(t *testing.T) {
 		urlExampleOrg + pathSlash + urlGithubComORReleasesDownloadV1AppZip,
 		urlGithubComORArchiveRefsTagsV1Zip + testTaskSignedQuery, urlGithubComORReleasesDownloadV1AppZip + testTaskSignedQuery,
 	} {
-		if link := taskDownloadLink(raw); link != emptyString {
+		if link, repo := taskDownloadLink(raw); link != emptyString || repo != emptyString {
 			t.Fatal(link)
 		}
 	}

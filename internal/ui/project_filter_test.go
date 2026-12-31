@@ -11,6 +11,8 @@ import (
 	"github.com/lifei6671/github-downloader/internal/network"
 )
 
+const removedAssetStatus = "附件状态未知"
+
 func TestProjectFilterDenialSurvivesUnrelatedRefresh(t *testing.T) {
 	tt, v := projectDefaultFixture(t, languageChinese)
 	ctx := t.Context()
@@ -37,7 +39,7 @@ func TestProjectFilterDenialSurvivesUnrelatedRefresh(t *testing.T) {
 	tt.Frame()
 	check := func() {
 		t.Helper()
-		if !tt.HasText(fixtureProjectPath) || !tt.HasText(v.tr(keyAssetStatusUnknown)()) {
+		if !tt.HasText(fixtureProjectPath) || !v.projects.filter.unknown.Peek() || tt.HasText(removedAssetStatus) {
 			t.Fatal(tt.Texts())
 		}
 	}
@@ -51,7 +53,7 @@ func TestProjectFilterDenialSurvivesUnrelatedRefresh(t *testing.T) {
 	denied = false
 	click(t, tt, v.tr(keyAssetRetry)())
 	tt.Frame()
-	if !tt.HasText(fixtureProjectPath) || tt.HasText(v.tr(keyAssetStatusUnknown)()) {
+	if !tt.HasText(fixtureProjectPath) || tt.HasText(removedAssetStatus) {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -85,7 +87,7 @@ func TestProjectFilterSyncDoesNotRenewExpiredPresence(t *testing.T) {
 	tt.Frame()
 	click(t, tt, v.tr(keyFilterAssets)())
 	tt.Frame()
-	if checks != singleItem || !tt.HasText(fixtureProjectPath) || tt.HasText(v.tr(keyAssetStatusUnknown)()) {
+	if checks != singleItem || !tt.HasText(fixtureProjectPath) || tt.HasText(removedAssetStatus) {
 		t.Fatal(checks, tt.Texts())
 	}
 }
@@ -235,10 +237,15 @@ func TestProjectReleaseFilterPartialAndCancel(t *testing.T) {
 	}
 	click(t, tt, v.tr(keyFilterAssets)())
 	tt.Frame()
-	if !tt.HasText(v.tr(keyAssetStatusUnknown)()) || !tt.HasText(v.tr(keyAssetCheckFailed)()) || len(p.matches.Peek().Items) != wantCount2 || p.filter.facts[sampleID42].presence != github.ReleaseWithAssets {
+	if tt.HasText(removedAssetStatus) || !tt.HasText(v.tr(keyAssetCheckFailed)()) || len(p.matches.Peek().Items) != wantCount2 || p.filter.facts[sampleID42].presence != github.ReleaseWithAssets {
 		t.Fatal(tt.Texts())
 	}
-	menuPreview(t, tt, keyAssetStatusUnknown)
+	beforeHover := calls
+	checkProjectHover(t, tt, p)
+	if calls != beforeHover {
+		t.Fatal(beforeHover, calls)
+	}
+	menuPreview(t, tt, keyAssetCheckFailed)
 	var delayed func()
 	v.background = func(fn func()) { delayed = fn }
 	click(t, tt, v.tr(keyAssetRetry)())
@@ -256,7 +263,7 @@ func TestProjectReleaseFilterPartialAndCancel(t *testing.T) {
 	delayed()
 	tt.Frame()
 	if !tt.HasText(v.tr(keyFilterUnverified)()) || !tt.HasText(v.tr(keyFilterUnknown)()) ||
-		tt.HasText(v.tr(keyAssetStatusUnknown)()) || tt.HasText(v.tr(keyAssetCheckFailed)()) {
+		tt.HasText(removedAssetStatus) || tt.HasText(v.tr(keyAssetCheckFailed)()) {
 		t.Fatal(tt.Texts())
 	}
 }

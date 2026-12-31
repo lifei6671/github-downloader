@@ -326,6 +326,9 @@ const (
 func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Release, choice *app.SearchSelection, disabled func() bool, choose func(github.Release), failed func(error), listed func(github.ReleaseListPage), wide func() bool) {
 	load := func(ctx context.Context, r github.Release, page, size int) (github.ReleaseListPage, error) {
 		if choice != nil {
+			if r.Tag == emptyString && page == firstMenuPage && choice.StillEmpty(ctx) {
+				return github.ReleaseListPage{ConfirmedEmpty: true}, nil
+			}
 			return choice.Menu(ctx, page, size)
 		}
 		return v.app.MenuReleases(ctx, r.Owner, r.Repo, r.RepositoryID, page, size)
@@ -339,7 +342,9 @@ func (v *desktopShell) releaseMenu(trigger ui.Element, current func() github.Rel
 			return false
 		}
 		if choice != nil && list.ConfirmedEmpty {
-			v.projects.detail.Set(nil)
+			if current().Tag != emptyString {
+				v.projects.detail.Set(nil)
+			}
 			v.projects.noRelease(choice)
 			return false
 		}

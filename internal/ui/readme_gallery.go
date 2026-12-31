@@ -131,7 +131,7 @@ func (g *introGallery) thumbnail(index int) {
 			} else if image.Width > dip0 {
 				width = min(width, image.Width)
 				// Leave room below an unsized cover for the first lines of the README.
-				if g.page.embedded && n == firstIndex && image.Height > dip320 {
+				if n == firstIndex && image.Height > dip320 {
 					width = min(width, dip320*image.Width/image.Height)
 				}
 			}

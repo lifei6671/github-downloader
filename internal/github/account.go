@@ -88,6 +88,7 @@ func (c *Client) releaseREST(req *http.Request, a auth.Snapshot, q Query) (*http
 				return c.rest(req, a)
 			}
 		}
+		revision := c.repositoryRevision(owner, repo).rejection
 		parent, err := c.Account.Get(req.Context(), a.Generation, repositoryAPIBase+owner+slash+repo)
 		if err != nil {
 			return nil, err
@@ -106,7 +107,7 @@ func (c *Client) releaseREST(req *http.Request, a auth.Snapshot, q Query) (*http
 			c.discardPreview(owner, repo)
 			return nil, ErrSubscriptionIdentity
 		}
-		if err := c.confirmRepositoryIdentity(req.Context(), owner, repo, v.ID); err != nil {
+		if err := c.confirmRepositoryIdentity(req.Context(), owner, repo, v.ID, revision); err != nil {
 			return nil, err
 		}
 		c.verifiedParent(req.Context(), c.previewFor(owner, repo, v.ID, a))

@@ -654,7 +654,11 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 	id := item.Peek().ID
 	state := item.Select(func(t *downloader.Task) string { return t.State })
 	confirmDelete := ui.NewSignal(false)
-	keep := func() { confirmDelete.Set(false) }
+	menuOpen := ui.NewSignal(false)
+	keep := func() {
+		confirmDelete.Set(false)
+		menuOpen.Set(false)
+	}
 	ui.Watch(func() bool { return v.page.Get() == pageDownloads }, func(_, _ bool) { keep() })
 	ui.Watch(func() int { return item.Get().Generation }, func(_, _ int) { keep() })
 	ui.Watch(state.Get, func(_, _ string) { keep() })
@@ -667,7 +671,11 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 			expanded.Set(id)
 		}
 	}
-	ui.Column().Style(listRowStyle, taskExitMotion, s.Padding(dip0), s.Shrink(dip0)).Children(func() {
+	row := ui.Column().Style(listRowStyle, taskExitMotion, s.Padding(dip0), s.Shrink(dip0))
+	libraryMenu(ui.ContextMenuBase(row, menuOpen), func(m *ui.MenuParts) {
+		v.taskMenu(m, item.Peek())
+	})
+	row.Children(func() {
 		ui.Row().Style(rowStyle, s.Padding(dip10, dip4), s.Cursor(s.CursorPointer)).OnClick(toggle).Children(func() {
 			ui.DynamicOn(state.Get, func(status string) {
 				icon, ink, fill := taskAppearance(status)
@@ -729,20 +737,9 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 							return err
 						})
 					}
-					if canPause(item.Peek()) {
-						taskIconButton(keyPause, v.tr(keyPause), func() { v.pause(id) }).Disabled(func() bool { return v.stopping.Has(id) })
-					}
-					if status == downloader.StatePaused || (status == downloader.StateFailed && !action.restart) || status == downloader.StateFinalizing {
-						icon := keyRefresh
-						if status == downloader.StatePaused {
-							icon = iconPlay
-						}
-						label := keyResume
-						if status == downloader.StateFailed {
-							label = keyAssetRetry
-						}
-						taskIconButton(icon, v.tr(label), func() { v.resume(id) }).Disabled(func() bool { return v.stopping.Has(id) || v.launching.Has(id) })
-					}
+					v.taskTransferControl(item.Peek(), func(key, icon string, run func()) ui.Element {
+						return taskIconButton(icon, v.tr(key), run)
+					})
 					if status != downloader.StateCompleted && status != downloader.StateCanceled {
 						taskIconButton(iconClose, v.tr(keyCancel), func() {
 							keep()
@@ -785,25 +782,120 @@ func (v *desktopShell) taskRow(item *ui.Store[downloader.Task], expanded *ui.Sig
 }
 
 const (
+	keyTaskOpenDir     = "task_open_dir"
 	keyTaskCopyRelease = "task_copy_release"
 	keyTaskCopyLink    = "task_copy_link"
 )
 
+func (v *desktopShell) locateTask(t downloader.Task) {
+	path := t.Path
+	if t.State != downloader.StateCompleted && t.TempPath != emptyString {
+		path = t.TempPath
+	}
+	v.showFile(path)
+}
+
+// Keep retry, pause and resume consistent between the row and its menu.
+func (v *desktopShell) taskTransferControl(t downloader.Task, button func(key, icon string, run func()) ui.Element) {
+	id := t.ID
+	if canPause(t) {
+		button(keyPause, keyPause, func() { v.pause(id) }).Disabled(func() bool { return v.stopping.Has(id) })
+		return
+	}
+	key, icon := keyResume, keyRefresh
+	switch t.State {
+	case downloader.StatePaused:
+		icon = iconPlay
+	case downloader.StateFailed:
+		if t.Error == network.ErrNoRange.Error() {
+			return // Starting over is a separate, explicit action.
+		}
+		key = keyAssetRetry
+	case downloader.StateFinalizing:
+		// Retry the pending file publication.
+	default:
+		return
+	}
+	button(key, icon, func() { v.resume(id) }).Disabled(func() bool { return v.stopping.Has(id) || v.launching.Has(id) })
+}
+
+func (v *desktopShell) taskMenu(m *ui.MenuParts, t downloader.Task) {
+	action := func(key, icon string) ui.Element {
+		// Keep all nine commands visible at the minimum desktop height.
+		return menuAction(m, v.tr(key)(), icon).Style(s.MinHeight(dip30))
+	}
+	id := t.ID
+	busy := func() bool { return v.stopping.Has(id) || v.launching.Has(id) }
+	link, repo := taskDownloadLink(t.Resource.URL)
+	if t.Resource.Owner != emptyString && t.Resource.Repo != emptyString {
+		repo = t.Resource.Owner + pathSlash + t.Resource.Repo
+	}
+	if t.State == downloader.StateCompleted {
+		action(keyOpenDownload, iconExternalLink).OnClick(func() {
+			v.work(func() {
+				err := v.openDownload(t)
+				v.post(func() { v.fileActionResult(err, v.notice) })
+			})
+		})
+	}
+	action(keyTaskOpenDir, iconFolder).OnClick(func() { v.locateTask(t) })
+	switch t.State {
+	case downloader.StateCompleted, downloader.StateCanceled:
+		if link != emptyString {
+			action(keyDownloadAgain, iconRestart).OnClick(func() {
+				v.downloadBatch([]downloader.Selection{{
+					Resource: t.Resource, Name: filepath.Base(t.Path), Redownload: true,
+					ExpectedSHA256: t.ExpectedSHA256, CatalogOrigin: t.CatalogOrigin,
+				}})
+			}).Disabled(busy)
+		}
+	case downloader.StateFailed:
+		if t.Error == network.ErrNoRange.Error() {
+			action(keyDownloadAgain, iconRestart).OnClick(func() { v.restartDownload(id) }).Disabled(busy)
+		}
+	}
+	v.taskTransferControl(t, func(key, icon string, run func()) ui.Element {
+		return action(key, icon).OnClick(run)
+	})
+	q, err := github.Parse(repo)
+	hasRepo := err == nil && q.Owner+pathSlash+q.Repo == repo
+	if hasRepo {
+		action(keyOpenGithubRepo, iconGitHub).OnClick(func() { v.openPolicy(githubBaseURL + repo) })
+	}
+	menuDivider(m)
+	action(keyTaskCopyPath, iconFolder).OnClick(v.menuCopy(t.Path))
+	if t.Resource.Tag != emptyString {
+		action(keyCopyVersion, iconClipboard).OnClick(v.menuCopy(t.Resource.Tag))
+	}
+	if hasRepo {
+		action(keyCopyRepoName, iconGitHub).OnClick(v.menuCopy(repo))
+	}
+	if t.FinalSHA256 != emptyString {
+		action(keyTaskCopyHash, iconShieldCheck).OnClick(v.menuCopy(t.FinalSHA256))
+	}
+	if link != emptyString {
+		action(keyTaskCopyLink, keyDownload).OnClick(v.menuCopy(link))
+	}
+	if t.Error != emptyString {
+		action(keyCopyReason, iconErrorWarning).OnClick(v.menuCopy(v.taskError(t.Error)))
+	}
+}
+
 // Only expose stable, public GitHub entry points. Source records the actual
 // transport and must never be used to construct a URL for the clipboard.
-func taskDownloadLink(raw string) string {
+func taskDownloadLink(raw string) (link, repository string) {
 	u, err := url.Parse(raw)
 	if err != nil || u.ForceQuery || strings.ContainsAny(u.Path, invalidPathChars) || path.Clean(u.Path) != u.Path {
-		return emptyString
+		return emptyString, emptyString
 	}
 	if repo, _, _ := network.SourceArchive(u); repo != emptyString {
-		return u.String()
+		return u.String(), repo
 	}
 	q, err := github.Parse(raw)
-	if err != nil {
-		return emptyString
+	if err != nil || q.AssetURL == emptyString {
+		return emptyString, emptyString
 	}
-	return q.AssetURL
+	return q.AssetURL, q.Owner + pathSlash + q.Repo
 }
 
 func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
@@ -826,12 +918,7 @@ func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 		}
 		field(keyTaskPath, func() {
 			v.ioAction(iconFolder, func() string { return item.Get().Path }, func() {
-				t := item.Peek()
-				path := t.Path
-				if t.State != downloader.StateCompleted && t.TempPath != emptyString {
-					path = t.TempPath
-				}
-				v.showFile(path)
+				v.locateTask(item.Peek())
 			}).Style(quietButtonStyle, s.Direction(s.Horizontal), s.Justify(s.Start), s.Align(s.Center), s.Gap(dip6), s.Padding(dip0), s.Height(dip26), bodyStyle, s.TextColor(accentText), s.MinWidth(dip0), s.Shrink(flexUnit)).Tooltip(func() string { return v.tr(keyTaskLocate)() + lineBreak + item.Get().Path })
 			space()
 			copyValue(keyTaskCopyPath, func() string { return item.Peek().Path })
@@ -848,19 +935,16 @@ func (v *desktopShell) taskDetails(item *ui.Store[downloader.Task]) {
 				page := releaseURL(release)
 				if page != emptyString {
 					taskIconButton(iconGitHub, v.tr(keyReleaseGithub), func() { v.openPolicy(page) }).Style(s.Width(dip26), s.Height(dip26), s.Padding(dip5))
-				}
-				space()
-				if page != emptyString {
-					copyValue(keyTaskCopyRelease, func() string { return release.Owner + pathSlash + release.Repo + singleSpace + release.Tag })
-				}
-				if t.Resource.Tag != emptyString {
-					copyValue(keyCopyVersion, func() string { return item.Peek().Resource.Tag })
+					space()
+					copyValue(keyTaskCopyRelease, func() string {
+						return release.Owner + pathSlash + release.Repo + singleSpace + release.Tag
+					})
 				}
 			})
 		}
 		field(keyTaskOrigin, func() {
 			v.taskSourceBadge(item, true)
-			if link := taskDownloadLink(t.Resource.URL); link != emptyString {
+			if link, _ := taskDownloadLink(t.Resource.URL); link != emptyString {
 				space()
 				copyValue(keyTaskCopyLink, func() string { return link })
 			}

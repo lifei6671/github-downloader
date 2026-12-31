@@ -80,10 +80,24 @@ func TestLibraryDetailDownloadUsesCurrentRelease(t *testing.T) {
 	next.History = []store.History{{TaskID: testA, Tag: next.Latest.Tag, ReleaseID: next.Latest.ID, AssetID: asset.ID, Size: asset.Size, Path: testCDownloadsAppExe}}
 	v.cards.Set([]library.Card{next})
 	tt.Frame()
-	if !tt.HasExactText(v.tr(keyDownloadAgain)()) || tt.HasExactText(v.tr(keyOpenDir)()) || tt.HasExactText(v.tr(keyAssetDownloaded)()) {
+	if !tt.HasExactText(v.tr(keyDownloadAgain)()) || !tt.HasExactText(v.tr(keyOpenDownload)()) || tt.HasExactText(v.tr(keyOpenDir)()) || tt.HasExactText(v.tr(keyAssetDownloaded)()) {
 		t.Fatal(tt.Texts())
 	}
 	menuPreview(t, tt, t.Name()+hyphen+keyDownloadAgain)
+	v.language.Set(languageEnglish)
+	tt.Resize(testDIP820, testDIP600)
+	tt.Frame()
+	tt.Frame()
+	open, foundOpen := tt.Find(v.tr(keyOpenDownload)())
+	again, foundAgain := tt.Find(v.tr(keyDownloadAgain)())
+	if !foundOpen || !foundAgain || open.X+open.W > again.X || again.X+again.W > testDIP820 {
+		t.Fatal(open, again, tt.Texts())
+	}
+	menuPreview(t, tt, t.Name()+hyphen+languageEnglish)
+	v.language.Set(languageChinese)
+	tt.Resize(testDIP1440, testDIP900)
+	tt.Frame()
+	tt.Frame()
 	var picks []downloader.Selection
 	v.downloadBatch = func(items []downloader.Selection) { picks = items }
 	click(t, tt, v.tr(keyDownloadAgain)())

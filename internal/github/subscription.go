@@ -63,6 +63,7 @@ func (c *Client) subscriptionSource(ctx context.Context, owner, repo string, id 
 	if verified && s.Valid() {
 		return s, nil
 	}
+	revision := c.repositoryRevision(owner, repo).rejection
 	var parent publicRepository
 	if _, err := s.get(ctx, emptyString, &parent); err != nil {
 		return nil, err
@@ -75,7 +76,7 @@ func (c *Client) subscriptionSource(ctx context.Context, owner, repo string, id 
 		c.mu.Unlock()
 		return nil, ErrSubscriptionIdentity
 	}
-	if err := c.confirmRepositoryIdentity(ctx, owner, repo, id); err != nil {
+	if err := c.confirmRepositoryIdentity(ctx, owner, repo, id, revision); err != nil {
 		return nil, err
 	}
 	s.Parent = parent.Repository
@@ -87,12 +88,13 @@ func (c *Client) subscriptionSource(ctx context.Context, owner, repo string, id 
 
 // CatalogSource always binds a user request to fresh public repository metadata.
 func (c *Client) CatalogSource(ctx context.Context, owner, repo string, id int64) (*SubscriptionSource, Repository, error) {
+	revision := c.repositoryRevision(owner, repo).rejection
 	fresh := &Client{HTTP: c.HTTP, Account: c.Account}
 	src, err := fresh.HistoryPreviewSource(ctx, owner, repo, id)
 	if err != nil {
 		return nil, Repository{}, err
 	}
-	if err := c.confirmRepositoryIdentity(ctx, owner, repo, id); err != nil {
+	if err := c.confirmRepositoryIdentity(ctx, owner, repo, id, revision); err != nil {
 		return nil, Repository{}, err
 	}
 	src.keepReleaseBody = true

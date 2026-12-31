@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,6 +195,167 @@ func TestSearchReleaseStaysPrivateUntilAccepted(t *testing.T) {
 	}
 }
 
+const readmePublicParent = `{"id":1,"full_name":"a/b","private":false,"default_branch":"dev"}`
+
+func TestSearchReadmeParentScope(t *testing.T) {
+	ctx := t.Context()
+	parent := readmePublicParent
+	var requests int
+	c := Client{HTTP: doerFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		return apiResult(http.StatusOK, parent), nil
+	})}
+	s, err := c.SelectRepository(ctx, anchorTag, testB, unsetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := s.ReadmeContext(ctx)
+	r, err := c.ReadmeParent(initial, legacyRepoPath, sampleID1)
+	if err != nil || requests != singleItem || r.DefaultBranch != testDev {
+		t.Fatal(r, err, requests)
+	}
+	if _, err = c.ReadmeParent(ctx, legacyRepoPath, sampleID1); err != nil || requests != wantCount2 {
+		t.Fatal(err, requests)
+	}
+	if _, err = c.ReadmeParent(initial, legacyRepoPath, sampleID2); !errors.Is(err, ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+	s.parent.FetchedAt = time.Now().Add(-releaseCheckTTL)
+	parent = jsonGetId1FullRaw
+	if _, err = c.ReadmeParent(initial, legacyRepoPath, sampleID1); !errors.Is(err, ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+}
+
+func TestSearchReadmeParentNeedsLiveProof(t *testing.T) {
+	ctx := t.Context()
+	c, _ := searchCacheClient(t, time.Minute)
+	var requests int
+	c.HTTP = doerFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		return apiResult(http.StatusOK, jsonGetId1FullRaw), nil
+	})
+	s, err := c.SelectRepository(ctx, anchorTag, testB, sampleID1)
+	if err != nil || s.CachedLatest == nil || requests != emptyCount {
+		t.Fatal(s, err, requests)
+	}
+	if _, err = c.ReadmeParent(s.ReadmeContext(ctx), legacyRepoPath, sampleID1); !errors.Is(err, ErrSubscriptionIdentity) || requests != singleItem {
+		t.Fatal(err, requests)
+	}
+}
+
+func TestSearchConcurrentParentReads(t *testing.T) {
+	ctx := t.Context()
+	c, prior := searchCacheClient(t, ReleaseCacheTTL+time.Minute)
+	var parents, latest atomic.Int32
+	c.HTTP = doerFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Path == searchTestParent:
+			parents.Add(singleItem)
+			return apiResult(http.StatusOK, readmePublicParent), nil
+		case strings.HasSuffix(r.URL.Path, previewTestLatestPath):
+			latest.Add(singleItem)
+			return apiResult(http.StatusOK, listTestLater), nil
+		default:
+			return nil, ErrSubscriptionPage
+		}
+	})
+	s, err := c.SelectRepository(ctx, prior.Owner, prior.Repo, prior.RepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	var work sync.WaitGroup
+	work.Go(func() {
+		<-start
+		parent, err := c.ReadmeParent(s.ReadmeContext(ctx), legacyRepoPath, prior.RepositoryID)
+		if err != nil || parent.ID != prior.RepositoryID {
+			t.Error(parent, err)
+		}
+	})
+	work.Go(func() {
+		<-start
+		r, err := s.Release(ctx, emptyString, false)
+		if err != nil || r.Tag != testV2 {
+			t.Error(r.Tag, err)
+		}
+	})
+	close(start)
+	work.Wait()
+	if parents.Load() != singleItem || latest.Load() != singleItem {
+		t.Fatal(parents.Load(), latest.Load())
+	}
+}
+
+func TestSearchConflictAfterIndependentRead(t *testing.T) {
+	ctx := t.Context()
+	c, prior := searchCacheClient(t, time.Minute)
+	parent := readmePublicParent
+	var calls int
+	c.HTTP = doerFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != searchTestParent {
+			t.Fatal(r.URL)
+		}
+		return apiResult(http.StatusOK, parent), nil
+	})
+	s, err := c.SelectRepository(ctx, prior.Owner, prior.Repo, unsetID)
+	if err != nil || s.CachedLatest == nil {
+		t.Fatal(err, s)
+	}
+	parent = jsonGetId1FullRaw
+	if _, err = c.ReadmeParent(ctx, legacyRepoPath, prior.RepositoryID); !errors.Is(err, ErrSubscriptionIdentity) {
+		t.Fatal(err)
+	}
+	if _, err = s.Release(ctx, emptyString, false); !errors.Is(err, ErrSubscriptionIdentity) || s.Valid() || calls != wantCount2 {
+		t.Fatal(err, calls)
+	}
+}
+
+func TestSearchFallbackMenuLifetime(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), databaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var parents, latest, pages int
+	c := Client{Store: db, HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Path == searchTestParent:
+			parents++
+			return apiResult(http.StatusOK, readmePublicParent), nil
+		case strings.HasSuffix(r.URL.Path, previewTestLatestPath):
+			latest++
+			return apiResult(http.StatusNotFound, emptyString), nil
+		default:
+			pages++
+			return apiResult(http.StatusOK, listTestRows), nil
+		}
+	})}
+	s, err := c.SelectRepository(ctx, anchorTag, testB, sampleID1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		_, page, err := s.LatestOrMenu(ctx)
+		if err != nil || page == nil || len(page.Items) == emptyCount || latest != want || pages != want || parents != want {
+			t.Fatal(err, page, parents, latest, pages)
+		}
+	}
+	check(singleItem)
+	check(singleItem)
+	if err := c.InvalidateReleasePreview(ctx, anchorTag, testB); err != nil {
+		t.Fatal(err)
+	}
+	check(wantCount2)
+	old := *s.firstMenu.Load()
+	old.FetchedAt = time.Now().Add(-pickerPageTTL)
+	s.firstMenu.Store(&old)
+	check(wantCount3)
+}
+
 func TestSearchSelectionRechecksIdentityAndAccount(t *testing.T) {
 	ctx := t.Context()
 	a := &mockAccount{}
@@ -218,6 +381,9 @@ func TestSearchSelectionRechecksIdentityAndAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.generation.Add(singleItem)
+	if _, err = c.ReadmeParent(s.ReadmeContext(ctx), legacyRepoPath, sampleID1); !errors.Is(err, auth.ErrChanged) {
+		t.Fatal(err)
+	}
 	if _, err = s.Menu(ctx, previewFirstPage, ReleasesPageSize); !errors.Is(err, auth.ErrChanged) || s.Valid() {
 		t.Fatal(err)
 	}
@@ -299,6 +465,19 @@ func TestSearchMissingReleaseRevokesOnlyAffectedCache(t *testing.T) {
 		if err := s.Publish(ctx, prior); err == nil {
 			t.Fatal(prior)
 		}
+		// The persisted timestamp has no monotonic component. A lookup in
+		// the same wall-clock tick must not resurrect the withdrawn release.
+		var withdrawn time.Time
+		if err := c.Store.Get(ctx, withdrawnReleaseKey(prior.Owner, prior.Repo, id, tag), &withdrawn); err != nil {
+			t.Fatal(err)
+		}
+		prior.FetchedAt = withdrawn
+		if err := s.Publish(ctx, prior); !errors.Is(err, ErrReleaseWithdrawn) {
+			t.Fatal(err)
+		}
+		if !time.Now().After(withdrawn) {
+			time.Sleep(time.Millisecond)
+		}
 		prior.FetchedAt = time.Now()
 		if err := s.Publish(ctx, prior); err != nil || !read(emptyString) {
 			t.Fatal(err)
@@ -323,6 +502,9 @@ func TestSearchStaleReleaseRequiresTransientFailure(t *testing.T) {
 		s, err := c.SelectRepository(ctx, anchorTag, testB, sampleID1)
 		if err != nil {
 			return Release{}, err
+		}
+		if s.CachedLatest != nil {
+			t.Fatal(s.CachedLatest)
 		}
 		return s.Release(ctx, emptyString, refresh)
 	}
@@ -366,6 +548,9 @@ func TestSearchCachedSelectionRechecksBeforeNetwork(t *testing.T) {
 	s, err := c.SelectRepository(ctx, anchorTag, testB, sampleID1)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if s.CachedLatest == nil || !s.CachedLatest.Cached || s.CachedLatest.ID != prior.ID || calls != emptyCount {
+		t.Fatal(s.CachedLatest, calls)
 	}
 	if hit, err := s.Release(ctx, emptyString, false); err != nil || !hit.Cached || !hit.FreshForUse() || calls != emptyCount {
 		t.Fatal(hit, err, calls)
@@ -444,5 +629,84 @@ func TestLookupRepositoryReleaseTagUsesSingleCheck(t *testing.T) {
 	status = http.StatusOK
 	if hit, err := c.LookupRepositoryRelease(ctx, q, sampleID2, false); !errors.Is(err, ErrSubscriptionIdentity) || hit.Cached || details != singleItem {
 		t.Fatal(hit, err, details)
+	}
+}
+
+func TestSearchConflictOvertakesVerification(t *testing.T) {
+	ctx := t.Context()
+	c, r := searchCacheClient(t, ReleaseCacheTTL+time.Minute)
+	var parents, latest atomic.Int32
+	started, resume := make(chan struct{}), make(chan struct{})
+	c.HTTP = doerFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == searchTestParent {
+			if parents.Add(singleItem) == singleItem {
+				close(started)
+				select {
+				case <-resume:
+				case <-req.Context().Done():
+					return nil, req.Context().Err()
+				}
+				return apiResult(http.StatusOK, readmePublicParent), nil
+			}
+			return apiResult(http.StatusOK, jsonGetId1FullRaw), nil
+		}
+		latest.Add(singleItem)
+		return apiResult(http.StatusOK, listTestLater), nil
+	})
+	s, err := c.SelectRepository(ctx, r.Owner, r.Repo, r.RepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, singleItem)
+	go func() { _, err := s.Release(ctx, emptyString, false); done <- err }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	_, conflict := c.ReadmeParent(ctx, legacyRepoPath, r.RepositoryID)
+	close(resume)
+	err = <-done
+	if !errors.Is(conflict, ErrSubscriptionIdentity) || !errors.Is(err, ErrSubscriptionIdentity) || latest.Load() != emptyCount ||
+		!errors.Is(c.CheckRepositoryIdentity(ctx, r.Owner, r.Repo, r.RepositoryID), ErrSubscriptionIdentity) {
+		t.Fatal(conflict, err, latest.Load())
+	}
+}
+
+func TestSearchConflictNewCheckRestoresAccess(t *testing.T) {
+	for _, menu := range []bool{true, false} {
+		ctx := t.Context()
+		c, r := searchCacheClient(t, time.Minute)
+		parent := jsonGetId1FullRaw
+		var parents int
+		c.HTTP = doerFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == searchTestParent {
+				parents++
+				return apiResult(http.StatusOK, parent), nil
+			}
+			if menu {
+				return apiResult(http.StatusOK, listTestRows), nil
+			}
+			return apiResult(http.StatusOK, listTestLater), nil
+		})
+		old, err := c.SelectRepository(ctx, r.Owner, r.Repo, r.RepositoryID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = c.ReadmeParent(ctx, legacyRepoPath, r.RepositoryID); !errors.Is(err, ErrSubscriptionIdentity) {
+			t.Fatal(err)
+		}
+		parent = readmePublicParent
+		if menu {
+			_, err = c.RepositoryMenuReleases(ctx, r.Owner, r.Repo, r.RepositoryID, previewFirstPage, ReleasesPageSize)
+		} else {
+			_, err = c.LookupRepositoryRelease(ctx, Query{Owner: r.Owner, Repo: r.Repo}, r.RepositoryID, true)
+		}
+		if err != nil || parents != wantCount2 || c.CheckRepositoryIdentity(ctx, r.Owner, r.Repo, r.RepositoryID) != nil {
+			t.Fatal(menu, err, parents)
+		}
+		if _, err = old.Release(ctx, emptyString, false); !errors.Is(err, ErrSubscriptionIdentity) || parents != wantCount2 {
+			t.Fatal(err, parents)
+		}
 	}
 }

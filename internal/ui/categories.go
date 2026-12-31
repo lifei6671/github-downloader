@@ -700,6 +700,10 @@ func (a *categoryUI) toolbar(filtered func() []library.Card) {
 }
 
 func (a *categoryUI) cardMenu(m *ui.MenuParts, c library.Card) {
+	a.cardMenuFor(m, c, c.Name(), c.Repo)
+}
+
+func (a *categoryUI) cardMenuFor(m *ui.MenuParts, c library.Card, name, repo string) {
 	v := a.v
 	if a.organizing.Peek() {
 		m.Close()
@@ -707,6 +711,9 @@ func (a *categoryUI) cardMenu(m *ui.MenuParts, c library.Card) {
 	}
 	menuAction(m, v.tr(keyAppDetails)(), iconInformation).OnClick(func() { v.inspecting.Set(appInspection{id: c.ID}) })
 	menuAction(m, v.tr(keySeeVersions)(), iconHistory).Disabled(c.Problem == keyIdentityChanged).OnClick(func() { v.inspecting.Set(appInspection{id: c.ID, tab: keyReleaseAssets}) })
+	menuDivider(m)
+	v.copyAppMenu(m, name, repo)
+	menuDivider(m)
 	toggle := func(action, icon string) {
 		menuAction(m, v.tr(action)(), icon).OnClick(func() {
 			v.changeApp(c.ID, action, nil)
@@ -719,7 +726,6 @@ func (a *categoryUI) cardMenu(m *ui.MenuParts, c library.Card) {
 			toggle(keyPinApp, iconPushpin)
 		}
 	}
-	menuDivider(m)
 	sub := m.Submenu()
 	expanded := ui.NewSignal(false)
 	menuRow(sub.Trigger, v.tr(keyMoveToCategory)(), iconFolderTransfer, s.Palette.TextMuted).Style(s.When(expanded, menuHighlight)).Children(func() {

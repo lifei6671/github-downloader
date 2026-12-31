@@ -170,6 +170,8 @@ type Client struct {
 	mu               sync.Mutex
 	mixedMu          sync.Mutex // Orders writes from the picker and background tracking.
 	presenceRevision atomic.Uint64
+	identityMu       sync.Mutex                      // Serializes conflict and confirmation writes, never HTTP.
+	revisions        map[string]*repositoryRevisions // Protected by mu.
 	pending          map[string]*releaseCall
 	previews         map[string]*previewRepository
 	picker           pickerDetails

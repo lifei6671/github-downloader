@@ -1460,3 +1460,47 @@ func TestMarketClassCaseInsensitive(t *testing.T) {
 		}
 	}
 }
+
+func TestMarketMaintenanceTimeoutIsSilent(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a, err := Open(ctx, t.TempDir(), true)
+	mustCatalog(t, err)
+	defer a.Close()
+	a.catalog.reader = marketReader(t)
+	view, err := a.MarketView(ctx, MarketStart)
+	mustCatalog(t, err)
+	now := view.Binding.Due
+	a.catalog.now = func() time.Time { return now }
+	a.catalog.reader = fakeAPI(func(*http.Request) (*http.Response, error) { return nil, context.DeadlineExceeded })
+	before := a.CatalogChanges()
+	stopped := make(chan struct{})
+	reports := make(chan error, marketTimeoutAttempts)
+	go func() {
+		defer close(stopped)
+		a.RunMaintenance(ctx, func(err error) { reports <- err }, SubscriptionRunner{})
+	}()
+	until := time.Now().Add(joinWait)
+	var recorded bool
+	for time.Now().Before(until) {
+		log, _ := os.ReadFile(filepath.Join(a.LogDirectory(), pathDesktopLog))
+		if strings.Contains(string(log), eventMarketMaintenance) && strings.Contains(string(log), codeTimeout) {
+			recorded = true
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-stopped
+	if len(reports) != emptyCount || !recorded || a.CatalogChanges() == before {
+		t.Fatal(len(reports), recorded, a.CatalogChanges())
+	}
+	source, err := a.Store.CatalogSource(t.Context(), view.Binding.ID)
+	mustCatalog(t, err)
+	if !source.Success.Equal(view.Binding.Success) || !source.Due.Equal(now.Add(catalogDelay)) || source.Reason == emptyString {
+		t.Fatal(source.Success, source.Due, source.Reason)
+	}
+	if _, err = a.MarketView(t.Context(), MarketRefresh); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}

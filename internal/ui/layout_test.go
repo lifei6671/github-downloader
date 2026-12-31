@@ -444,7 +444,12 @@ func TestRightEdgeScrollbarDrag(t *testing.T) {
 				// the version dialog for release assets.
 				right := w
 				if page == pageRelease {
-					right = (w+readingWidth(v.viewport.Peek()))/testDIP2 - dip20 - hairlineWidth + scrollTrack
+					dialog, found := tt.AccessByRole(ui.RoleDialog, emptyString)
+					want := min(readingWidth(v.viewport.Peek()), introExpectedDialogMax)
+					if !found || dialog.Bounds.W < want-testDIP0p5 || dialog.Bounds.W > want+testDIP0p5 {
+						t.Fatal(dialog.Bounds, want)
+					}
+					right = dialog.Bounds.X + dialog.Bounds.W - readingDialogInset + scrollTrack
 				}
 				from := ui.Point{X: right - testDIP1/scale, Y: r.Y + testDIP6}
 				tt.MoveTo(from)

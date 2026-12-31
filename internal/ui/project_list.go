@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -266,27 +267,31 @@ func (v *desktopShell) projectRow(current func() app.Project, metadata func(), w
 	}
 	buttons := &projectButtons{}
 	row := ui.Row().Role(ui.RoleGroup).Focusable().Label(func() string { return v.tr(keyIntro)() + fourSpaces + path() }).
-		Busy(waiting).OnClick(open).Style(rowStyle, projectDivider,
+		OnClick(open).Style(rowStyle, projectDivider,
 		s.Height(projectRowHeight), s.Direction(s.Horizontal), s.Padding(dip0, projectInset), s.Gap(projectTitleGap),
 		s.Radius(dip0), s.Background(s.Transparent), s.TextColor(s.Palette.Text),
 		s.Hover(s.Background(projectHeaderFill)), s.Pressed(s.Background(insetColor)), s.FocusVisible(s.Background(projectBadgeFill)))
+	copyMenu := func(target ui.Element) {
+		libraryMenu(ui.ContextMenuBase(target, ui.NewSignal(false)), func(m *ui.MenuParts) {
+			p := current()
+			v.copyAppMenu(m, cmp.Or(p.Name, p.Repo), path())
+		})
+	}
+	copyMenu(row)
 	buttons.about = row
 	if track != nil {
 		track(row, projectAbout)
 	}
 	row.Children(func() {
-		ui.Box().Style(s.AlignSelf(s.Start), s.Shrink(dip0)).Children(func() {
-			spinning := v.progressOverlay(active(projectAbout), buttonProgressDelay)
-			ui.Box().Style(s.When(spinning, s.Opacity(dip0))).Children(func() { v.projectIcon(current) })
-		})
+		v.projectIcon(current)
 		ui.Column().Style(flexible, s.Gap(dip8), s.Align(s.Start)).Children(func() {
 			line(func() {
-				selectableTitle(path, open).
+				copyMenu(selectableTitle(path, open).
 					Style(s.Cursor(s.CursorPointer),
 						s.Font(monospaceFont), s.FontSize(fontSize16Project), s.FontWeight(s.Semibold),
-						s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated()
+						s.SingleLine(true), s.MinWidth(dip0), s.Shrink(flexUnit)).TooltipTruncated())
 				ui.Show(func() bool { p := current(); return p.Name != emptyString && !strings.EqualFold(p.Name, p.Repo) }, func() {
-					selectableTitle(func() string { return current().Name }, open).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip180), s.Shrink(flexUnit)).TooltipTruncated()
+					copyMenu(selectableTitle(func() string { return current().Name }, open).Style(captionStyle, s.SingleLine(true), s.MaxWidth(dip180), s.Shrink(flexUnit)).TooltipTruncated())
 				})
 				badge := func(show func() bool, key string) {
 					ui.Show(show, func() {
@@ -342,14 +347,9 @@ func (v *desktopShell) projectMetadata(current func() app.Project) {
 				return false
 			}
 			f := &v.projects.filter
-			return f.unknown.Get() && !f.busy.Get() && f.match(item, f.scope()) == matchUnverified
+			return f.scope() == scopeReleases && f.unknown.Get() && !f.busy.Get() && f.match(item, scopeReleases) == matchUnverified
 		}, func() {
-			ui.Text(func() string {
-				if v.projects.filter.scope() == scopeAssets {
-					return v.tr(keyAssetStatusUnknown)()
-				}
-				return v.tr(keyFilterUnverified)()
-			}).Style(meta)
+			ui.Text(v.tr(keyFilterUnverified)).Style(meta)
 		})
 		ui.Show(func() bool { return current().Stars != github.SearchStarsUnknown }, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(dip5), s.Shrink(dip0)).Children(func() {

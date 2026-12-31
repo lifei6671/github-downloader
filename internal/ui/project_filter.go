@@ -14,19 +14,18 @@ import (
 )
 
 const (
-	keyFilterCancel       = "project_filter_cancel"
-	keyFilterReleases     = "project_filter_releases"
-	keyFilterAssets       = "project_filter_assets"
-	keyFilterReleaseHint  = "project_filter_release_hint"
-	keyFilterAssetHint    = "project_filter_asset_hint"
-	keyFilterAssetBusy    = "project_filter_asset_busy"
-	keyFilterBusy         = "project_filter_busy"
-	keyFilterUnknown      = "project_filter_unknown"
-	keyAssetCheckFailed   = "project_filter_asset_check_failed"
-	keyAssetStatusUnknown = "project_filter_asset_status_unknown"
-	keyFilterIncomplete   = "project_filter_incomplete"
-	keyFilterUnverified   = "project_filter_unverified"
-	keyFilterEmpty        = "project_filter_empty"
+	keyFilterCancel      = "project_filter_cancel"
+	keyFilterReleases    = "project_filter_releases"
+	keyFilterAssets      = "project_filter_assets"
+	keyFilterReleaseHint = "project_filter_release_hint"
+	keyFilterAssetHint   = "project_filter_asset_hint"
+	keyFilterAssetBusy   = "project_filter_asset_busy"
+	keyFilterBusy        = "project_filter_busy"
+	keyFilterUnknown     = "project_filter_unknown"
+	keyAssetCheckFailed  = "project_filter_asset_check_failed"
+	keyFilterIncomplete  = "project_filter_incomplete"
+	keyFilterUnverified  = "project_filter_unverified"
+	keyFilterEmpty       = "project_filter_empty"
 )
 
 type projectScope string
@@ -97,11 +96,22 @@ type projectFilter struct {
 	revision             uint64
 }
 
-func newProjectFilter() projectFilter {
+func searchScopeTab(scope app.SearchScope) string {
+	switch scope {
+	case app.SearchAllProjects:
+		return keyLibraryAll
+	case app.SearchWithReleases:
+		return keyFilterReleases
+	default:
+		return keyFilterAssets
+	}
+}
+
+func newProjectFilter(scope app.SearchScope) projectFilter {
 	return projectFilter{
 		interrupted: ui.NewSignalFunc[error](nil, nil),
 		streaming:   ui.NewSignal(false),
-		tab:         ui.NewSignal(string(scopeAssets)), limit: app.SearchDisplaySize, busy: ui.NewSignal(false), unknown: ui.NewSignal(false), empty: ui.NewSignal(false),
+		tab:         ui.NewSignal(searchScopeTab(scope)), limit: app.SearchDisplaySize, busy: ui.NewSignal(false), unknown: ui.NewSignal(false), empty: ui.NewSignal(false),
 		phase: ui.NewSignal(searchQuiet), facts: make(map[int64]projectFact), checks: make(map[int64]projectCheckState),
 	}
 }
@@ -242,6 +252,34 @@ func (p *projectSearch) filterLabel() string {
 
 func (p *projectSearch) filterControls() {
 	f, v := &p.filter, p.v
+	// Canceling a check may show all rows temporarily. Remember clicks only,
+	// keeping the latest choice available while another preference is saving.
+	var pending string
+	rememberScope := func(key string) {
+		if v.saving.Peek() {
+			pending = key
+			return
+		}
+		pending = emptyString
+		prefs := v.prefs.Peek()
+		if searchScopeTab(prefs.SearchScope) == key {
+			return
+		}
+		switch key {
+		case keyLibraryAll:
+			prefs.SearchScope = app.SearchAllProjects
+		case keyFilterReleases:
+			prefs.SearchScope = app.SearchWithReleases
+		default:
+			prefs.SearchScope = app.SearchWithAssets
+		}
+		v.savePreferences(prefs)
+	}
+	ui.Watch(v.saving.Get, func(saving, _ bool) {
+		if !saving && pending != emptyString {
+			rememberScope(pending)
+		}
+	})
 	change := func(retry bool) {
 		v.window.CloseToast(keyFilterIncomplete)
 		p.previous = nil
@@ -277,8 +315,11 @@ func (p *projectSearch) filterControls() {
 	})
 	ui.Show(func() bool { return !p.exactInput() }, func() {
 		ui.Row().Style(rowStyle, s.Gap(dip14), s.Shrink(dip0)).Children(func() {
-			size := compactTabs
-			size.inset = func() float32 { return dip12 }
+			size := toolbarTabs
+			size.choose = func(key string) {
+				f.tab.Set(key)
+				rememberScope(key)
+			}
 			size.tooltip = func(key string) string {
 				switch projectScope(key) {
 				case scopeReleases:
@@ -289,7 +330,7 @@ func (p *projectSearch) filterControls() {
 					return emptyString
 				}
 			}
-			v.filterTabs(f.tab, size, keyLibraryAll, keyFilterReleases, keyFilterAssets).Label(v.tr(keyCategoryFilter))
+			v.platformFilterTabs(f.tab, size, []string{keyLibraryAll, keyFilterReleases, keyFilterAssets}, false).Label(v.tr(keyCategoryFilter))
 			ui.Show(f.busy.Get, func() {
 				ui.Text(p.filterLabel).Hidden(p.showResultsMotion).Style(captionStyle, flexible, s.SingleLine(true), s.TextAlign(s.End))
 			}, func() {

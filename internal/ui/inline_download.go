@@ -184,6 +184,14 @@ func (v *desktopShell) detailRecommended(file github.Asset, status func() assetS
 	size := s.Of(s.Width(s.Fill), s.Height(dip40), s.Radius(dip10))
 	v.detailTransfer(func(t downloader.Task) bool { return t.ID == status().id }, func() {
 		v.recommendedDownload(status, size, nil, func(st assetStatus, icon, label string) ui.Element {
+			if st.state == downloader.StateCompleted && st.copies != nil {
+				var retry ui.Element
+				ui.Row().Style(rowStyle, size, s.Gap(dip8)).Children(func() {
+					v.openAttachment(*st.copies, s.Of(detailPrimaryButton, flexible, s.Height(dip40), s.Padding(dip0, dip6), s.Gap(dip4), s.FontSize(fontSize12)))
+					retry = v.recommendedButton(file, icon, label, busy, func() { start(st) }).Style(detailButton, detailFlat, s.Height(dip40), s.Radius(dip10), s.Padding(dip0, dip8))
+				})
+				return retry
+			}
 			return v.recommendedButton(file, icon, label, busy, func() { start(st) }).Style(detailPrimary)
 		})
 	})

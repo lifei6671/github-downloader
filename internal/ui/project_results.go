@@ -204,8 +204,7 @@ func (p *projectSearch) results() {
 		})
 	})
 	ui.DialogFor(p.picker, p.pickVersion)
-	ui.DialogFor(p.detail, p.inspector)
-	ui.Dialog(p.exactOpen, func(panel ui.Element) { p.inspector(nil, panel) })
+	p.projectDialogs()
 }
 
 func (p *projectSearch) hasNextPage() bool {

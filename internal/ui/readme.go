@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"github.com/lifei6671/github-downloader/internal/github"
 	"github.com/lifei6671/github-downloader/internal/network"
 	"github.com/lifei6671/github-downloader/internal/readme"
 	"github.com/lifei6671/github-downloader/internal/ui/icons"
@@ -94,7 +95,10 @@ func newIntroPage(host introHost, target readme.Target) *introPage {
 
 type introPage struct {
 	host                           introHost
-	embedded                       bool
+	source                         introEntry
+	selection                      *github.SearchSelection
+	visible                        func() bool
+	autoPending, autoRunning       bool
 	description                    func() string
 	v                              *desktopShell
 	ctx                            context.Context
@@ -115,27 +119,31 @@ type introPage struct {
 	offsets                        map[string]float32
 }
 
-func (v *desktopShell) introduction(tab *ui.Signal[string], id int64, repo string, source introEntry, description func() string) {
-	embedded := source != introSearch
-	if v.app == nil || v.app.Introductions == nil || repo == emptyString {
-		return
+// Search rows can lack a numeric ID. Use the verified repository for reads
+// even when the dialog was mounted before the identity check finished.
+func (d appDetail) readmeTarget() readme.Target {
+	if d.source == introSearch {
+		if r := d.release(); r.RepositoryID != unsetID {
+			return readme.Target{ID: r.RepositoryID, Repo: r.Owner + pathSlash + r.Repo}
+		}
 	}
-	code := v.notesCode
-	if embedded {
-		code = func(block *markdown.CodeBlockView) { v.renderNotesCode(block, s.Of()) }
-	}
+	return readme.Target{ID: d.id, Repo: d.repo}
+}
+
+func (v *desktopShell) introduction(d appDetail, description func() string) {
+	code := func(block *markdown.CodeBlockView) { v.renderNotesCode(block, s.Of()) }
 	p := newIntroPage(introHost{
 		service: v.app.Introductions, background: func(fn func()) { v.background(fn) }, post: func(fn func()) { v.post(fn) }, open: func(href string) { v.openPolicy(href) },
 		text: func(key string) string { return v.tr(key)() }, code: code,
-	}, readme.Target{ID: id, Repo: repo})
-	p.v, p.embedded, p.description = v, embedded, description
+	}, d.readmeTarget())
+	p.v, p.source, p.description = v, d.source, description
 	p.scroll, p.offsets = ui.NewScrollState(), map[string]float32{}
 	p.engine.Set(v.prefs.Peek().Translator)
-	activeTab := keyIntro
-	if embedded {
-		activeTab = keyAppDetails
-	}
-	ui.Show(func() bool { return tab.Get() == activeTab }, func() {
+	visible := func() bool { return d.tab.Get() == keyAppDetails }
+	p.visible = func() bool { return d.tab.Peek() == keyAppDetails }
+	// Keep the search request with the dialog. Only its view follows tab
+	// visibility, so leaving the tab cannot cancel and restart the same read.
+	ui.Show(func() bool { return d.source == introSearch || visible() }, func() {
 		ui.DynamicOn(func() uint64 {
 			if v.account.state != nil {
 				return v.account.state.Get().Generation
@@ -144,16 +152,49 @@ func (v *desktopShell) introduction(tab *ui.Signal[string], id int64, repo strin
 		}, func(_ uint64) {
 			ctx, stop := context.WithCancel(v.ctx)
 			p.ctx = ctx
+			p.autoPending = false
 			p.doc.Set(nil)
+			p.busy.Set(true)
 			ui.OnCleanup(func() { p.remember(); stop(); p.stopTranslation() })
-			p.load(p.request.Path, false)
-			box := ui.Column().Style(pageFill, s.Gap(dip8))
-			if embedded {
-				box.Style(s.Padding(dip0, detailReadmeInset, dip14), s.Gap(dip14))
-			}
-			box.Children(p.view)
+			started := false
+			ui.Watch(func() bool {
+				return visible() && (d.selection == nil || d.selection.Get() != nil)
+			}, func(ready, _ bool) {
+				if !ready || started {
+					return
+				}
+				started = true
+				initial := ctx
+				if d.selection != nil {
+					choice := d.selection.Peek()
+					p.selection = choice
+					p.request.Target = readme.Target{ID: choice.ID, Repo: choice.Owner + pathSlash + choice.Repo}
+					initial = choice.ReadmeContext(ctx)
+				}
+				p.loadFrom(initial, p.request.Path, false)
+			})
+			ui.Show(visible, func() {
+				// An automatic translation belongs to the search dialog. Let
+				// it finish once even when the user temporarily visits another tab.
+				ui.OnCleanup(func() {
+					if d.source != introSearch || !p.autoRunning {
+						p.stopTranslation()
+					}
+				})
+				p.startAutoTranslation()
+				ui.Column().Style(pageFill, s.Padding(dip0, detailReadmeInset, dip14), s.Gap(dip14)).Children(p.view)
+			})
 		})
 	})
+}
+
+func (p *introPage) startAutoTranslation() {
+	if p.autoPending && (p.visible == nil || p.visible()) {
+		p.autoPending = false
+		if p.v != nil && p.v.prefs.Peek().AutoTranslateIntro {
+			p.startTranslation(true)
+		}
+	}
 }
 
 func (p *introPage) remember() {
@@ -163,6 +204,7 @@ func (p *introPage) remember() {
 }
 
 func (p *introPage) stopTranslation() {
+	p.autoRunning = false
 	if p.translation != nil {
 		p.translation()
 		p.translation = nil
@@ -176,14 +218,19 @@ func (d *introDocument) matches(b readme.Book) bool {
 }
 
 func (p *introPage) load(file string, refresh bool) {
+	p.loadFrom(p.ctx, file, refresh)
+}
+
+func (p *introPage) loadFrom(parent context.Context, file string, refresh bool) {
 	p.remember()
 	if p.cancel != nil {
 		p.cancel()
 	}
 	p.stopTranslation()
+	p.autoPending = false
 	p.busy.Set(true)
 	p.notice.Set(emptyString)
-	ctx, cancel := context.WithCancel(p.ctx)
+	ctx, cancel := context.WithCancel(parent)
 	p.cancel = cancel
 	req := p.request
 	req.Path = file
@@ -192,7 +239,7 @@ func (p *introPage) load(file string, refresh bool) {
 	// Closing an app detail detaches the view, not its cache fill. Search
 	// reads, rendering, translation and images still follow the active view.
 	workCtx := ctx
-	if p.embedded && p.v != nil {
+	if p.source != introSearch && p.v != nil {
 		workCtx = p.v.ctx
 	}
 	visible := p.doc.Peek()
@@ -214,6 +261,7 @@ func (p *introPage) load(file string, refresh bool) {
 		}
 		p.notice.Set(key)
 	}
+	selection := p.selection
 	read := svc.Prepare(req, inspectIntro)
 	p.host.background(func() {
 		publish := func(b readme.Book, final bool) {
@@ -254,6 +302,13 @@ func (p *introPage) load(file string, refresh bool) {
 					p.translated.Set(nil)
 				}
 				p.request.Target = b.Target
+				if p.source == introSearch && selection == nil && p.v != nil && p.v.projects.exactOpen.Peek() {
+					r := p.v.release.Peek()
+					if r.RepositoryID == unsetID && b.ID != unsetID && strings.EqualFold(r.Owner+pathSlash+r.Repo, b.Repo) {
+						r.RepositoryID = b.ID
+						p.v.release.Set(r)
+					}
+				}
 				p.request.Path = file
 				if file != emptyString {
 					p.request.Path = b.Path
@@ -263,7 +318,7 @@ func (p *introPage) load(file string, refresh bool) {
 					p.clippedY = dip0
 					if p.scroll != nil && (old == nil || old.book.Path != b.Path) {
 						offset := p.offsets[b.Path]
-						if p.v != nil && p.embedded {
+						if p.v != nil {
 							p.clippedY = offset
 						}
 						p.scroll.ScrollTo(dip0, offset)
@@ -278,9 +333,8 @@ func (p *introPage) load(file string, refresh bool) {
 					}
 					// Wait for language discovery and revalidation. A cached preview may
 					// still be replaced by the project's own Chinese README.
-					if p.v != nil && p.v.prefs.Peek().AutoTranslateIntro && len(d.text) > emptyCount && !introBilingual(b.Options) {
-						p.translate()
-					}
+					p.autoPending = len(d.text) > emptyCount && !introBilingual(b.Options)
+					p.startAutoTranslation()
 				}
 			})
 		}
@@ -288,8 +342,28 @@ func (p *introPage) load(file string, refresh bool) {
 		if e == nil || ctx.Err() != nil {
 			return
 		}
+		// Clearing local data also revokes a document. Only a confirmed
+		// identity conflict invalidates the entire search selection.
+		var conflict bool
+		if errors.Is(e, readme.ErrRevoked) {
+			if selection != nil {
+				conflict = errors.Is(selection.CheckIdentity(ctx), github.ErrSubscriptionIdentity)
+			} else if p.source == introSearch && p.v != nil && req.ID != unsetID {
+				owner, repo, _ := strings.Cut(req.Repo, pathSlash)
+				conflict = errors.Is(p.v.app.GitHub.CheckRepositoryIdentity(ctx, owner, repo, req.ID), github.ErrSubscriptionIdentity)
+			}
+		}
 		p.host.post(func() {
 			if ctx.Err() != nil {
+				return
+			}
+			if conflict && selection == nil {
+				p.v.projects.exactOpen.Set(false)
+				p.v.alert(p.v.tr(keyProjectChanged)())
+				return
+			}
+			if conflict && p.v.projects.detail.Peek() == selection {
+				p.v.projects.choiceFailed(github.ErrSubscriptionIdentity)
 				return
 			}
 			p.busy.Set(false)
@@ -382,6 +456,10 @@ func (p *introPage) toggleTranslation(show bool) {
 }
 
 func (p *introPage) translate() {
+	p.startTranslation(false)
+}
+
+func (p *introPage) startTranslation(automatic bool) {
 	if p.working.Peek() || p.translated.Peek() != nil {
 		return
 	}
@@ -394,6 +472,11 @@ func (p *introPage) translate() {
 		p.notice.Set(emptyString)
 	}
 	ctx, stop := context.WithCancel(p.ctx)
+	if p.selection != nil {
+		// A warm document may still require a public-parent check before translation.
+		ctx = p.selection.ReadmeContext(ctx)
+	}
+	p.autoRunning = automatic
 	p.translation = stop
 	engine := p.engine.Peek()
 	book := *p.book.Peek()
@@ -412,7 +495,7 @@ func (p *introPage) translate() {
 			rendered = d.render(result)
 		}
 		p.host.post(func() {
-			if ctx.Err() != nil || p.doc.Peek() != d {
+			if ctx.Err() != nil || p.selection != nil && p.v.projects.discardConflict(p.selection) || p.doc.Peek() != d {
 				return
 			}
 			p.stopTranslation()
@@ -425,7 +508,7 @@ func (p *introPage) translate() {
 				key := introError(e, keyIntroFailed)
 				if p.host.failure != nil {
 					p.host.failure(e, key)
-				} else if p.v == nil || p.embedded && key == keyIntroFailed {
+				} else if p.v == nil || key == keyIntroFailed {
 					p.notice.Set(key)
 				} else {
 					p.v.toastError(keyIntroFailed, p.v.tr(key)())
@@ -449,12 +532,8 @@ func (v *desktopShell) translationName(e network.Translator) string {
 	return v.tr(keyIntroMicrosoft)()
 }
 
-func (v *desktopShell) translationEngine(engine *ui.Signal[network.Translator], detail bool) ui.Element {
-	var popup []s.Attr
-	if detail {
-		popup = []s.Attr{detailPopup}
-	}
-	return choiceSelect(v, engine, translationServices(), keyIntroEngine, v.translationName, popup...)
+func (v *desktopShell) translationEngine(engine *ui.Signal[network.Translator]) ui.Element {
+	return choiceSelect(v, engine, translationServices(), keyIntroEngine, v.translationName, detailPopup)
 }
 
 // Match languageTabs: an unmarked README alongside a Chinese variant
@@ -474,12 +553,7 @@ func introBilingual(options []readme.Option) bool {
 
 func (p *introPage) controls(d *introDocument) {
 	v := p.v
-	style := s.Height(dip28)
-	translateStyle := s.Of(controlStyle, style, s.FontSize(fontSize12), s.TextColor(accentText))
-	if p.embedded {
-		style = detailHeaderAction
-		translateStyle = s.Of(style, s.TextColor(accentText), s.Background(insetColor))
-	}
+	translateStyle := s.Of(detailHeaderAction, s.TextColor(accentText), s.Background(insetColor))
 	if d == nil {
 		return
 	}
@@ -487,7 +561,7 @@ func (p *introPage) controls(d *introDocument) {
 		options := p.options.Get()
 		canTranslate := len(d.text) > emptyCount && !introBilingual(options)
 		if canTranslate {
-			v.translationEngine(p.engine, p.embedded).Style(style).Disabled(p.working.Get)
+			v.translationEngine(p.engine).Style(detailHeaderAction).Disabled(p.working.Get)
 		}
 		hasTranslation := p.translated.Get() != nil
 		if len(options) > singleItem || hasTranslation {
@@ -534,6 +608,10 @@ func introLanguages(options []readme.Option, path string) (keys []string, labels
 	return keys, labels, counts
 }
 
+func (v *desktopShell) languageTabs(selection *ui.Signal[string], size tabMetrics, keys ...string) {
+	v.filterTabs(selection, size, keys...).Label(v.tr(keyIntroLanguage)).Style(detailSoftField)
+}
+
 func (p *introPage) languageTabs(d *introDocument, options []readme.Option, translated bool) {
 	v := p.v
 	keys, labels, counts := introLanguages(options, d.book.Path)
@@ -557,22 +635,14 @@ func (p *introPage) languageTabs(d *introDocument, options []readme.Option, tran
 	}
 	size.disabled = func(string) bool { return p.busy.Get() || p.working.Get() }
 	if duplicate || len(keys) > introMaxTabs {
-		action := detailAction
-		var popup []s.Attr
-		if p.embedded {
-			action, popup = detailHeaderAction, []s.Attr{detailPopup}
-		}
 		choiceSelect(v, selection, keys, keyIntroLanguage, func(k string) string {
 			if counts[labels[k]] > singleItem {
 				return k
 			}
 			return size.label(k)
-		}, popup...).Style(action, s.MaxWidth(dip168)).Disabled(func() bool { return p.busy.Get() || p.working.Get() })
+		}, detailPopup).Style(detailHeaderAction, s.MaxWidth(dip168)).Disabled(func() bool { return p.busy.Get() || p.working.Get() })
 	} else {
-		tabs := v.filterTabs(selection, size, keys...).Label(v.tr(keyIntroLanguage))
-		if p.embedded {
-			tabs.Style(detailSoftField)
-		}
+		v.languageTabs(selection, size, keys...)
 	}
 	ui.Watch(selection.Get, func(next, prev string) {
 		if prev == emptyString || p.busy.Peek() {
@@ -589,11 +659,10 @@ func (p *introPage) languageTabs(d *introDocument, options []readme.Option, tran
 }
 
 func (p *introPage) view() {
-	ui.Show(func() bool { return p.busy.Get() && p.doc.Get() == nil }, p.loading, p.reader)
+	ui.Show(func() bool { return p.busy.Get() && p.doc.Get() == nil }, p.v.introLoading, p.reader)
 }
 
-func (p *introPage) loading() {
-	v := p.v
+func (v *desktopShell) introLoading() {
 	// Disk hits should not flash a placeholder before the first paragraph.
 	visible := ui.NewSignal(false)
 	ui.OnCleanup(v.window.After(buttonProgressDelay, func() { visible.Set(true) }))
@@ -655,29 +724,18 @@ func (p *introPage) reader() {
 			p.translated.Set(nil)
 		}
 	})
-	refreshStyle, noticeEdge := projectActionStyle, hairline
-	toolbar := ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(dip6), s.Shrink(dip0))
-	if p.embedded {
-		refreshStyle, noticeEdge = s.Of(detailHeaderAction, s.TextColor(accentText)), s.Of()
-		toolbar.Style(s.Margin(dip0, -detailReadmeInset), s.Padding(dip14, detailReadmeInset, dip4, detailReadmeInset))
-	} else {
-		toolbar.Style(s.Width(s.Fill))
-	}
-	toolbar.Children(func() {
-		if p.embedded {
-			ui.Text(v.tr(keyIntro)).Style(headingStyle, s.Shrink(dip0))
-			ui.DynamicOn(p.doc.Get, func(d *introDocument) {
-				if d == nil {
-					return
-				}
-				ui.Text(d.book.Path).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true), s.MaxWidth(dip96), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated()
-			})
-			space()
-		}
+	refreshStyle := s.Of(detailHeaderAction, s.TextColor(accentText))
+	ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(dip6), s.Shrink(dip0),
+		s.Margin(dip0, -detailReadmeInset), s.Padding(dip14, detailReadmeInset, dip4, detailReadmeInset)).Children(func() {
+		ui.Text(v.tr(keyIntro)).Style(headingStyle, s.Shrink(dip0))
+		ui.DynamicOn(p.doc.Get, func(d *introDocument) {
+			if d == nil {
+				return
+			}
+			ui.Text(d.book.Path).Style(captionStyle, s.Font(monospaceFont), s.SingleLine(true), s.MaxWidth(dip96), s.Shrink(flexUnit), s.MinWidth(dip0)).TooltipTruncated()
+		})
+		space()
 		ui.DynamicOn(p.doc.Get, p.controls)
-		if !p.embedded {
-			space()
-		}
 		ui.Button(emptyString).Label(v.tr(keyIntroRefresh)).Busy(p.busy).Style(refreshStyle, s.Disabled(s.Opacity(dip1))).Disabled(p.busy).
 			OnClick(func() { p.load(p.request.Path, true) }).Children(func() {
 			// Keep the idle label in layout so loading cannot reflow the toolbar.
@@ -693,7 +751,7 @@ func (p *introPage) reader() {
 		})
 	})
 	ui.Show(func() bool { return p.notice.Get() != emptyString }, func() {
-		ui.Row().Style(rowStyle, s.Gap(dip8), s.When(func() bool { return p.notice.Get() == keyIntroFailed }, noticeEdge, s.Background(insetColor), s.Padding(dip8), s.Radius(dip10))).Children(func() {
+		ui.Row().Style(rowStyle, s.Gap(dip8), s.When(func() bool { return p.notice.Get() == keyIntroFailed }, s.Background(insetColor), s.Padding(dip8), s.Radius(dip10))).Children(func() {
 			ui.Text(func() string {
 				switch key := p.notice.Get(); key {
 				case emptyString:
@@ -711,15 +769,11 @@ func (p *introPage) reader() {
 		})
 	})
 	scrollView().TrackScroll(p.scroll).Style(flexible, insetScrollStyle).Children(func() {
-		if p.embedded {
-			p.preserveDetailOffset()
-		}
+		p.preserveDetailOffset()
 		p.restoreReadingPosition()
 		ui.DynamicOn(p.doc.Get, func(d *introDocument) {
 			if d == nil {
-				if p.embedded {
-					ui.Text(p.description).Selectable().Style(bodyStyle, s.LineHeight(dip1p5))
-				}
+				ui.Text(p.description).Selectable().Style(bodyStyle, s.LineHeight(dip1p5))
 				return
 			}
 			p.renderDoc(d)
@@ -760,7 +814,7 @@ func (p *introPage) renderDoc(d *introDocument) {
 	ctx := p.ctx
 	ui.OnCleanup(p.host.service.Observe(&d.book, func() {
 		p.host.post(func() {
-			if ctx.Err() != nil || p.doc.Peek() != d {
+			if ctx.Err() != nil || p.selection != nil && p.v.projects.discardConflict(p.selection) || p.doc.Peek() != d {
 				return
 			}
 			p.stopTranslation()

@@ -640,7 +640,9 @@ func (v *desktopShell) cleanupRow(confirming *ui.Signal[string], key string) {
 
 func (v *desktopShell) runCleanup(key string, running *ui.Signal[bool], done func(string)) {
 	if key == keyRestoreDefaults {
-		v.savePreferences(app.Defaults())
+		v.savePreferencesThen(app.Defaults(), func() {
+			v.projects.filter.tab.Set(keyFilterAssets)
+		})
 		if v.login.Peek() {
 			v.setLogin(false)
 		}

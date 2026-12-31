@@ -45,9 +45,67 @@ func (c *Client) CheckRepositoryIdentity(ctx context.Context, owner, repo string
 	return nil
 }
 
+// Confirming a restored repository cannot revalidate a previous session.
+type repositoryRevisions struct{ rejection, download uint64 }
+
+func (c *Client) repositoryRevision(owner, repo string) repositoryRevisions {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state := c.revisions[previewPath(owner, repo)]; state != nil {
+		return *state
+	}
+	return repositoryRevisions{}
+}
+
+func (c *Client) invalidateDownloads(owner, repo string, reject bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.revisions == nil {
+		c.revisions = make(map[string]*repositoryRevisions)
+	}
+	key := previewPath(owner, repo)
+	state := c.revisions[key]
+	if state == nil {
+		state = &repositoryRevisions{}
+		c.revisions[key] = state
+	}
+	if reject {
+		state.rejection++
+	}
+	state.download++
+}
+
+// RejectRepositoryIdentity revokes both live selections and stored releases.
+func (c *Client) RejectRepositoryIdentity(ctx context.Context, owner, repo string, id int64) error {
+	return c.rejectRepositoryAt(ctx, owner, repo, id, c.repositoryRevision(owner, repo).rejection)
+}
+
+// A result predating another rejection must not undo a subsequent recovery.
+func (c *Client) rejectRepositoryAt(ctx context.Context, owner, repo string, id int64, revision uint64) error {
+	if id <= unsetID || !validRepo(owner, repo) {
+		return ErrSubscriptionIdentity
+	}
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
+	if revision != c.repositoryRevision(owner, repo).rejection {
+		return ErrSubscriptionIdentity
+	}
+	c.invalidateDownloads(owner, repo, true)
+	var err error
+	if c.Store != nil {
+		err = c.Store.Put(ctx, parentConflictKey(owner, repo, id), true)
+	}
+	return errors.Join(err, c.InvalidateRepositoryRelease(ctx, owner, repo, id))
+}
+
 // Only a fresh public parent lookup for the same ID and path resolves a
 // conflict. The separate release cutoff still rejects pre-conflict plans.
-func (c *Client) confirmRepositoryIdentity(ctx context.Context, owner, repo string, id int64) error {
+func (c *Client) confirmRepositoryIdentity(ctx context.Context, owner, repo string, id int64, revision uint64) error {
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
+	if revision != c.repositoryRevision(owner, repo).rejection {
+		return ErrSubscriptionIdentity
+	}
 	err := c.CheckRepositoryIdentity(ctx, owner, repo, id)
 	if errors.Is(err, ErrSubscriptionIdentity) {
 		return c.Store.Put(ctx, parentConflictKey(owner, repo, id), false)
@@ -72,8 +130,15 @@ func (c *Client) RecordEmptyReleases(ctx context.Context, owner, repo string, id
 	if err := c.Store.Put(ctx, emptyReleaseKey(owner, repo, id), at.UTC()); err != nil {
 		return err
 	}
+	c.invalidateDownloads(owner, repo, false)
 	c.savePresence(ctx, SearchResult{ID: id, Owner: owner, Repo: repo}, verifiedPresence, presenceRecord{NoReleases, at.UTC()})
 	return nil
+}
+
+// DownloadRevision lets the UI discard a queued local check if download
+// evidence changed before the callback reached the UI thread.
+func (c *Client) DownloadRevision(owner, repo string) uint64 {
+	return c.repositoryRevision(owner, repo).download
 }
 
 // Only a complete public list can prove absence. Reuse the normal freshness
@@ -160,6 +225,7 @@ func (c *Client) SaveRepositoryRelease(ctx context.Context, id int64, r Release,
 	if err := c.saveMixed(ctx, q, r); err != nil {
 		return err
 	}
+	c.invalidateDownloads(r.Owner, r.Repo, false)
 	c.observeReleases(ctx, r.Owner, r.Repo, id, []Release{r}, false, r.FetchedAt)
 	// A single verified tag disproves absence. Keep the empty-list timestamp
 	// so that this tag cannot restore other releases or older download plans.
@@ -194,7 +260,11 @@ func (c *Client) WithdrawRelease(ctx context.Context, owner, repo string, id int
 	if c.Store == nil {
 		return nil
 	}
-	return c.Store.Put(ctx, withdrawnReleaseKey(owner, repo, id, tag), time.Now().UTC())
+	err := c.Store.Put(ctx, withdrawnReleaseKey(owner, repo, id, tag), time.Now().UTC())
+	if err == nil {
+		c.invalidateDownloads(owner, repo, false)
+	}
+	return err
 }
 
 func withdrawnReleaseKey(owner, repo string, id int64, tag string) string {
